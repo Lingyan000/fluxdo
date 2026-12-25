@@ -196,12 +196,12 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
         filter.afterDate != null ||
         (filter.status != null && filter.status != SearchStatus.solved);
     Widget option(
-      IconData icon,
+      AppIconSpec icon,
       String label,
       bool value,
       VoidCallback toggle,
     ) => CheckboxListTile(
-      secondary: Icon(icon, size: 20),
+      secondary: AppIcon(icon, size: 20),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       title: Text(label),
       value: value,
@@ -232,14 +232,14 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           mainAxisSize: MainAxisSize.min,
           children: [
             option(
-              Symbols.search_rounded,
+              AppIcons.magnifier,
               l10n.search_titleOnly,
               filter.titleOnly,
               () =>
                   _updateFilter(filter.copyWith(titleOnly: !filter.titleOnly)),
             ),
             option(
-              Symbols.check_circle_rounded,
+              AppIcons.checkCircle,
               l10n.search_statusSolved,
               filter.status == SearchStatus.solved,
               () => _setStatus(
@@ -250,7 +250,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
             ),
             if (loggedIn)
               option(
-                Symbols.bookmark_border_rounded,
+                AppIcons.bookmark,
                 l10n.search_myBookmarks,
                 filter.bookmarksOnly,
                 () => _updateFilter(
@@ -259,16 +259,16 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
               ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-              leading: const Icon(Symbols.lightbulb_rounded, size: 20),
+              leading: AppIcon(AppIcons.idea, size: 20),
               title: Text(l10n.search_tips),
-              trailing: const Icon(Symbols.chevron_right_rounded, size: 18),
+              trailing: AppIcon(AppIcons.chevronRight, size: 18),
               onTap: () => Navigator.pop(context, SearchFilterAction.tips),
             ),
             ExpansionTile(
               initiallyExpanded: advanced,
               tilePadding: const EdgeInsets.symmetric(horizontal: 12),
               childrenPadding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-              leading: const Icon(Symbols.tune_rounded, size: 20),
+              leading: AppIcon(AppIcons.tune, size: 20),
               title: Text(l10n.search_advancedSearch),
               children: [
                 Consumer(
@@ -413,7 +413,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           const Spacer(),
           TextButton.icon(
             onPressed: _openTagSearchSheet,
-            icon: const Icon(Symbols.search_rounded, size: 18),
+            icon: AppIcon(AppIcons.magnifier, size: 18),
             label: Text(context.l10n.common_searchMore),
             style: TextButton.styleFrom(
               visualDensity: VisualDensity.compact,
@@ -614,7 +614,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           label: hasDateRange ? _formatDateRange() : context.l10n.search_custom,
           isSelected: hasDateRange,
           onTap: _selectDateRange,
-          icon: Symbols.calendar_today_rounded,
+          icon: AppIcons.calendar,
         ),
       ],
     );
@@ -833,8 +833,8 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
                         height: 14,
                         child: Center(
                           child: isSelected
-                              ? Icon(
-                                  Symbols.check_rounded,
+                              ? AppIcon(
+                                  AppIcons.check,
                                   size: 14,
                                   color: context.emphasis.selected,
                                 )
@@ -875,7 +875,7 @@ class _FilterChip extends StatelessWidget {
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
-  final IconData? icon;
+  final AppIconSpec? icon;
 
   const _FilterChip({
     required this.label,
@@ -917,8 +917,8 @@ class _FilterChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(
-                  icon,
+                AppIcon(
+                  icon!,
                   size: 14,
                   color: isSelected
                       ? colorScheme.primary
@@ -937,8 +937,8 @@ class _FilterChip extends StatelessWidget {
               ),
               if (isSelected) ...[
                 const SizedBox(width: 4),
-                Icon(
-                  Symbols.check_rounded,
+                AppIcon(
+                  AppIcons.check,
                   size: 14,
                   color: context.emphasis.selected,
                 ),
@@ -1013,8 +1013,8 @@ class _CategoryFilterItem extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (isAll)
-                Icon(
-                  Symbols.all_inclusive_rounded,
+                AppIcon(
+                  AppIcons.infinity,
                   size: 12,
                   color: theme.colorScheme.onSurface,
                 )
@@ -1026,7 +1026,7 @@ class _CategoryFilterItem extends StatelessWidget {
               else if (category?.readRestricted ?? false)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: Icon(Symbols.lock_rounded, size: 12, color: color),
+                  child: AppIcon(AppIcons.topicClosed, size: 12, color: color),
                 )
               else
                 _buildDot(),
@@ -1048,7 +1048,7 @@ class _CategoryFilterItem extends StatelessWidget {
               ),
               if (isSelected) ...[
                 const SizedBox(width: 6),
-                Icon(Symbols.check_rounded, size: 14, color: color),
+                AppIcon(AppIcons.check, size: 14, color: color),
               ],
             ],
           ),
@@ -1106,7 +1106,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
               IconButton(
                 tooltip: context.l10n.search_clearAll,
                 onPressed: onClearAll,
-                icon: const Icon(Symbols.filter_list_off_rounded, size: 20),
+                icon: AppIcon(AppIcons.filterOff, size: 20),
               ),
           ],
         ),
@@ -1135,8 +1135,8 @@ class ActiveSearchFiltersBar extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Icon(
-                        Symbols.filter_list_rounded,
+                      AppIcon(
+                        AppIcons.filter,
                         size: 14,
                         color: context.emphasis.accent,
                       ),
@@ -1224,7 +1224,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: _RemovableChip(
               label: _formatDateRange(filter.afterDate, filter.beforeDate),
-              icon: Symbols.calendar_today_rounded,
+              icon: AppIcons.calendar,
               onDeleted: onClearDateRange,
             ),
           ),
@@ -1268,7 +1268,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
 /// 可移除的 Chip
 class _RemovableChip extends StatelessWidget {
   final String label;
-  final IconData? icon;
+  final AppIconSpec? icon;
   final VoidCallback? onDeleted;
 
   const _RemovableChip({required this.label, this.icon, this.onDeleted});
@@ -1298,7 +1298,7 @@ class _RemovableChip extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (icon != null) ...[
-                  Icon(icon, size: 14, color: colorScheme.onPrimaryContainer),
+                  AppIcon(icon!, size: 14, color: colorScheme.onPrimaryContainer),
                   const SizedBox(width: 4),
                 ],
                 Text(
@@ -1309,8 +1309,8 @@ class _RemovableChip extends StatelessWidget {
                 ),
                 if (onDeleted != null) ...[
                   const SizedBox(width: 6),
-                  Icon(
-                    Symbols.close_rounded,
+                  AppIcon(
+                    AppIcons.close,
                     size: 14,
                     color: colorScheme.onPrimaryContainer,
                   ),

@@ -476,9 +476,9 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                                             _expand(false);
                                                             widget.onRotate!();
                                                           },
-                                                          icon: const Icon(
-                                                            Symbols
-                                                                .screen_rotation_rounded,
+                                                          icon: AppIcon(
+                                                            AppIcons
+                                                                .rotateScreen,
                                                             size: 21,
                                                           ),
                                                         ),
@@ -492,9 +492,9 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                                             .miniApp_exitFullscreen,
                                                         onPressed:
                                                             widget.onExit,
-                                                        icon: const Icon(
-                                                          Symbols
-                                                              .fullscreen_exit_rounded,
+                                                        icon: AppIcon(
+                                                          AppIcons
+                                                              .collapse,
                                                           size: 23,
                                                         ),
                                                       ),
@@ -515,9 +515,9 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                                                 );
                                                                 _expand(false);
                                                               },
-                                                              icon: const Icon(
-                                                                Symbols
-                                                                    .more_horiz_rounded,
+                                                              icon: AppIcon(
+                                                                AppIcons
+                                                                    .moreHoriz,
                                                                 size: 23,
                                                               ),
                                                             ),

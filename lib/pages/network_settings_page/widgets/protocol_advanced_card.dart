@@ -27,8 +27,8 @@ class ProtocolAdvancedCard extends StatelessWidget {
         return SegmentedCardGroup(
           children: [
             M3eSwitchListTile(
-              secondary: Icon(
-                Symbols.bolt_rounded,
+              secondary: AppIcon(
+                AppIcons.lightning,
                 color: forceH3 ? context.emphasis.selected : mutedColor,
               ),
               title: Text(l10n.networkCore_forceHttp3Title),
@@ -75,7 +75,7 @@ class IpPreferenceCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ListTile(
-                leading: const Icon(Symbols.language_rounded),
+                leading: AppIcon(AppIcons.network),
                 title: Text(l10n.networkSettings_ipProtocol),
                 subtitle: Text(switch (settings.ipPreference) {
                   IpPreference.auto => l10n.networkSettings_ipAutoDesc,

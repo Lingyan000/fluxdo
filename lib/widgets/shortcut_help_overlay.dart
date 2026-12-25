@@ -167,13 +167,13 @@ class _ShortcutSearchField extends StatelessWidget {
       onChanged: onChanged,
       decoration: InputDecoration(
         hintText: l10n.settings_searchHint,
-        prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+        prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
         suffixIcon: value.isEmpty
             ? null
             : IconButton(
                 tooltip: MaterialLocalizations.of(context).deleteButtonTooltip,
                 onPressed: onClear,
-                icon: const Icon(Symbols.close_rounded, size: 18),
+                icon: AppIcon(AppIcons.close, size: 18),
               ),
         filled: true,
         fillColor: theme.colorScheme.surfaceContainerLow.withValues(
@@ -241,7 +241,7 @@ class _ShortcutDialogHeader extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         IconButton(
-          icon: const Icon(Symbols.close_rounded, size: 20),
+          icon: AppIcon(AppIcons.close, size: 20),
           onPressed: () => Navigator.of(context).pop(),
           style: IconButton.styleFrom(
             padding: EdgeInsets.zero,
@@ -267,8 +267,8 @@ class _ShortcutEmptyState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.manage_search_rounded,
+          AppIcon(
+            AppIcons.searchList,
             size: 34,
             color: theme.colorScheme.onSurfaceVariant,
           ),

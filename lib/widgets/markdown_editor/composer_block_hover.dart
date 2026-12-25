@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerHoverEvent;
@@ -412,8 +413,7 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _BlockTypeIcon(object: object),
-                  if (!compact)
-                    const Icon(Icons.drag_indicator_rounded, size: 20),
+                  if (!compact) AppIcon(AppIcons.dragHandle, size: 20),
                 ],
               ),
             ),
@@ -489,10 +489,7 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
                                   button(
                                     key: const ValueKey('composer-block-add'),
                                     tooltip: '添加块',
-                                    icon: const Icon(
-                                      Icons.add_rounded,
-                                      size: 22,
-                                    ),
+                                    icon: AppIcon(AppIcons.add, size: 22),
                                     picker: true,
                                   )
                                 else if (!splitControls)
@@ -509,8 +506,8 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
                                       'composer-block-hover-select',
                                     ),
                                     tooltip: '$label操作',
-                                    icon: const Icon(
-                                      Icons.drag_indicator_rounded,
+                                    icon: AppIcon(
+                                      AppIcons.dragHandle,
                                       size: 20,
                                     ),
                                     picker: false,
@@ -539,7 +536,7 @@ class _BlockTypeIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final object = this.object;
-    if (object == null) return const Icon(Icons.title_rounded, size: 20);
+    if (object == null) return AppIcon(AppIcons.heading, size: 20);
     final block = object.block;
     if (object.target is EditorBlockTarget &&
         block is TextBlock &&
@@ -550,55 +547,56 @@ class _BlockTypeIcon extends StatelessWidget {
       );
     }
     final icon = object.image != null
-        ? Icons.image_outlined
+        ? AppIcons.photo
         : switch (object.frame) {
-            DetailsFrame() => Icons.expand_more_rounded,
-            QuoteFrame() || QuoteCardFrame() => Icons.format_quote_rounded,
-            CalloutFrame() => Icons.info_outline_rounded,
+            DetailsFrame() => ComposerElement.details.icon,
+            QuoteFrame() => AppIcons.quote,
+            QuoteCardFrame() => ComposerElement.quoteCard.icon,
+            CalloutFrame() => AppIcons.about,
             TocFrame() => ComposerElement.toc.icon,
-            ExcerptFrame() => Icons.short_text_rounded,
-            SpoilerFrame() => Icons.blur_on_rounded,
+            ExcerptFrame() => ComposerElement.excerpt.icon,
+            SpoilerFrame() => ComposerElement.blockSpoiler.icon,
             null => switch (block) {
               TextBlock(:final isListItem, :final ordered) when isListItem =>
-                ordered
-                    ? Icons.format_list_numbered_rounded
-                    : Icons.format_list_bulleted_rounded,
-              TextBlock() => Icons.title_rounded,
+                ordered ? AppIcons.numberedList : AppIcons.listView,
+              TextBlock() => AppIcons.heading,
               IslandBlock(:final node) => switch (node) {
-                ParagraphNode() || HeadingNode() => Icons.title_rounded,
-                ListNode() => Icons.format_list_bulleted_rounded,
-                BlockquoteNode() ||
-                QuoteCardNode() => Icons.format_quote_rounded,
-                SpoilerBlockNode() => Icons.blur_on_rounded,
-                OneboxNode() => Icons.link_rounded,
-                CalloutNode() => Icons.info_outline_rounded,
-                DetailsNode() => Icons.expand_more_rounded,
+                ParagraphNode() || HeadingNode() => AppIcons.heading,
+                ListNode() => AppIcons.listView,
+                BlockquoteNode() => AppIcons.quote,
+                QuoteCardNode() => ComposerElement.quoteCard.icon,
+                SpoilerBlockNode() => ComposerElement.blockSpoiler.icon,
+                OneboxNode() => AppIcons.link,
+                CalloutNode() => AppIcons.about,
+                DetailsNode() => ComposerElement.details.icon,
                 ImageGridNode(:final mode) =>
                   mode == ImageGridMode.carousel
-                      ? Icons.view_carousel_outlined
-                      : Icons.grid_view_rounded,
-                TableNode() => Icons.table_chart_outlined,
+                      ? ComposerElement.carousel.icon
+                      : ComposerElement.imageGrid.icon,
+                TableNode() => ComposerElement.table.icon,
                 PluginBlockNode(:final kind) => kind.icon,
                 CodeBlockNode(:final isMermaid, :final graphvizEngine) =>
-                  isMermaid || graphvizEngine != null
-                      ? Icons.account_tree_outlined
-                      : Icons.code_rounded,
-                HorizontalRuleNode() => Icons.horizontal_rule_rounded,
-                BlankLineNode() => Icons.space_bar_rounded,
-                FootnotesSectionNode() => Icons.superscript_rounded,
-                VideoNode() || LazyVideoNode() => Icons.videocam_outlined,
+                  isMermaid
+                      ? ComposerElement.mermaid.icon
+                      : graphvizEngine != null
+                      ? ComposerElement.graphviz.icon
+                      : ComposerElement.codeBlock.icon,
+                HorizontalRuleNode() => ComposerElement.hr.icon,
+                BlankLineNode() => AppIcons.space,
+                FootnotesSectionNode() => ComposerElement.footnote.icon,
+                VideoNode() || LazyVideoNode() => AppIcons.video,
                 AudioNode(:final voice) =>
-                  voice ? Icons.mic_rounded : Icons.audiotrack_rounded,
-                IframeNode() => Icons.web_asset_rounded,
-                PolicyNode() => Icons.fact_check_outlined,
-                MathBlockNode() => Icons.functions_rounded,
-                SvgNode() => Icons.draw_outlined,
-                PollNode() => Icons.poll_outlined,
-                ChatTranscriptNode() => Icons.forum_outlined,
-                DefinitionListNode() => Icons.menu_book_outlined,
+                  voice ? AppIcons.microphone : AppIcons.audio,
+                IframeNode() => AppIcons.webView,
+                PolicyNode() => ComposerElement.policy.icon,
+                MathBlockNode() => ComposerElement.math.icon,
+                SvgNode() => AppIcons.pen,
+                PollNode() => AppIcons.poll,
+                ChatTranscriptNode() => AppIcons.discussion,
+                DefinitionListNode() => AppIcons.openBook,
               },
             },
           };
-    return Icon(icon, size: 20);
+    return AppIcon(icon, size: 20);
   }
 }

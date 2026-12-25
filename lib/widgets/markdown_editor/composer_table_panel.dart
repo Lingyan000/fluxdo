@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/editor.dart';
@@ -105,18 +106,16 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                     ? scheme.primaryContainer.withValues(alpha: 0.35)
                     : null,
               ),
-              icon: Icon(switch (action) {
-                EditorTableAction.rowBefore => Icons.arrow_upward,
-                EditorTableAction.rowAfter => Icons.arrow_downward,
-                EditorTableAction.columnBefore => Icons.arrow_back,
-                EditorTableAction.columnAfter => Icons.arrow_forward,
-                EditorTableAction.alignLeft => Icons.format_align_left_rounded,
-                EditorTableAction.alignCenter =>
-                  Icons.format_align_center_rounded,
-                EditorTableAction.alignRight =>
-                  Icons.format_align_right_rounded,
+              icon: AppIcon(switch (action) {
+                EditorTableAction.rowBefore => AppIcons.up,
+                EditorTableAction.rowAfter => AppIcons.down,
+                EditorTableAction.columnBefore => AppIcons.back,
+                EditorTableAction.columnAfter => AppIcons.forward,
+                EditorTableAction.alignLeft => AppIcons.alignLeft,
+                EditorTableAction.alignCenter => AppIcons.alignCenter,
+                EditorTableAction.alignRight => AppIcons.alignRight,
                 EditorTableAction.deleteRow ||
-                EditorTableAction.deleteColumn => Icons.delete_outline,
+                EditorTableAction.deleteColumn => AppIcons.trash,
               }),
               label: Text(label(action)),
               onPressed: !valid || _busy || !table.enabled(action)
@@ -154,7 +153,7 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                     IconButton(
                       tooltip: t.table_close,
                       onPressed: _busy ? null : widget.onClose,
-                      icon: const Icon(Icons.close),
+                      icon: AppIcon(AppIcons.close),
                     ),
                   ],
                 ),
@@ -247,10 +246,7 @@ class ComposerTableControls extends StatelessWidget {
           final box = context.findRenderObject() as RenderBox;
           onOpen(row, box.localToGlobal(Offset.zero) & box.size);
         },
-        icon: Icon(
-          row ? Icons.table_rows_outlined : Icons.view_column_outlined,
-          size: 20,
-        ),
+        icon: AppIcon(row ? AppIcons.tableRows : AppIcons.columns, size: 20),
         label: Text(
           row
               ? t.table_row_target(number: activeCell.$1 + 1)

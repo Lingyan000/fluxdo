@@ -153,7 +153,7 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
                         alpha: 0.5,
                       ),
                     ),
-                    prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+                    prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                     isDense: true,
                     filled: true,
                     fillColor: theme.colorScheme.surfaceContainerHighest
@@ -291,14 +291,14 @@ class _UserResultTile extends StatelessWidget {
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 150),
               child: selected
-                  ? Icon(
-                      Symbols.check_circle_rounded,
+                  ? AppIcon(
+                      AppIcons.checkCircle,
                       key: const ValueKey('on'),
                       fill: 1,
                       color: context.emphasis.selected,
                     )
-                  : Icon(
-                      Symbols.circle_rounded,
+                  : AppIcon(
+                      AppIcons.radioButtonOff,
                       key: const ValueKey('off'),
                       color: theme.colorScheme.outlineVariant,
                     ),

@@ -299,7 +299,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
         actions: [
           if (cfg.isComplete)
             TextButton.icon(
-              icon: const Icon(Symbols.link_off_rounded, size: 16),
+              icon: AppIcon(AppIcons.linkOff, size: 16),
               onPressed: _testing ? null : _disconnect,
               label: Text(context.l10n.notion_disconnect),
             ),
@@ -383,7 +383,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                           },
                     icon: _testing
                         ? const LoadingSpinner(size: 16)
-                        : const Icon(Symbols.sync_rounded, size: 18),
+                        : AppIcon(AppIcons.sync, size: 18),
                     label: Text(context.l10n.bookmarkSync_syncWithLocal),
                   ),
                 ],
@@ -405,7 +405,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
-                      icon: const Icon(Symbols.open_in_new_rounded, size: 16),
+                      icon: AppIcon(AppIcons.openInNew, size: 16),
                       onPressed: _openIntegrationsPage,
                       label: Text(context.l10n.notion_openIntegrationsPage),
                       style: OutlinedButton.styleFrom(
@@ -413,7 +413,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                       ),
                     ),
                     FilledButton.tonalIcon(
-                      icon: const Icon(Symbols.content_paste_go_rounded, size: 16),
+                      icon: AppIcon(AppIcons.clipboardGo, size: 16),
                       onPressed: (_testing || _scanning)
                           ? null
                           : _detectTokenFromClipboard,
@@ -436,10 +436,10 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                     labelText: context.l10n.notion_tokenSection,
                     hintText: 'ntn_ / secret_xxxxxxxxxxxxxxxx',
                     suffixIcon: IconButton(
-                      icon: Icon(
+                      icon: AppIcon(
                         _obscureToken
-                            ? Symbols.visibility_off_rounded
-                            : Symbols.visibility_rounded,
+                            ? AppIcons.visibilityOff
+                            : AppIcons.preview,
                         size: 18,
                       ),
                       onPressed: () =>
@@ -470,7 +470,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                               height: 14,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Symbols.search_rounded, size: 16),
+                          : AppIcon(AppIcons.magnifier, size: 16),
                       onPressed: (_testing || _scanning)
                           ? null
                           : _scanAccessibleResources,
@@ -480,7 +480,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                       ),
                     ),
                     OutlinedButton.icon(
-                      icon: const Icon(Symbols.auto_awesome_rounded, size: 16),
+                      icon: AppIcon(AppIcons.assistant, size: 16),
                       onPressed: _testing ? null : _createTemplateDatabase,
                       label: Text(context.l10n.notion_createTemplateDb),
                       style: OutlinedButton.styleFrom(
@@ -503,7 +503,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                     hintText: context.l10n.cloudBookmark_pasteUrlOrId,
                     suffixIcon: IconButton(
                       tooltip: context.l10n.common_paste,
-                      icon: const Icon(Symbols.content_paste_rounded, size: 18),
+                      icon: AppIcon(AppIcons.clipboard, size: 18),
                       onPressed: () async {
                         final data = await Clipboard.getData('text/plain');
                         final text = data?.text?.trim();
@@ -539,7 +539,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                               color: Colors.white,
                             ),
                           )
-                        : const Icon(Symbols.check_circle_rounded, size: 18),
+                        : AppIcon(AppIcons.checkCircle, size: 18),
                     onPressed: _testing
                         ? null
                         : () async {
@@ -652,8 +652,8 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
             ),
             child: Row(
               children: [
-                Icon(
-                  Symbols.lock_rounded,
+                AppIcon(
+                  AppIcons.topicClosed,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -697,10 +697,10 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           children: [
             for (final db in databases)
               ActionChip(
-                avatar: Icon(
+                avatar: AppIcon(
                   db.hasBookmarkSchema
-                      ? Symbols.verified_rounded
-                      : Symbols.database_rounded,
+                      ? AppIcons.checkCircle
+                      : AppIcons.database,
                   size: 16,
                 ),
                 label: Text(db.title),
@@ -724,7 +724,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           children: [
             for (final page in pages.take(12))
               ActionChip(
-                avatar: const Icon(Symbols.add_box_rounded, size: 16),
+                avatar: AppIcon(AppIcons.plusCircle, size: 16),
                 label: Text(page.title),
                 onPressed: _testing
                     ? null
@@ -762,7 +762,7 @@ class _UpgradeBanner extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Symbols.upgrade_rounded, color: accent, size: 20),
+              AppIcon(AppIcons.update, color: accent, size: 20),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -796,7 +796,7 @@ class _UpgradeBanner extends StatelessWidget {
                         color: Colors.white,
                       ),
                     )
-                  : const Icon(Symbols.bolt_rounded, size: 16),
+                  : AppIcon(AppIcons.lightning, size: 16),
               onPressed: upgrading ? null : onUpgrade,
               label: Text(context.l10n.notion_upgradeAction),
               style: FilledButton.styleFrom(
@@ -845,8 +845,8 @@ class _ConfiguredBanner extends StatelessWidget {
               shape: context.shapes.circle(),
             ),
             alignment: Alignment.center,
-            child: Icon(
-              Symbols.check_rounded,
+            child: AppIcon(
+              AppIcons.check,
               size: 18,
               color: theme.colorScheme.onPrimary,
             ),
@@ -861,7 +861,7 @@ class _ConfiguredBanner extends StatelessWidget {
             ),
           ),
           TextButton.icon(
-            icon: const Icon(Symbols.edit_rounded, size: 16),
+            icon: AppIcon(AppIcons.compose, size: 16),
             onPressed: onEdit,
             label: Text(context.l10n.notion_editConfig),
           ),
@@ -901,10 +901,7 @@ class _Header extends StatelessWidget {
                 borderRadius: context.shapes.borderRadius(10),
               ),
             ),
-            child: Icon(
-              Symbols.cloud_sync_rounded,
-              color: context.emphasis.accent,
-            ),
+            child: AppIcon(AppIcons.sync, color: context.emphasis.accent),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -983,8 +980,8 @@ class _StepCard extends StatelessWidget {
                 ),
                 alignment: Alignment.center,
                 child: done
-                    ? Icon(
-                        Symbols.check_rounded,
+                    ? AppIcon(
+                        AppIcons.check,
                         size: 16,
                         color: theme.colorScheme.onPrimary,
                       )

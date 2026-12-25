@@ -22,6 +22,8 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 class _ReadyModelStore extends Fake implements OcrModelStore {
   @override
   Future<bool> isReady() async => true;
@@ -950,9 +952,9 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 25));
       });
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.byIcon(Symbols.save_alt_rounded).evaluate().isNotEmpty) break;
+      if (findAppIcon(AppIcons.download).evaluate().isNotEmpty) break;
     }
-    expect(find.byIcon(Symbols.save_alt_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.download), findsOneWidget);
     await tester.pumpAndSettle();
 
     // 首帧录制完成后清零计数，连续模拟 12 帧下滑关闭。
@@ -989,7 +991,7 @@ void main() {
     gestureController.zoomTo(2.0);
     await tester.pump();
     expect(ImageTranslationService.debugTextLayoutCount, 0);
-    final save = find.byIcon(Symbols.save_alt_rounded).hitTestable();
+    final save = findAppIcon(AppIcons.download).hitTestable();
     expect(save, findsOneWidget);
     chromeVisible.value = false;
     await tester.pump();

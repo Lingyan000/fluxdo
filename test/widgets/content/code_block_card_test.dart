@@ -13,6 +13,8 @@ import 'package:fluxdo/widgets/content/virtualized_code_view.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 Widget _wrapApp(Widget child) {
   LocaleSettings.setLocaleRawSync('zh');
   return TranslationProvider(
@@ -131,19 +133,19 @@ void main() {
     // 不再显示固定的英文 "Copy" / "Copied" 按钮文案
     expect(find.text('Copy'), findsNothing);
     expect(find.text('Copied'), findsNothing);
-    expect(find.byIcon(AppIcons.copy), findsOneWidget);
+    expect(findAppIcon(AppIcons.copy), findsOneWidget);
     expect(find.byType(BlurReplaceSwitcher), findsWidgets);
 
     // 点击图标复制 → 切换为 check 图标，1.6s 后自动复位
-    await tester.tap(find.byIcon(AppIcons.copy));
+    await tester.tap(findAppIcon(AppIcons.copy));
     await tester.pump();
     expect(copiedText, node.code);
     await tester.pump(const Duration(milliseconds: 260));
-    expect(find.byIcon(AppIcons.check), findsOneWidget);
+    expect(findAppIcon(AppIcons.check), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 1700));
     await tester.pumpAndSettle();
-    expect(find.byIcon(AppIcons.copy), findsOneWidget);
+    expect(findAppIcon(AppIcons.copy), findsOneWidget);
   });
 
   testWidgets('长代码块支持自动换行切换与展开/收起交互', (tester) async {
@@ -166,17 +168,17 @@ void main() {
     // 40 行超 400px 限高：显示行数提示、底部展开全部按钮与顶栏展开图标
     expect(find.text('40 行'), findsOneWidget);
     expect(find.text('展开全部'), findsOneWidget);
-    expect(find.byIcon(Symbols.unfold_more_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.unfold), findsOneWidget);
 
     // 点击「展开全部」后底部遮罩消失、顶栏切为收起图标
     await tester.tap(find.text('展开全部'));
     await tester.pumpAndSettle();
     expect(find.text('展开全部'), findsNothing);
-    expect(find.byIcon(Symbols.unfold_less_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.fold), findsOneWidget);
 
     // 切换自动换行不崩溃且保持内容完整
-    await tester.tap(find.byIcon(Symbols.wrap_text_rounded));
+    await tester.tap(findAppIcon(AppIcons.wrapText));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Symbols.wrap_text_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.wrapText), findsOneWidget);
   });
 }

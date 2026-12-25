@@ -98,8 +98,8 @@ class MiniAppDiscoveryCard extends StatelessWidget {
                   children: [
                     Expanded(child: MiniAppDeveloper(app: app)),
                     if (app.favorited)
-                      Icon(
-                        Symbols.bookmark_rounded,
+                      AppIcon(
+                        AppIcons.bookmark,
                         size: 14,
                         fill: 1,
                         color: context.emphasis.selected,
@@ -108,7 +108,7 @@ class MiniAppDiscoveryCard extends StatelessWidget {
                       tooltip: context.l10n.miniApp_info,
                       onPressed: onInfo,
                       visualDensity: VisualDensity.compact,
-                      icon: const Icon(Symbols.info_rounded, size: 18),
+                      icon: AppIcon(AppIcons.about, size: 18),
                     ),
                   ],
                 ),
@@ -202,8 +202,8 @@ class MiniAppDiscoveryRow extends StatelessWidget {
                 children: [
                   Expanded(child: MiniAppDeveloper(app: app)),
                   if (app.favorited)
-                    Icon(
-                      Symbols.bookmark_rounded,
+                    AppIcon(
+                      AppIcons.bookmark,
                       size: 16,
                       color: context.emphasis.selected,
                     ),
@@ -211,7 +211,7 @@ class MiniAppDiscoveryRow extends StatelessWidget {
                     tooltip: context.l10n.miniApp_info,
                     onPressed: onInfo,
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Symbols.info_rounded, size: 22),
+                    icon: AppIcon(AppIcons.about, size: 22),
                   ),
                 ],
               ),
@@ -244,8 +244,8 @@ class MiniAppDirectoryEmpty extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              favorites ? Symbols.bookmark_rounded : Symbols.search_off_rounded,
+            AppIcon(
+              favorites ? AppIcons.bookmark : AppIcons.searchEmpty,
               size: 40,
               color: theme.colorScheme.onSurfaceVariant,
             ),

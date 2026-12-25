@@ -216,10 +216,10 @@ Widget buildPollStaticPreview({
                       ),
                       child: Row(
                         children: [
-                          Icon(
+                          AppIcon(
                             type == 'multiple'
-                                ? Symbols.check_box_outline_blank_rounded
-                                : Symbols.radio_button_unchecked_rounded,
+                                ? AppIcons.boxUnchecked
+                                : AppIcons.radioButtonOff,
                             size: 20,
                             color: scheme.onSurfaceVariant,
                           ),
@@ -248,8 +248,8 @@ Widget buildPollStaticPreview({
           ),
           child: Row(
             children: [
-              Icon(
-                Symbols.poll_rounded,
+              AppIcon(
+                AppIcons.poll,
                 size: 16,
                 color: scheme.onSurfaceVariant,
               ),
@@ -529,8 +529,8 @@ class _PollWidgetState extends State<_PollWidget> {
             ),
             child: Row(
               children: [
-                Icon(
-                  isClosed ? Symbols.lock_rounded : Symbols.poll_rounded,
+                AppIcon(
+                  isClosed ? AppIcons.topicClosed : AppIcons.poll,
                   size: 16,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -660,14 +660,14 @@ class _PollWidgetState extends State<_PollWidget> {
             child: Row(
               children: [
                 // 单选/多选图标
-                Icon(
+                AppIcon(
                   _isMultiple
                       ? (isUserVoted
-                            ? Symbols.check_box_rounded
-                            : Symbols.check_box_outline_blank_rounded)
+                            ? AppIcons.boxChecked
+                            : AppIcons.boxUnchecked)
                       : (isUserVoted
-                            ? Symbols.radio_button_checked_rounded
-                            : Symbols.radio_button_unchecked_rounded),
+                            ? AppIcons.radioButton
+                            : AppIcons.radioButtonOff),
                   size: 20,
                   color: isUserVoted
                       ? theme.colorScheme.primary
@@ -782,8 +782,8 @@ class _PollWidgetState extends State<_PollWidget> {
               ),
               const SizedBox(width: 6),
               if (isUserVoted) ...[
-                Icon(
-                  Symbols.check_circle_rounded,
+                AppIcon(
+                  AppIcons.checkCircle,
                   size: 14,
                   color: context.emphasis.selected,
                 ),
@@ -874,8 +874,8 @@ class _PollWidgetState extends State<_PollWidget> {
                     child: Row(
                       children: [
                         if (isUserVoted) ...[
-                          Icon(
-                            Symbols.check_circle_rounded,
+                          AppIcon(
+                            AppIcons.checkCircle,
                             size: 16,
                             color: context.emphasis.selected,
                           ),

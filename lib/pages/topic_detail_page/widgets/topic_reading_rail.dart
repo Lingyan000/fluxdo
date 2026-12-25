@@ -170,7 +170,7 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
                   borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
-              icon: const Icon(Symbols.menu_book_rounded, size: 18),
+              icon: AppIcon(AppIcons.readerMode, size: 18),
               label: Text(context.l10n.topicDetail_readerMode),
             ),
           ),
@@ -185,7 +185,7 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
                     child: IconButton(
                       onPressed: nextRoot,
                       tooltip: context.l10n.nested_nextRoot,
-                      icon: const Icon(Symbols.skip_next_rounded),
+                      icon: AppIcon(AppIcons.skipNext),
                     ),
                   ),
           ),
@@ -202,7 +202,7 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
                     onPressed: () => widget.onAction(action),
                     tooltip: meta.label,
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(meta.icon),
+                    icon: AppIcon(meta.icon),
                     color: theme.colorScheme.onSurfaceVariant,
                   );
                 }(),

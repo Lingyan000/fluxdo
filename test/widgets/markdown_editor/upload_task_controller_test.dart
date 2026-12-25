@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:fluxdo/l10n/s.dart';
 
 import 'package:dio/dio.dart';
@@ -8,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/task_controller.dart';
+import '../../helpers/app_icon_finder.dart';
 
 UploadResult result() =>
     UploadResult(shortUrl: 'upload://example', originalFilename: '图片.png');
@@ -45,7 +47,7 @@ void main() {
     );
     expect(tester.getSize(find.byType(ChatUploadStrip)).height, 88);
     expect(find.byType(ListTile), findsNothing);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.check), findsOneWidget);
     await tester.tap(find.byType(IconButton));
     await tester.pump();
     expect(controller.tasks, isEmpty);

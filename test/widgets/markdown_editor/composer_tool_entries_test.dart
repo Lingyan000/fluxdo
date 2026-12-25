@@ -1,10 +1,14 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_target.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tool_action.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tool_actions.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tool_registry.dart';
+import 'package:fluxdo/widgets/markdown_editor/editor_tools.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_toolbar.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_block_commands.dart';
+import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_editor_tools.dart';
 import 'package:fluxdo/widgets/markdown_editor/source_autocomplete.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +17,51 @@ import 'composer_interaction_test.dart' show pumpApp;
 import 'rich_tool_test_host.dart';
 
 void main() {
+  testWidgets('同一模式下可同时固定的工具使用不同图标', (tester) async {
+    await tester.runAsync(
+      () => PreloadedDataService().hydrateFromHtml(
+        '<meta id="data-discourse-setup"><script id="data-preloaded" type="application/json">'
+        '{"currentUser":{"id":1,"username":"tester"},"siteSettings":{'
+        '"enable_markdown_footnotes":true,"discourse_math_enabled":true,'
+        '"discourse_local_dates_enabled":true,"calendar_enabled":true,'
+        '"discourse_mermaid_enabled":true,"discourse_graphviz_enabled":true'
+        '},"site":{"categories":[]}}</script>',
+      ),
+    );
+    final key = GlobalKey();
+    await pumpApp(
+      tester,
+      ComposerTargetScope(
+        target: const ComposerTarget(canHostEvent: true),
+        direction: TextDirection.ltr,
+        child: SizedBox(key: key),
+      ),
+    );
+    for (final (rich, tools) in [
+      (false, editorTools.map((t) => t.definition)),
+      (true, richEditorTools),
+    ]) {
+      final used = <Object, String>{};
+      for (final tool in tools) {
+        if (tool.legacy || !tool.visible(key.currentContext!, richMode: rich)) {
+          continue;
+        }
+        // 富文本标题级别直接显示字标，子菜单也不会与父按钮同时固定。
+        if (rich && tool.glyph != null) continue;
+        final icon = switch (tool.icon) {
+          AppFontIcon(:final data) => data,
+          AppCustomIcon(:final painterBuilder) => painterBuilder,
+        };
+        expect(
+          used[icon],
+          isNull,
+          reason: '${rich ? '富文本' : '源码'}工具栏的 ${tool.id} 与 ${used[icon]} 共用图标',
+        );
+        used[icon] = tool.id;
+      }
+    }
+  });
+
   for (final enabled in [true, false]) {
     testWidgets('面板、右键、快捷搜索和斜杠遵守同一份站点设置，清单与详情启用=$enabled', (tester) async {
       await tester.runAsync(
@@ -51,17 +100,35 @@ void main() {
             canRedo: false,
             undo: () {},
             redo: () {},
-            switchMode: null,
+            switchMode: () {},
+            pangu: () {},
             rich: rich ? host : null,
             source: rich ? null : key.currentState,
           );
 
       final source = ComposerToolAction.leaves(commands(rich: false));
       final rich = ComposerToolAction.leaves(commands(rich: true));
+      for (final (items, modeIcon) in [
+        (source, AppIcons.richText),
+        (rich, AppIcons.markdownMode),
+      ]) {
+        for (final (id, icon) in [
+          ('switch-mode', modeIcon),
+          ('pangu', AppIcons.mixOptimize),
+          ('spoilerInline', AppIcons.inlineSpoiler),
+          ('blockSpoiler', AppIcons.blockSpoiler),
+        ]) {
+          final action = items.singleWhere((a) => a.id == id);
+          expect((action.icon as AppIcon).icon, same(icon), reason: id);
+        }
+      }
       final slash = sourceSlashCommands(context).toList();
       final blocks = buildRichBlockCommands(context, host);
       expect(slash.map((e) => e.$1.id).toSet(), hasLength(slash.length));
       expect(blocks.map((b) => b.id).toSet(), hasLength(blocks.length));
+      for (final (choice, tool) in slash) {
+        expect(choice.icon, same(tool.icon), reason: tool.id);
+      }
       for (final items in [source, rich]) {
         final ids = items.map((a) => a.id).toSet();
         expect(ids, hasLength(items.length));
@@ -104,6 +171,7 @@ void main() {
             expect(command != null, inRich, reason: tool.id);
             if (inRich) {
               expect(command!.keywords, contains(tool.id));
+              expect(command.icon, same(tool.icon));
               expect(command.syncAction, same(tool.transform));
             }
           }

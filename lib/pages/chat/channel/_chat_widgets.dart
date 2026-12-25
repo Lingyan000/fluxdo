@@ -102,19 +102,19 @@ class _SelectionToolbar extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _SelectionAction(
-            icon: Symbols.format_quote_rounded,
+            icon: AppIcons.quote,
             label: context.l10n.chat_selectionQuote,
             enabled: enabled,
             onTap: onQuote,
           ),
           _SelectionAction(
-            icon: Symbols.content_copy_rounded,
+            icon: AppIcons.copy,
             label: context.l10n.chat_menuCopy,
             enabled: enabled,
             onTap: onCopy,
           ),
           _SelectionAction(
-            icon: Symbols.delete_rounded,
+            icon: AppIcons.trash,
             label: context.l10n.chat_menuDelete,
             enabled: enabled && canDelete,
             destructive: true,
@@ -127,7 +127,7 @@ class _SelectionToolbar extends StatelessWidget {
 }
 
 class _SelectionAction extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final bool enabled;
   final bool destructive;
@@ -159,7 +159,7 @@ class _SelectionAction extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 22, color: color),
+            AppIcon(icon, size: 22, color: color),
             const SizedBox(height: 2),
             Text(
               label,
@@ -305,8 +305,8 @@ class _PinnedBanner extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(
-                Symbols.keep_rounded,
+              AppIcon(
+                AppIcons.pin,
                 size: 18,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -446,8 +446,8 @@ class _MessageUploads extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Symbols.description_rounded,
+                      AppIcon(
+                        AppIcons.article,
                         size: 20,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -512,7 +512,7 @@ class _MessageUploads extends StatelessWidget {
           height: 72,
           alignment: Alignment.center,
           color: Theme.of(context).colorScheme.surface,
-          child: const Icon(Symbols.broken_image_rounded),
+          child: AppIcon(AppIcons.imageBroken),
         ),
       ),
     );

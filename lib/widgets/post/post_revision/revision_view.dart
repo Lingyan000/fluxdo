@@ -347,13 +347,13 @@ class _RevisionToolbar extends StatelessWidget {
         children: [
           if (!isMobile)
             IconButton(
-              icon: const Icon(Symbols.first_page_rounded),
+              icon: AppIcon(AppIcons.firstPage),
               tooltip: l10n.postRevision_first,
               onPressed: onFirst,
               visualDensity: VisualDensity.compact,
             ),
           IconButton(
-            icon: const Icon(Symbols.chevron_left_rounded),
+            icon: AppIcon(AppIcons.chevronLeft),
             tooltip: l10n.postRevision_previous,
             onPressed: onPrevious,
             visualDensity: VisualDensity.compact,
@@ -372,14 +372,14 @@ class _RevisionToolbar extends StatelessWidget {
             ),
           ),
           IconButton(
-            icon: const Icon(Symbols.chevron_right_rounded),
+            icon: AppIcon(AppIcons.chevronRight),
             tooltip: l10n.postRevision_next,
             onPressed: onNext,
             visualDensity: VisualDensity.compact,
           ),
           if (!isMobile)
             IconButton(
-              icon: const Icon(Symbols.last_page_rounded),
+              icon: AppIcon(AppIcons.lastPage),
               tooltip: l10n.postRevision_last,
               onPressed: onLast,
               visualDensity: VisualDensity.compact,
@@ -387,7 +387,7 @@ class _RevisionToolbar extends StatelessWidget {
           if (onModeChanged != null)
             SwipeDismissiblePopupMenuButton<_DiffMode>(
               tooltip: _modeLabel(l10n, diffMode),
-              icon: Icon(_modeIcon(diffMode)),
+              icon: AppIcon(_modeIcon(diffMode)),
               onSelected: onModeChanged,
               itemBuilder: (_) => [
                 for (final mode in _DiffMode.values)
@@ -395,13 +395,13 @@ class _RevisionToolbar extends StatelessWidget {
                     value: mode,
                     child: Row(
                       children: [
-                        Icon(_modeIcon(mode), size: 18),
+                        AppIcon(_modeIcon(mode), size: 18),
                         const SizedBox(width: 8),
                         Text(_modeLabel(l10n, mode)),
                         if (mode == diffMode) ...[
                           const SizedBox(width: 8),
-                          Icon(
-                            Symbols.check_rounded,
+                          AppIcon(
+                            AppIcons.check,
                             size: 16,
                             color: context.emphasis.selected,
                           ),
@@ -414,7 +414,7 @@ class _RevisionToolbar extends StatelessWidget {
           if (isMobile && (onFirst != null || onLast != null))
             SwipeDismissiblePopupMenuButton<String>(
               tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
-              icon: const Icon(Symbols.more_vert_rounded),
+              icon: AppIcon(AppIcons.moreVert),
               onSelected: (value) {
                 if (value == 'first') onFirst?.call();
                 if (value == 'last') onLast?.call();
@@ -425,7 +425,7 @@ class _RevisionToolbar extends StatelessWidget {
                     value: 'first',
                     child: Row(
                       children: [
-                        const Icon(Symbols.first_page_rounded, size: 18),
+                        AppIcon(AppIcons.firstPage, size: 18),
                         const SizedBox(width: 8),
                         Text(l10n.postRevision_first),
                       ],
@@ -436,7 +436,7 @@ class _RevisionToolbar extends StatelessWidget {
                     value: 'last',
                     child: Row(
                       children: [
-                        const Icon(Symbols.last_page_rounded, size: 18),
+                        AppIcon(AppIcons.lastPage, size: 18),
                         const SizedBox(width: 8),
                         Text(l10n.postRevision_last),
                       ],
@@ -449,14 +449,14 @@ class _RevisionToolbar extends StatelessWidget {
     );
   }
 
-  static IconData _modeIcon(_DiffMode mode) {
+  static AppIconSpec _modeIcon(_DiffMode mode) {
     switch (mode) {
       case _DiffMode.inline:
-        return Symbols.view_agenda_rounded;
+        return AppIcons.cards;
       case _DiffMode.sideBySide:
-        return Symbols.view_column_rounded;
+        return AppIcons.columns;
       case _DiffMode.sideBySideMarkdown:
-        return Symbols.code_rounded;
+        return AppIcons.sourceCode;
     }
   }
 
@@ -733,7 +733,7 @@ class _MetaRow extends StatelessWidget {
             runSpacing: 6,
             children: [
               _MetaChip(text: entry.previous, color: delBg, strike: true),
-              const Icon(Symbols.arrow_right_alt_rounded, size: 18),
+              AppIcon(AppIcons.forward, size: 18),
               _MetaChip(text: entry.current, color: insBg, strike: false),
             ],
           ),
@@ -1008,13 +1008,13 @@ class _StaffActions extends ConsumerWidget {
           if (revision.currentHidden)
             OutlinedButton.icon(
               onPressed: busy ? null : onShow,
-              icon: const Icon(Symbols.visibility_rounded, size: 16),
+              icon: AppIcon(AppIcons.preview, size: 16),
               label: Text(l10n.postRevision_show),
             )
           else
             OutlinedButton.icon(
               onPressed: busy ? null : onHide,
-              icon: const Icon(Symbols.visibility_off_rounded, size: 16),
+              icon: AppIcon(AppIcons.visibilityOff, size: 16),
               label: Text(l10n.postRevision_hide),
               style: OutlinedButton.styleFrom(
                 foregroundColor: theme.colorScheme.error,
@@ -1023,7 +1023,7 @@ class _StaffActions extends ConsumerWidget {
           if (revision.hasPreviousRevision)
             OutlinedButton.icon(
               onPressed: busy ? null : onRevert,
-              icon: const Icon(Symbols.history_rounded, size: 16),
+              icon: AppIcon(AppIcons.history, size: 16),
               label: Text(l10n.postRevision_revert),
               style: OutlinedButton.styleFrom(
                 foregroundColor: theme.colorScheme.error,
@@ -1032,7 +1032,7 @@ class _StaffActions extends ConsumerWidget {
           if (revision.previousHidden)
             OutlinedButton.icon(
               onPressed: busy ? null : onPermanentlyDelete,
-              icon: const Icon(Symbols.delete_forever_rounded, size: 16),
+              icon: AppIcon(AppIcons.trash, size: 16),
               label: Text(l10n.postRevision_permanentlyDelete),
               style: OutlinedButton.styleFrom(
                 foregroundColor: theme.colorScheme.error,
@@ -1072,11 +1072,7 @@ class _ErrorView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.error_rounded,
-              color: theme.colorScheme.error,
-              size: 36,
-            ),
+            AppIcon(AppIcons.error, color: theme.colorScheme.error, size: 36),
             const SizedBox(height: 12),
             Text(
               l10n.postRevision_loadFailed,

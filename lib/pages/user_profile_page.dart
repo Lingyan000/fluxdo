@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -702,7 +701,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   /// 资料详情中的封禁/禁言区块
   Widget _buildRestrictionSection(
     ThemeData theme, {
-    required IconData icon,
+    required AppIconSpec icon,
     required String title,
     required String label,
     required String? reason,
@@ -736,7 +735,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 Row(
                   children: [
-                    Icon(icon, size: 18, color: color),
+                    AppIcon(icon, size: 18, color: color),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -769,7 +768,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   Widget _buildInfoRow(
     BuildContext context,
-    IconData icon,
+    AppIconSpec icon,
     String label,
     String value, {
     String? url,
@@ -795,7 +794,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   borderRadius: context.shapes.borderRadius(8),
                 ),
               ),
-              child: Icon(
+              child: AppIcon(
                 icon,
                 size: 20,
                 color: theme.colorScheme.onSurfaceVariant,
@@ -829,8 +828,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
             ),
             if (isLink)
-              Icon(
-                Symbols.open_in_new_rounded,
+              AppIcon(
+                AppIcons.openInNew,
                 size: 16,
                 color: theme.colorScheme.outline.withValues(alpha: 0.5),
               ),
@@ -1478,7 +1477,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                                     tooltip: context.l10n.profile_editProfile,
                                     onPressed: () =>
                                         _openPreferences(editProfile: true),
-                                    icon: const Icon(Symbols.edit_rounded),
+                                    icon: AppIcon(AppIcons.compose),
                                   )
                                 : Padding(
                                     key: const ValueKey(
@@ -1785,7 +1784,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       trailing: IconButton.outlined(
         tooltip: context.l10n.userProfile_shareUser,
         onPressed: _shareUser,
-        icon: const Icon(Symbols.share_rounded, size: 20),
+        icon: AppIcon(AppIcons.share, size: 20),
       ),
       onBackground: () {
         final background = _user!.backgroundUrl;
@@ -1852,7 +1851,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                 ),
                 const SizedBox(width: 4),
-                const Icon(Symbols.expand_more_rounded, size: 18),
+                AppIcon(AppIcons.chevronDown, size: 18),
               ],
             ),
           ),
@@ -1862,14 +1861,14 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           OutlinedButton.icon(
             style: style,
             onPressed: _openMessageDialog,
-            icon: const Icon(Symbols.mail_rounded, size: 18),
+            icon: AppIcon(AppIcons.mail, size: 18),
             label: Text(context.l10n.userProfile_message),
           ),
         if (canChat)
           OutlinedButton.icon(
             style: style,
             onPressed: _isStartingChat ? null : _startChat,
-            icon: const Icon(Symbols.chat_bubble_rounded, size: 18),
+            icon: AppIcon(AppIcons.comment, size: 18),
             label: Text(context.l10n.chat_title),
           ),
       ],
@@ -1894,12 +1893,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       items: [
         _profileMenuItem(
           'message',
-          Symbols.mail_rounded,
+          AppIcons.mail,
           context.l10n.userProfile_message,
         ),
         _profileMenuItem(
           'chat',
-          Symbols.chat_bubble_rounded,
+          AppIcons.comment,
           context.l10n.chat_title,
           enabled: !_isStartingChat,
         ),
@@ -1938,7 +1937,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 if (user.isSuspended)
                   _buildRestrictionBanner(
-                    icon: Symbols.block_rounded,
+                    icon: AppIcons.block,
                     label: user.isSuspendedForever
                         ? context.l10n.userProfile_suspendedBannerForever
                         : context.l10n.userProfile_suspendedBannerUntil(
@@ -1950,7 +1949,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ),
                 if (user.isSilenced)
                   _buildRestrictionBanner(
-                    icon: Symbols.mic_off_rounded,
+                    icon: AppIcons.microphoneOff,
                     label: user.isSilencedForever
                         ? context.l10n.userProfile_silencedBannerForever
                         : context.l10n.userProfile_silencedBannerUntil(
@@ -2052,10 +2051,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             message: _isFollowed
                 ? context.l10n.userProfile_followed
                 : context.l10n.userProfile_follow,
-            child: Icon(
-              _isFollowed
-                  ? Symbols.how_to_reg_rounded
-                  : Symbols.person_add_rounded,
+            child: AppIcon(
+              _isFollowed ? AppIcons.followedUser : AppIcons.addUser,
               size: 18,
             ),
           )
@@ -2191,7 +2188,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                     ? context.l10n.userProfile_tabActivity
                     : _activityFilters[_activityFilter] ??
                           context.l10n.userProfile_tabActivity,
-                icon: Symbols.article_rounded,
+                icon: AppIcons.article,
                 selectedValue: _activityFilter,
                 onSelected: _showActivity,
                 menuBuilder: (_) => [
@@ -2205,15 +2202,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
               'summary' => MenuTabItem(
                 label: context.l10n.userProfile_overview,
-                icon: Symbols.bar_chart_rounded,
+                icon: AppIcons.stats,
               ),
               'badges' => MenuTabItem(
                 label: context.l10n.userProfile_badges,
-                icon: Symbols.workspace_premium_rounded,
+                icon: AppIcons.medal,
               ),
               _ => MenuTabItem(
                 label: context.l10n.common_about,
-                icon: Symbols.info_rounded,
+                icon: AppIcons.about,
               ),
             },
         ],
@@ -2227,14 +2224,14 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   }) {
     return <Widget>[
       IconButton(
-        icon: const Icon(Symbols.search_rounded),
+        icon: AppIcon(AppIcons.magnifier),
         onPressed: () => _openUserSearch(),
         tooltip: context.l10n.common_search,
       ),
       SwipeDismissiblePopupMenuButton<String>(
         key: const ValueKey('profile-more-menu'),
         tooltip: context.l10n.common_more,
-        icon: const Icon(Symbols.more_vert_rounded),
+        icon: AppIcon(AppIcons.moreVert),
         onSelected: (value) {
           switch (value) {
             case 'search':
@@ -2261,20 +2258,20 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             if (isOwnProfile && _user?.canEdit == true)
               _profileMenuItem(
                 'preferences',
-                Symbols.settings_rounded,
+                AppIcons.settings,
                 context.l10n.userProfile_forumPreferences,
               ),
             if (actionsCollapsed &&
                 (isOwnProfile ? _user!.canEdit : _user!.canFollow == true))
               _profileMenuItem(
                 'search',
-                Symbols.search_rounded,
+                AppIcons.magnifier,
                 context.l10n.common_search,
               ),
             if (shareCollapsed)
               _profileMenuItem(
                 'share',
-                Symbols.share_rounded,
+                AppIcons.share,
                 context.l10n.userProfile_shareUser,
               ),
             if (actionsCollapsed &&
@@ -2282,13 +2279,13 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 _user?.canSendPrivateMessageToUser == true)
               _profileMenuItem(
                 'message',
-                Symbols.mail_rounded,
+                AppIcons.mail,
                 context.l10n.userProfile_message,
               ),
             if (actionsCollapsed && !isOwnProfile && _user?.canChatUser == true)
               _profileMenuItem(
                 'chat',
-                Symbols.chat_bubble_rounded,
+                AppIcons.comment,
                 context.l10n.chat_title,
                 enabled: !_isStartingChat,
               ),
@@ -2301,16 +2298,16 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 value: 'level_normal',
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.notifications_rounded,
+                    AppIcon(
+                      AppIcons.notification,
                       size: 20,
                       color: theme.colorScheme.onSurface,
                     ),
                     const SizedBox(width: 12),
                     Expanded(child: Text(context.l10n.userProfile_normal)),
                     if (_notificationLevel == 'normal')
-                      Icon(
-                        Symbols.check_rounded,
+                      AppIcon(
+                        AppIcons.check,
                         size: 18,
                         color: context.emphasis.selected,
                       ),
@@ -2322,16 +2319,16 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   value: 'level_mute',
                   child: Row(
                     children: [
-                      Icon(
-                        Symbols.notifications_off_rounded,
+                      AppIcon(
+                        AppIcons.notificationOff,
                         size: 20,
                         color: theme.colorScheme.onSurface,
                       ),
                       const SizedBox(width: 12),
                       Expanded(child: Text(context.l10n.userProfile_mute)),
                       if (_notificationLevel == 'mute')
-                        Icon(
-                          Symbols.check_rounded,
+                        AppIcon(
+                          AppIcons.check,
                           size: 18,
                           color: context.emphasis.selected,
                         ),
@@ -2343,16 +2340,16 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   value: 'level_ignore',
                   child: Row(
                     children: [
-                      Icon(
-                        Symbols.visibility_off_rounded,
+                      AppIcon(
+                        AppIcons.ignoreUser,
                         size: 20,
                         color: theme.colorScheme.onSurface,
                       ),
                       const SizedBox(width: 12),
                       Expanded(child: Text(context.l10n.userProfile_ignored)),
                       if (_notificationLevel == 'ignore')
-                        Icon(
-                          Symbols.check_rounded,
+                        AppIcon(
+                          AppIcons.check,
                           size: 18,
                           color: context.emphasis.selected,
                         ),
@@ -2368,7 +2365,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   PopupMenuItem<String> _profileMenuItem(
     String value,
-    IconData icon,
+    Object icon,
     String label, {
     bool enabled = true,
   }) => PopupMenuItem(
@@ -2376,7 +2373,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     enabled: enabled,
     child: Row(
       children: [
-        Icon(icon, size: 20),
+        AppIcon(icon, size: 20),
         const SizedBox(width: 12),
         Expanded(child: Text(label)),
       ],
@@ -2384,7 +2381,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   );
 
   Widget _buildRestrictionBanner({
-    required IconData icon,
+    required AppIconSpec icon,
     required String label,
     required String? reason,
     required Color color,
@@ -2404,7 +2401,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: color),
+              AppIcon(icon, size: 16, color: color),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -2445,7 +2442,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   Widget _buildActivityTab() {
     if (!_canSeeActivity(_activityFilter)) {
       return AppEmptyState(
-        icon: const Icon(Symbols.lock_rounded),
+        icon: AppIcon(AppIcons.topicClosed),
         title: context.l10n.userProfile_activityPrivate,
       );
     }
@@ -2506,7 +2503,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         padding: const EdgeInsets.all(20),
         itemCount: 1,
         itemBuilder: (context, _) => AppEmptyState(
-          icon: const AppEmptyIcon(Symbols.workspace_premium_rounded),
+          icon: AppEmptyIcon(AppIcons.medal),
           title: context.l10n.myBadges_empty,
         ),
       );
@@ -2541,8 +2538,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   horizontal: 16,
                   vertical: 4,
                 ),
-                leading: FaIcon(
-                  BadgeUIUtils.getBadgeIcon(type),
+                leading: AppIcon(
+                  AppIcons.medal,
                   color: BadgeUIUtils.getBadgeColor(context, type),
                   size: 24,
                 ),
@@ -2565,13 +2562,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                             ? context.l10n.userProfile_unfeatureBadge
                             : context.l10n.userProfile_featureBadge,
                         isSelected: entry.isFavorite == true,
-                        selectedIcon: const Icon(
-                          Symbols.star_rounded,
-                          fill: 1,
-                        ),
+                        selectedIcon: AppIcon(AppIcons.star, fill: 1),
                         icon: _savingBadgeId == entry.id
                             ? const LoadingSpinner(size: 20)
-                            : const Icon(Symbols.star_rounded),
+                            : AppIcon(AppIcons.star),
                         onPressed: _savingBadgeId == null
                             ? () => _toggleFavoriteBadge(entry)
                             : null,
@@ -2625,21 +2619,21 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.title?.isNotEmpty == true)
           _buildInfoRow(
             context,
-            Symbols.badge_rounded,
+            AppIcons.idCard,
             context.l10n.userProfile_title,
             user.title!,
           ),
         if (user.location?.isNotEmpty == true)
           _buildInfoRow(
             context,
-            Symbols.location_on_rounded,
+            AppIcons.location,
             context.l10n.userProfile_location,
             user.location!,
           ),
         if (user.website?.isNotEmpty == true)
           _buildInfoRow(
             context,
-            Symbols.link_rounded,
+            AppIcons.link,
             context.l10n.userProfile_website,
             user.websiteName ?? user.website!,
             isLink: true,
@@ -2648,28 +2642,28 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.createdAt != null)
           _buildInfoRow(
             context,
-            Symbols.calendar_today_rounded,
+            AppIcons.calendar,
             context.l10n.userProfile_joinDate,
             TimeUtils.formatFullDate(user.createdAt),
           ),
         if (user.lastSeenAt != null)
           _buildInfoRow(
             context,
-            Symbols.schedule_rounded,
+            AppIcons.clock,
             context.l10n.userProfile_lastSeen,
             TimeUtils.formatFullDate(user.lastSeenAt),
           ),
         if (user.lastPostedAt != null)
           _buildInfoRow(
             context,
-            Symbols.edit_rounded,
+            AppIcons.compose,
             context.l10n.userProfile_lastPosted,
             TimeUtils.formatFullDate(user.lastPostedAt),
           ),
         if (user.profileViewCount != null)
           _buildInfoRow(
             context,
-            Symbols.visibility_rounded,
+            AppIcons.preview,
             context.l10n.userProfile_views,
             NumberUtils.formatCount(user.profileViewCount!),
           ),
@@ -2678,7 +2672,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             contentPadding: EdgeInsets.zero,
             title: Text(context.l10n.userProfile_invitedBy),
             subtitle: Text(user.invitedBy!.username),
-            trailing: const Icon(Symbols.chevron_right_rounded),
+            trailing: AppIcon(AppIcons.chevronRight),
             onTap: () => Navigator.of(context).push(
               InteractionPageRoute(
                 builder: (_) =>
@@ -2714,7 +2708,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           if (user.userFields['${field['id']}']?.toString().isNotEmpty == true)
             _buildInfoRow(
               context,
-              Symbols.info_rounded,
+              AppIcons.about,
               field['name'] as String? ?? '',
               user.userFields['${field['id']}'] is List
                   ? (user.userFields['${field['id']}'] as List).join(' · ')
@@ -2723,7 +2717,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.isSuspended)
           _buildRestrictionSection(
             theme,
-            icon: Symbols.block_rounded,
+            icon: AppIcons.block,
             title: context.l10n.userProfile_suspendedStatus,
             label: user.isSuspendedForever
                 ? context.l10n.userProfile_permanentlySuspended
@@ -2736,7 +2730,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (user.isSilenced)
           _buildRestrictionSection(
             theme,
-            icon: Symbols.mic_off_rounded,
+            icon: AppIcons.microphoneOff,
             title: context.l10n.userProfile_silencedStatus,
             label: user.isSilencedForever
                 ? context.l10n.userProfile_permanentlySilenced
@@ -2815,7 +2809,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     // 空状态
     if (actions.isEmpty) {
       return AppEmptyState(
-        icon: const AppEmptyIcon(Symbols.inbox_rounded),
+        icon: AppEmptyIcon(AppIcons.inbox),
         title: context.l10n.userProfile_noContent,
       );
     }
@@ -2882,8 +2876,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           SegmentedCardGroup(
             children: [
               ExpansionTile(
-                leading: Icon(
-                  Symbols.menu_book_rounded,
+                leading: AppIcon(
+                  AppIcons.reading,
                   color: context.emphasis.accent,
                 ),
                 shape: const Border(),
@@ -2926,7 +2920,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.push_pin_rounded,
+                  AppIcons.pin,
                   context.l10n.userProfile_featuredTopic,
                 ),
                 const SizedBox(height: 8),
@@ -2945,7 +2939,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.article_rounded,
+                  AppIcons.article,
                   context.l10n.userProfile_topTopics,
                   onTap: summary.canSeeUserActions
                       ? () => _showActivity('4')
@@ -2969,7 +2963,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.chat_bubble_rounded,
+                  AppIcons.comment,
                   context.l10n.userProfile_topReplies,
                   onTap: summary.canSeeUserActions
                       ? () => _showActivity('5')
@@ -2993,7 +2987,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.link_rounded,
+                  AppIcons.link,
                   context.l10n.userProfile_topLinks,
                 ),
                 const SizedBox(height: 8),
@@ -3014,7 +3008,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.reply_rounded,
+                  AppIcons.reply,
                   context.l10n.userProfile_mostRepliedTo,
                 ),
                 const SizedBox(height: 8),
@@ -3030,7 +3024,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.favorite_rounded,
+                  AppIcons.heart,
                   context.l10n.userProfile_mostLikedBy,
                 ),
                 const SizedBox(height: 8),
@@ -3046,7 +3040,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.thumb_up_rounded,
+                  AppIcons.like,
                   context.l10n.userProfile_mostLiked,
                 ),
                 const SizedBox(height: 8),
@@ -3062,7 +3056,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.category_rounded,
+                  AppIcons.categories,
                   context.l10n.userProfile_topCategories,
                 ),
                 const SizedBox(height: 8),
@@ -3083,7 +3077,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               children: [
                 _buildSectionHeader(
                   theme,
-                  Symbols.military_tech_rounded,
+                  AppIcons.medal,
                   context.l10n.userProfile_topBadges,
                   onTap: () => _tabController.animateTo(2),
                 ),
@@ -3106,7 +3100,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             summary.topCategories.isEmpty &&
             summary.badges.isEmpty)
           AppEmptyState(
-            icon: const AppEmptyIcon(Symbols.summarize_rounded),
+            icon: AppEmptyIcon(AppIcons.article),
             title: context.l10n.userProfile_noSummary,
           ),
       ],
@@ -3151,25 +3145,25 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         summary.topicCount,
         context.l10n.userProfile_statsTopics,
         '4',
-        Symbols.article_rounded,
+        AppIcons.article,
       ),
       (
         summary.postCount,
         context.l10n.userProfile_statsReplies,
         '5',
-        Symbols.chat_bubble_rounded,
+        AppIcons.comment,
       ),
       (
         summary.likesReceived,
         context.l10n.userProfile_statsLikes,
         '2',
-        Symbols.favorite_rounded,
+        AppIcons.heart,
       ),
       (
         summary.likesGiven,
         context.l10n.profileStats_likesGiven,
         '1',
-        Symbols.thumb_up_rounded,
+        AppIcons.like,
       ),
     ];
     final theme = Theme.of(context);
@@ -3214,15 +3208,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                               children: [
                                 Row(
                                   children: [
-                                    Icon(
+                                    AppIcon(
                                       metrics[index].$4,
                                       size: 18,
                                       color: context.emphasis.accent,
                                     ),
                                     const Spacer(),
                                     if (_canSeeActivity(metrics[index].$3))
-                                      Icon(
-                                        Symbols.chevron_right_rounded,
+                                      AppIcon(
+                                        AppIcons.chevronRight,
                                         size: 16,
                                         color:
                                             theme.colorScheme.onSurfaceVariant,
@@ -3295,7 +3289,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   Widget _buildSectionHeader(
     ThemeData theme,
-    IconData icon,
+    AppIconSpec icon,
     String title, {
     VoidCallback? onTap,
   }) {
@@ -3303,7 +3297,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: context.emphasis.accent),
+          AppIcon(icon, size: 18, color: context.emphasis.accent),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -3345,8 +3339,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
               if (topic.likeCount > 0) ...[
                 const SizedBox(width: 8),
-                Icon(
-                  Symbols.favorite_rounded,
+                AppIcon(
+                  AppIcons.heart,
                   size: 14,
                   color: theme.colorScheme.outline,
                 ),
@@ -3399,8 +3393,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
               if (reply.likeCount > 0) ...[
                 const SizedBox(width: 8),
-                Icon(
-                  Symbols.favorite_rounded,
+                AppIcon(
+                  AppIcons.heart,
                   size: 14,
                   color: theme.colorScheme.outline,
                 ),
@@ -3439,8 +3433,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(
-                Symbols.open_in_new_rounded,
+              AppIcon(
+                AppIcons.openInNew,
                 size: 16,
                 color: theme.colorScheme.outline,
               ),
@@ -3616,7 +3610,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Symbols.chevron_right_rounded, size: 20),
+              AppIcon(AppIcons.chevronRight, size: 20),
             ],
           ),
         ),
@@ -3649,8 +3643,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FaIcon(
-                  BadgeUIUtils.getBadgeIcon(badgeType),
+                AppIcon(
+                  AppIcons.medal,
                   size: 14,
                   color: color,
                 ),
@@ -3687,8 +3681,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.emoji_emotions_rounded,
+            AppIcon(
+              AppIcons.smile,
               size: 48,
               color: context.appColors.grey[400],
             ),
@@ -3757,8 +3751,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.rocket_launch_rounded,
+            AppIcon(
+              AppIcons.boost,
               size: 48,
               color: context.appColors.grey[400],
             ),
@@ -3822,7 +3816,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     // 空状态
     if (topics.isEmpty) {
       return AppEmptyState(
-        icon: const AppEmptyIcon(Symbols.how_to_vote_rounded),
+        icon: AppEmptyIcon(AppIcons.poll),
         title: context.l10n.userProfile_noVotes,
       );
     }
@@ -3920,8 +3914,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.check_circle_rounded,
+            AppIcon(
+              AppIcons.checkCircle,
               size: 48,
               color: context.appColors.grey[400],
             ),
@@ -3985,7 +3979,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       author: boost.author,
       title: boost.topicTitle ?? '',
       actionLabel: context.l10n.userProfile_tabBoosts,
-      actionIcon: Symbols.rocket_launch_rounded,
+      actionIcon: AppIcons.boost,
       occurredAt: boost.createdAt,
       postNumber: boost.postNumber,
       excerpt: boost.excerpt,
@@ -4007,7 +4001,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         author: post.author ?? _activityOwner,
         title: post.topicTitle ?? '',
         actionLabel: context.l10n.post_solutionAccepted,
-        actionIcon: Symbols.check_circle_rounded,
+        actionIcon: AppIcons.checkCircle,
         accepted: true,
         bodyFirst: true,
         occurredAt: post.createdAt,
@@ -4078,20 +4072,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     ),
   );
 
-  IconData _getActionIcon(int? type) {
-    switch (type) {
-      case UserActionType.like:
-        return Symbols.favorite_rounded;
-      case UserActionType.wasLiked:
-        return Symbols.favorite_border_rounded;
-      case UserActionType.newTopic:
-        return Symbols.article_rounded;
-      case UserActionType.reply:
-        return Symbols.chat_bubble_rounded;
-      default:
-        return Symbols.history_rounded;
-    }
-  }
+  AppIconSpec _getActionIcon(int? type) => switch (type) {
+    UserActionType.like || UserActionType.wasLiked => AppIcons.heart,
+    UserActionType.newTopic => AppIcons.article,
+    UserActionType.reply => AppIcons.reply,
+    _ => AppIcons.history,
+  };
 
   String _getActionLabel(int? type) {
     switch (type) {

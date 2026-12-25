@@ -537,8 +537,8 @@ class _ReleaseHint extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  armed ? Symbols.check_circle_rounded : Symbols.close_rounded,
+                AppIcon(
+                  armed ? AppIcons.checkCircle : AppIcons.close,
                   color: foreground,
                   size: 20,
                 ),
@@ -608,7 +608,7 @@ class _QuickPickCard extends StatelessWidget {
     );
     final meta = Row(
       children: [
-        Icon(Symbols.book_ribbon_rounded, size: 17, color: accent),
+        AppIcon(AppIcons.readLater, size: 17, color: accent),
         const SizedBox(width: 6),
         Expanded(
           child: Text(

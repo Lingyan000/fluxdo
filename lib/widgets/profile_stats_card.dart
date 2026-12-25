@@ -54,8 +54,8 @@ class ProfileStatsCard extends ConsumerWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  Symbols.add_chart_rounded,
+                AppIcon(
+                  AppIcons.poll,
                   size: 20,
                   color: context.emphasis.accent.withValues(alpha: 0.6),
                 ),
@@ -319,8 +319,8 @@ class _StatsCardContent extends ConsumerWidget {
             bottom: 6,
             child: Tooltip(
               message: S.current.profileStats_loadError,
-              child: Icon(
-                Symbols.error_rounded,
+              child: AppIcon(
+                AppIcons.error,
                 size: 16,
                 color: Theme.of(context).colorScheme.error
                     .withValues(alpha: 0.6),

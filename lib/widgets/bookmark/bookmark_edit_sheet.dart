@@ -435,7 +435,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
               height: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : Icon(Symbols.delete_rounded, color: theme.colorScheme.error),
+          : AppIcon(AppIcons.trash, color: theme.colorScheme.error),
       label: Text(
         S.current.common_delete,
         style: TextStyle(color: theme.colorScheme.error),
@@ -463,7 +463,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
       style: AppSheetStyle.card,
       titleWidget: Row(
         children: [
-          Icon(Symbols.bookmark_rounded, color: context.emphasis.selected),
+          AppIcon(AppIcons.bookmark, color: context.emphasis.selected),
           const SizedBox(width: 8),
           Text(
             S.current.bookmark_editBookmark,
@@ -540,8 +540,8 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Symbols.alarm_rounded,
+                    AppIcon(
+                      AppIcons.reminder,
                       size: 16,
                       color: _currentReminderAt!.isAfter(DateTime.now())
                           ? theme.colorScheme.onPrimaryContainer
@@ -570,8 +570,8 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                           _currentReminderAt = null;
                         });
                       },
-                      child: Icon(
-                        Symbols.close_rounded,
+                      child: AppIcon(
+                        AppIcons.close,
                         size: 16,
                         color: _currentReminderAt!.isAfter(DateTime.now())
                             ? theme.colorScheme.onPrimaryContainer
@@ -615,8 +615,8 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Symbols.alarm_rounded,
+                      AppIcon(
+                        AppIcons.reminder,
                         size: 16,
                         color: theme.colorScheme.onPrimaryContainer,
                       ),
@@ -633,8 +633,8 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                       const SizedBox(width: 8),
                       GestureDetector(
                         onTap: _pickAndApplyCustomDateTime,
-                        child: Icon(
-                          Symbols.edit_rounded,
+                        child: AppIcon(
+                          AppIcons.compose,
                           size: 16,
                           color: theme.colorScheme.onPrimaryContainer,
                         ),

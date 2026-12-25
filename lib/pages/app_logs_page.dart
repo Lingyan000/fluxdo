@@ -484,7 +484,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               ),
             ),
             IconButton(
-              icon: const Icon(Symbols.content_copy_rounded, size: 20),
+              icon: AppIcon(AppIcons.copy, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
@@ -555,7 +555,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               ),
             ),
             IconButton(
-              icon: const Icon(Symbols.content_copy_rounded, size: 20),
+              icon: AppIcon(AppIcons.copy, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
@@ -670,7 +670,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               ),
             ),
             IconButton(
-              icon: const Icon(Symbols.content_copy_rounded, size: 20),
+              icon: AppIcon(AppIcons.copy, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
@@ -836,7 +836,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
     if (_searching) {
       return AppBar(
         leading: IconButton(
-          icon: const Icon(Symbols.arrow_back_rounded),
+          icon: AppIcon(AppIcons.back),
           onPressed: _stopSearch,
         ),
         title: TextField(
@@ -851,7 +851,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
         actions: [
           if (_searchController.text.isNotEmpty)
             IconButton(
-              icon: const Icon(Symbols.clear_rounded),
+              icon: AppIcon(AppIcons.close),
               onPressed: () {
                 _searchController.clear();
                 setState(_applyFilters);
@@ -868,7 +868,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
       centerTitle: true,
       actions: [
         IconButton(
-          icon: const Icon(Symbols.search_rounded),
+          icon: AppIcon(AppIcons.magnifier),
           tooltip: context.l10n.appLogs_search,
           onPressed: _startSearch,
         ),
@@ -893,7 +893,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             PopupMenuItem(
               value: 'deviceInfo',
               child: ListTile(
-                leading: const Icon(Symbols.smartphone_rounded),
+                leading: AppIcon(AppIcons.phone),
                 title: Text(context.l10n.appLogs_copyDeviceInfo),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -902,7 +902,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             PopupMenuItem(
               value: 'copy',
               child: ListTile(
-                leading: const Icon(Symbols.content_copy_rounded),
+                leading: AppIcon(AppIcons.copy),
                 title: Text(context.l10n.appLogs_copyAll),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -911,7 +911,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             PopupMenuItem(
               value: 'save',
               child: ListTile(
-                leading: const Icon(Symbols.save_alt_rounded),
+                leading: AppIcon(AppIcons.download),
                 title: Text(context.l10n.appLogs_saveLogs),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -922,7 +922,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'share',
                 child: ListTile(
-                  leading: const Icon(Symbols.share_rounded),
+                  leading: AppIcon(AppIcons.share),
                   title: Text(context.l10n.appLogs_shareLogs),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -931,7 +931,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             PopupMenuItem(
               value: 'feedback',
               child: ListTile(
-                leading: const Icon(Symbols.mail_rounded),
+                leading: AppIcon(AppIcons.mail),
                 title: Text(context.l10n.appLogs_sendFeedback),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -940,7 +940,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             PopupMenuItem(
               value: 'clear',
               child: ListTile(
-                leading: const Icon(Symbols.delete_rounded),
+                leading: AppIcon(AppIcons.trash),
                 title: Text(context.l10n.appLogs_clearLogs),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -967,8 +967,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.article_rounded,
+            AppIcon(
+              AppIcons.article,
               size: 64,
               color: Theme.of(context).colorScheme.outline,
             ),
@@ -1305,7 +1305,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(label(_emitterFilter)),
-            const Icon(Symbols.arrow_drop_down_rounded),
+            AppIcon(AppIcons.chevronDown),
           ],
         ),
       ),
@@ -1334,8 +1334,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
             height: 40,
             child: Row(
               children: [
-                Icon(
-                  Symbols.check_rounded,
+                AppIcon(
+                  AppIcons.check,
                   size: 18,
                   color: filter == _typeFilter
                       ? theme.colorScheme.primary
@@ -1370,7 +1370,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               _typeFilterLabel(_typeFilter),
               style: theme.textTheme.labelMedium?.copyWith(color: fgColor),
             ),
-            Icon(Symbols.arrow_drop_down_rounded, size: 18, color: fgColor),
+            AppIcon(AppIcons.chevronDown, size: 18, color: fgColor),
           ],
         ),
       ),

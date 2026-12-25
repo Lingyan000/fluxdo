@@ -1,6 +1,6 @@
 ---
 name: fluxdo-ui-components
-description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原位状态切换时，选用项目公共组件并接入页面背景、主题、光学模糊过渡与节日装饰。涵盖路由弹层、加载状态、控件、过渡动效约束、内容展示和自适应布局。
+description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原位状态切换时，选用项目公共组件并接入页面背景、主题、光学模糊过渡与节日装饰。涵盖路由弹层、加载状态、控件、过渡动效约束、内容展示和自适应布局。也用于选用、自绘、替换或复查界面图标，按全库几何基准校准视觉重量和重心，检查跨场景的尺寸、状态和动效。
 ---
 
 # FluxDO 公共组件
@@ -11,11 +11,33 @@ description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原�
 
 | 位置 | 内容 | 依赖 |
 |---|---|---|
+| `packages/app_icons` | 语义图标、自绘画笔、字体图标兼容 | Flutter、material_ui、material_symbols_icons |
 | `packages/common_ui` | 路由、弹层外壳、菜单、空态、光学模糊过渡、形状与强调 token、页面背景、玻璃材质 | Flutter、app_icons |
 | `packages/m3e_ui` | 加载、进度、按钮组、开关、导航栏、下拉刷新、分段卡片 | Flutter、common_ui、material_new_shapes |
 | `lib/widgets/common` 等 | 带模糊的弹层入口、头像、图片、提示、错误页、应用布局 | 应用能力 |
 
-跨包组件从包入口导入。新增公共组件按依赖方向放置并导出，应用提供的装饰或背景可通过 `UiDecor`、`PageBackgroundScope` 注入。两个包的公开入口分别见 [common_ui.dart](../../../packages/common_ui/lib/common_ui.dart) 和 [m3e_ui.dart](../../../packages/m3e_ui/lib/m3e_ui.dart)。
+跨包组件从 [app_icons.dart](../../../packages/app_icons/lib/app_icons.dart)、[common_ui.dart](../../../packages/common_ui/lib/common_ui.dart) 和 [m3e_ui.dart](../../../packages/m3e_ui/lib/m3e_ui.dart) 等公开入口导入。新增公共组件按依赖方向放置并导出，应用提供的装饰或背景可通过 `UiDecor`、`PageBackgroundScope` 注入。
+
+## 图标与动效
+
+1. **先找可复用的图标。** 查 [AppIcons](../../../packages/app_icons/lib/src/app_icons.dart) 和同一操作的现有用法，复用名称和轮廓。跨页功能用统一的业务语义名，替换前按功能、文案键和图标名交叉检查菜单、手势、设置与搜索入口。接受 `Widget` 的位置用 `AppIcon`，仅接受 `IconData` 的接口、段落字形和生成代码保留可用的字体映射。
+2. **从正常态派生[同一主体的不同状态](../../../docs/icon-guidelines.md#同一主体的不同状态)。** 先查控件的每个状态分支，留意自绘和字体混用。共用基础路径，保留轮廓、内纹、中心和线宽。斜线用 [IconGlyph.slashed](../../../packages/app_icons/lib/src/icon_glyph.dart) 从原图生成，按主体调整两端缩进。斜线和角标先用规范的默认留白，必要时只调整相交处。对照正常态检查裁切后是否保留关键细节。
+3. **新增业务图标优先自绘。** 在 [icon_painters.dart](../../../packages/app_icons/lib/src/icon_painters.dart) 及其分文件实现，用 `AppCustomIcon` 注册到 `AppIcons`。[元宇宙插件](../../../docs/icon-guidelines.md#元宇宙插件)继续随包提供静态 SVG。
+   - 静态线框的局部实心细节用 `IconGlyph.outline` 的 `solid` 绘制。需要随 `fill` 切换整枚图标时，参考 [NavigationGlyph.bookmark](../../../packages/app_icons/lib/src/navigation_icon_painter.dart) 的闭合轮廓。
+   - 按[全库几何基准](../../../docs/icon-guidelines.md#全库几何基准)选圆、方、横矩形或竖矩形参考线。在 24 格画布上按描边外缘定位普通态主体，允许为比例和重心微调。角标、斜线单独叠加。
+   - 按[视觉校准](../../../docs/icon-guidelines.md#视觉校准)画出固定的空心圆和圆角方框，与图标等大同色并排。一起轻微模糊看深浅，恢复清晰后横排、竖排看重心。保留物体本身的宽窄差异。
+   - 各尺寸默认共用一份路径。按[实际使用尺寸](../../../docs/icon-guidelines.md#实际使用尺寸)确认有辨认困难且共用路径无法兼顾时，才在画笔内按尺寸局部修正。页面沿用同一语义名和默认线宽。
+4. **由公共组件按场景选[动效层级](../../../docs/icon-guidelines.md#动效层级)。** 设置配置只存图标名，页面无需逐项指定动画、时长或曲线。同一个「元宇宙」图标可以有三种表现。
+   - **静态（默认）** 用于设置、菜单和个人页列表，按压反馈交给整行或按钮。
+   - **标准动效** 用于成组的导航和工具按钮。普通底栏、侧栏统一切换填充，浮动底栏已有移动指示器时只跟随变色。插件和导航编辑预览同样读取整组的 `IconTheme.fill`，避免直接把选中标志当作填充状态。
+   - **灵动动效** 留给值得强调的主动操作或独立入口。点击独立的「元宇宙」入口时可播放一次星轨，结束后回到静态轮廓。
+5. **分开处理状态和动作。** 用 `AppIcon(AppIcons.bookmark, fill: saved ? 1 : 0)` 表达收藏状态。专属动作只由用户操作触发，不能仅凭 `fill` 变化播放。列表滚入、重建、恢复和同步时直接显示当前状态。连点时从当前进度转向最新状态，专属动作不叠加、不排队。宿主在 `isReducedMotionEnabled(context)` 为真时直接显示最终状态。外层控件提供禁用颜色和读屏名称。字体和自绘图标都继承 `IconTheme.opacity`，传给 `AppIcon` 的颜色不重复合成这层透明度。独立图标可用 `AppIcon.semanticLabel`。返回、前进等图标在定义处适配阅读方向，详见[应用接入](../../../docs/icon-guidelines.md#应用接入)。
+6. **复查[已有图标](../../../docs/icon-guidelines.md#已有图标复查)。** 从 `AppIcons` 和调用处确认共用轮廓、派生状态和实际尺寸，优先检查复用多、尺寸小、细节密集或状态易混淆的图标。
+   - 对无文字的工具栏，核对默认和可自定义的组合。不同操作共用图标时，先确认它们能否同时出现，再并排检查能否区分。
+   - 在实际入口按目标像素密度检查最小和常用尺寸。放大或像素连通检测发现异常时，回到原尺寸判断。肉眼能分清动作、主体和标记，状态稳定时就保留，整批可以零改动。
+   - 仅一个入口异常先查宿主布局、主题和绘制路径。等大单独渲染后仍能复现，再按相交处、基础轮廓的顺序定位。改公共参数前验证多枚图标都受益，并核对其他共用处。
+   - 每项修改建议都要说明入口和尺寸、肉眼可见的问题、调整收益及可能损失的细节。给出同位置、尺寸、像素密度和主题的前后对照，经维护者确认后再应用。
+7. **跨场景[验收](../../../docs/icon-guidelines.md#验收)。** 选取实际入口，在最小和常用尺寸下比较浅色、深色、选中和禁用态。正常态和变体等大并排，再原位切换。检查主体有无跳动或变形、斜线两侧和角标周围是否留白、实心细节是否粘连。快速切换、中途取消、离开再返回，检查动作不重播。开启「减少动态效果」后核对最终状态。可切换填充的图标用同色对照实际像素。新建分享图等局部主题时保留宿主的 `FluxdoRenderIcons`。运行[图标守卫](../../../test/architecture/app_icon_contract_test.dart)和相关入口测试。
 
 ## 路由与弹层
 
@@ -50,7 +72,7 @@ description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原�
 
 `AppLoadingSwitcher.identity` 应包含账号、查询等内容身份。错误和空结果通过 `child` 呈现，结束请求后同步更新 `loading`。组件实现见 [app_content_state.dart](../../../packages/common_ui/lib/src/app_content_state.dart)。
 
-整页内容为空时给 `AppEmptyState.icon` 传 `AppEmptyIcon`，例如 `const AppEmptyIcon(Symbols.notifications_rounded)`。宿主通过 `UiDecor.emptyIcon` 在原图标周围绘制静态主题细节。分栏待选由 `MasterDetailEmptyState` 统一接入。局部提示、权限、错误和自定义内容直接用原图标。
+整页内容为空时给 `AppEmptyState.icon` 传 `AppEmptyIcon`，例如 `const AppEmptyIcon(AppIcons.info)`。宿主通过 `UiDecor.emptyIcon` 在原图标周围绘制静态主题细节。分栏待选由 `MasterDetailEmptyState` 统一接入。局部提示、权限、错误和自定义内容直接用原图标。
 
 M3E 开启时，页面和行内的 `LoadingSpinner` 使用 `UiDecor.loadingIndicator`。有实际进度时传入 `progress`，保持确定态。下拉刷新可通过 `UiDecor.refreshIndicator` 让同一图案跟随手势、等待和收起，组件仍负责阈值和越过阈值后的旋转。应用级接入见 [fluxdo-theme](../fluxdo-theme/SKILL.md)。
 

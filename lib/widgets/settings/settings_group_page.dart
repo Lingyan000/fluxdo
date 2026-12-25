@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -174,12 +175,12 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
   Widget _buildSectionHeader(
     ThemeData theme,
     String title,
-    IconData icon,
+    AppIconSpec icon,
     Widget? trailing,
   ) {
     return Row(
       children: [
-        Icon(icon, size: 18, color: context.emphasis.accent),
+        AppIcon(icon, size: 18, color: context.emphasis.accent),
         const SizedBox(width: 8),
         Expanded(
           child: Text(

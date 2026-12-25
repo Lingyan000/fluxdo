@@ -477,31 +477,31 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       items: [
         AdaptiveMenuItem(
           value: 'duplicate',
-          icon: Symbols.content_copy_rounded,
+          icon: AppIcons.copy,
           label: l10n.webview_duplicateTab,
         ),
         if (index > 0)
           AdaptiveMenuItem(
             value: 'left',
-            icon: Symbols.arrow_back_rounded,
+            icon: AppIcons.back,
             label: l10n.webview_moveTabLeft,
           ),
         if (index + 1 < pages.length)
           AdaptiveMenuItem(
             value: 'right',
-            icon: Symbols.arrow_forward_rounded,
+            icon: AppIcons.forward,
             label: l10n.webview_moveTabRight,
           ),
-        const AdaptiveMenuDivider<String>(),
+        AdaptiveMenuDivider<String>(),
         AdaptiveMenuItem(
           value: 'close',
-          icon: Symbols.close_rounded,
+          icon: AppIcons.close,
           label: l10n.webview_closePage,
         ),
         if (_tabs.canReopenBrowserPage)
           AdaptiveMenuItem(
             value: 'reopen',
-            icon: Symbols.history_rounded,
+            icon: AppIcons.reopenTab,
             label: l10n.webview_reopenTab,
           ),
       ],
@@ -2719,7 +2719,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
               final dismiss = IconButton(
                 tooltip: context.l10n.common_close,
                 onPressed: () => setState(() => _suggestAlternative = false),
-                icon: const Icon(Symbols.close_rounded, size: 18),
+                icon: AppIcon(AppIcons.close, size: 18),
               );
               final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
               if (constraints.maxWidth < (largeText ? 480 : 340)) {
@@ -2763,8 +2763,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.wifi_off_rounded,
+                AppIcon(
+                  AppIcons.wifiOff,
                   size: 48,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -2800,18 +2800,18 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                     if (alternative) ...[
                       FilledButton.icon(
                         onPressed: _searchWithBingOnce,
-                        icon: const Icon(Symbols.search_rounded),
+                        icon: AppIcon(AppIcons.magnifier),
                         label: Text(l10n.webview_tryBing),
                       ),
                       OutlinedButton.icon(
                         onPressed: _reloadOrStop,
-                        icon: const Icon(Symbols.refresh_rounded),
+                        icon: AppIcon(AppIcons.reload),
                         label: Text(l10n.common_retry),
                       ),
                     ] else
                       FilledButton.icon(
                         onPressed: _reloadOrStop,
-                        icon: const Icon(Symbols.refresh_rounded),
+                        icon: AppIcon(AppIcons.reload),
                         label: Text(l10n.common_retry),
                       ),
                   ],
@@ -2902,19 +2902,19 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             onPressed: _matchCount == 0
                 ? null
                 : () => _findController.findNext(forward: false),
-            icon: const Icon(Symbols.keyboard_arrow_up_rounded),
+            icon: AppIcon(AppIcons.chevronUp),
           ),
           IconButton(
             tooltip: context.l10n.webview_nextMatch,
             onPressed: _matchCount == 0
                 ? null
                 : () => _findController.findNext(),
-            icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+            icon: AppIcon(AppIcons.chevronDown),
           ),
           IconButton(
             tooltip: context.l10n.common_close,
             onPressed: _endFind,
-            icon: const Icon(Symbols.close_rounded),
+            icon: AppIcon(AppIcons.close),
           ),
         ],
       ),

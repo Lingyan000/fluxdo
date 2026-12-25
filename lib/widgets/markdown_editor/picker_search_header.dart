@@ -58,14 +58,14 @@ class PickerSearchSheetHeader extends StatelessWidget {
                   ),
                   isDense: true,
                   contentPadding: const EdgeInsets.only(left: 0, right: 12),
-                  prefixIcon: Icon(
-                    Symbols.search_rounded,
+                  prefixIcon: AppIcon(
+                    AppIcons.magnifier,
                     size: 20,
                     color: theme.colorScheme.onSurface,
                   ),
                   suffixIcon: showClear
                       ? IconButton(
-                          icon: const Icon(Symbols.cancel_rounded, size: 18),
+                          icon: AppIcon(AppIcons.cancelCircle, size: 18),
                           color: theme.colorScheme.onSurfaceVariant,
                           onPressed: controller.clear,
                         )
@@ -119,7 +119,7 @@ class PickerSearchInlineHeader extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Symbols.arrow_back_rounded, size: 20),
+            icon: AppIcon(AppIcons.back, size: 20),
             color: theme.colorScheme.onSurfaceVariant,
             visualDensity: VisualDensity.compact,
             onPressed: onClose,
@@ -145,14 +145,14 @@ class PickerSearchInlineHeader extends StatelessWidget {
                   ),
                   isDense: true,
                   contentPadding: const EdgeInsets.only(right: 12),
-                  prefixIcon: Icon(
-                    Symbols.search_rounded,
+                  prefixIcon: AppIcon(
+                    AppIcons.magnifier,
                     size: 18,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   suffixIcon: showClear
                       ? IconButton(
-                          icon: const Icon(Symbols.cancel_rounded, size: 16),
+                          icon: AppIcon(AppIcons.cancelCircle, size: 16),
                           color: theme.colorScheme.onSurfaceVariant,
                           onPressed: controller.clear,
                         )
@@ -172,7 +172,7 @@ class PickerSearchMessage extends StatelessWidget {
   const PickerSearchMessage(this.text, {super.key, this.icon});
 
   final String text;
-  final IconData? icon;
+  final AppIconSpec? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -181,12 +181,13 @@ class PickerSearchMessage extends StatelessWidget {
       text,
       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
     );
+    final icon = this.icon;
     if (icon == null) return Center(child: label);
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
+          AppIcon(
             icon,
             size: 48,
             color: theme.colorScheme.outline.withValues(alpha: 0.5),

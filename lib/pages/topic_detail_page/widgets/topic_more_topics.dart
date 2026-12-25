@@ -90,7 +90,7 @@ class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection> {
                   children: [
                     _MoreTopicsTab(
                       label: l10n.topicDetail_relatedTopics,
-                      icon: Symbols.auto_awesome_rounded,
+                      icon: AppIcons.assistant,
                       selected: showRelated,
                       onTap: () => setState(() => _preferRelated = true),
                     ),
@@ -105,8 +105,8 @@ class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection> {
               : Row(
                   children: [
                     if (showRelated && !isPrivateMessage) ...[
-                      Icon(
-                        Symbols.auto_awesome_rounded,
+                      AppIcon(
+                        AppIcons.assistant,
                         size: 16,
                         color: context.emphasis.accent,
                       ),
@@ -186,7 +186,7 @@ class _MoreTopicsTab extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final IconData? icon;
+  final AppCustomIcon? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -210,7 +210,7 @@ class _MoreTopicsTab extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 14, color: fg),
+                AppIcon(icon!, size: 14, color: fg),
                 const SizedBox(width: 4),
               ],
               Text(
@@ -381,7 +381,7 @@ class _MoreTopicTile extends StatelessWidget {
         children: [
           if (density.replyCount case final count?) ...[
             inlineIconSpan(
-              Symbols.chat_bubble_rounded,
+              AppIcons.comment,
               size: 12,
               color: metaColor,
               textStyle: style ?? const TextStyle(),

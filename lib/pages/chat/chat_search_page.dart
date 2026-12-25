@@ -173,7 +173,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
                 horizontal: 16,
                 vertical: 10,
               ),
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
             ),
           ),
         ),

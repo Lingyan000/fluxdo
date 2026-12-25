@@ -42,7 +42,7 @@ class ErrorView extends StatelessWidget {
   final VoidCallback? onManualCfVerify;
 
   /// 自定义图标
-  final IconData? icon;
+  final Object? icon;
 
   /// 图标大小
   final double iconSize;
@@ -134,19 +134,19 @@ class ErrorView extends StatelessWidget {
     final helperActions = <Widget>[
       if (isCfChallengeError && onRetry != null)
         _HelperAction(
-          icon: Symbols.refresh_rounded,
+          icon: AppIcons.reload,
           label: context.l10n.common_retry,
           onPressed: onRetry!,
         ),
       if (errorInfo.isNetworkError)
         _HelperAction(
-          icon: Symbols.tune_rounded,
+          icon: AppIcons.tune,
           label: context.l10n.error_openNetworkSettings,
           onPressed: () => _openNetworkSettings(context),
         ),
       if (showDetails)
         _HelperAction(
-          icon: Symbols.info_rounded,
+          icon: AppIcons.about,
           label: context.l10n.common_viewDetails,
           onPressed: () => _showErrorDetails(context),
         ),
@@ -237,11 +237,7 @@ class ErrorDetailsSheet extends StatelessWidget {
       showTitleDivider: true,
       titleWidget: Row(
         children: [
-          Icon(
-            Symbols.bug_report_rounded,
-            size: 20,
-            color: theme.colorScheme.error,
-          ),
+          AppIcon(AppIcons.debug, size: 20, color: theme.colorScheme.error),
           const SizedBox(width: 8),
           Text(
             context.l10n.common_errorDetails,
@@ -253,7 +249,7 @@ class ErrorDetailsSheet extends StatelessWidget {
       ),
       actions: [
         IconButton(
-          icon: const Icon(Symbols.content_copy_rounded, size: 20),
+          icon: AppIcon(AppIcons.copy, size: 20),
           tooltip: context.l10n.common_copy,
           onPressed: () {
             Clipboard.setData(ClipboardData(text: details));
@@ -292,7 +288,7 @@ class SliverErrorView extends StatelessWidget {
   final Object error;
   final StackTrace? stackTrace;
   final VoidCallback? onRetry;
-  final IconData? icon;
+  final Object? icon;
   final double iconSize;
   final String? title;
   final String? retryLabel;
@@ -364,7 +360,11 @@ class InlineErrorView extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(errorInfo.icon, size: iconSize, color: theme.colorScheme.error),
+          AppIcon(
+            errorInfo.icon,
+            size: iconSize,
+            color: theme.colorScheme.error,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -412,7 +412,7 @@ class InlineErrorView extends StatelessWidget {
 class _ErrorIconBadge extends StatelessWidget {
   const _ErrorIconBadge({required this.icon});
 
-  final IconData icon;
+  final Object icon;
 
   @override
   Widget build(BuildContext context) {
@@ -435,7 +435,7 @@ class _ErrorIconBadge extends StatelessWidget {
           borderRadius: context.shapes.borderRadius(22),
         ),
       ),
-      child: Icon(icon, size: 36, color: fgColor),
+      child: AppIcon(icon, size: 36, color: fgColor),
     );
   }
 }
@@ -481,7 +481,7 @@ class _HelperAction extends StatelessWidget {
     required this.onPressed,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final VoidCallback onPressed;
 
@@ -499,7 +499,7 @@ class _HelperAction extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 20, color: color),
+            AppIcon(icon, size: 20, color: color),
             const SizedBox(height: 6),
             Text(
               label,

@@ -89,7 +89,7 @@ class _TopicViewStatsState extends State<TopicViewStats> {
             height: 200,
             child: Center(
               child: TextButton.icon(
-                icon: const Icon(Symbols.refresh_rounded),
+                icon: AppIcon(AppIcons.reload),
                 label: Text(l10n.common_loadFailedTapRetry),
                 onPressed: () => setState(() => _future = widget.load()),
               ),

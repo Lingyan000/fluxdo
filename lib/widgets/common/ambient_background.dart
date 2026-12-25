@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -91,14 +92,14 @@ class AmbientIconButton extends StatelessWidget {
     this.onPressed,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String? tooltip;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: Icon(icon),
+      icon: AppIcon(icon),
       tooltip: tooltip,
       style: IconButton.styleFrom(
         backgroundColor: Theme.of(context).colorScheme.surface

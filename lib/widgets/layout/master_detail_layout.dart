@@ -369,7 +369,7 @@ class _DefaultEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MasterDetailEmptyState(
-      icon: Symbols.article_rounded,
+      icon: AppIcons.article,
       message: context.l10n.layout_selectTopicHint,
     );
   }
@@ -390,7 +390,7 @@ class MasterDetailEmptyState extends StatelessWidget {
     this.detail = true,
   });
 
-  final IconData icon;
+  final Object icon;
   final String message;
   final double iconSize;
   final double iconSpacing;

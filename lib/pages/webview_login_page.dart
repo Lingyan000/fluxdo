@@ -299,13 +299,13 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         title: Text(context.l10n.webviewLogin_title),
         actions: [
           IconButton(
-            icon: const Icon(Symbols.content_paste_rounded),
+            icon: AppIcon(AppIcons.clipboard),
             tooltip: context.l10n.webviewLogin_emailLoginPaste,
             onPressed: _pasteEmailLoginLink,
           ),
           if (_savedUsername != null)
             SwipeDismissiblePopupMenuButton<String>(
-              icon: const Icon(Symbols.key_rounded),
+              icon: AppIcon(AppIcons.key),
               tooltip: context.l10n.webviewLogin_savedPassword,
               onSelected: (value) {
                 if (value == 'clear') {
@@ -324,7 +324,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                   value: 'clear',
                   child: Row(
                     children: [
-                      const Icon(Symbols.delete_rounded, size: 20),
+                      AppIcon(AppIcons.trash, size: 20),
                       const SizedBox(width: 8),
                       Text(context.l10n.webviewLogin_clearSaved),
                     ],
@@ -333,7 +333,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
               ],
             ),
           IconButton(
-            icon: const Icon(Symbols.refresh_rounded),
+            icon: AppIcon(AppIcons.reload),
             onPressed: () => _controller?.reload(),
             tooltip: context.l10n.common_refresh,
           ),
@@ -350,8 +350,8 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
             child: Row(
               children: [
-                Icon(
-                  Symbols.lock_rounded,
+                AppIcon(
+                  AppIcons.topicClosed,
                   size: 14,
                   color: context.emphasis.accent,
                 ),

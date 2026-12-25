@@ -210,13 +210,13 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
     ComposerToolAction edit(
       String id,
       String label,
-      IconData icon,
+      AppIconSpec icon,
       VoidCallback run, {
       bool enabled = true,
     }) => ComposerToolAction(
       id: id,
       label: label,
-      icon: Icon(icon),
+      icon: AppIcon(icon),
       shortcut: composerShortcutHint(id),
       enabled: enabled,
       run: run,
@@ -247,7 +247,7 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
       edit(
         'cut',
         labels.cutButtonLabel,
-        AppIcons.cut,
+        AppIcons.scissors,
         widget.cut,
         enabled: widget.hasSelection,
       ),
@@ -258,17 +258,17 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
         widget.copy,
         enabled: widget.hasSelection,
       ),
-      edit('paste', labels.pasteButtonLabel, AppIcons.paste, widget.paste),
+      edit('paste', labels.pasteButtonLabel, AppIcons.clipboard, widget.paste),
       edit(
         'pastePlainText',
         S.current.editor_shortcutPastePlainText,
-        Symbols.content_paste_go_rounded,
+        AppIcons.clipboardGo,
         widget.pastePlainText,
       ),
       edit(
         'selectAll',
         labels.selectAllButtonLabel,
-        Symbols.select_all_rounded,
+        AppIcons.selectAll,
         widget.selectAll,
         enabled: widget.canSelectAll,
       ),
@@ -277,15 +277,15 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
           id: 'group.${group.name}',
           label: group.label,
           group: group,
-          icon: Icon(switch (group) {
+          icon: AppIcon(switch (group) {
             ComposerToolGroup.format ||
-            ComposerToolGroup.typography => Symbols.text_fields_rounded,
+            ComposerToolGroup.typography => AppIcons.textSize,
             ComposerToolGroup.insert ||
-            ComposerToolGroup.media => Symbols.add_circle_rounded,
-            ComposerToolGroup.paragraph => Symbols.format_align_left_rounded,
-            ComposerToolGroup.blocks => Symbols.layers_rounded,
-            ComposerToolGroup.extensions => Symbols.extension_rounded,
-            ComposerToolGroup.editing => AppIcons.edit,
+            ComposerToolGroup.media => AppIcons.plusCircle,
+            ComposerToolGroup.paragraph => AppIcons.alignLeft,
+            ComposerToolGroup.blocks => AppIcons.layers,
+            ComposerToolGroup.extensions => AppIcons.plugin,
+            ComposerToolGroup.editing => AppIcons.compose,
           }),
           children: children,
           run: () {},
@@ -368,7 +368,7 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
                     key: const ValueKey('composer-context-back'),
                     onPressed: _back,
                     style: style,
-                    icon: const Icon(AppIcons.chevronLeft, size: 17),
+                    icon: AppIcon(AppIcons.chevronLeft, size: 17),
                     label: Text(_path[depth - 1].item.label),
                   ),
                   divider,
@@ -471,13 +471,8 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
     );
   }
 
-  Widget _icon(ComposerToolAction item) {
-    final icon = item.menuSymbol;
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: icon == null ? item.icon : Icon(icon),
-    );
-  }
+  Widget _icon(ComposerToolAction item) =>
+      FittedBox(fit: BoxFit.scaleDown, child: item.icon);
 
   Widget _row(
     ComposerToolAction item,
@@ -524,9 +519,9 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
               ),
               const SizedBox(width: 6),
               if (item.children.isNotEmpty)
-                Icon(AppIcons.chevronRight, size: 16, color: tint)
+                AppIcon(AppIcons.chevronRight, size: 16, color: tint)
               else if (item.active)
-                Icon(AppIcons.check, size: 16, color: accent)
+                AppIcon(AppIcons.check, size: 16, color: accent)
               else if (item.shortcut case final shortcut?)
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 100),

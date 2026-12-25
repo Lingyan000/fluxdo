@@ -77,7 +77,7 @@ class MetaversePluginManagementPage extends ConsumerWidget {
         title: Text(context.l10n.metaverse_pluginManage),
         actions: [
           if (pendingRestore.isNotEmpty) TextButton.icon(
-            icon: const Icon(Symbols.restore_rounded), label: Text(context.l10n.metaverse_restorePlugins),
+            icon: AppIcon(AppIcons.history), label: Text(context.l10n.metaverse_restorePlugins),
             onPressed: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => const MetaverseRestorePage())),
           ),
           SwipeDismissiblePopupMenuButton<VoidCallback>(
@@ -106,7 +106,7 @@ class MetaversePluginManagementPage extends ConsumerWidget {
       ),
       body: installed.isEmpty
           ? AppEmptyState(
-              icon: const Icon(Symbols.extension_rounded),
+              icon: AppIcon(AppIcons.plugin),
               title: context.l10n.metaverse_marketEmpty,
             )
           : ListView.builder(
@@ -127,7 +127,7 @@ class MetaversePluginManagementPage extends ConsumerWidget {
                     iconAsset: plugin.shellIcons.resolve(plugin.manifest.icon),
                     metadata: '${plugin.manifest.author} · ${plugin.manifest.version}',
                     status: MetaversePluginStatus(plugin: plugin, report: reports[plugin.id]),
-                    trailing: const Icon(Symbols.chevron_right_rounded),
+                    trailing: AppIcon(AppIcons.chevronRight),
                     onTap: () => Navigator.of(context).push(
                       InteractionPageRoute(
                         builder: (_) =>
@@ -248,7 +248,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
       ),
       body: plugin == null
           ? AppEmptyState(
-              icon: const Icon(Symbols.extension_rounded),
+              icon: AppIcon(AppIcons.plugin),
               title: l.metaverse_marketEmpty,
             )
           : ListView(
@@ -268,7 +268,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                         if (field.type == 'toggle') M3eSwitchListTile(title: Text(plugin.manifest.text('preferences.${field.key}.title', field.title, context.l10n.localeName)), value: values[field.key] as bool,
                           onChanged: _busy ? null : (value) => _preference(plugin, field.key, value))
                         else ListTile(title: Text(plugin.manifest.text('preferences.${field.key}.title', field.title, context.l10n.localeName)), subtitle: Text(plugin.manifest.text('preferences.${field.key}.options.${values[field.key]}', field.options[values[field.key]] ?? '${values[field.key]}', context.l10n.localeName)),
-                          trailing: const Icon(Symbols.chevron_right_rounded), onTap: _busy ? null : () async {
+                          trailing: AppIcon(AppIcons.chevronRight), onTap: _busy ? null : () async {
                             final Object? value;
                             if (field.type == 'choice') {
                               value = await AppBottomSheet.show<String>(context: context, title: plugin.manifest.text('preferences.${field.key}.title', field.title, context.l10n.localeName), builder: (ctx) => SingleChildScrollView(
@@ -288,7 +288,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                   builder: (context, snapshot) => Column(children: [
                     if (snapshot.data?['reason'] == 'rollback') Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(l.metaverse_rolledBack)),
                     if (snapshot.data?['previous'] != null) ListTile(
-                      leading: const Icon(Symbols.restore_rounded), title: Text(l.metaverse_rollback),
+                      leading: AppIcon(AppIcons.history), title: Text(l.metaverse_rollback),
                       onTap: _busy ? null : () async {
                         final confirmed = await showAppDialog<bool>(context: context, builder: (ctx) => AlertDialog(
                           title: Text(l.metaverse_rollback), content: Text(l.metaverse_rollbackNote), actions: [
@@ -339,8 +339,8 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                         ),
                       ),
                     if (plugin.enabled && plugin.suspendedReason == null && plugin.manifest.pages.isNotEmpty)
-                      ListTile(leading: const Icon(Symbols.open_in_new_rounded), title: Text(l.metaverse_openPlugin),
-                        trailing: const Icon(Symbols.chevron_right_rounded), onTap: () => MetaversePluginPage.open(context, plugin.id,
+                      ListTile(leading: AppIcon(AppIcons.openInNew), title: Text(l.metaverse_openPlugin),
+                        trailing: AppIcon(AppIcons.chevronRight), onTap: () => MetaversePluginPage.open(context, plugin.id,
                           plugin.manifest.cardPage ?? plugin.manifest.pages.first.id)),
                     M3eSwitchListTile(title: Text(l.metaverse_showCard),
                       value: ref.watch(metaverseCardLayoutProvider).where((item) => item.id == plugin.id).firstOrNull?.visible ?? true,
@@ -371,21 +371,21 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                       if (status == 'ready' || status == 'review' || status == 'failed') ListTile(
                         title: Text(l.metaverse_updateView),
                         subtitle: Text(status == 'ready' ? l.metaverse_updateReady : status == 'review' ? l.metaverse_updateReview : l.metaverse_updateFailed),
-                        trailing: const Icon(Symbols.chevron_right_rounded),
+                        trailing: AppIcon(AppIcons.chevronRight),
                         onTap: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => const MetaverseUpdatePage())),
                       ),
                     ListTile(
-                      leading: const Icon(Symbols.shield_rounded),
+                      leading: AppIcon(AppIcons.shield),
                       title: Text(l.metaverse_permissionSettings),
-                      trailing: const Icon(Symbols.chevron_right_rounded),
+                      trailing: AppIcon(AppIcons.chevronRight),
                       onTap: () => Navigator.of(context).push(InteractionPageRoute(
                         builder: (_) => MetaversePluginPermissionsPage(pluginId: plugin.id),
                       )),
                     ),
                     ListTile(
-                      leading: const Icon(Symbols.receipt_long_rounded),
+                      leading: AppIcon(AppIcons.receipt),
                       title: Text(l.metaverse_pluginLogs),
-                      trailing: const Icon(Symbols.chevron_right_rounded),
+                      trailing: AppIcon(AppIcons.chevronRight),
                       onTap: () => Navigator.of(context).push(
                         InteractionPageRoute(
                           builder: (_) => AppLogsPage(
@@ -417,7 +417,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                             '${l.metaverse_taskLastSuccess}: ${job['lastSuccessAt'] is int ? TimeUtils.formatDetailTime(DateTime.fromMillisecondsSinceEpoch(job['lastSuccessAt'] as int)) : l.metaverse_updateNotChecked}',
                             '${l.metaverse_taskNext}: ${TimeUtils.formatDetailTime(DateTime.fromMillisecondsSinceEpoch(job['nextAt'] as int))}',
                           ].join('\n')),
-                          trailing: IconButton(icon: const Icon(Symbols.stop_rounded), tooltip: l.metaverse_stopTask,
+                          trailing: IconButton(icon: AppIcon(AppIcons.stop), tooltip: l.metaverse_stopTask,
                             onPressed: _busy ? null : () => _run(() => driver.stopTask(plugin.id, job['id']))),
                         ),
                       ]));
@@ -432,7 +432,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                     FutureBuilder<int>(
                       future: _size,
                       builder: (context, snapshot) => ListTile(
-                        leading: const Icon(Symbols.storage_rounded),
+                        leading: AppIcon(AppIcons.storage),
                         title: Text(l.metaverse_pluginData),
                         subtitle: snapshot.hasData
                             ? Text(
@@ -444,7 +444,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                       ),
                     ),
                     ListTile(
-                      leading: const Icon(Symbols.restart_alt_rounded),
+                      leading: AppIcon(AppIcons.reset),
                       title: Text(l.metaverse_resetPluginData),
                       onTap: _busy ? null : () => _reset(plugin.manifest.localizedName(context.l10n.localeName)),
                     ),
@@ -454,7 +454,7 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                 SegmentedCardGroup(
                   children: [
                     ListTile(
-                      leading: const Icon(Symbols.delete_rounded),
+                      leading: AppIcon(AppIcons.trash),
                       title: Text(l.common_remove),
                       onTap: _busy
                           ? null
@@ -536,7 +536,7 @@ class _PluginPermissionsState extends ConsumerState<MetaversePluginPermissionsPa
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.metaverse_permissionSettings)),
       body: plugin == null
-          ? AppEmptyState(icon: const Icon(Symbols.extension_rounded), title: context.l10n.metaverse_marketEmpty)
+          ? AppEmptyState(icon: AppIcon(AppIcons.plugin), title: context.l10n.metaverse_marketEmpty)
           : ListView(padding: const EdgeInsets.all(16), children: [
               Text(plugin.manifest.localizedName(context.l10n.localeName), style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 16),

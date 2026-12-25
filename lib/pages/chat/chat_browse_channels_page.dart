@@ -126,7 +126,7 @@ class _ChatBrowseChannelsPageState
                     alpha: 0.5,
                   ),
                 ),
-                prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+                prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                 isDense: true,
                 filled: true,
                 fillColor: theme.colorScheme.surfaceContainerHighest.withValues(

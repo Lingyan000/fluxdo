@@ -29,8 +29,8 @@ class EchSettingsCard extends StatelessWidget {
       children: [
         serverSelector,
         M3eSwitchListTile(
-          secondary: Icon(
-            Symbols.encrypted_rounded,
+          secondary: AppIcon(
+            AppIcons.topicClosed,
             color: policy.enabled
                 ? context.emphasis.selected
                 : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -46,7 +46,7 @@ class EchSettingsCard extends StatelessWidget {
         ),
         if (policy.enabled)
           ListTile(
-            leading: const Icon(AppIcons.language),
+            leading: AppIcon(AppIcons.network),
             title: Text(l10n.dohDetail_echDomains),
             subtitle: Text(
               l10n.dohDetail_echDomainsCount(
@@ -54,7 +54,7 @@ class EchSettingsCard extends StatelessWidget {
                 policy.customDomains.length,
               ),
             ),
-            trailing: const Icon(AppIcons.chevronRight),
+            trailing: AppIcon(AppIcons.chevronRight),
             onTap: () async {
               final domains = await AppBottomSheet.showDraggable<List<String>>(
                 context: context,
@@ -167,7 +167,7 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
                     ListTile(
                       title: Text(domain),
                       subtitle: Text(l10n.dohDetail_includesSubdomains),
-                      trailing: const Icon(AppIcons.lock, size: 20),
+                      trailing: AppIcon(AppIcons.topicClosed, size: 20),
                     ),
                 ],
               ),
@@ -183,7 +183,7 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
                   ),
                   TextButton.icon(
                     onPressed: () => _editDomain(),
-                    icon: const Icon(AppIcons.add, size: 20),
+                    icon: AppIcon(AppIcons.add, size: 20),
                     label: Text(l10n.common_add),
                   ),
                 ],
@@ -208,7 +208,7 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
                         subtitle: Text(l10n.dohDetail_includesSubdomains),
                         onTap: () => _editDomain(index),
                         trailing: IconButton(
-                          icon: const Icon(AppIcons.delete),
+                          icon: AppIcon(AppIcons.trash),
                           tooltip: l10n.common_delete,
                           onPressed: () =>
                               setState(() => _domains.removeAt(index)),

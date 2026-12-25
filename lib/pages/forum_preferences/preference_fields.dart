@@ -1,4 +1,3 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -46,18 +45,18 @@ String preferenceSectionDescription(
   ForumPreferenceSection.calendar => l.forumPrefs_calendarDescription,
 };
 
-IconData preferenceSectionIcon(ForumPreferenceSection section) =>
+AppIconSpec preferenceSectionIcon(ForumPreferenceSection section) =>
     switch (section) {
-      ForumPreferenceSection.account => Symbols.account_circle_rounded,
-      ForumPreferenceSection.security => Symbols.shield_rounded,
-      ForumPreferenceSection.profile => Symbols.person_rounded,
-      ForumPreferenceSection.notifications => Symbols.notifications_rounded,
-      ForumPreferenceSection.emails => Symbols.mail_rounded,
-      ForumPreferenceSection.tracking => Symbols.bookmark_rounded,
-      ForumPreferenceSection.users => Symbols.group_rounded,
-      ForumPreferenceSection.chat => Symbols.chat_bubble_rounded,
-      ForumPreferenceSection.apps => Symbols.apps_rounded,
-      ForumPreferenceSection.calendar => Symbols.calendar_month_rounded,
+      ForumPreferenceSection.account => AppIcons.account,
+      ForumPreferenceSection.security => AppIcons.privacy,
+      ForumPreferenceSection.profile => AppIcons.profile,
+      ForumPreferenceSection.notifications => AppIcons.notification,
+      ForumPreferenceSection.emails => AppIcons.mail,
+      ForumPreferenceSection.tracking => AppIcons.bookmark,
+      ForumPreferenceSection.users => AppIcons.people,
+      ForumPreferenceSection.chat => AppIcons.chat,
+      ForumPreferenceSection.apps => AppIcons.miniApps,
+      ForumPreferenceSection.calendar => AppIcons.calendar,
     };
 
 List<ForumPreferenceField> preferenceFields(

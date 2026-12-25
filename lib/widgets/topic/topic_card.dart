@@ -746,16 +746,14 @@ class TopicCard extends ConsumerWidget {
     return [
       if (topic.closed)
         iconGlyphSpan(
-          context,
-          Symbols.lock_rounded,
+          AppIcons.topicClosed,
           size: 15,
           color: titleColor,
           gap: 4,
         ),
       if (topic.hasAcceptedAnswer)
         iconGlyphSpan(
-          context,
-          Symbols.check_box_rounded,
+          AppIcons.solved,
           size: 15,
           // 全读完时随文字一起降饱和
           color: isFullyRead
@@ -765,8 +763,7 @@ class TopicCard extends ConsumerWidget {
         )
       else if (topic.canHaveAnswer)
         iconGlyphSpan(
-          context,
-          Symbols.check_box_outline_blank_rounded,
+          AppIcons.unanswered,
           size: 15,
           color: theme.colorScheme.outline,
           gap: 4,
@@ -968,18 +965,13 @@ class TopicCard extends ConsumerWidget {
 
     final children = <Widget>[
       if (showViews)
-        _buildStat(context, Symbols.visibility_rounded, topic.views, dim: dim),
+        _buildStat(context, AppIcons.preview, topic.views, dim: dim),
       if (showLikes)
-        _buildStat(
-          context,
-          Symbols.favorite_border_rounded,
-          topic.likeCount,
-          dim: dim,
-        ),
+        _buildStat(context, AppIcons.heart, topic.likeCount, dim: dim),
       if (showReplies)
         _buildStat(
           context,
-          Symbols.chat_bubble_rounded,
+          AppIcons.comment,
           replies,
           color: heatColor,
           bold: heatColor != null,
@@ -1016,7 +1008,7 @@ class TopicCard extends ConsumerWidget {
 
   Widget _buildStat(
     BuildContext context,
-    IconData icon,
+    AppCustomIcon icon,
     int count, {
     Color? color,
     bool bold = false,
@@ -1033,14 +1025,10 @@ class TopicCard extends ConsumerWidget {
         alpha: effectiveColor.a * 0.55,
       );
     }
-    // 单段落合并:原 Row[Icon, SizedBox(3), Text] = 2 个段落 + 1 个 Row
-    // 布局;Icon 本质是单字形 RichText,字形 span + letterSpacing:3
-    // 像素级复刻间距后,每个统计项只剩 1 个段落
     return Text.rich(
       TextSpan(
         children: [
           iconGlyphSpan(
-            context,
             icon,
             size: 13,
             color: effectiveColor,
@@ -1255,8 +1243,7 @@ class CompactTopicCard extends ConsumerWidget {
                                         ),
                                       if (topic.closed)
                                         iconGlyphSpan(
-                                          context,
-                                          Symbols.lock_rounded,
+                                          AppIcons.topicClosed,
                                           size: 12,
                                           color: isUnread
                                               ? theme.colorScheme.onSurface
@@ -1267,17 +1254,14 @@ class CompactTopicCard extends ConsumerWidget {
                                         ),
                                       if (topic.hasAcceptedAnswer)
                                         iconGlyphSpan(
-                                          context,
-                                          Symbols.check_box_rounded,
+                                          AppIcons.solved,
                                           size: 12,
                                           color: context.appColors.green,
                                           gap: 3,
                                         )
                                       else if (topic.canHaveAnswer)
                                         iconGlyphSpan(
-                                          context,
-                                          Symbols
-                                              .check_box_outline_blank_rounded,
+                                          AppIcons.unanswered,
                                           size: 12,
                                           color: theme.colorScheme.outline,
                                           gap: 3,
@@ -1306,13 +1290,11 @@ class CompactTopicCard extends ConsumerWidget {
                         if (topic.unread > 0)
                           TopicUnreadCount(topic.unread, compact: true)
                         else if (topic.postsCount > 1)
-                          // 单段落:字形 span 复刻 Icon(12)+SizedBox(2)+Text
                           Text.rich(
                             TextSpan(
                               children: [
                                 iconGlyphSpan(
-                                  context,
-                                  Symbols.chat_bubble_rounded,
+                                  AppIcons.comment,
                                   size: 12,
                                   color: theme.colorScheme.outline.withValues(
                                     alpha: 0.7,

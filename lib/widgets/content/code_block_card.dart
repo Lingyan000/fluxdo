@@ -61,7 +61,7 @@ class _CodeBlockCopyButtonState extends State<CodeBlockCopyButton> {
       onTap: _copy,
       child: BlurReplaceSwitcher(
         preset: BlurTransitionPreset.micro,
-        child: Icon(
+        child: AppIcon(
           _copied ? AppIcons.check : AppIcons.copy,
           key: ValueKey(_copied),
           size: widget.iconSize,
@@ -583,8 +583,8 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                AppIcons.expandMore,
+                              AppIcon(
+                                AppIcons.chevronDown,
                                 size: 14,
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -669,8 +669,8 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                             onTap: () => _setView(wrap: !_wrap),
                             child: BlurReplaceSwitcher(
                               preset: BlurTransitionPreset.micro,
-                              child: Icon(
-                                Symbols.wrap_text_rounded,
+                              child: AppIcon(
+                                AppIcons.wrapText,
                                 key: ValueKey(_wrap),
                                 size: 15,
                                 color: _wrap
@@ -689,10 +689,10 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                               onTap: () => _setView(expanded: !_expanded),
                               child: BlurReplaceSwitcher(
                                 preset: BlurTransitionPreset.micro,
-                                child: Icon(
+                                child: AppIcon(
                                   _expanded
-                                      ? Symbols.unfold_less_rounded
-                                      : Symbols.unfold_more_rounded,
+                                      ? AppIcons.fold
+                                      : AppIcons.unfold,
                                   key: ValueKey(_expanded),
                                   size: 16,
                                   color: _expanded

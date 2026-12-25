@@ -243,8 +243,8 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                       children: [
                         Row(
                           children: [
-                            Icon(
-                              Symbols.key_rounded,
+                            AppIcon(
+                              AppIcons.key,
                               color: context.emphasis.accent,
                             ),
                             const SizedBox(width: 10),
@@ -284,7 +284,7 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                               '${CdkClient.origin}/receive/${p.id}',
                               mode: LinkOpenMode.inApp,
                             ),
-                            icon: const Icon(Symbols.open_in_browser_rounded),
+                            icon: AppIcon(AppIcons.webView),
                             label: Text(l.cdk_openWebsite),
                           ),
                         ],

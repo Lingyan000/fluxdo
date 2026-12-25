@@ -99,13 +99,13 @@ List<RadialMenuItem> buildAvatarMenuItems(
 
   return [
     RadialMenuItem(
-      icon: Symbols.account_circle_rounded,
+      icon: AppIcons.account,
       label: S.current.avatarMenu_viewProfile,
       onSelected: () => EmbeddedStackScope.openProfile(context, username),
     ),
     if (canMessage)
       RadialMenuItem(
-        icon: Symbols.mail_rounded,
+        icon: AppIcons.mail,
         label: S.current.userProfile_message,
         onSelected: () => composeMessageToUser(
           context: context,
@@ -117,15 +117,13 @@ List<RadialMenuItem> buildAvatarMenuItems(
       ),
     if (onMentionUser != null && !isSelf)
       RadialMenuItem(
-        icon: Symbols.alternate_email_rounded,
+        icon: AppIcons.mention,
         label: S.current.avatarMenu_mention,
         onSelected: () => onMentionUser(username),
       ),
     if (canFilter)
       RadialMenuItem(
-        icon: isFilteringThisUser
-            ? Symbols.filter_list_off_rounded
-            : Symbols.filter_list_rounded,
+        icon: isFilteringThisUser ? AppIcons.filterOff : AppIcons.filter,
         label: isFilteringThisUser
             ? S.current.avatarMenu_cancelFilterPosts
             : S.current.avatarMenu_filterPosts,
@@ -137,7 +135,7 @@ List<RadialMenuItem> buildAvatarMenuItems(
             ),
       ),
     RadialMenuItem(
-      icon: Symbols.content_copy_rounded,
+      icon: AppIcons.copy,
       label: S.current.avatarMenu_copyUsername,
       onSelected: () => copyUsernameToClipboard(username),
     ),

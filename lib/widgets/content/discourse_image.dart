@@ -307,8 +307,8 @@ class _DiscourseImageState extends State<DiscourseImage> {
         ),
       ),
       child: Center(
-        child: Icon(
-          Symbols.broken_image_rounded,
+        child: AppIcon(
+          AppIcons.imageBroken,
           color: theme.colorScheme.outline,
           size: 24,
         ),

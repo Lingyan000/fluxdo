@@ -130,7 +130,7 @@ class _TopicCardStyleSettingsPageState
         _buildSectionHeader(
           theme,
           l10n.topicCardStyle_preview,
-          Symbols.preview_rounded,
+          AppIcons.preview,
         ),
         const SizedBox(height: 12),
         _buildPreviewCard(context, style),
@@ -139,7 +139,7 @@ class _TopicCardStyleSettingsPageState
         _buildSectionHeader(
           theme,
           l10n.topicCardStyle_titleFontSize,
-          Symbols.format_size_rounded,
+          AppIcons.textSize,
         ),
         const SizedBox(height: 12),
         SegmentedCardGroup(
@@ -150,7 +150,7 @@ class _TopicCardStyleSettingsPageState
         _buildSectionHeader(
           theme,
           l10n.topicCardStyle_avatarGroup,
-          Symbols.account_circle_rounded,
+          AppIcons.account,
         ),
         const SizedBox(height: 12),
         SegmentedCardGroup(
@@ -178,8 +178,8 @@ class _TopicCardStyleSettingsPageState
             M3eSwitchListTile(
               title: Text(l10n.topicCardStyle_animatedAvatar),
               subtitle: Text(l10n.topicCardStyle_animatedAvatarDesc),
-              secondary: Icon(
-                Symbols.gif_box_rounded,
+              secondary: AppIcon(
+                AppIcons.motion,
                 color: style.animatedAvatar
                     ? theme.colorScheme.primary
                     : theme.colorScheme.onSurfaceVariant,
@@ -194,7 +194,7 @@ class _TopicCardStyleSettingsPageState
         _buildSectionHeader(
           theme,
           l10n.topicCardStyle_fieldsGroup,
-          Symbols.checklist_rounded,
+          AppIcons.checklist,
         ),
         const SizedBox(height: 4),
         // 骨架字段说明:分类/标题/时间/未读/头像恒定显示
@@ -212,35 +212,35 @@ class _TopicCardStyleSettingsPageState
           children: [
             _fieldSwitch(
               theme,
-              icon: Symbols.person_rounded,
+              icon: AppIcons.profile,
               title: l10n.topicCardStyle_showAuthor,
               value: style.showAuthor,
               onChanged: (v) => _update(style.copyWith(showAuthor: v)),
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.tag_rounded,
+              icon: AppIcons.hash,
               title: l10n.topicCardStyle_showTags,
               value: style.showTags,
               onChanged: (v) => _update(style.copyWith(showTags: v)),
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.chat_bubble_rounded,
+              icon: AppIcons.comment,
               title: l10n.topicCardStyle_showReplies,
               value: style.showReplies,
               onChanged: (v) => _update(style.copyWith(showReplies: v)),
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.favorite_rounded,
+              icon: AppIcons.heart,
               title: l10n.topicCardStyle_showLikes,
               value: style.showLikes,
               onChanged: (v) => _update(style.copyWith(showLikes: v)),
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.visibility_rounded,
+              icon: AppIcons.preview,
               title: l10n.topicCardStyle_showViews,
               subtitle: l10n.topicCardStyle_showViewsDesc,
               value: style.showViews,
@@ -248,7 +248,7 @@ class _TopicCardStyleSettingsPageState
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.subject_rounded,
+              icon: AppIcons.textLines,
               title: l10n.topicCardStyle_showExcerpt,
               subtitle: l10n.topicCardStyle_showExcerptDesc,
               value: style.showExcerpt,
@@ -256,7 +256,7 @@ class _TopicCardStyleSettingsPageState
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.image_rounded,
+              icon: AppIcons.photo,
               title: l10n.topicCardStyle_showImages,
               subtitle: l10n.topicCardStyle_showImagesDesc,
               value: style.showImages,
@@ -264,7 +264,7 @@ class _TopicCardStyleSettingsPageState
             ),
             _fieldSwitch(
               theme,
-              icon: Symbols.cloud_download_rounded,
+              icon: AppIcons.cloudDownload,
               title: l10n.topicCardStyle_allowExcerptFetch,
               subtitle: l10n.topicCardStyle_allowExcerptFetchDesc,
               value: style.allowExcerptFetch,
@@ -279,7 +279,7 @@ class _TopicCardStyleSettingsPageState
             onPressed: style.isDefault
                 ? null
                 : () => _update(TopicCardStyle.defaults),
-            icon: const Icon(Symbols.restart_alt_rounded),
+            icon: AppIcon(AppIcons.reset),
             label: Text(l10n.topicCardStyle_resetDefault),
           ),
         ),
@@ -388,8 +388,8 @@ class _TopicCardStyleSettingsPageState
         children: [
           Row(
             children: [
-              Icon(
-                Symbols.format_size_rounded,
+              AppIcon(
+                AppIcons.textSize,
                 color: context.emphasis.accent,
               ),
               const SizedBox(width: 16),
@@ -438,7 +438,7 @@ class _TopicCardStyleSettingsPageState
 
   Widget _fieldSwitch(
     ThemeData theme, {
-    required IconData icon,
+    required AppIconSpec icon,
     required String title,
     String? subtitle,
     required bool value,
@@ -447,7 +447,7 @@ class _TopicCardStyleSettingsPageState
     return M3eSwitchListTile(
       title: Text(title),
       subtitle: subtitle != null ? Text(subtitle) : null,
-      secondary: Icon(
+      secondary: AppIcon(
         icon,
         color: value
             ? context.emphasis.accent
@@ -458,10 +458,10 @@ class _TopicCardStyleSettingsPageState
     );
   }
 
-  Widget _buildSectionHeader(ThemeData theme, String title, IconData icon) {
+  Widget _buildSectionHeader(ThemeData theme, String title, AppIconSpec icon) {
     return Row(
       children: [
-        Icon(icon, size: 18, color: context.emphasis.accent),
+        AppIcon(icon, size: 18, color: context.emphasis.accent),
         const SizedBox(width: 8),
         Text(
           title,

@@ -53,7 +53,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
               onChange: (v) => setState(() => _filter = v),
             ),
             IconButton(
-              icon: const Icon(Symbols.delete_sweep_rounded),
+              icon: AppIcon(AppIcons.clearList),
               tooltip: context.l10n.exportHistory_clearAll,
               onPressed: _confirmClear,
             ),
@@ -73,7 +73,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
                     key: ValueKey(entry.id),
                     trailingActions: [
                       SwipeAction(
-                        icon: Symbols.delete_rounded,
+                        icon: AppIcons.trash,
                         color: context.appColors.red,
                         label: context.l10n.exportHistory_deleteRecord,
                         onPressed: () => ref
@@ -108,21 +108,17 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
         entry.targetType == ExportHistoryTarget.localFile && ref0.isNotEmpty;
     final fileExists = hasLocalFile && (isUri || File(ref0).existsSync());
 
-    final actions = <(String, IconData, String)>[
+    final actions = <(String, AppIconSpec, String)>[
       if (isNotion && ref0.isNotEmpty)
-        ('open', Symbols.public_rounded, S.current.exportHistory_openInBrowser),
+        ('open', AppIcons.network, S.current.exportHistory_openInBrowser),
       if (fileExists)
-        ('open', Symbols.file_open_rounded, S.current.exportHistory_openFile),
+        ('open', AppIcons.fileOpen, S.current.exportHistory_openFile),
       if (fileExists && !isUri && PlatformUtils.isDesktop)
-        (
-          'reveal',
-          Symbols.folder_open_rounded,
-          S.current.exportHistory_revealInFolder,
-        ),
+        ('reveal', AppIcons.folder, S.current.exportHistory_revealInFolder),
       // content uri 走原生 ACTION_SEND，本地路径走 share_plus
       if (fileExists && (isUri || ShareUtils.canShareFiles))
-        ('share', Symbols.share_rounded, S.current.exportHistory_shareAgain),
-      ('delete', Symbols.delete_rounded, S.current.exportHistory_deleteRecord),
+        ('share', AppIcons.share, S.current.exportHistory_shareAgain),
+      ('delete', AppIcons.trash, S.current.exportHistory_deleteRecord),
     ];
 
     await AppBottomSheet.show<void>(
@@ -136,7 +132,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
         children: [
           for (final (id, icon, label) in actions)
             ListTile(
-              leading: Icon(
+              leading: AppIcon(
                 icon,
                 color: id == 'delete' ? Theme.of(ctx).colorScheme.error : null,
               ),
@@ -298,7 +294,7 @@ class _FilterMenu extends StatelessWidget {
       icon: Stack(
         clipBehavior: Clip.none,
         children: [
-          const Icon(Symbols.filter_list_rounded),
+          AppIcon(AppIcons.filter, fill: active ? 1 : 0),
           if (active)
             Positioned(
               right: -1,
@@ -325,10 +321,8 @@ class _FilterMenu extends StatelessWidget {
             value: _keyFor(value),
             child: Row(
               children: [
-                Icon(
-                  current == value
-                      ? Symbols.check_rounded
-                      : Symbols.circle_rounded,
+                AppIcon(
+                  current == value ? AppIcons.check : AppIcons.radioButtonOff,
                   size: 16,
                   color: current == value
                       ? theme.colorScheme.primary
@@ -355,7 +349,7 @@ class _EmptyState extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           AppEmptyIcon(
-            Symbols.history_edu_rounded,
+            AppIcons.exportHistory,
             size: 64,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
           ),
@@ -415,7 +409,7 @@ class _ExportEntryCard extends StatelessWidget {
                     borderRadius: context.shapes.borderRadius(10),
                   ),
                 ),
-                child: Icon(_icon, color: accent, size: 20),
+                child: AppIcon(_icon, color: accent, size: 20),
               ),
               const SizedBox(width: 12),
               // 中间内容
@@ -477,7 +471,7 @@ class _ExportEntryCard extends StatelessWidget {
               const SizedBox(width: 4),
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: Icon(
+                child: AppIcon(
                   _trailingIcon,
                   color: theme.colorScheme.outline.withValues(alpha: 0.5),
                   size: 18,
@@ -490,10 +484,10 @@ class _ExportEntryCard extends StatelessWidget {
     );
   }
 
-  IconData get _icon => switch (entry.format) {
-    ExportHistoryFormat.markdown => Symbols.description_rounded,
-    ExportHistoryFormat.html => Symbols.public_rounded,
-    ExportHistoryFormat.notion => Symbols.cloud_sync_rounded,
+  AppIconSpec get _icon => switch (entry.format) {
+    ExportHistoryFormat.markdown => AppIcons.article,
+    ExportHistoryFormat.html => AppIcons.network,
+    ExportHistoryFormat.notion => AppIcons.sync,
   };
 
   Color get _accentColor => switch (entry.format) {
@@ -508,13 +502,11 @@ class _ExportEntryCard extends StatelessWidget {
     ExportHistoryFormat.notion => 'Notion',
   };
 
-  IconData get _trailingIcon => switch (entry.targetType) {
-    ExportHistoryTarget.notion => Symbols.north_east_rounded,
-    ExportHistoryTarget.shared => Symbols.share_rounded,
+  AppIconSpec get _trailingIcon => switch (entry.targetType) {
+    ExportHistoryTarget.notion => AppIcons.openInNew,
+    ExportHistoryTarget.shared => AppIcons.share,
     ExportHistoryTarget.localFile =>
-      PlatformUtils.isDesktop
-          ? Symbols.folder_open_rounded
-          : Symbols.file_open_rounded,
+      PlatformUtils.isDesktop ? AppIcons.folder : AppIcons.fileOpen,
   };
 
   String _formatSize(int bytes) {

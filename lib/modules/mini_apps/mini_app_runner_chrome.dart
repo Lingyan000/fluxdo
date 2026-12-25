@@ -70,7 +70,7 @@ class MiniAppRunnerToolbar extends StatelessWidget
           onPressed: onBack,
           key: const ValueKey('mini-app-close'),
           tooltip: l.common_close,
-          icon: const Icon(Symbols.close_rounded),
+          icon: AppIcon(AppIcons.close),
         ),
       ),
       titleSpacing: 0,
@@ -119,21 +119,21 @@ class MiniAppRunnerToolbar extends StatelessWidget
                         ? l.miniApp_portrait
                         : l.miniApp_landscape,
                     onPressed: onRotate,
-                    icon: const Icon(Symbols.screen_rotation_rounded, size: 22),
+                    icon: AppIcon(AppIcons.rotateScreen, size: 22),
                   ),
                 if (onOpenPage != null)
                   IconButton(
                     key: const ValueKey('mini-app-open-page'),
                     tooltip: l.miniApp_openPage,
                     onPressed: minimizeBusy ? null : onOpenPage,
-                    icon: const Icon(Symbols.open_in_full_rounded, size: 22),
+                    icon: AppIcon(AppIcons.expand, size: 22),
                   )
                 else
                   IconButton(
                     key: const ValueKey('mini-app-fullscreen'),
                     tooltip: l.miniApp_fullscreen,
                     onPressed: onFullscreen,
-                    icon: const Icon(Symbols.fullscreen_rounded, size: 24),
+                    icon: AppIcon(AppIcons.expand, size: 24),
                   ),
                 SizedBox(
                   height: 18,
@@ -147,7 +147,7 @@ class MiniAppRunnerToolbar extends StatelessWidget
                     key: const ValueKey('mini-app-menu-button'),
                     tooltip: l.miniApp_more,
                     onPressed: () => onMenu(buttonContext),
-                    icon: const Icon(Symbols.more_horiz_rounded, size: 24),
+                    icon: AppIcon(AppIcons.moreHoriz, size: 24),
                   ),
                 ),
                 if (onMinimize != null)
@@ -155,7 +155,7 @@ class MiniAppRunnerToolbar extends StatelessWidget
                     key: const ValueKey('mini-app-minimize'),
                     tooltip: l.miniApp_collapsePanel,
                     onPressed: minimizeBusy ? null : onMinimize,
-                    icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+                    icon: AppIcon(AppIcons.chevronDown),
                   ),
               ],
             ),
@@ -200,54 +200,59 @@ Future<MiniAppMenuAction?> showMiniAppMenu(
   bool filterBackdrop = true,
 }) {
   final l = context.l10n;
-  final entries = <(MiniAppMenuAction, IconData, String)>[
+  final entries = <(MiniAppMenuAction, AppIconSpec, String)>[
     if (canRefresh)
-      (MiniAppMenuAction.refresh, Symbols.refresh_rounded, l.common_refresh),
-    (MiniAppMenuAction.info, Symbols.info_rounded, l.miniApp_info),
+      (MiniAppMenuAction.refresh, AppIcons.reload, l.common_refresh),
+    (MiniAppMenuAction.info, AppIcons.about, l.miniApp_info),
     if (canMinimize)
       (
         MiniAppMenuAction.minimize,
-        Symbols.keyboard_arrow_down_rounded,
+        AppIcons.chevronDown,
         l.miniApp_collapsePanel,
       ),
     if (canDetach)
       (
         MiniAppMenuAction.separateWindow,
-        Symbols.open_in_new_rounded,
+        AppIcons.openInNew,
         l.miniApp_separateWindow,
       ),
     (
       MiniAppMenuAction.fullscreen,
-      fullscreen ? Symbols.fullscreen_exit_rounded : Symbols.fullscreen_rounded,
+      fullscreen ? AppIcons.collapse : AppIcons.expand,
       fullscreen ? l.miniApp_exitFullscreen : l.miniApp_fullscreen,
     ),
     if (canRotate)
       (
         MiniAppMenuAction.systemOrientation,
-        Symbols.screen_rotation_rounded,
+        AppIcons.rotateScreen,
         l.miniApp_systemOrientation,
       ),
     if (soundAvailable)
       (
         MiniAppMenuAction.sound,
-        muted ? Symbols.volume_up_rounded : Symbols.volume_off_rounded,
+        muted ? AppIcons.volumeHigh : AppIcons.volumeOff,
         muted ? l.miniApp_unmute : l.miniApp_mute,
       ),
-    (MiniAppMenuAction.share, Symbols.share_rounded, l.miniApp_share),
+    (MiniAppMenuAction.share, AppIcons.share, l.miniApp_share),
     if (loggedIn)
       (
         MiniAppMenuAction.favorite,
-        Symbols.bookmark_rounded,
+        AppIcons.bookmark,
         details.app.favorited ? l.miniApp_unfavorite : l.miniApp_favorite,
       ),
     if (loggedIn && details.feedback['can_rate'] == true)
-      (MiniAppMenuAction.rating, Symbols.star_rounded, l.miniApp_rate),
+      (MiniAppMenuAction.rating, AppIcons.star, l.miniApp_rate),
     if (loggedIn && details.feedback['can_tip'] == true)
-      (MiniAppMenuAction.tip, Symbols.redeem_rounded, l.miniApp_tip),
-    (MiniAppMenuAction.embed, Symbols.code_rounded, l.miniApp_shareEmbed),
+      (MiniAppMenuAction.tip, AppIcons.tip, l.miniApp_tip),
+    (MiniAppMenuAction.embed, AppIcons.sourceCode, l.miniApp_shareEmbed),
     if (loggedIn && details.feedback['can_report'] == true)
-      (MiniAppMenuAction.report, Symbols.flag_rounded, l.miniApp_report),
+      (MiniAppMenuAction.report, AppIcons.report, l.miniApp_report),
   ];
+  double? iconFill(MiniAppMenuAction action) =>
+      action == MiniAppMenuAction.favorite
+          ? (details.app.favorited ? 1 : 0)
+          : null;
+
   return showAdaptiveMenu<MiniAppMenuAction>(
     context: context,
     blur: blur,
@@ -265,6 +270,7 @@ Future<MiniAppMenuAction?> showMiniAppMenu(
         final item = AdaptiveMenuItem(
           value: action,
           icon: icon,
+          iconFill: iconFill(action),
           label: label,
           destructive: action == MiniAppMenuAction.report,
           subtitle: action == MiniAppMenuAction.rating
@@ -302,7 +308,12 @@ Future<MiniAppMenuAction?> showMiniAppMenu(
     },
     items: [
       for (final (action, icon, label) in entries)
-        AdaptiveMenuItem(value: action, icon: icon, label: label),
+        AdaptiveMenuItem(
+          value: action,
+          icon: icon,
+          iconFill: iconFill(action),
+          label: label,
+        ),
     ],
   );
 }

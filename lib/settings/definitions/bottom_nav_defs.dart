@@ -19,13 +19,13 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
   return [
     SettingsGroup(
       title: l10n.bottomNav_appearanceGroup,
-      icon: Symbols.palette_rounded,
+      icon: AppIcons.palette,
       items: [
         SwitchModel(
           id: 'bottomNavLabelless',
           title: l10n.bottomNav_labelless,
           subtitle: l10n.bottomNav_labellessDesc,
-          icon: Symbols.label_off_rounded,
+          icon: AppIcons.tagUnset,
           getValue: (ref) =>
               ref.watch(preferencesProvider).bottomNavLabelless,
           onChanged: (ref, value) => ref
@@ -36,7 +36,7 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
           id: 'bottomNavFloating',
           title: l10n.bottomNav_floating,
           subtitle: l10n.bottomNav_floatingDesc,
-          icon: Symbols.dock_to_bottom_rounded,
+          icon: AppIcons.bottomBar,
           getValue: (ref) => ref.watch(preferencesProvider).bottomNavFloating,
           onChanged: (ref, value) => ref
               .read(preferencesProvider.notifier)
@@ -46,7 +46,7 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
           id: 'glassSettings',
           title: l10n.appearance_glass,
           subtitle: l10n.appearance_glassSettingsEntry,
-          icon: Symbols.blur_on_rounded,
+          icon: AppIcons.blur,
           wrapSubtitle: true,
           onTap: (context, ref) => Navigator.push(
             context,
@@ -59,13 +59,13 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.bottomNav_gesturesGroup,
-      icon: Symbols.touch_app_rounded,
+      icon: AppIcons.fingerTap,
       items: [
         ActionModel(
           id: 'bottomSingleTapAction',
           title: l10n.bottomNav_singleTapAction,
           subtitle: l10n.bottomNav_singleTapActionDesc,
-          icon: Symbols.radio_button_checked_rounded,
+          icon: AppIcons.radioButton,
           getDynamicSubtitle: (ref) =>
               ref.watch(preferencesProvider).bottomSingleTapAction.label,
           onTap: (ctx, ref) => _pickAction(
@@ -79,7 +79,7 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
           id: 'bottomDoubleTapAction',
           title: l10n.bottomNav_doubleTapAction,
           subtitle: l10n.bottomNav_doubleTapActionDesc,
-          icon: Symbols.double_arrow_rounded,
+          icon: AppIcons.doubleRight,
           getDynamicSubtitle: (ref) =>
               ref.watch(preferencesProvider).bottomDoubleTapAction.label,
           onTap: (ctx, ref) => _pickAction(
@@ -140,20 +140,20 @@ class _ActionOptionTile extends StatelessWidget {
     final icon = action.icon;
     return ListTile(
       leading: icon != null
-          ? Icon(
+          ? AppIcon(
               icon,
               color: selected
                   ? context.emphasis.selected
                   : theme.colorScheme.onSurfaceVariant,
             )
-          : Icon(
-              Symbols.block_rounded,
+          : AppIcon(
+              AppIcons.block,
               color: theme.colorScheme.onSurfaceVariant,
             ),
       title: Text(action.label),
       trailing: selected
-          ? Icon(
-              Symbols.check_rounded,
+          ? AppIcon(
+              AppIcons.check,
               color: context.emphasis.selected,
             )
           : null,

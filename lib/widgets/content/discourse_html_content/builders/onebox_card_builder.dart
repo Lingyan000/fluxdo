@@ -247,7 +247,7 @@ Widget _buildSafeDefault({
       ),
       child: Row(
         children: [
-          Icon(Symbols.link_rounded, color: theme.colorScheme.onSurfaceVariant),
+          AppIcon(AppIcons.link, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

@@ -431,8 +431,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Symbols.close_rounded,
+                    AppIcon(
+                      AppIcons.close,
                       size: 18,
                       color: Colors.white,
                     ),
@@ -650,8 +650,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Symbols.play_circle_rounded,
+                        AppIcon(
+                          AppIcons.playCircle,
                           size: 48,
                           color: context.emphasis.accent,
                         ),
@@ -687,8 +687,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Symbols.error_rounded,
+                    AppIcon(
+                      AppIcons.error,
                       size: 40,
                       color: theme.colorScheme.error,
                     ),
@@ -716,8 +716,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Symbols.error_rounded,
+                    AppIcon(
+                      AppIcons.error,
                       size: 48,
                       color: theme.colorScheme.error,
                     ),
@@ -739,9 +739,9 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 onTap: _enterInteractMode,
                 child: Container(
                   color: Colors.black38,
-                  child: const Center(
-                    child: Icon(
-                      Symbols.touch_app_rounded,
+                  child: Center(
+                    child: AppIcon(
+                      AppIcons.fingerTap,
                       size: 48,
                       color: Colors.white70,
                     ),

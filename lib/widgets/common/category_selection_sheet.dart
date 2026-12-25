@@ -144,15 +144,15 @@ class _CategorySelectionSheetState extends State<CategorySelectionSheet> {
                                   left: 0,
                                   right: 12,
                                 ),
-                                prefixIcon: Icon(
-                                  Symbols.search_rounded,
+                                prefixIcon: AppIcon(
+                                  AppIcons.magnifier,
                                   size: 20,
                                   color: theme.colorScheme.onSurface,
                                 ),
                                 suffixIcon: _searchQuery.isNotEmpty
                                     ? IconButton(
-                                        icon: const Icon(
-                                          Symbols.cancel_rounded,
+                                        icon: AppIcon(
+                                          AppIcons.cancelCircle,
                                           size: 18,
                                         ),
                                         color:
@@ -199,8 +199,8 @@ class _CategorySelectionSheetState extends State<CategorySelectionSheet> {
                         : null,
                     child: Row(
                       children: [
-                        Icon(
-                          Symbols.category_rounded,
+                        AppIcon(
+                          AppIcons.layers,
                           size: 14,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -212,8 +212,8 @@ class _CategorySelectionSheetState extends State<CategorySelectionSheet> {
                           ),
                         ),
                         if (widget.selectedCategory == null)
-                          Icon(
-                            Symbols.check_rounded,
+                          AppIcon(
+                            AppIcons.check,
                             color: context.emphasis.selected,
                           ),
                       ],
@@ -290,8 +290,8 @@ class _CategorySelectionSheetState extends State<CategorySelectionSheet> {
                                                 padding: const EdgeInsets.only(
                                                   right: 6,
                                                 ),
-                                                child: Icon(
-                                                  Symbols.lock_rounded,
+                                                child: AppIcon(
+                                                  AppIcons.topicClosed,
                                                   size: 14,
                                                   color: theme
                                                       .colorScheme
@@ -336,8 +336,8 @@ class _CategorySelectionSheetState extends State<CategorySelectionSheet> {
                                     ),
                                   ),
                                   if (isSelected)
-                                    Icon(
-                                      Symbols.check_rounded,
+                                    AppIcon(
+                                      AppIcons.check,
                                       color: context.emphasis.selected,
                                     ),
                                 ],

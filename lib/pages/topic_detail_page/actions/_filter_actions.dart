@@ -196,10 +196,10 @@ extension _FilterActions on _TopicDetailPageState {
             // 问答话题:默认按票排序,可切按活动(时间流)
             if (detail?.isPostVoting ?? false)
               ListTile(
-                leading: const Icon(Symbols.history_rounded),
+                leading: AppIcon(AppIcons.history),
                 title: Text(context.l10n.topicDetail_sortByActivity),
                 trailing: notifier.isActivityMode
-                    ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
+                    ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                     : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -212,14 +212,13 @@ extension _FilterActions on _TopicDetailPageState {
               ),
             if (detail?.hasSummary ?? false)
               ListTile(
-                leading: Icon(
-                  notifier.isSummaryMode
-                      ? Symbols.local_fire_department_rounded
-                      : Symbols.local_fire_department_rounded,
+                leading: AppIcon(
+                  AppIcons.hot,
+                  fill: notifier.isSummaryMode ? 1 : 0,
                 ),
                 title: Text(context.l10n.topicDetail_hotOnly),
                 trailing: notifier.isSummaryMode
-                    ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
+                    ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                     : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -231,13 +230,10 @@ extension _FilterActions on _TopicDetailPageState {
                 },
               ),
             ListTile(
-              leading: Icon(
-                Symbols.person_rounded,
-                fill: isAuthorFilter ? 1 : 0,
-              ),
+              leading: AppIcon(AppIcons.profile, fill: isAuthorFilter ? 1 : 0),
               title: Text(context.l10n.topicDetail_authorOnly),
               trailing: isAuthorFilter
-                  ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
+                  ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                   : null,
               onTap: () {
                 Navigator.pop(ctx);
@@ -250,10 +246,10 @@ extension _FilterActions on _TopicDetailPageState {
             ),
             if (isOtherUserFilter)
               ListTile(
-                leading: const Icon(Symbols.person_search_rounded, fill: 1),
+                leading: AppIcon(AppIcons.searchUser, fill: 1),
                 title: Text(context.l10n.topicDetail_userOnly(userFilter)),
-                trailing: Icon(
-                  Symbols.check_rounded,
+                trailing: AppIcon(
+                  AppIcons.check,
                   color: context.emphasis.selected,
                 ),
                 onTap: () {
@@ -262,14 +258,13 @@ extension _FilterActions on _TopicDetailPageState {
                 },
               ),
             ListTile(
-              leading: Icon(
-                notifier.isTopLevelMode
-                    ? Symbols.account_tree_rounded
-                    : Symbols.account_tree_rounded,
+              leading: AppIcon(
+                AppIcons.topLevelOnly,
+                fill: notifier.isTopLevelMode ? 1 : 0,
               ),
               title: Text(context.l10n.topicDetail_topLevelOnly),
               trailing: notifier.isTopLevelMode
-                  ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
+                  ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                   : null,
               onTap: () {
                 Navigator.pop(ctx);
@@ -282,10 +277,10 @@ extension _FilterActions on _TopicDetailPageState {
             ),
             const Divider(height: 1, indent: 16, endIndent: 16),
             ListTile(
-              leading: Icon(Symbols.forum_rounded, fill: _isNestedView ? 1 : 0),
+              leading: AppIcon(AppIcons.nestedView, fill: _isNestedView ? 1 : 0),
               title: Text(context.l10n.nested_title),
               trailing: _isNestedView
-                  ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
+                  ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                   : null,
               onTap: () {
                 Navigator.pop(ctx);
@@ -295,8 +290,8 @@ extension _FilterActions on _TopicDetailPageState {
             if (hasActiveFilter) ...[
               const Divider(height: 1, indent: 16, endIndent: 16),
               ListTile(
-                leading: Icon(
-                  Symbols.filter_list_off_rounded,
+                leading: AppIcon(
+                  AppIcons.filterOff,
                   color: theme.colorScheme.error,
                 ),
                 title: Text(

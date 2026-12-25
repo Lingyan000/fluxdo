@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,8 @@ import 'package:fluxdo/utils/url_helper.dart';
 import 'package:fluxdo/widgets/content/audio/discourse_audio_player.dart';
 import 'package:fluxdo/widgets/media_player/video/discourse_video_player.dart';
 import 'package:fluxdo/widgets/media_player/video/video_player_session.dart';
+
+import '../../helpers/app_icon_finder.dart';
 
 /// 模拟 AVFoundation：拒收远程直连 URL（返回 200 无 Range），接受 127.0.0.1 代理或 file://。
 class _AvFoundationSimVideoPlatform extends VideoPlayerPlatform {
@@ -427,14 +430,14 @@ void main() {
       for (var i = 0; i < 40; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 25));
         await tester.pump();
-        if (find.byIcon(Icons.play_arrow_rounded).evaluate().isNotEmpty) {
+        if (findAppIcon(AppIcons.play).evaluate().isNotEmpty) {
           break;
         }
       }
     });
 
-    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsOneWidget);
+    expect(findAppIcon(AppIcons.error), findsNothing);
     expect(fakeAudio.loadedUris, hasLength(2));
     expect(fakeAudio.loadedUris[0], url);
     expect(upstreamReferers, [isNull]);

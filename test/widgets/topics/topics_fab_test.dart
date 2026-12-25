@@ -19,6 +19,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/pages/topics_page.dart' show barVisibilityProvider;
 import 'package:fluxdo/widgets/topics/topics_fab.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 void main() {
   final trigger = find.byKey(const ValueKey('topics-create-menu'));
   final refresh = find.byKey(const ValueKey('topics-refresh'));
@@ -157,8 +159,8 @@ void main() {
     Material surface(Finder widget) => tester.widget<Material>(
       find.descendant(of: widget, matching: find.byType(Material)).first,
     );
-    Color? iconColor(IconData icon) =>
-        IconTheme.of(tester.element(find.byIcon(icon))).color;
+    Color? iconColor(AppIconSpec icon) =>
+        IconTheme.of(tester.element(findAppIcon(icon))).color;
 
     await pumpFab(tester);
     final material = Theme.of(tester.element(trigger)).colorScheme;
@@ -186,7 +188,7 @@ void main() {
       await pumpFab(tester, theme: theme);
       expect(surface(trigger).color, scheme.onSurface);
       expect(surface(trigger).elevation, 0);
-      expect(iconColor(Symbols.close_rounded), scheme.surface);
+      expect(iconColor(AppIcons.close), scheme.surface);
       for (final item in [items.first, items.last]) {
         expect(surface(item).color, scheme.onSurface);
         final text = find.descendant(of: item, matching: find.byType(Text));
@@ -195,12 +197,12 @@ void main() {
           scheme.surface,
         );
       }
-      expect(iconColor(Symbols.edit_rounded), scheme.surface);
+      expect(iconColor(AppIcons.compose), scheme.surface);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
       expect(surface(trigger).color, scheme.onSurface);
-      expect(iconColor(Symbols.add_rounded), scheme.surface);
-      expect(iconColor(Symbols.refresh_rounded), scheme.onSurfaceVariant);
+      expect(iconColor(AppIcons.add), scheme.surface);
+      expect(iconColor(AppIcons.reload), scheme.onSurfaceVariant);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
     }
@@ -228,10 +230,7 @@ void main() {
     expect(tester.getSize(label).width, labelWidth);
     expect(tester.getRect(trigger), anchor);
     expect(tester.getSize(trigger), const Size.square(56));
-    expect(
-      IconTheme.of(tester.element(find.byIcon(Symbols.close_rounded))).size,
-      20,
-    );
+    expect(IconTheme.of(tester.element(findAppIcon(AppIcons.close))).size, 20);
 
     await tester.tap(trigger);
     await tester.pump();

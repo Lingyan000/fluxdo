@@ -464,8 +464,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
                   if (_canFreezeFirstColumn && _viewMode == _TableViewMode.grid)
                     M3eSwitchListTile(
                       title: Text(l10n.tableViewer_freezeFirstColumn),
-                      secondary: Icon(
-                        Symbols.push_pin_rounded,
+                      secondary: AppIcon(
+                        AppIcons.pin,
                         color: _freezeFirstColumn
                             ? sheetCtx.emphasis.accent
                             : scheme.onSurfaceVariant,
@@ -478,8 +478,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
                     ),
                   M3eSwitchListTile(
                     title: Text(l10n.tableViewer_zebraStripes),
-                    secondary: Icon(
-                      Symbols.view_headline_rounded,
+                    secondary: AppIcon(
+                      AppIcons.textLines,
                       color: _zebraStripes
                           ? sheetCtx.emphasis.accent
                           : scheme.onSurfaceVariant,
@@ -502,8 +502,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
                       children: [
                         Row(
                           children: [
-                            Icon(
-                              Symbols.format_size_rounded,
+                            AppIcon(
+                              AppIcons.textSize,
                               color: sheetCtx.emphasis.accent,
                             ),
                             const SizedBox(width: 16),
@@ -718,10 +718,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
               tooltip: _landscapeForced
                   ? l10n.tableViewer_exitLandscape
                   : l10n.tableViewer_landscape,
-              icon: Icon(
+              icon: AppIcon(
                 _landscapeForced
-                    ? Symbols.screen_lock_portrait_rounded
-                    : Symbols.screen_rotation_rounded,
+                    ? AppIcons.screenLock
+                    : AppIcons.rotateScreen,
               ),
               onPressed: _toggleLandscape,
             ),
@@ -744,8 +744,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
               Expanded(
                 child: _visibleEntries.isEmpty && _searchQuery.trim().isNotEmpty
                     ? AppEmptyState(
-                        icon: Icon(
-                          Symbols.search_off_rounded,
+                        icon: AppIcon(
+                          AppIcons.searchEmpty,
                           size: 40,
                           color: scheme.onSurfaceVariant,
                         ),
@@ -999,8 +999,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
                               minHeight: 32,
                             ),
                             padding: EdgeInsets.zero,
-                            icon: Icon(
-                              Symbols.content_copy_rounded,
+                            icon: AppIcon(
+                              AppIcons.copy,
                               size: 16,
                               color: scheme.onSurfaceVariant,
                             ),
@@ -1169,10 +1169,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
             onTap: _toggleViewMode,
             child: BlurReplaceSwitcher(
               preset: BlurTransitionPreset.micro,
-              child: Icon(
+              child: AppIcon(
                 isCards
-                    ? Symbols.table_chart_rounded
-                    : Symbols.view_agenda_rounded,
+                    ? AppIcons.table
+                    : AppIcons.cards,
                 key: ValueKey(isCards),
                 size: 20,
                 color: isCards ? context.emphasis.selected : scheme.onSurface,
@@ -1183,8 +1183,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
             tooltip: l10n.tableViewer_search,
             active: _searchOpen || _searchQuery.trim().isNotEmpty,
             onTap: _toggleSearch,
-            child: Icon(
-              _searchOpen ? Symbols.search_off_rounded : Symbols.search_rounded,
+            child: AppIcon(
+              _searchOpen ? AppIcons.searchEmpty : AppIcons.magnifier,
               size: 20,
               color: (_searchOpen || _searchQuery.trim().isNotEmpty)
                   ? context.emphasis.selected
@@ -1196,8 +1196,8 @@ class _TableViewerPageState extends State<TableViewerPage> {
               tooltip: l10n.tableViewer_columns,
               active: _hasHiddenColumns,
               onTap: _showColumnFilterSheet,
-              child: Icon(
-                Symbols.view_column_rounded,
+              child: AppIcon(
+                AppIcons.columns,
                 size: 20,
                 color: _hasHiddenColumns
                     ? context.emphasis.selected
@@ -1208,11 +1208,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
             tooltip: l10n.tableViewer_displayOptions,
             active: false,
             onTap: _showDisplayOptionsSheet,
-            child: Icon(
-              Symbols.tune_rounded,
-              size: 20,
-              color: scheme.onSurface,
-            ),
+            child: AppIcon(AppIcons.tune, size: 20, color: scheme.onSurface),
           ),
           Container(
             width: 1,
@@ -1229,7 +1225,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 value: _TableExportFormat.markdown,
                 child: Row(
                   children: [
-                    const Icon(Symbols.markdown_rounded, size: 20),
+                    AppIcon(AppIcons.markdownMode, size: 20),
                     const SizedBox(width: 12),
                     Text(l10n.tableViewer_copyMarkdown),
                   ],
@@ -1239,7 +1235,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 value: _TableExportFormat.csv,
                 child: Row(
                   children: [
-                    const Icon(Symbols.table_view_rounded, size: 20),
+                    AppIcon(AppIcons.table, size: 20),
                     const SizedBox(width: 12),
                     Text(l10n.tableViewer_copyCsv),
                   ],
@@ -1249,7 +1245,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                 value: _TableExportFormat.tsv,
                 child: Row(
                   children: [
-                    const Icon(Symbols.grid_on_rounded, size: 20),
+                    AppIcon(AppIcons.grid, size: 20),
                     const SizedBox(width: 12),
                     Text(l10n.tableViewer_copyTsv),
                   ],
@@ -1259,11 +1255,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
             child: SizedBox(
               width: 40,
               height: 40,
-              child: Icon(
-                Symbols.content_copy_rounded,
-                size: 20,
-                color: scheme.onSurface,
-              ),
+              child: AppIcon(AppIcons.copy, size: 20, color: scheme.onSurface),
             ),
           ),
         ],
@@ -1325,7 +1317,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
               IconButton(
                 tooltip: l10n.tableViewer_copyCell,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Symbols.content_copy_rounded, size: 18),
+                icon: AppIcon(AppIcons.copy, size: 18),
                 onPressed: cellText.isEmpty
                     ? null
                     : () => _copyCellText(cellText),
@@ -1333,13 +1325,13 @@ class _TableViewerPageState extends State<TableViewerPage> {
               IconButton(
                 tooltip: l10n.tableViewer_copyRow,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Symbols.table_rows_rounded, size: 18),
+                icon: AppIcon(AppIcons.tableRows, size: 18),
                 onPressed: () => _copyRowText(entry),
               ),
               IconButton(
                 tooltip: l10n.tableViewer_clearSelection,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Symbols.close_rounded, size: 18),
+                icon: AppIcon(AppIcons.close, size: 18),
                 onPressed: () => setState(() => _selectedCell = null),
               ),
             ],
@@ -1389,12 +1381,12 @@ class _TableViewerPageState extends State<TableViewerPage> {
           decoration: InputDecoration(
             visualDensity: VisualDensity.standard,
             hintText: l10n.tableViewer_searchHint,
-            prefixIcon: const Icon(Symbols.search_rounded),
+            prefixIcon: AppIcon(AppIcons.magnifier),
             suffixIcon: _searchQuery.isEmpty
                 ? null
                 : IconButton(
                     tooltip: l10n.tableViewer_clearSearch,
-                    icon: const Icon(Symbols.close_rounded),
+                    icon: AppIcon(AppIcons.close),
                     onPressed: () {
                       _searchController.clear();
                       _onSearchChanged('');
@@ -1417,10 +1409,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
       color: scheme.surfaceContainerLow,
       child: Row(
         children: [
-          Icon(
+          AppIcon(
             _sortDirection == TableSortDirection.ascending
-                ? Symbols.arrow_upward_rounded
-                : Symbols.arrow_downward_rounded,
+                ? AppIcons.up
+                : AppIcons.down,
             size: 16,
             color: context.emphasis.selected,
           ),
@@ -1496,10 +1488,10 @@ class _TableViewerPageState extends State<TableViewerPage> {
           if (isSorted)
             Padding(
               padding: const EdgeInsets.only(left: 4),
-              child: Icon(
+              child: AppIcon(
                 _sortDirection == TableSortDirection.ascending
-                    ? Symbols.arrow_upward_rounded
-                    : Symbols.arrow_downward_rounded,
+                    ? AppIcons.up
+                    : AppIcons.down,
                 size: 16,
                 color: accent,
               ),

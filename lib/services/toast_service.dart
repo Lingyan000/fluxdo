@@ -833,13 +833,13 @@ class _ToastBadge extends StatelessWidget {
           painter: _CheckmarkPainter(progress: check, color: foreground),
         ),
       ),
-      _ToastKind.error => Icon(
-        Symbols.priority_high_rounded,
+      _ToastKind.error => AppIcon(
+        AppIcons.warning,
         size: 22,
         color: foreground,
       ),
-      _ToastKind.info => Icon(
-        Symbols.info_i_rounded,
+      _ToastKind.info => AppIcon(
+        AppIcons.about,
         size: 22,
         color: foreground,
       ),
@@ -853,7 +853,7 @@ class _ToastBadge extends StatelessWidget {
             strokeWidth: 2.5,
             color: foreground,
           ),
-          Icon(Symbols.arrow_downward_rounded, size: 16, color: foreground),
+          AppIcon(AppIcons.down, size: 16, color: foreground),
         ],
       ),
     };

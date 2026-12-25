@@ -53,6 +53,7 @@ import 'package:fluxdo_render/src/editor/widget/editor_caret.dart';
 import 'package:fluxdo_render/src/editor/widget/editor_table_grid.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ImageRun, ImageGridNode, LinkRun, TextRun, MentionRun, SelectionScope;
+import '../../helpers/app_icon_finder.dart';
 
 Future<void> _pump(
   WidgetTester tester,
@@ -217,6 +218,10 @@ class _NoCurrentUser extends CurrentUserNotifier {
   @override
   Future<User?> build() async => null;
 }
+
+Finder get _keyboardIcon => find.byWidgetPredicate(
+  (w) => w is AppIcon && w.icon == AppIcons.keyboard,
+);
 
 void main() {
   setUp(() => PlatformUtils.debugDesktopOverride = false);
@@ -1154,7 +1159,12 @@ void main() {
     expect(find.byType(UploadTaskCard), findsNothing);
     expect(find.textContaining(S.current.editorUploads_title), findsNothing);
     expect(find.text(S.current.common_retry), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(UploadGridTile),
+        matching: findAppIcon(AppIcons.reload),
+      ).last,
+    );
     await tester.pump();
     expect(find.byTooltip(S.current.common_cancel), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -2628,7 +2638,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(EmojiStickerPanel), findsOneWidget);
       expect(formats, findsOneWidget);
-      expect(find.byIcon(Symbols.keyboard_rounded), findsOneWidget);
+      expect(_keyboardIcon, findsOneWidget);
       expect(tester.getRect(formats).bottom, closeTo(toolbarBottom, .1));
 
       await tester.tap(keyboardToggle);
@@ -3798,7 +3808,7 @@ void main() {
       );
       final keyboardToggle = find.descendant(
         of: formats,
-        matching: find.byIcon(Symbols.keyboard_rounded),
+        matching: _keyboardIcon,
       );
 
       // 1. 键盘(305) → 表情：面板严格取当前真实 305dp，收键盘逐帧不跳高不缩窄。
@@ -3894,7 +3904,7 @@ void main() {
         );
         final keyboardToggle = find.descendant(
           of: formats,
-          matching: find.byIcon(Symbols.keyboard_rounded),
+          matching: _keyboardIcon,
         );
 
         // 1. 键盘 → 展开工具抽屉（键盘退下）
@@ -4357,7 +4367,7 @@ void main() {
         );
         final keyboardToggle = find.descendant(
           of: formats,
-          matching: find.byIcon(Symbols.keyboard_rounded),
+          matching: _keyboardIcon,
         );
 
         // 1. 首次零缓存按默认 350dp 打开表情 → 切回键盘进入 900ms 交接锁。

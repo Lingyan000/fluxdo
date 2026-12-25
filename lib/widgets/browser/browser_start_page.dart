@@ -52,8 +52,8 @@ class BrowserStartPage extends StatelessWidget {
             color: theme.colorScheme.surfaceContainerHigh,
             borderRadius: context.shapes.borderRadius(16),
           ),
-          child: Icon(
-            Symbols.explore_rounded,
+          child: AppIcon(
+            AppIcons.compass,
             size: 28,
             color: context.emphasis.accent,
           ),
@@ -170,7 +170,7 @@ class BrowserStartPage extends StatelessWidget {
           for (final page in pages.reversed.take(2))
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Symbols.tab_rounded),
+              leading: AppIcon(AppIcons.tab),
               title: Text(
                 page.title.isEmpty ? browserDisplayHost(page.url) : page.title,
                 maxLines: 1,
@@ -181,7 +181,7 @@ class BrowserStartPage extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: const Icon(Symbols.arrow_forward_rounded),
+              trailing: AppIcon(AppIcons.forward),
               onTap: () => onResume(page),
             ),
         ],
@@ -200,7 +200,7 @@ class BrowserStartPage extends StatelessWidget {
         for (final item in history.take(4))
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Symbols.history_rounded),
+            leading: AppIcon(AppIcons.history),
             title: Text(
               item.title.isEmpty ? browserDisplayHost(item.url) : item.title,
               maxLines: 1,
@@ -349,7 +349,7 @@ class _SiteMark extends StatelessWidget {
       ),
       child: ExcludeSemantics(
         child: host.isEmpty
-            ? Icon(Symbols.language_rounded, color: context.emphasis.accent)
+            ? AppIcon(AppIcons.network, color: context.emphasis.accent)
             : Text(
                 host.characters.first.toUpperCase(),
                 style: Theme.of(context).textTheme.titleMedium
@@ -380,8 +380,8 @@ class BrowserStartSearch extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
-              Icon(
-                Symbols.search_rounded,
+              AppIcon(
+                AppIcons.magnifier,
                 size: 22,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -396,7 +396,7 @@ class BrowserStartSearch extends StatelessWidget {
                   ),
                 ),
               ),
-              const Icon(Symbols.arrow_forward_rounded, size: 20),
+              AppIcon(AppIcons.forward, size: 20),
             ],
           ),
         ),

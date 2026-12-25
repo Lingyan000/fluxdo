@@ -808,11 +808,7 @@ class AiChatMessageItem extends StatelessWidget {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.error_rounded,
-              size: 16,
-              color: theme.colorScheme.error,
-            ),
+            AppIcon(AppIcons.error, size: 16, color: theme.colorScheme.error),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
@@ -832,8 +828,8 @@ class AiChatMessageItem extends StatelessWidget {
             height: 28,
             child: TextButton.icon(
               onPressed: onRetry,
-              icon: Icon(
-                Symbols.refresh_rounded,
+              icon: AppIcon(
+                AppIcons.reload,
                 size: 14,
                 color: context.emphasis.accent,
               ),
@@ -898,19 +894,19 @@ class AiChatMessageItem extends StatelessWidget {
         children: [
           if (onReplyImage != null)
             _ActionButton(
-              icon: Symbols.reply_rounded,
+              icon: AppIcons.reply,
               label: context.l10n.ai_replyToTopicLabel,
               color: color,
               onTap: () => onReplyImage!(finalAttachments.first),
             ),
           _ActionButton(
-            icon: Symbols.content_copy_rounded,
+            icon: AppIcons.copy,
             label: context.l10n.ai_copyImageLabel,
             color: color,
             onTap: () => _copyImageAttachment(context, finalAttachments.first),
           ),
           _ActionButton(
-            icon: Symbols.save_alt_rounded,
+            icon: AppIcons.download,
             label: ImageSaveUtils.actionLabel,
             color: color,
             onTap: () => _saveImageAttachment(context, finalAttachments.first),
@@ -923,14 +919,14 @@ class AiChatMessageItem extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _ActionButton(
-          icon: Symbols.image_rounded,
+          icon: AppIcons.photo,
           label: context.l10n.ai_exportImage,
           color: color,
           onTap: onShareAsImage,
         ),
         const SizedBox(width: 12),
         _ActionButton(
-          icon: Symbols.content_copy_rounded,
+          icon: AppIcons.copy,
           label: context.l10n.ai_copyLabel,
           color: color,
           onTap: onCopyText,
@@ -1193,7 +1189,7 @@ class _TappableImage extends StatelessWidget {
     height: 120,
     color: Colors.black12,
     alignment: Alignment.center,
-    child: const Icon(Symbols.broken_image_rounded),
+    child: AppIcon(AppIcons.imageBroken),
   );
 }
 
@@ -1250,7 +1246,7 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Symbols.auto_fix_high_rounded, size: 14, color: color),
+                  AppIcon(AppIcons.magicWand, size: 14, color: color),
                   const SizedBox(width: 6),
                   Text(
                     widget.optimizerName != null
@@ -1259,10 +1255,8 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
                     style: theme.textTheme.labelSmall?.copyWith(color: color),
                   ),
                   const SizedBox(width: 4),
-                  Icon(
-                    _expanded
-                        ? Symbols.expand_less_rounded
-                        : Symbols.expand_more_rounded,
+                  AppIcon(
+                    _expanded ? AppIcons.chevronUp : AppIcons.chevronDown,
                     size: 16,
                     color: color,
                   ),
@@ -1283,11 +1277,7 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(2),
-                        child: Icon(
-                          Symbols.content_copy_rounded,
-                          size: 14,
-                          color: color,
-                        ),
+                        child: AppIcon(AppIcons.copy, size: 14, color: color),
                       ),
                     ),
                   ],
@@ -1457,10 +1447,10 @@ class _ImageGenerationPlaceholderState
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
+                  AppIcon(
                     widget.stage == 'optimizing_prompt'
-                        ? Symbols.psychology_alt_rounded
-                        : Symbols.auto_awesome_rounded,
+                        ? AppIcons.thinking
+                        : AppIcons.assistant,
                     size: 32,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.7,
@@ -1553,17 +1543,15 @@ class _ThinkingBlockState extends State<_ThinkingBlock> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Symbols.psychology_alt_rounded, size: 14, color: color),
+                  AppIcon(AppIcons.thinking, size: 14, color: color),
                   const SizedBox(width: 6),
                   Text(
                     context.l10n.ai_thinkingLabel,
                     style: theme.textTheme.labelSmall?.copyWith(color: color),
                   ),
                   const SizedBox(width: 4),
-                  Icon(
-                    _expanded
-                        ? Symbols.expand_less_rounded
-                        : Symbols.expand_more_rounded,
+                  AppIcon(
+                    _expanded ? AppIcons.chevronUp : AppIcons.chevronDown,
                     size: 16,
                     color: color,
                   ),
@@ -1674,13 +1662,13 @@ class _AttachmentThumbnails extends StatelessWidget {
     width: size,
     height: size,
     color: Colors.black12,
-    child: const Icon(Symbols.image_rounded, size: 24),
+    child: AppIcon(AppIcons.photo, size: 24),
   );
 }
 
 /// 紧凑的操作按钮
 class _ActionButton extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final Color color;
   final VoidCallback? onTap;
@@ -1704,7 +1692,7 @@ class _ActionButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: color),
+            AppIcon(icon, size: 14, color: color),
             const SizedBox(width: 3),
             Text(label, style: TextStyle(fontSize: 11, color: color)),
           ],

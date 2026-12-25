@@ -286,7 +286,7 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
           padding: EdgeInsets.symmetric(horizontal: inset),
           child: Row(
             children: [
-              Icon(Symbols.book_ribbon_rounded, size: 24, color: foreground),
+              AppIcon(AppIcons.readLater, size: 24, color: foreground),
               const SizedBox(width: 8),
               Expanded(
                 child: Wrap(
@@ -319,7 +319,7 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
                   backgroundColor: colors.surfaceContainerHigh,
                   foregroundColor: colors.onSurface,
                 ),
-                icon: const Icon(Symbols.close_rounded, size: 20),
+                icon: AppIcon(AppIcons.close, size: 20),
               ),
             ],
           ),
@@ -401,13 +401,13 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
           IconButton(
             tooltip: l10n.previousPageTooltip,
             style: style,
-            icon: const Icon(Symbols.chevron_left_rounded),
+            icon: AppIcon(AppIcons.chevronLeft),
             onPressed: directions.previous ? () => _move(step, -1) : null,
           ),
           IconButton(
             tooltip: l10n.nextPageTooltip,
             style: style,
-            icon: const Icon(Symbols.chevron_right_rounded),
+            icon: AppIcon(AppIcons.chevronRight),
             onPressed: directions.next ? () => _move(step, 1) : null,
           ),
           const SizedBox(width: 8),
@@ -478,10 +478,7 @@ class _ReadLaterCard extends StatelessWidget {
                     IconButton(
                       onPressed: onRemove,
                       tooltip: context.l10n.common_remove,
-                      icon: const Icon(
-                        Symbols.delete_outline_rounded,
-                        size: 20,
-                      ),
+                      icon: AppIcon(AppIcons.trash, size: 20),
                     ),
                   ],
                 ),
@@ -541,8 +538,8 @@ class _ReadLaterCard extends StatelessWidget {
                           ),
                           child: Padding(
                             padding: const EdgeInsets.all(8),
-                            child: Icon(
-                              Symbols.arrow_forward_rounded,
+                            child: AppIcon(
+                              AppIcons.forward,
                               size: 18,
                               color: ColorContrast.onFilled(
                                 accent,
@@ -587,7 +584,7 @@ class _ProgressPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(AppIcons.book, size: 15, color: accent),
+              AppIcon(AppIcons.reading, size: 15, color: accent),
               const SizedBox(width: 5),
               Flexible(
                 child: FittedBox(

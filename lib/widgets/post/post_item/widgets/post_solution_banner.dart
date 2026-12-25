@@ -134,7 +134,7 @@ class _BannerHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Symbols.check_box_rounded, color: Colors.white, size: 18),
+          AppIcon(AppIcons.solved, color: Colors.white, size: 18),
           const SizedBox(width: 8),
           Text(
             context.l10n.post_topicSolved,
@@ -250,16 +250,16 @@ class _AnswerRow extends StatelessWidget {
                     ),
                   ),
                   if (hasContent)
-                    Icon(
+                    AppIcon(
                       expanded
-                          ? Symbols.expand_less_rounded
-                          : Symbols.expand_more_rounded,
+                          ? AppIcons.chevronUp
+                          : AppIcons.chevronDown,
                       size: 20,
                       color: theme.colorScheme.onSurfaceVariant,
                     )
                   else
-                    Icon(
-                      Symbols.arrow_forward_rounded,
+                    AppIcon(
+                      AppIcons.forward,
                       size: 18,
                       color: theme.colorScheme.onSurfaceVariant.withValues(
                         alpha: 0.6,

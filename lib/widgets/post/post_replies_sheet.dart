@@ -636,7 +636,7 @@ class _PostRepliesSheetContentState
                   height: 12,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Symbols.expand_more_rounded, size: 16),
+              : AppIcon(AppIcons.chevronDown, size: 16),
           label: Text(S.current.post_loadMoreReplies),
           style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
         ),

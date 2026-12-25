@@ -228,26 +228,26 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
     final actions = <Widget>[
       if (canReply)
         _PopoverActionButton(
-          icon: Symbols.reply_rounded,
+          icon: AppIcons.reply,
           label: context.l10n.common_reply,
           onTap: () => _select(context, BoostAuthorPopoverAction.reply),
         ),
       if (canViewAuthor)
         _PopoverActionButton(
-          icon: Symbols.person_rounded,
+          icon: AppIcons.profile,
           label: context.l10n.boost_authorProfile,
           onTap: () => _select(context, BoostAuthorPopoverAction.profile),
         ),
       if (canFlag)
         _PopoverActionButton(
-          icon: Symbols.flag_rounded,
+          icon: AppIcons.report,
           label: context.l10n.common_report,
           foregroundColor: theme.colorScheme.error,
           onTap: () => _select(context, BoostAuthorPopoverAction.flag),
         ),
       if (canDelete)
         _PopoverActionButton(
-          icon: Symbols.delete_rounded,
+          icon: AppIcons.trash,
           label: context.l10n.common_delete,
           foregroundColor: theme.colorScheme.error,
           onTap: () => _select(context, BoostAuthorPopoverAction.delete),
@@ -339,7 +339,7 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
 }
 
 class _PopoverActionButton extends StatelessWidget {
-  final IconData icon;
+  final AppCustomIcon icon;
   final String label;
   final Color? foregroundColor;
   final VoidCallback onTap;
@@ -366,7 +366,7 @@ class _PopoverActionButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 18, color: color),
+            AppIcon(icon, size: 18, color: color),
             const SizedBox(width: 4),
             Flexible(
               child: Text(

@@ -64,8 +64,8 @@ class _ThreadEntryCard extends StatelessWidget {
                     fallbackText: lastUser.username,
                   )
                 else
-                  Icon(
-                    Symbols.forum_rounded,
+                  AppIcon(
+                    AppIcons.chat,
                     size: 20,
                     color: context.emphasis.accent,
                   ),
@@ -121,8 +121,8 @@ class _ThreadEntryCard extends StatelessWidget {
                       color: theme.colorScheme.outline,
                     ),
                   ),
-                Icon(
-                  Symbols.chevron_right_rounded,
+                AppIcon(
+                  AppIcons.chevronRight,
                   size: 18,
                   color: theme.colorScheme.outline,
                 ),
@@ -236,8 +236,8 @@ class _AddReactionChip extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Icon(
-            Symbols.add_reaction_rounded,
+          child: AppIcon(
+            AppIcons.react,
             size: 17,
             color: theme.colorScheme.onSurfaceVariant,
           ),

@@ -88,8 +88,8 @@ class _HttpProxyCardInner extends StatelessWidget {
                         ? context.l10n.httpProxy_enabledDesc(proxySettings.protocol.displayName)
                         : context.l10n.httpProxy_disabledDesc,
               ),
-              secondary: Icon(
-                Symbols.vpn_key_rounded,
+              secondary: AppIcon(
+                AppIcons.key,
                 color: (vpnLocked ? isSuppressedByVpn : proxySettings.enabled)
                     ? context.emphasis.selected
                     : theme.colorScheme.onSurfaceVariant,
@@ -128,28 +128,28 @@ class _HttpProxyCardInner extends StatelessWidget {
             ),
             if (proxySettings.hasServer || proxySettings.enabled) ...[
               ListTile(
-                leading: const Icon(Symbols.dns_rounded),
+                leading: AppIcon(AppIcons.storage),
                 title: Text(context.l10n.httpProxy_server),
                 subtitle: Text(
                   proxySettings.host.isNotEmpty
                       ? _buildProxySummary(proxySettings)
                       : context.l10n.common_notConfigured,
                 ),
-                trailing: const Icon(Symbols.edit_rounded, size: 20),
+                trailing: AppIcon(AppIcons.compose, size: 20),
                 onTap: () => _showProxyConfigDialog(context, proxySettings),
               ),
               if (!proxySettings.isShadowsocks &&
                   proxySettings.username != null &&
                   proxySettings.username!.isNotEmpty)
                 ListTile(
-                  leading: const Icon(Symbols.person_rounded),
+                  leading: AppIcon(AppIcons.profile),
                   title: Text(context.l10n.httpProxy_auth),
                   subtitle: Text(context.l10n.httpProxy_username(proxySettings.username!)),
                 ),
               Column(
                 children: [
                   ListTile(
-                    leading: Icon(
+                    leading: AppIcon(
                       _resolveTestIcon(isTesting, testResult),
                       color: _resolveTestColor(theme, isTesting, testResult),
                     ),
@@ -174,8 +174,8 @@ class _HttpProxyCardInner extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: Row(
                         children: [
-                          Icon(
-                            Symbols.hub_rounded,
+                          AppIcon(
+                            AppIcons.nodes,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -199,8 +199,8 @@ class _HttpProxyCardInner extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.info_rounded,
+                    AppIcon(
+                      AppIcons.about,
                       size: 16,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -328,7 +328,7 @@ class _HttpProxyCardInner extends StatelessWidget {
                                   : S.current.httpProxy_ssImportSuccess,
                             );
                           },
-                          icon: const Icon(Symbols.download_rounded),
+                          icon: AppIcon(AppIcons.download),
                           label: Text(S.current.httpProxy_importSsLink),
                         ),
                       ),
@@ -550,14 +550,14 @@ class _HttpProxyCardInner extends StatelessWidget {
     return '${settings.protocol.displayName} · ${settings.host}:${settings.port}';
   }
 
-  IconData _resolveTestIcon(bool isTesting, ProxyTestResult? testResult) {
+  AppIconSpec _resolveTestIcon(bool isTesting, ProxyTestResult? testResult) {
     if (isTesting) {
-      return Symbols.network_check_rounded;
+      return AppIcons.diagnose;
     }
     if (testResult == null) {
-      return Symbols.checklist_rtl_rounded;
+      return AppIcons.checklist;
     }
-    return testResult.success ? Symbols.check_circle_rounded : Symbols.error_rounded;
+    return testResult.success ? AppIcons.checkCircle : AppIcons.error;
   }
 
   Color? _resolveTestColor(

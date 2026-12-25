@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,7 +41,7 @@ List<PopupMenuEntry<double>> buildPlaybackSpeedMenuItems(
             SizedBox(
               width: 24,
               child: speed == current
-                  ? Icon(Icons.check_rounded, size: 18, color: checkColor)
+                  ? AppIcon(AppIcons.check, size: 18, color: checkColor)
                   : null,
             ),
             Text(

@@ -376,13 +376,13 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
             ? FilledButton.icon(
                 onPressed: _isLoading ? null : _accept,
                 icon: _accepted && !_revoked
-                    ? const Icon(Symbols.check_rounded, size: 16)
+                    ? AppIcon(AppIcons.check, size: 16)
                     : const SizedBox.shrink(),
                 label: Text(widget.acceptLabel),
               )
             : OutlinedButton.icon(
                 onPressed: _isLoading ? null : _accept,
-                icon: const Icon(Symbols.check_rounded, size: 16),
+                icon: AppIcon(AppIcons.check, size: 16),
                 label: Text(widget.acceptLabel),
               ),
       );
@@ -405,7 +405,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
               )
             : OutlinedButton.icon(
                 onPressed: _isLoading ? null : _revoke,
-                icon: const Icon(Symbols.check_rounded, size: 16),
+                icon: AppIcon(AppIcons.check, size: 16),
                 label: Text(widget.revokeLabel),
               ),
       );
@@ -437,7 +437,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
         if (_acceptedCount > 0)
           _buildCountToggle(
             theme,
-            icon: Symbols.account_circle_rounded,
+            icon: AppIcons.account,
             count: _acceptedCount,
             active: !_showNotAccepted,
             onTap: () => _selectTab(false),
@@ -453,7 +453,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
         if (_notAcceptedCount > 0)
           _buildCountToggle(
             theme,
-            icon: Symbols.cancel_rounded,
+            icon: AppIcons.cancelCircle,
             count: _notAcceptedCount,
             active: _showNotAccepted,
             onTap: () => _selectTab(true),
@@ -481,7 +481,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
 
   Widget _buildCountToggle(
     ThemeData theme, {
-    required IconData icon,
+    required AppIconSpec icon,
     required int count,
     required bool active,
     required VoidCallback onTap,
@@ -497,7 +497,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            AppIcon(
               icon,
               size: 16,
               color: active ? color : theme.colorScheme.onSurfaceVariant,

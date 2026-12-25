@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -237,9 +238,9 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
                       selectedTileColor: theme.colorScheme.primary.withValues(
                         alpha: 0.10,
                       ),
-                      leading: const CircleAvatar(
+                      leading: CircleAvatar(
                         radius: 14,
-                        child: Icon(Icons.group_rounded, size: 16),
+                        child: AppIcon(AppIcons.people, size: 16),
                       ),
                       title: Text(g.name),
                       subtitle: (g.fullName == null || g.fullName!.isEmpty)
@@ -319,7 +320,7 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
             decoration: InputDecoration(
               isDense: true,
               hintText: S.current.pm_recipientHint,
-              prefixIcon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.addUser, size: 20),
               suffixIcon: _loading
                   ? const Padding(
                       padding: EdgeInsets.all(12),

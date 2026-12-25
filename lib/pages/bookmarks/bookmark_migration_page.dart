@@ -336,10 +336,8 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
         actions: [
           IconButton(
             tooltip: context.l10n.cloudBookmark_migrateBatchOptions,
-            icon: Icon(
-              _showBatchOptions
-                  ? Symbols.expand_less_rounded
-                  : Symbols.tune_rounded,
+            icon: AppIcon(
+              _showBatchOptions ? AppIcons.chevronUp : AppIcons.tune,
               size: 20,
             ),
             onPressed: _isBusy
@@ -359,8 +357,8 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
             child: Row(
               children: [
-                Icon(
-                  Symbols.shield_rounded,
+                AppIcon(
+                  AppIcons.shield,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -477,7 +475,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                   )
                 : _loadedTopics.isEmpty
                 ? AppEmptyState(
-                    icon: const AppEmptyIcon(Symbols.bookmarks_rounded),
+                    icon: AppEmptyIcon(AppIcons.bookmarks),
                     title: context.l10n.bookmarks_empty,
                   )
                 : ListView.separated(
@@ -495,10 +493,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                             child: Center(
                               child: OutlinedButton.icon(
                                 onPressed: _isBusy ? null : _loadNextPage,
-                                icon: const Icon(
-                                  Symbols.refresh_rounded,
-                                  size: 18,
-                                ),
+                                icon: AppIcon(AppIcons.reload, size: 18),
                                 label: Text(context.l10n.common_retry),
                               ),
                             ),
@@ -589,10 +584,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                             : _startImportAll,
                         icon: _importingAll
                             ? const LoadingSpinner(size: 16)
-                            : const Icon(
-                                Symbols.download_rounded,
-                                size: 18,
-                              ),
+                            : AppIcon(AppIcons.download, size: 18),
                         label: Text(
                           _importingAll
                               ? context.l10n.cloudBookmark_migrateAllRunning
@@ -604,10 +596,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                       children: [
                         OutlinedButton.icon(
                           onPressed: _isBusy ? null : _startImportAll,
-                          icon: const Icon(
-                            Symbols.download_rounded,
-                            size: 18,
-                          ),
+                          icon: AppIcon(AppIcons.download, size: 18),
                           label: Text(
                             context.l10n.cloudBookmark_migrateAllShort,
                           ),
@@ -618,8 +607,8 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                             onPressed: _isBusy ? null : _startImportSelected,
                             icon: _importingSelected
                                 ? const LoadingSpinner(size: 16)
-                                : const Icon(
-                                    Symbols.move_to_inbox_rounded,
+                                : AppIcon(
+                                    AppIcons.inbox,
                                     size: 18,
                                   ),
                             label: Text(

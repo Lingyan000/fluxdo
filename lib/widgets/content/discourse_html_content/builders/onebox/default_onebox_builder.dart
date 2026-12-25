@@ -124,7 +124,7 @@ Widget _buildWithThumbnail({
           imageUrl: thumbnailUrl,
           size: 80,
           borderRadius: 6,
-          fallbackIcon: Symbols.image_rounded,
+          fallbackIcon: AppIcons.photo,
         ),
       ),
     ],

@@ -16,9 +16,9 @@ Future<bool> showMetaverseConnectConfirmation(
     title: context.l10n.metaverse_nativeLoginTitle(manifest.localizedName(context.l10n.localeName)),
     message: context.l10n.metaverse_nativeLoginAccess,
     details: SegmentedCardGroup(children: [
-      ListTile(leading: const Icon(Symbols.person_rounded),
+      ListTile(leading: AppIcon(AppIcons.profile),
         title: Text(context.l10n.metaverse_nativeLoginAccount(username))),
-      ListTile(leading: const Icon(Symbols.public_rounded),
+      ListTile(leading: AppIcon(AppIcons.network),
         title: Text(manifest.localizedName(context.l10n.localeName)), subtitle: Text(callback.host)),
     ]),
     onApprove: () async => true,

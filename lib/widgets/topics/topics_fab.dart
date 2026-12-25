@@ -265,7 +265,7 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                                     ?.merge(refreshStyle) ??
                                 refreshStyle,
                             onPressed: widget.onRefresh,
-                            icon: const Icon(Symbols.refresh_rounded),
+                            icon: AppIcon(AppIcons.reload),
                           ),
                         ),
                       ),
@@ -293,8 +293,8 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                       tooltip: _expanded
                           ? context.l10n.common_close
                           : context.l10n.topicsScreen_createTopic,
-                      icon: const Icon(Symbols.add_rounded),
-                      closeIcon: const Icon(Symbols.close_rounded),
+                      icon: AppIcon(AppIcons.add),
+                      closeIcon: AppIcon(AppIcons.close),
                       onPressed: _toggle,
                     ),
                   ),
@@ -395,12 +395,12 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                         items: [
                           M3eFabMenuItem(
                             label: Text(context.l10n.topicsScreen_myDrafts),
-                            icon: const Icon(Symbols.drafts_rounded, size: 24),
+                            icon: AppIcon(AppIcons.draft, size: 24),
                             onPressed: () => _select(widget.onOpenDrafts),
                           ),
                           M3eFabMenuItem(
                             label: Text(context.l10n.topicsScreen_createTopic),
-                            icon: const Icon(Symbols.edit_rounded, size: 24),
+                            icon: AppIcon(AppIcons.compose, size: 24),
                             onPressed: () => _select(widget.onCreateTopic),
                           ),
                         ],

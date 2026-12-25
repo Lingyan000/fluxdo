@@ -105,8 +105,8 @@ class _ProgressGestureMenuSettingsPageState
             value: longPressEnabled,
             title: Text(l10n.progressGesture_longPressEnable),
             subtitle: Text(l10n.progressGesture_longPressEnableDesc),
-            secondary: Icon(
-              Symbols.fingerprint_rounded,
+            secondary: AppIcon(
+              AppIcons.fingerprint,
               color: context.emphasis.accent,
             ),
             onChanged: (v) => ref
@@ -430,7 +430,7 @@ class _PreviewAreaState extends State<_PreviewArea> {
       child: SizedBox(
         width: 48,
         height: 48,
-        child: Icon(
+        child: AppIcon(
           meta.icon,
           size: 22,
           color: dragging
@@ -523,8 +523,8 @@ class _PreviewAreaState extends State<_PreviewArea> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.delete_rounded,
+            AppIcon(
+              AppIcons.trash,
               size: 22,
               color: active
                   ? theme.colorScheme.onError
@@ -559,8 +559,8 @@ class _EmptyPreview extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.touch_app_rounded,
+              AppIcon(
+                AppIcons.fingerTap,
                 size: 20,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -606,7 +606,7 @@ class _AvailableTile extends StatelessWidget {
           shape: context.shapes.circle(),
         ),
         alignment: Alignment.center,
-        child: Icon(
+        child: AppIcon(
           meta.icon,
           size: 20,
           color: enabled
@@ -615,8 +615,8 @@ class _AvailableTile extends StatelessWidget {
         ),
       ),
       title: Text(meta.label),
-      trailing: Icon(
-        Symbols.add_circle_rounded,
+      trailing: AppIcon(
+        AppIcons.plusCircle,
         color: enabled ? context.emphasis.selected : theme.colorScheme.outline,
       ),
       onTap: enabled ? onTap : null,

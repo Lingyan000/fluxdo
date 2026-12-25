@@ -76,8 +76,8 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
       ? context.l10n.post_foldFullText
       : context.l10n.post_unfoldFullText;
 
-  IconData get _chevron =>
-      _expanded ? Symbols.expand_less_rounded : Symbols.expand_more_rounded;
+  AppIconSpec get _chevron =>
+      _expanded ? AppIcons.chevronUp : AppIcons.chevronDown;
 
   Future<void> _shareTopic() async {
     final box = context.findRenderObject() as RenderBox;
@@ -106,7 +106,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
         username.isNotEmpty) {
       return IconButton(
         tooltip: context.l10n.post_sendPmTitle(username),
-        icon: const Icon(Symbols.mail_rounded),
+        icon: AppIcon(AppIcons.mail),
         onPressed: () => composeMessageToUser(
           context: context,
           username: username,
@@ -120,7 +120,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
             true) {
       return IconButton(
         tooltip: context.l10n.common_share,
-        icon: const Icon(Symbols.share_rounded),
+        icon: AppIcon(AppIcons.share),
         onPressed: _shareTopic,
       );
     }
@@ -150,7 +150,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
     final warning = flagged || widget.message.urgent;
     final Color tint;
     final Color accent;
-    final IconData icon;
+    final AppIconSpec icon;
     if (warning) {
       final orange = theme.appColors.orange;
       tint = orange;
@@ -160,11 +160,11 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
               colors.onSurface.withValues(alpha: 0.33),
               orange.shade900,
             );
-      icon = flagged ? Symbols.flag_rounded : Symbols.warning_rounded;
+      icon = flagged ? AppIcons.report : AppIcons.warning;
     } else {
       tint = context.emphasis.accent;
       accent = tint;
-      icon = Symbols.info_rounded;
+      icon = AppIcons.about;
     }
     final body = theme.textTheme.bodyMedium!.copyWith(
       fontSize: 13.5,
@@ -204,7 +204,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
                   ?_action(),
                   IconButton(
                     tooltip: context.l10n.common_close,
-                    icon: const Icon(Symbols.close_rounded),
+                    icon: AppIcon(AppIcons.close),
                     onPressed: widget.onClose,
                   ),
                 ],
@@ -221,7 +221,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
     );
   }
 
-  Widget _headline(IconData icon, TextStyle style) {
+  Widget _headline(AppIconSpec icon, TextStyle style) {
     final summary = _summary(context.l10n);
     final message = widget.message;
     const inset = 11.0;
@@ -233,7 +233,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
         padding: const EdgeInsetsDirectional.fromSTEB(inset, inset, 0, inset),
         child: Row(
           children: [
-            Icon(icon, size: iconSize, color: style.color),
+            AppIcon(icon, size: iconSize, color: style.color),
             const SizedBox(width: gap),
             Flexible(
               child: Text(
@@ -245,7 +245,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
             ),
             if (expandable) ...[
               const SizedBox(width: 5),
-              Icon(_chevron, size: 16, color: style.color),
+              AppIcon(_chevron, size: 16, color: style.color),
             ],
           ],
         ),

@@ -65,7 +65,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 主题模式 ───────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_themeMode,
-      icon: Symbols.brightness_6_rounded,
+      icon: AppIcons.themeMode,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -127,7 +127,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 主题 ───────────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_theme,
-      icon: Symbols.color_lens_rounded,
+      icon: AppIcons.palette,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -154,13 +154,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 节日主题 ───────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_festival,
-      icon: Symbols.celebration_rounded,
+      icon: AppIcons.festival,
       items: [
         SwitchModel(
           id: 'festivalEnabled',
           title: l10n.appearance_festival,
           subtitle: l10n.appearance_festivalDesc,
-          icon: Symbols.festival_rounded,
+          icon: AppIcons.festival,
           getValue: (ref) => ref.watch(themeProvider).festivalEnabled,
           onChanged: (ref, v) =>
               ref.read(themeProvider.notifier).setFestivalEnabled(v),
@@ -169,7 +169,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
           id: 'festivalGreeting',
           title: l10n.appearance_festivalGreeting,
           subtitle: l10n.appearance_festivalGreetingDesc,
-          icon: Symbols.waving_hand_rounded,
+          icon: AppIcons.wave,
           enabledWhen: (ref) => ref.watch(themeProvider).festivalEnabled,
           getValue: (ref) => ref.watch(themeProvider).festivalGreetingEnabled,
           onChanged: (ref, v) =>
@@ -179,7 +179,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
           id: 'festivalDecor',
           title: l10n.appearance_festivalDecor,
           subtitle: l10n.appearance_festivalDecorDesc,
-          icon: Symbols.auto_awesome_rounded,
+          icon: AppIcons.assistant,
           enabledWhen: (ref) => ref.watch(themeProvider).festivalEnabled,
           getValue: (ref) => ref.watch(themeProvider).festivalDecorEnabled,
           onChanged: (ref, v) =>
@@ -189,7 +189,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
           ActionModel(
             id: 'festivalDebugPreview',
             title: l10n.appearance_festivalDebugPreview,
-            icon: Symbols.bug_report_rounded,
+            icon: AppIcons.debug,
             getDynamicSubtitle: (ref) {
               final id = ref.watch(themeProvider).debugFestivalId;
               final festival = FestivalCalendar.all
@@ -211,7 +211,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 圆角风格 ───────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_shape,
-      icon: Symbols.rounded_corner_rounded,
+      icon: AppIcons.corner,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -225,13 +225,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 表面质感 ───────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_surfaceStyle,
-      icon: Symbols.contrast_rounded,
+      icon: AppIcons.contrast,
       items: [
         SwitchModel(
           id: 'black',
           title: l10n.appearance_modeBlack,
           subtitle: l10n.appearance_blackDesc,
-          icon: Symbols.dark_mode_rounded,
+          icon: AppIcons.darkMode,
           // 固定配色主题的深色底往往就是主题特色，由主题声明是否支持
           enabledWhen: (ref) =>
               ref.watch(themeProvider).themeSpec.supportsPureBlack,
@@ -245,7 +245,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 自定义背景 ──────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_customBackground,
-      icon: Symbols.wallpaper_rounded,
+      icon: AppIcons.photo,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -259,7 +259,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 应用图标（仅 iOS/Android）────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_appIcon,
-      icon: Symbols.app_shortcut_rounded,
+      icon: AppIcons.appBadge,
       wrapInCard: false,
       items: [
         PlatformConditionalModel(
@@ -331,7 +331,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 字体 ──────────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_font,
-      icon: Symbols.font_download_rounded,
+      icon: AppIcons.textSize,
       items: [
         CustomModel(
           id: 'fontBody',
@@ -354,7 +354,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 表情风格 ──────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_emojiStyle,
-      icon: Symbols.add_reaction_rounded,
+      icon: AppIcons.smile,
       items: [
         CustomModel(
           id: 'emojiStyle',
@@ -368,14 +368,14 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 屏幕帧率（仅 Android）──────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_displayMode,
-      icon: Symbols.monitor_rounded,
+      icon: AppIcons.display,
       items: [
         PlatformConditionalModel(
           condition: () => !kIsWeb && Platform.isAndroid,
           inner: ActionModel(
             id: 'displayMode',
             title: l10n.appearance_displayMode,
-            icon: Symbols.monitor_heart_rounded,
+            icon: AppIcons.pulse,
             getDynamicSubtitle: (ref) {
               final rate = ref
                   .watch(preferencesProvider)
@@ -393,13 +393,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 卡片样式(容器分组:话题卡/未来其他卡片样式入口)──────────
     SettingsGroup(
       title: l10n.appearance_cardStyleGroup,
-      icon: Symbols.style_rounded,
+      icon: AppIcons.cards,
       items: [
         ActionModel(
           id: 'topicCardStyle',
           title: l10n.topicCardStyle_title,
           subtitle: l10n.topicCardStyle_desc,
-          icon: Symbols.view_agenda_rounded,
+          icon: AppIcons.cards,
           onTap: (context, ref) => Navigator.push(
             context,
             InteractionPageRoute(
@@ -411,7 +411,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
           id: 'contentDisplayStyle',
           title: l10n.contentDisplayStyle_title,
           subtitle: l10n.contentDisplayStyle_desc,
-          icon: Symbols.article_rounded,
+          icon: AppIcons.article,
           onTap: (context, ref) => Navigator.push(
             context,
             InteractionPageRoute(
@@ -425,13 +425,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 转场与手势 ──────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_motion,
-      icon: Symbols.swipe_right_rounded,
+      icon: AppIcons.swipe,
       items: [
         ActionModel(
           id: 'pageTransition',
           title: l10n.appearance_pageTransition,
           subtitle: l10n.appearance_pageTransitionDesc,
-          icon: Symbols.animation_rounded,
+          icon: AppIcons.motion,
           getDynamicSubtitle: (ref) => _pageTransitionLabel(
             context.l10n,
             ref.watch(preferencesProvider).pageTransitionStyle,
@@ -444,7 +444,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
             id: 'predictiveBackMode',
             title: l10n.appearance_predictiveBack,
             subtitle: l10n.appearance_predictiveBackDesc,
-            icon: Symbols.arrow_back_ios_new_rounded,
+            icon: AppIcons.back,
             getDynamicSubtitle: (ref) => _predictiveBackModeLabel(
               context.l10n,
               ref.watch(preferencesProvider).predictiveBackMode,
@@ -459,7 +459,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
             id: 'fullscreenSwipeBack',
             title: l10n.preferences_fullscreenSwipeBack,
             subtitle: l10n.preferences_fullscreenSwipeBackDesc,
-            icon: Symbols.swipe_right_rounded,
+            icon: AppIcons.swipe,
             getValue: (ref) =>
                 ref.watch(preferencesProvider).fullscreenSwipeBack,
             onChanged: (ref, v) => ref
@@ -473,13 +473,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── M3E 风格 ─────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_m3eStyle,
-      icon: Symbols.animation_rounded,
+      icon: AppIcons.motion,
       items: [
         SwitchModel(
           id: 'm3eStyle',
           title: l10n.appearance_m3eStyle,
           subtitle: l10n.appearance_m3eStyleDesc,
-          icon: Symbols.animation_rounded,
+          icon: AppIcons.motion,
           getValue: (ref) => ref.watch(themeProvider).m3eEnabled,
           onChanged: (ref, v) =>
               ref.read(themeProvider.notifier).setM3eEnabled(v),
@@ -490,13 +490,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 玻璃组件 ──────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_glass,
-      icon: Symbols.blur_on_rounded,
+      icon: AppIcons.blur,
       items: [
         SwitchModel(
           id: 'glassEnabled',
           title: l10n.appearance_glassEnabled,
           subtitle: l10n.appearance_glassScope,
-          icon: Symbols.blur_on_rounded,
+          icon: AppIcons.blur,
           getValue: (ref) => ref.watch(preferencesProvider).glassEnabled,
           onChanged: (ref, value) =>
               ref.read(preferencesProvider.notifier).setGlassEnabled(value),
@@ -577,13 +577,13 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
     // ── 对话框模糊 ──────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_dialogBlur,
-      icon: Symbols.blur_on_rounded,
+      icon: AppIcons.blur,
       items: [
         SwitchModel(
           id: 'dialogBlur',
           title: l10n.appearance_dialogBlur,
           subtitle: l10n.appearance_dialogBlurDesc,
-          icon: Symbols.blur_on_rounded,
+          icon: AppIcons.blur,
           getValue: (ref) => ref.watch(preferencesProvider).dialogBlur,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setDialogBlur(v),
@@ -656,7 +656,7 @@ Future<void> _showPageTransitionDialog(
             title: Text(_pageTransitionLabel(l10n, option)),
             subtitle: Text(_pageTransitionDesc(l10n, option)),
             trailing: option == current
-                ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
+                ? AppIcon(AppIcons.check, color: ctx.emphasis.accent)
                 : null,
             onTap: () => Navigator.pop(ctx, option),
           ),
@@ -686,7 +686,7 @@ Future<void> _showPredictiveBackModeDialog(
             title: Text(_predictiveBackModeLabel(l10n, option)),
             subtitle: Text(_predictiveBackModeDesc(l10n, option)),
             trailing: option == current
-                ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
+                ? AppIcon(AppIcons.check, color: ctx.emphasis.accent)
                 : null,
             onTap: () => Navigator.pop(ctx, option),
           ),
@@ -1132,9 +1132,9 @@ class _ThemeModeCard extends StatelessWidget {
   Widget build(BuildContext context) => _AppearanceChoiceCard(
     label: label,
     labelIcon: switch (mode) {
-      ThemeMode.system => Symbols.auto_mode_rounded,
-      ThemeMode.light => Symbols.light_mode_rounded,
-      ThemeMode.dark => Symbols.dark_mode_rounded,
+      ThemeMode.system => AppIcons.contrast,
+      ThemeMode.light => AppIcons.lightMode,
+      ThemeMode.dark => AppIcons.darkMode,
     },
     preview: _buildPreview(),
     selected: isSelected,
@@ -1443,8 +1443,8 @@ class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
       child: Column(
         children: [
           M3eSwitchListTile(
-            secondary: Icon(
-              Symbols.wallpaper_rounded,
+            secondary: AppIcon(
+              AppIcons.photo,
               color: transparent ? context.emphasis.selected : cs.onSurfaceVariant,
             ),
             title: Text(l10n.appearance_styleTransparent),
@@ -1499,7 +1499,7 @@ class _BackgroundControls extends ConsumerWidget {
         const SizedBox(height: 8),
         // ── 遮罩透明度（按当前亮度调节，明暗分开记忆）──
         _SliderRow(
-          icon: Symbols.opacity_rounded,
+          icon: AppIcons.droplet,
           label:
               '${l10n.appearance_bgScrim} · ${brightness == Brightness.dark ? l10n.appearance_modeDark : l10n.appearance_modeLight}',
           value: background.scrimFor(brightness),
@@ -1510,7 +1510,7 @@ class _BackgroundControls extends ConsumerWidget {
         ),
         // ── 背景模糊 ──
         _SliderRow(
-          icon: Symbols.blur_on_rounded,
+          icon: AppIcons.blur,
           label: l10n.appearance_bgBlur,
           value: background.blurSigma,
           max: AppBackground.maxBlurSigma,
@@ -1645,8 +1645,8 @@ class _BackgroundImagePreviewRowState extends State<BackgroundImagePreviewRow> {
                     gaplessPlayback: true,
                     errorBuilder: (_, _, _) => ColoredBox(
                       color: cs.surfaceContainerHighest,
-                      child: Icon(
-                        Symbols.broken_image_rounded,
+                      child: AppIcon(
+                        AppIcons.imageBroken,
                         color: cs.onSurfaceVariant,
                       ),
                     ),
@@ -1654,8 +1654,8 @@ class _BackgroundImagePreviewRowState extends State<BackgroundImagePreviewRow> {
                 : ColoredBox(
                     color: cs.surfaceContainerHighest,
                     child: isMissing
-                        ? Icon(
-                            Symbols.broken_image_rounded,
+                        ? AppIcon(
+                            AppIcons.imageBroken,
                             color: cs.onSurfaceVariant,
                           )
                         : null,
@@ -1681,7 +1681,7 @@ class _BackgroundImagePreviewRowState extends State<BackgroundImagePreviewRow> {
 }
 
 class _SliderRow extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final double value;
   final double max;
@@ -1703,7 +1703,7 @@ class _SliderRow extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 20, color: cs.onSurfaceVariant),
+            AppIcon(icon, size: 20, color: cs.onSurfaceVariant),
             const SizedBox(width: 12),
             Expanded(
               child: Text(label, style: Theme.of(context).textTheme.bodyMedium),

@@ -34,6 +34,7 @@ import 'package:fluxdo/widgets/browser/browser_dock_motion.dart';
 import 'package:fluxdo/widgets/browser/browser_web_viewport.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 import '../support/browser_test_platform.dart';
 import '../support/cf_test_platform.dart';
@@ -279,6 +280,36 @@ void main() {
     await CfTestPlatform().initialize(cookieDirectory: directory.absolute.path);
     await WebViewCookiePriming.instance.prime(_url);
     CookieStoreObserver.instance.resetForTest();
+  });
+
+  testWidgets('桌面地址栏和更多菜单同步显示收藏状态，恢复标签页与浏览历史使用不同图标', (tester) async {
+    final h = _Harness();
+    await h.mount(
+      tester,
+      desktop: true,
+      withToast: true,
+      size: const Size(1120, 760),
+    );
+    final l10n = h.navigator.currentContext!.l10n;
+    final closed = h.tabs.openInBackground(Uri.parse('https://dart.dev/'))!;
+    h.tabs.closeBrowserPage(closed, remember: true);
+    await tester.pumpAndSettle();
+
+    final star = findAppIcon(AppIcons.star);
+    expect(tester.widget<AppIcon>(star).fill, 0);
+    await tester.tap(star);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppIcon>(star).fill, 1);
+
+    await tester.tap(find.byKey(const ValueKey('browser-menu')));
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<AppIcon>(star).map((icon) => icon.fill), [1, 1]);
+    expect(findAppIcon(AppIcons.history), findsOneWidget);
+    expect(findAppIcon(AppIcons.reopenTab), findsOneWidget);
+    await tester.tap(find.text(l10n.webview_removeBookmark));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppIcon>(star).fill, 0);
+    await h.dispose(tester);
   });
 
   testWidgets('桌面从帖子进入后就地编辑地址，方向键选择收藏，返回与继续浏览保留网页', (tester) async {
@@ -1055,7 +1086,7 @@ void main() {
       expect(
         find.descendant(
           of: button,
-          matching: find.byIcon(Symbols.filter_none_rounded),
+          matching: findAppIcon(AppIcons.tabs),
         ),
         findsOneWidget,
       );

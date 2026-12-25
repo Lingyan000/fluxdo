@@ -969,8 +969,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
       ),
       child: Row(
         children: [
-          Icon(
-            isSuspended ? Symbols.block_rounded : Symbols.mic_off_rounded,
+          AppIcon(
+            isSuspended ? AppIcons.block : AppIcons.microphoneOff,
             size: 16,
             color: color,
           ),
@@ -992,12 +992,12 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   /// 位置 / 网站（带图标，对齐网页 location-and-website 行）
   Widget _buildLocationWebsite(ThemeData theme, User user) {
     final items = <Widget>[];
-    void add(IconData icon, String text) {
+    void add(AppIconSpec icon, String text) {
       items.add(
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
+            AppIcon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(width: 4),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 220),
@@ -1016,14 +1016,14 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     }
 
     if (user.location?.isNotEmpty ?? false) {
-      add(Symbols.location_on_rounded, user.location!);
+      add(AppIcons.location, user.location!);
     }
     final site = (user.websiteName?.isNotEmpty ?? false)
         ? user.websiteName!
         : (user.website?.isNotEmpty ?? false)
         ? user.website!
         : null;
-    if (site != null) add(Symbols.link_rounded, site);
+    if (site != null) add(AppIcons.link, site);
 
     if (items.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -1183,7 +1183,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
       primary.add(
         FilledButton.icon(
           onPressed: _openChat,
-          icon: const Icon(Symbols.chat_rounded, size: 18),
+          icon: AppIcon(AppIcons.chat, size: 18),
           label: Text(S.current.userCard_chat),
         ),
       );
@@ -1193,12 +1193,12 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
         canChat
             ? FilledButton.tonalIcon(
                 onPressed: _composeMessage,
-                icon: const Icon(Symbols.mail_rounded, size: 18),
+                icon: AppIcon(AppIcons.mail, size: 18),
                 label: Text(S.current.userProfile_message),
               )
             : FilledButton.icon(
                 onPressed: _composeMessage,
-                icon: const Icon(Symbols.mail_rounded, size: 18),
+                icon: AppIcon(AppIcons.mail, size: 18),
                 label: Text(S.current.userProfile_message),
               ),
       );
@@ -1208,12 +1208,12 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
         _isFollowed
             ? OutlinedButton.icon(
                 onPressed: _followLoading ? null : _toggleFollow,
-                icon: const Icon(Symbols.how_to_reg_rounded, size: 18),
+                icon: AppIcon(AppIcons.followedUser, size: 18),
                 label: Text(S.current.userProfile_followed),
               )
             : FilledButton.tonalIcon(
                 onPressed: _followLoading ? null : _toggleFollow,
-                icon: const Icon(Symbols.person_add_alt_rounded, size: 18),
+                icon: AppIcon(AppIcons.addUser, size: 18),
                 label: Text(S.current.userProfile_follow),
               ),
       );
@@ -1246,10 +1246,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(40),
             ),
-            icon: Icon(
-              isFiltering
-                  ? Symbols.filter_list_off_rounded
-                  : Symbols.filter_list_rounded,
+            icon: AppIcon(
+              isFiltering ? AppIcons.filterOff : AppIcons.filter,
               size: 18,
             ),
             label: Text(
@@ -1265,7 +1263,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: _openProfile,
-                icon: const Icon(Symbols.account_circle_rounded, size: 18),
+                icon: AppIcon(AppIcons.account, size: 18),
                 label: Text(S.current.userCard_viewProfile),
               ),
             ),
@@ -1282,7 +1280,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   Widget _buildMoreMenu(ThemeData theme, bool canMute, bool canIgnore) {
     return SwipeDismissiblePopupMenuButton<String>(
       tooltip: '',
-      icon: const Icon(Symbols.more_horiz_rounded),
+      icon: AppIcon(AppIcons.moreHoriz),
       style: IconButton.styleFrom(
         side: BorderSide(
           color: theme.colorScheme.outline.withValues(alpha: 0.5),
@@ -1299,36 +1297,36 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
           _notificationLevel == 'mute'
               ? _menuItem(
                   'normal',
-                  Symbols.volume_up_rounded,
+                  AppIcons.notification,
                   S.current.userProfile_restored,
                 )
               : _menuItem(
                   'mute',
-                  Symbols.volume_off_rounded,
+                  AppIcons.notificationOff,
                   S.current.userCard_mute,
                 ),
         if (canIgnore)
           _notificationLevel == 'ignore'
               ? _menuItem(
                   'normal',
-                  Symbols.visibility_rounded,
+                  AppIcons.notification,
                   S.current.userProfile_restored,
                 )
               : _menuItem(
                   'ignore',
-                  Symbols.visibility_off_rounded,
+                  AppIcons.ignoreUser,
                   S.current.userCard_ignore,
                 ),
       ],
     );
   }
 
-  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) {
+  PopupMenuItem<String> _menuItem(String value, AppIconSpec icon, String label) {
     return PopupMenuItem<String>(
       value: value,
       child: Row(
         children: [
-          Icon(icon, size: 18),
+          AppIcon(icon, size: 18),
           const SizedBox(width: 12),
           Text(label),
         ],

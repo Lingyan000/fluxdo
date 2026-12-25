@@ -108,23 +108,23 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
         actions: [
           IconButton(
             tooltip: '复制报告',
-            icon: const Icon(Symbols.content_copy_rounded),
+            icon: AppIcon(AppIcons.copy),
             onPressed: _copy,
           ),
           IconButton(
             tooltip: '保存报告',
-            icon: const Icon(Symbols.save_alt_rounded),
+            icon: AppIcon(AppIcons.download),
             onPressed: () => _export(share: false),
           ),
           if (ShareUtils.canShareFiles)
             IconButton(
               tooltip: '分享报告',
-              icon: const Icon(Symbols.share_rounded),
+              icon: AppIcon(AppIcons.share),
               onPressed: () => _export(share: true),
             ),
           IconButton(
             tooltip: '清空记录',
-            icon: const Icon(Symbols.delete_sweep_rounded),
+            icon: AppIcon(AppIcons.clearList),
             onPressed: _clear,
           ),
         ],
@@ -253,14 +253,14 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
                   IconButton(
                     tooltip: '保存上次会话快照',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Symbols.save_alt_rounded, size: 18),
+                    icon: AppIcon(AppIcons.download, size: 18),
                     onPressed: () => _deliverSnapshot(share: false),
                   ),
                   if (ShareUtils.canShareFiles)
                     IconButton(
                       tooltip: '分享上次会话快照',
                       visualDensity: VisualDensity.compact,
-                      icon: const Icon(Symbols.share_rounded, size: 18),
+                      icon: AppIcon(AppIcons.share, size: 18),
                       onPressed: () => _deliverSnapshot(share: true),
                     ),
                 ],
@@ -287,7 +287,7 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      leading: Icon(Symbols.warning_rounded, size: 18, color: color),
+      leading: AppIcon(AppIcons.warning, size: 18, color: color),
       title: Text(
         '${_ms(j.total)}ms · build ${_ms(j.buildDuration)} / '
         'raster ${_ms(j.rasterDuration)} / ov ${_ms(j.vsyncOverhead)}',
@@ -332,8 +332,8 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      leading: Icon(
-        Symbols.info_rounded,
+      leading: AppIcon(
+        AppIcons.about,
         size: 18,
         color: theme.colorScheme.outline,
       ),

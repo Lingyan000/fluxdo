@@ -40,7 +40,7 @@ class _CardLayoutState extends ConsumerState<MetaverseCardLayoutPage> {
       appBar: AppBar(title: Text(context.l10n.metaverse_arrangeCards)),
       body: layout.isEmpty
           ? AppEmptyState(
-              icon: const Icon(Symbols.extension_rounded),
+              icon: AppIcon(AppIcons.plugin),
               title: context.l10n.metaverse_marketEmpty,
             )
           : ReorderableListView.builder(
@@ -93,8 +93,8 @@ class _CardLayoutState extends ConsumerState<MetaverseCardLayoutPage> {
                         enabled: !busy,
                         child: Padding(
                           padding: const EdgeInsets.all(16),
-                          child: Icon(
-                            Symbols.drag_handle_rounded,
+                          child: AppIcon(
+                            AppIcons.grabBar,
                             semanticLabel: context.l10n.metaverse_arrangeCards,
                           ),
                         ),

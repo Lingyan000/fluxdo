@@ -32,7 +32,7 @@ import '../../theme/app_colors.dart';
 
 /// 预览弹窗中的操作项
 class PreviewAction {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final Color? color;
   final VoidCallback onTap;
@@ -420,8 +420,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: Icon(
-                  Symbols.lock_rounded,
+                child: AppIcon(
+                  AppIcons.topicClosed,
                   size: 17,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -432,8 +432,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: Icon(
-                  Symbols.push_pin_rounded,
+                child: AppIcon(
+                  AppIcons.pin,
                   size: 17,
                   color: context.emphasis.selected,
                 ),
@@ -444,8 +444,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: Icon(
-                  Symbols.check_box_rounded,
+                child: AppIcon(
+                  AppIcons.solved,
                   size: 17,
                   color: context.appColors.green,
                 ),
@@ -628,10 +628,10 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
     final replies = (topic.postsCount - 1).clamp(0, 999999);
 
-    Widget stat(IconData icon, int count) => Row(
+    Widget stat(AppCustomIcon icon, int count) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: metaColor),
+        AppIcon(icon, size: 14, color: metaColor),
         const SizedBox(width: 3),
         Text(NumberUtils.formatCount(count), style: statStyle),
       ],
@@ -641,9 +641,9 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       spacing: 14,
       runSpacing: 4,
       children: [
-        stat(Symbols.chat_bubble_rounded, replies),
-        stat(Symbols.favorite_border_rounded, topic.likeCount),
-        stat(Symbols.visibility_rounded, topic.views),
+        stat(AppIcons.comment, replies),
+        stat(AppIcons.heart, topic.likeCount),
+        stat(AppIcons.preview, topic.views),
       ],
     );
   }
@@ -656,7 +656,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
     return IconButton(
       onPressed: _toggleReadLater,
-      icon: Icon(Symbols.book_ribbon_rounded, size: 20, fill: saved ? 1 : 0),
+      icon: AppIcon(AppIcons.readLater, size: 20, fill: saved ? 1 : 0),
       tooltip: saved
           ? context.l10n.topicDetail_removeFromReadLater
           : context.l10n.topicDetail_addToReadLater,
@@ -676,7 +676,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
         Navigator.of(context).pop();
         widget.onOpen?.call();
       },
-      icon: const Icon(Symbols.open_in_new_rounded, size: 18),
+      icon: AppIcon(AppIcons.openInNew, size: 18),
       label: Text(context.l10n.common_viewDetails),
     );
 
@@ -705,7 +705,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               );
               SharePlus.instance.share(ShareParams(text: url));
             },
-            icon: const Icon(Symbols.share_rounded, size: 20),
+            icon: AppIcon(AppIcons.share, size: 20),
             tooltip: context.l10n.common_share,
             visualDensity: VisualDensity.compact,
           ),
@@ -764,7 +764,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
                   ),
                   child: Row(
                     children: [
-                      Icon(action.icon, size: 20, color: color),
+                      AppIcon(action.icon, size: 20, color: color),
                       const SizedBox(width: 12),
                       Text(
                         action.label,

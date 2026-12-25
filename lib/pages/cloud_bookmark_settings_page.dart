@@ -201,8 +201,8 @@ class _CloudBookmarkSettingsPageState
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Symbols.bookmarks_rounded,
+                AppIcon(
+                  AppIcons.bookmarkSync,
                   size: 26,
                   color: context.emphasis.accent,
                 ),
@@ -274,7 +274,7 @@ class _CloudBookmarkSettingsPageState
           SegmentedCardGroup(
             children: [
               _ServiceEntryTile(
-                icon: Symbols.cloud_sync_rounded,
+                icon: AppIcons.sync,
                 iconColor: context.appColors.teal,
                 title: l10n.bookmarkSync_webdavTitle,
                 subtitle: webDavCfg.isComplete
@@ -287,7 +287,7 @@ class _CloudBookmarkSettingsPageState
                         onPressed: _busy ? null : _syncWebDav,
                         icon: _busy
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.sync_rounded, size: 20),
+                            : AppIcon(AppIcons.sync, size: 20),
                       )
                     : null,
                 onTap: () {
@@ -299,7 +299,7 @@ class _CloudBookmarkSettingsPageState
                 },
               ),
               _ServiceEntryTile(
-                icon: Symbols.database_rounded,
+                icon: AppIcons.database,
                 iconColor: context.appColors.deepPurple,
                 title: l10n.cloudBookmark_notionName,
                 subtitle: notionCfg.isComplete
@@ -312,7 +312,7 @@ class _CloudBookmarkSettingsPageState
                         onPressed: _busy ? null : _syncNotion,
                         icon: _busy
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.sync_rounded, size: 20),
+                            : AppIcon(AppIcons.sync, size: 20),
                       )
                     : null,
                 onTap: () {
@@ -337,13 +337,13 @@ class _CloudBookmarkSettingsPageState
           SegmentedCardGroup(
             children: [
               ListTile(
-                leading: Icon(
-                  Symbols.move_to_inbox_rounded,
+                leading: AppIcon(
+                  AppIcons.inbox,
                   color: context.emphasis.accent,
                 ),
                 title: Text(l10n.bookmarkSync_importFromForum),
                 subtitle: Text(l10n.bookmarkSync_importFromForumDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+                trailing: AppIcon(AppIcons.chevronRight, size: 20),
                 onTap: () {
                   Navigator.of(context).push(
                     InteractionPageRoute(
@@ -353,24 +353,24 @@ class _CloudBookmarkSettingsPageState
                 },
               ),
               ListTile(
-                leading: const Icon(Symbols.data_object_rounded),
+                leading: AppIcon(AppIcons.braces),
                 title: Text(l10n.bookmarkSync_exportJson),
                 subtitle: Text(l10n.bookmarkSync_exportJsonDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+                trailing: AppIcon(AppIcons.chevronRight, size: 20),
                 onTap: _busy ? null : _exportJson,
               ),
               ListTile(
-                leading: const Icon(Symbols.description_rounded),
+                leading: AppIcon(AppIcons.article),
                 title: Text(l10n.bookmarkSync_exportMarkdown),
                 subtitle: Text(l10n.bookmarkSync_exportMarkdownDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+                trailing: AppIcon(AppIcons.chevronRight, size: 20),
                 onTap: _busy ? null : _exportMarkdown,
               ),
               ListTile(
-                leading: const Icon(Symbols.upload_file_rounded),
+                leading: AppIcon(AppIcons.upload),
                 title: Text(l10n.bookmarkSync_importJson),
                 subtitle: Text(l10n.bookmarkSync_importJsonDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+                trailing: AppIcon(AppIcons.chevronRight, size: 20),
                 onTap: _busy ? null : _importJson,
               ),
             ],
@@ -392,7 +392,7 @@ class _ServiceEntryTile extends StatelessWidget {
     this.trailingAction,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final Color iconColor;
   final String title;
   final String subtitle;
@@ -418,7 +418,7 @@ class _ServiceEntryTile extends StatelessWidget {
                   borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
-              child: Icon(icon, color: iconColor, size: 20),
+              child: AppIcon(icon, color: iconColor, size: 20),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -471,8 +471,8 @@ class _ServiceEntryTile extends StatelessWidget {
               ),
             ),
             ?trailingAction,
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.5),
               size: 20,
             ),

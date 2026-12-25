@@ -110,8 +110,8 @@ class BrowserDesktopToolbar extends StatelessWidget
                             TextButton.icon(
                               key: const ValueKey('browser-desktop-return'),
                               onPressed: onReturn,
-                              icon: const Icon(
-                                Symbols.keyboard_backspace_rounded,
+                              icon: AppIcon(
+                                AppIcons.returnToSource,
                                 size: 18,
                               ),
                               label: Text(returnLabel),
@@ -119,7 +119,7 @@ class BrowserDesktopToolbar extends StatelessWidget
                           else
                             _button(
                               returnLabel,
-                              Symbols.keyboard_backspace_rounded,
+                              AppIcons.returnToSource,
                               onReturn,
                               key: const ValueKey('browser-desktop-return'),
                             ),
@@ -148,10 +148,7 @@ class BrowserDesktopToolbar extends StatelessWidget
                             key: const ValueKey('browser-tabs-button'),
                             tooltip: l10n.webview_openPages,
                             position: PopupMenuPosition.under,
-                            icon: const Icon(
-                              Symbols.expand_more_rounded,
-                              size: 20,
-                            ),
+                            icon: AppIcon(AppIcons.chevronDown, size: 20),
                             onSelected: onSwitch,
                             itemBuilder: (_) => [
                               for (final page in pages)
@@ -175,29 +172,23 @@ class BrowserDesktopToolbar extends StatelessWidget
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Row(
                         children: [
-                          _button(
-                            l10n.webview_goBack,
-                            Symbols.arrow_back_rounded,
-                            onBack,
-                          ),
+                          _button(l10n.webview_goBack, AppIcons.back, onBack),
                           _button(
                             l10n.webview_goForward,
-                            Symbols.arrow_forward_rounded,
+                            AppIcons.forward,
                             onForward,
                           ),
                           _button(
                             loading
                                 ? l10n.webview_stopLoading
                                 : l10n.common_refresh,
-                            loading
-                                ? Symbols.close_rounded
-                                : Symbols.refresh_rounded,
+                            loading ? AppIcons.close : AppIcons.reload,
                             startPage ? null : onReload,
                           ),
                           if (roomy)
                             _button(
                               l10n.webview_startPage,
-                              Symbols.home_rounded,
+                              AppIcons.home,
                               onHome,
                             ),
                           const SizedBox(width: 6),
@@ -220,20 +211,16 @@ class BrowserDesktopToolbar extends StatelessWidget
                               bookmarked
                                   ? l10n.webview_removeBookmark
                                   : l10n.webview_addBookmark,
-                              bookmarked
-                                  ? Symbols.star_rounded
-                                  : Symbols.star_outline_rounded,
+                              AppIcons.star,
                               startPage ? null : onBookmark,
+                              fill: bookmarked ? 1 : 0,
                             ),
                           SizedBox.square(
                             dimension: 36,
                             child: SwipeDismissiblePopupMenuButton<String>(
                               key: const ValueKey('browser-menu'),
                               tooltip: l10n.common_more,
-                              icon: const Icon(
-                                Symbols.more_horiz_rounded,
-                                size: 19,
-                              ),
+                              icon: AppIcon(AppIcons.moreHoriz, size: 19),
                               padding: EdgeInsets.zero,
                               position: PopupMenuPosition.under,
                               onOpened: editing ? onDismiss : null,
@@ -270,16 +257,17 @@ class BrowserDesktopToolbar extends StatelessWidget
 
   static Widget _button(
     String label,
-    IconData icon,
+    AppIconSpec icon,
     VoidCallback? action, {
     Key? key,
+    double? fill,
   }) => IconButton(
     key: key,
     tooltip: label,
     onPressed: action,
     constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     padding: EdgeInsets.zero,
-    icon: Icon(icon, size: 19),
+    icon: AppIcon(icon, size: 19, fill: fill),
   );
 }
 
@@ -408,12 +396,12 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                     child: Row(
                                       children: [
                                         const SizedBox(width: 10),
-                                        Icon(
+                                        AppIcon(
                                           (tab == widget.active
                                                   ? widget.activeIsStart
                                                   : tab.isStartPage)
-                                              ? Symbols.explore_rounded
-                                              : Symbols.language_rounded,
+                                              ? AppIcons.compass
+                                              : AppIcons.network,
                                           size: 16,
                                           color: tab == widget.active
                                               ? context.emphasis.selected
@@ -448,10 +436,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                   width: 30,
                                   height: 32,
                                 ),
-                                icon: const Icon(
-                                  Symbols.close_rounded,
-                                  size: 15,
-                                ),
+                                icon: AppIcon(AppIcons.close, size: 15),
                               ),
                             ],
                           ),
@@ -465,7 +450,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
           ),
           BrowserDesktopToolbar._button(
             context.l10n.webview_newPage,
-            Symbols.add_rounded,
+            AppIcons.add,
             widget.onNew,
             key: const ValueKey('browser-desktop-new'),
           ),
@@ -597,12 +582,12 @@ class _DesktopAddressState extends State<_DesktopAddress> {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: Row(
                         children: [
-                          Icon(
+                          AppIcon(
                             widget.startPage
-                                ? Symbols.search_rounded
+                                ? AppIcons.magnifier
                                 : Uri.tryParse(widget.url)?.scheme == 'https'
-                                ? Symbols.lock_rounded
-                                : Symbols.info_rounded,
+                                ? AppIcons.topicClosed
+                                : AppIcons.about,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

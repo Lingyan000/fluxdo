@@ -746,8 +746,12 @@ void main() {
     expect(replies.left, closeTo(badge.left, 0.1));
     expect(replies.top, greaterThan(badge.bottom));
     expect(time.left, greaterThan(replies.right));
-    final replyIcon = find.byIcon(Symbols.chat_bubble_rounded);
-    final clockIcon = find.byIcon(Symbols.schedule_rounded);
+    final replyIcon = find.byWidgetPredicate(
+      (w) => w is AppIcon && w.icon == AppIcons.comment,
+    );
+    final clockIcon = find.byWidgetPredicate(
+      (w) => w is AppIcon && w.icon == AppIcons.clock,
+    );
     expect(
       tester.getCenter(clockIcon).dy,
       closeTo(tester.getCenter(replyIcon).dy, 0.5),
@@ -1477,7 +1481,9 @@ void main() {
     expect(tester.getRect(find.text('#阅读')).left, closeTo(title.left, 0.1));
     expect(row.right - stats.right, closeTo(title.left - row.left, 0.1));
 
-    final icon = find.byIcon(Symbols.chat_bubble_rounded);
+    final icon = find.byWidgetPredicate(
+      (w) => w is AppIcon && w.icon == AppIcons.comment,
+    );
     final iconWidth = tester.getRect(icon).width;
     textScale = 2;
     await tester.pumpWidget(app(body: section));

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show clampDouble, lerpDouble;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
@@ -24,7 +25,7 @@ class ImageLiftAction {
     required this.onTap,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
 
   /// 动作回调。菜单 overlay 移除后才执行,无需自行关菜单。
@@ -617,7 +618,7 @@ class _ImageLiftMenuViewState extends State<_ImageLiftMenuView>
               contentPadding: wide
                   ? const EdgeInsets.symmetric(horizontal: 16)
                   : null,
-              leading: Icon(action.icon, size: wide ? 20 : 22),
+              leading: AppIcon(action.icon, size: wide ? 20 : 22),
               title: Text(action.label),
               onTap: () => _dismiss(action: action.onTap),
             ),

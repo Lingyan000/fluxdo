@@ -20,12 +20,12 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
   return [
     SettingsGroup(
       title: l10n.appearance_reading,
-      icon: Symbols.chrome_reader_mode_rounded,
+      icon: AppIcons.reading,
       items: [
         DoubleSliderModel(
           id: 'contentFontScale',
           title: l10n.appearance_contentFontSize,
-          icon: Symbols.format_size_rounded,
+          icon: AppIcons.textSize,
           min: 0.8,
           max: 1.4,
           divisions: 12,
@@ -40,7 +40,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'displayPanguSpacing',
           title: l10n.appearance_panguSpacing,
           subtitle: l10n.appearance_panguSpacingDesc,
-          icon: Symbols.auto_fix_high_rounded,
+          icon: AppIcons.textSize,
           getValue: (ref) => ref.watch(preferencesProvider).displayPanguSpacing,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setDisplayPanguSpacing(v),
@@ -49,7 +49,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'boostDanmaku',
           title: l10n.reading_boostDanmaku,
           subtitle: l10n.reading_boostDanmakuDesc,
-          icon: Symbols.rocket_launch_rounded,
+          icon: AppIcons.boost,
           getValue: (ref) => ref.watch(preferencesProvider).boostDanmaku,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setBoostDanmaku(v),
@@ -58,7 +58,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'showSuggestedTopics',
           title: l10n.reading_showSuggestedTopics,
           subtitle: l10n.reading_showSuggestedTopicsDesc,
-          icon: Symbols.forum_rounded,
+          icon: AppIcons.chat,
           getValue: (ref) => ref.watch(preferencesProvider).showSuggestedTopics,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setShowSuggestedTopics(v),
@@ -67,13 +67,13 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.preferences_basic,
-      icon: Symbols.touch_app_rounded,
+      icon: AppIcons.fingerTap,
       items: [
         SwitchModel(
           id: 'longPressPreview',
           title: l10n.preferences_longPressPreview,
           subtitle: l10n.preferences_longPressPreviewDesc,
-          icon: Symbols.touch_app_rounded,
+          icon: AppIcons.fingerTap,
           getValue: (ref) => ref.watch(preferencesProvider).longPressPreview,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setLongPressPreview(v),
@@ -84,8 +84,8 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           subtitle:
               '${l10n.readLater_floatingButton} ${l10n.readLater_homeFeed}',
           builder: (context, ref) => ListTile(
-            leading: Icon(
-              Symbols.book_ribbon_rounded,
+            leading: AppIcon(
+              AppIcons.readLater,
               color: context.emphasis.accent,
             ),
             title: Text(l10n.readLater_entry),
@@ -117,7 +117,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'hideBarOnScroll',
           title: l10n.preferences_hideBarOnScroll,
           subtitle: l10n.preferences_hideBarOnScrollDesc,
-          icon: Symbols.swap_vert_rounded,
+          icon: AppIcons.traffic,
           getValue: (ref) => ref.watch(preferencesProvider).hideBarOnScroll,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setHideBarOnScroll(v),
@@ -126,7 +126,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'openExternalLinksInAppBrowser',
           title: l10n.preferences_openLinksInApp,
           subtitle: l10n.preferences_openLinksInAppDesc,
-          icon: Symbols.open_in_browser_rounded,
+          icon: AppIcons.webView,
           getValue: (ref) =>
               ref.watch(preferencesProvider).openExternalLinksInAppBrowser,
           onChanged: (ref, v) => ref
@@ -137,7 +137,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'expandRelatedLinks',
           title: l10n.reading_expandRelatedLinks,
           subtitle: l10n.reading_expandRelatedLinksDesc,
-          icon: Symbols.link_rounded,
+          icon: AppIcons.link,
           getValue: (ref) => ref.watch(preferencesProvider).expandRelatedLinks,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setExpandRelatedLinks(v),
@@ -146,7 +146,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'autoPlayAnimatedSvg',
           title: l10n.reading_autoPlayAnimatedSvg,
           subtitle: l10n.reading_autoPlayAnimatedSvgDesc,
-          icon: Symbols.animation_rounded,
+          icon: AppIcons.motion,
           getValue: (ref) => ref.watch(preferencesProvider).autoPlayAnimatedSvg,
           onChanged: (ref, v) => ref
               .read(preferencesProvider.notifier)
@@ -158,7 +158,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             id: 'showSignatures',
             title: l10n.reading_showSignatures,
             subtitle: l10n.reading_showSignaturesDesc,
-            icon: Symbols.draw_rounded,
+            icon: AppIcons.pen,
             getValue: (ref) => ref.watch(preferencesProvider).showSignatures,
             onChanged: (ref, v) =>
                 ref.read(preferencesProvider.notifier).setShowSignatures(v),
@@ -168,7 +168,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             id: 'adaptiveSignatureFrameRate',
             title: l10n.reading_adaptiveSignatureFrameRate,
             subtitle: l10n.reading_adaptiveSignatureFrameRateDesc,
-            icon: Symbols.speed_rounded,
+            icon: AppIcons.speed,
             getValue: (ref) =>
                 ref.watch(preferencesProvider).adaptiveSignatureFrameRate,
             onChanged: (ref, v) => ref
@@ -184,8 +184,8 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
                 .bookmarksOpenMode;
             final l = context.l10n;
             return ListTile(
-              leading: Icon(
-                Symbols.tab_rounded,
+              leading: AppIcon(
+                AppIcons.tab,
                 color: context.emphasis.accent,
               ),
               title: Text(l.reading_bookmarksOpenMode),
@@ -195,7 +195,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
                 BookmarksOpenMode.tabbedWorkspace =>
                   l.reading_bookmarksOpenModeTabbedWorkspace,
               }),
-              trailing: const Icon(Symbols.chevron_right_rounded),
+              trailing: AppIcon(AppIcons.chevronRight),
               onTap: () =>
                   _showBookmarksOpenModePicker(context, ref, currentMode),
             );
@@ -210,13 +210,13 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             );
             final l = context.l10n;
             return ListTile(
-              leading: Icon(
-                Symbols.edit_note_rounded,
+              leading: AppIcon(
+                AppIcons.draft,
                 color: context.emphasis.accent,
               ),
               title: Text(l.reading_replyComposerMode),
               subtitle: Text(_replyComposerModeLabel(l, current)),
-              trailing: const Icon(Symbols.chevron_right_rounded),
+              trailing: AppIcon(AppIcons.chevronRight),
               onTap: () => _showReplyComposerModePicker(context, ref, current),
             );
           },
@@ -226,7 +226,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             id: 'aiSwipeEntry',
             title: l10n.reading_aiSwipeEntry,
             subtitle: l10n.reading_aiSwipeEntryDesc,
-            icon: Symbols.swipe_left_rounded,
+            icon: AppIcons.swipeLeft,
             getValue: (ref) => ref.watch(preferencesProvider).aiSwipeEntry,
             onChanged: (ref, v) =>
                 ref.read(preferencesProvider.notifier).setAiSwipeEntry(v),
@@ -237,13 +237,13 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.progressGesture_title,
-      icon: Symbols.gesture_rounded,
+      icon: AppIcons.gesture,
       items: [
         SwitchModel(
           id: 'topicBarAutoHide',
           title: l10n.reading_topicBarAutoHide,
           subtitle: l10n.reading_topicBarAutoHideDesc,
-          icon: Symbols.unfold_less_rounded,
+          icon: AppIcons.fold,
           getValue: (ref) => ref.watch(preferencesProvider).topicBarAutoHide,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setTopicBarAutoHide(v),
@@ -252,7 +252,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           id: 'progressGesturesEnabled',
           title: l10n.progressGesture_enable,
           subtitle: l10n.progressGesture_enableDesc,
-          icon: Symbols.swipe_rounded,
+          icon: AppIcons.swipe,
           getValue: (ref) =>
               ref.watch(preferencesProvider).progressGesturesEnabled,
           onChanged: (ref, v) => ref
@@ -269,7 +269,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             );
             return ListTile(
               enabled: enabled,
-              leading: const Icon(Symbols.swap_horiz_rounded),
+              leading: AppIcon(AppIcons.swap),
               title: Text(context.l10n.progressGesture_dragToLocate),
               subtitle: Text(context.l10n.progressGesture_dragToLocateDesc),
             );
@@ -288,10 +288,10 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             final meta = progressGestureActionMeta(context, current);
             return ListTile(
               enabled: enabled,
-              leading: const Icon(Symbols.swipe_up_rounded),
+              leading: AppIcon(AppIcons.up),
               title: Text(context.l10n.progressGesture_swipeUp),
               subtitle: Text(meta.label),
-              trailing: const Icon(Symbols.chevron_right_rounded),
+              trailing: AppIcon(AppIcons.chevronRight),
               onTap: enabled
                   ? () => _showGestureActionPicker(
                       context,
@@ -318,7 +318,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             );
             return ListTile(
               enabled: enabled,
-              leading: const Icon(Symbols.fingerprint_rounded),
+              leading: AppIcon(AppIcons.fingerprint),
               title: Text(context.l10n.progressGesture_longPressMenu),
               subtitle: Text(
                 '${items.length}/$kProgressGestureMenuMax · '
@@ -326,7 +326,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: const Icon(Symbols.chevron_right_rounded),
+              trailing: AppIcon(AppIcons.chevronRight),
               onTap: enabled
                   ? () => Navigator.of(context).push(
                       InteractionPageRoute(
@@ -341,13 +341,13 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.nested_title,
-      icon: Symbols.account_tree_rounded,
+      icon: AppIcons.nestedView,
       items: [
         SwitchModel(
           id: 'defaultNestedView',
           title: l10n.nested_defaultView,
           subtitle: l10n.nested_defaultViewDesc,
-          icon: Symbols.account_tree_rounded,
+          icon: AppIcons.nestedView,
           getValue: (ref) => ref.watch(preferencesProvider).defaultNestedView,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setDefaultNestedView(v),
@@ -359,8 +359,8 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             final currentStyle = ref.watch(preferencesProvider).nestedLineStyle;
             final l = context.l10n;
             return ListTile(
-              leading: Icon(
-                Symbols.linear_scale_rounded,
+              leading: AppIcon(
+                AppIcons.steps,
                 color: context.emphasis.accent,
               ),
               title: Text(l.nested_lineStyle),
@@ -370,7 +370,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
                 NestedLineStyle.lLine => l.nested_lineStyleL,
                 NestedLineStyle.straight => l.nested_lineStyleStraight,
               }),
-              trailing: const Icon(Symbols.chevron_right_rounded),
+              trailing: AppIcon(AppIcons.chevronRight),
               onTap: () => _showLineStylePicker(context, ref, currentStyle),
             );
           },
@@ -423,10 +423,10 @@ void _showLineStylePicker(
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Icon(
+                  child: AppIcon(
                     style == current
-                        ? Symbols.radio_button_checked_rounded
-                        : Symbols.radio_button_unchecked_rounded,
+                        ? AppIcons.radioButton
+                        : AppIcons.radioButtonOff,
                     color: style == current ? context.emphasis.selected : null,
                     size: 20,
                   ),
@@ -484,10 +484,10 @@ void _showBookmarksOpenModePicker(
             onPressed: () => Navigator.pop(context, mode),
             child: Row(
               children: [
-                Icon(
+                AppIcon(
                   mode == current
-                      ? Symbols.radio_button_checked_rounded
-                      : Symbols.radio_button_unchecked_rounded,
+                      ? AppIcons.radioButton
+                      : AppIcons.radioButtonOff,
                   color: mode == current
                       ? Theme.of(context).colorScheme.primary
                       : null,
@@ -531,10 +531,10 @@ void _showReplyComposerModePicker(
             onPressed: () => Navigator.pop(context, mode),
             child: Row(
               children: [
-                Icon(
+                AppIcon(
                   mode == current
-                      ? Symbols.radio_button_checked_rounded
-                      : Symbols.radio_button_unchecked_rounded,
+                      ? AppIcons.radioButton
+                      : AppIcons.radioButtonOff,
                   color: mode == current
                       ? Theme.of(context).colorScheme.primary
                       : null,
@@ -616,17 +616,17 @@ void _showGestureActionPicker(
                         ),
                         child: Row(
                           children: [
-                            Icon(
+                            AppIcon(
                               isCurrent
-                                  ? Symbols.radio_button_checked_rounded
-                                  : Symbols.radio_button_unchecked_rounded,
+                                  ? AppIcons.radioButton
+                                  : AppIcons.radioButtonOff,
                               color: isCurrent
                                   ? theme.colorScheme.primary
                                   : theme.colorScheme.onSurfaceVariant,
                               size: 18,
                             ),
                             const SizedBox(width: 10),
-                            Icon(
+                            AppIcon(
                               meta.icon,
                               size: 18,
                               color: theme.colorScheme.onSurfaceVariant,

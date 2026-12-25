@@ -483,22 +483,22 @@ class BookmarksListContent extends ConsumerWidget {
                     AppDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.defaultOrder,
                       label: context.l10n.bookmarks_sortDefault,
-                      leading: const Icon(Symbols.sort_rounded, size: 16),
+                      leading: AppIcon(AppIcons.sort, size: 16),
                     ),
                     AppDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.oldestFirst,
                       label: context.l10n.bookmarks_sortOldest,
-                      leading: const Icon(Symbols.history_rounded, size: 16),
+                      leading: AppIcon(AppIcons.history, size: 16),
                     ),
                     AppDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.lastActiveDesc,
                       label: context.l10n.bookmarks_sortLastActive,
-                      leading: const Icon(Symbols.schedule_rounded, size: 16),
+                      leading: AppIcon(AppIcons.clock, size: 16),
                     ),
                     AppDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.titleAsc,
                       label: context.l10n.bookmarks_sortTitle,
-                      leading: const Icon(Symbols.title_rounded, size: 16),
+                      leading: AppIcon(AppIcons.heading, size: 16),
                     ),
                   ],
                   onChanged: (value) {
@@ -522,8 +522,8 @@ class BookmarksListContent extends ConsumerWidget {
                         if (isLoadingAll)
                           const LoadingSpinner(size: 13)
                         else
-                          Icon(
-                            Symbols.download_rounded,
+                          AppIcon(
+                            AppIcons.download,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -576,8 +576,8 @@ class BookmarksListContent extends ConsumerWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.sync_problem_rounded,
+            AppIcon(
+              AppIcons.syncError,
               size: 64,
               color: theme.colorScheme.outline,
             ),
@@ -602,7 +602,7 @@ class BookmarksListContent extends ConsumerWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           AppEmptyIcon(
-            Symbols.bookmark_rounded,
+            AppIcons.bookmark,
             size: 64,
             color: context.appColors.grey,
           ),
@@ -636,25 +636,25 @@ class BookmarksListContent extends ConsumerWidget {
     return [
       if (onTogglePinBookmark != null)
         PreviewAction(
-          icon: pinned ? Symbols.keep_off_rounded : Symbols.keep_rounded,
+          icon: pinned ? AppIcons.unpin : AppIcons.pin,
           label: pinned
               ? context.l10n.bookmarks_unpin
               : context.l10n.bookmarks_pin,
           onTap: () => onTogglePinBookmark!(topic),
         ),
       PreviewAction(
-        icon: Symbols.edit_rounded,
+        icon: AppIcons.compose,
         label: context.l10n.bookmark_editBookmark,
         onTap: () => onEditBookmark(topic),
       ),
       if (topic.bookmarkReminderAt != null)
         PreviewAction(
-          icon: Symbols.alarm_off_rounded,
+          icon: AppIcons.notificationOff,
           label: context.l10n.bookmarks_cancelReminder,
           onTap: () => onClearReminder(topic),
         ),
       PreviewAction(
-        icon: Symbols.delete_rounded,
+        icon: AppIcons.trash,
         label: context.l10n.common_deleteBookmark,
         color: theme.colorScheme.error,
         onTap: () => onDeleteBookmark(topic),
@@ -689,38 +689,20 @@ class BookmarksListContent extends ConsumerWidget {
     }
 
     if (isPinned) {
-      spans.add(
-        iconGlyphSpan(
-          context,
-          Symbols.keep_rounded,
-          size: 13,
-          color: foregroundColor,
-        ),
-      );
+      spans.add(iconGlyphSpan(AppIcons.pin, size: 13, color: foregroundColor));
       spans.add(TextSpan(text: ' ${context.l10n.bookmarks_pinned}'));
     }
     if (hasName) {
       if (spans.isNotEmpty) appendSeparator();
-      // 字形 span 替代 WidgetSpan(Icon):见 iconGlyphSpan 注释
       spans.add(
-        iconGlyphSpan(
-          context,
-          Symbols.bookmark_rounded,
-          size: 13,
-          color: foregroundColor,
-        ),
+        iconGlyphSpan(AppIcons.bookmark, size: 13, color: foregroundColor),
       );
       spans.add(TextSpan(text: ' $bookmarkName'));
     }
     if (hasReminder) {
       if (spans.isNotEmpty) appendSeparator();
       spans.add(
-        iconGlyphSpan(
-          context,
-          Symbols.alarm_rounded,
-          size: 13,
-          color: foregroundColor,
-        ),
+        iconGlyphSpan(AppIcons.reminder, size: 13, color: foregroundColor),
       );
       spans.add(
         TextSpan(
@@ -817,7 +799,7 @@ class _BookmarkSummaryBar extends StatelessWidget {
       AppDropdownItem<String>(
         value: _allSummaryKey,
         label: context.l10n.common_all,
-        leading: const Icon(Symbols.bookmark_rounded, size: 16),
+        leading: AppIcon(AppIcons.bookmark, size: 16),
       ),
       for (final summary in summaries)
         AppDropdownItem<String>(
@@ -825,10 +807,8 @@ class _BookmarkSummaryBar extends StatelessWidget {
           label: summary.isUnset
               ? '${context.l10n.common_notSet} (${summary.count})'
               : summary.label,
-          leading: Icon(
-            summary.isUnset
-                ? Symbols.label_off_rounded
-                : Symbols.label_rounded,
+          leading: AppIcon(
+            summary.isUnset ? AppIcons.tagUnset : AppIcons.tag,
             size: 16,
           ),
         ),

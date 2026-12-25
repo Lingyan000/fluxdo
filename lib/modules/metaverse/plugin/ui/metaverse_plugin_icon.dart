@@ -7,8 +7,8 @@ import '../metaverse_plugin_icons.dart';
 /// 统一的插件静态 SVG 图标渲染器。
 ///
 /// 显式继承 [IconTheme] 的尺寸、颜色和透明度，确保在按钮禁用态、
-/// 选中态（`@filled` 变体）、底栏导航与明暗主题下的表现与原生 [Icon] 一致；
-/// 未提供图标资源时统一回退 [Symbols.extension_rounded]。
+/// 选中态（`@filled` 变体）、底栏导航与明暗主题下的表现与 [AppIcon] 一致；
+/// 未提供图标资源时统一回退 [AppIcons.plugin]。
 class MetaversePluginIcon extends StatelessWidget {
   const MetaversePluginIcon({
     super.key,
@@ -30,24 +30,24 @@ class MetaversePluginIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final resolved = asset ?? icons?.resolve(name);
-    if (resolved == null) {
-      return Icon(
-        Symbols.extension_rounded,
-        size: size,
-        color: color,
-        fill: filled ? 1 : 0,
-      );
-    }
-
     final iconTheme = IconTheme.of(context);
     final effectiveSize = size ?? iconTheme.size ?? 24.0;
     final opacity = iconTheme.opacity ?? 1.0;
     final baseColor =
         color ?? iconTheme.color ?? Theme.of(context).colorScheme.onSurface;
+
+    if (resolved == null) {
+      return AppIcon(
+        AppIcons.plugin,
+        size: effectiveSize,
+        color: baseColor,
+        fill: filled ? 1 : 0,
+      );
+    }
+
     final effectiveColor = opacity < 1.0
         ? baseColor.withValues(alpha: baseColor.a * opacity)
         : baseColor;
-
     final rawImage = resolved.resolveImage(filled: filled);
     final image = resolved.monochrome
         ? rawImage.modifyCurrentColor(effectiveColor)

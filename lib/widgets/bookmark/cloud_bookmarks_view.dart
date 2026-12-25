@@ -223,7 +223,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       actions: [
         IconButton(
           tooltip: context.l10n.common_copy,
-          icon: const Icon(Symbols.content_copy_rounded, size: 18),
+          icon: AppIcon(AppIcons.copy, size: 18),
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: markdown));
             ToastService.showSuccess(S.current.common_copiedToClipboard);
@@ -231,7 +231,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
         ),
         IconButton(
           tooltip: context.l10n.export_deliverSave,
-          icon: const Icon(Symbols.save_rounded, size: 18),
+          icon: AppIcon(AppIcons.saveFile, size: 18),
           onPressed: () async {
             try {
               final outcome =
@@ -382,20 +382,20 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       AppDropdownItem<String>(
         value: allCategoryValue,
         label: '${context.l10n.cloudBookmark_filterAll} (${facets.totalCount})',
-        leading: const Icon(Symbols.bookmarks_rounded, size: 16),
+        leading: AppIcon(AppIcons.bookmarks, size: 16),
       ),
       if (facets.unsetCategoryCount > 0)
         AppDropdownItem<String>(
           value: kCloudBookmarkUnsetCategory,
           label:
               '${context.l10n.cloudBookmark_filterUnsetCategory} (${facets.unsetCategoryCount})',
-          leading: const Icon(Symbols.folder_off_rounded, size: 16),
+          leading: AppIcon(AppIcons.folderOff, size: 16),
         ),
       for (final cat in facets.sortedCategories)
         AppDropdownItem<String>(
           value: cat,
           label: '$cat (${facets.categoryCounts[cat] ?? 0})',
-          leading: const Icon(Symbols.folder_rounded, size: 16),
+          leading: AppIcon(AppIcons.folder, size: 16),
         ),
     ];
 
@@ -444,22 +444,22 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                     AppDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.bookmarkedAtDesc,
                       label: context.l10n.cloudBookmark_sortNewest,
-                      leading: const Icon(Symbols.schedule_rounded, size: 16),
+                      leading: AppIcon(AppIcons.clock, size: 16),
                     ),
                     AppDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.bookmarkedAtAsc,
                       label: context.l10n.cloudBookmark_sortBookmarkedAtAsc,
-                      leading: const Icon(Symbols.history_rounded, size: 16),
+                      leading: AppIcon(AppIcons.history, size: 16),
                     ),
                     AppDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.updatedAtDesc,
                       label: context.l10n.cloudBookmark_sortUpdatedAt,
-                      leading: const Icon(Symbols.refresh_rounded, size: 16),
+                      leading: AppIcon(AppIcons.reload, size: 16),
                     ),
                     AppDropdownItem<CloudBookmarkSortBy>(
                       value: CloudBookmarkSortBy.frequentlyOpened,
                       label: context.l10n.cloudBookmark_sortFrequentlyOpened,
-                      leading: const Icon(Symbols.visibility_rounded, size: 16),
+                      leading: AppIcon(AppIcons.preview, size: 16),
                     ),
                   ],
                   onChanged: (val) {
@@ -518,9 +518,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Symbols.filter_list_rounded,
+                        AppIcon(
+                          AppIcons.filter,
                           size: 16,
+                          fill: extraFilterCount > 0 ? 1 : 0,
                           color: extraFilterCount > 0
                               ? theme.colorScheme.onPrimaryContainer
                               : theme.colorScheme.onSurfaceVariant,
@@ -680,7 +681,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                     children: [
                       const SizedBox(height: 64),
                       AppEmptyState(
-                        icon: const AppEmptyIcon(Symbols.bookmarks_rounded),
+                        icon: AppEmptyIcon(AppIcons.bookmarks),
                         title: filter.hasActiveFilters
                             ? context.l10n.cloudBookmark_emptyFiltered
                             : context.l10n.bookmarkSync_localEmpty,
@@ -709,8 +710,8 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                                     ),
                                   );
                                 },
-                                icon: const Icon(
-                                  Symbols.move_to_inbox_rounded,
+                                icon: AppIcon(
+                                  AppIcons.inbox,
                                   size: 18,
                                 ),
                                 label: Text(
@@ -854,7 +855,7 @@ class _LocalBookmarkCard extends StatelessWidget {
                     )
                   else
                     SwipeDismissiblePopupMenuButton<String>(
-                      icon: const Icon(Symbols.more_vert_rounded, size: 18),
+                      icon: AppIcon(AppIcons.moreVert, size: 18),
                       onSelected: (action) {
                         switch (action) {
                           case 'toggle_pin':
@@ -878,10 +879,10 @@ class _LocalBookmarkCard extends StatelessWidget {
                           value: 'toggle_pin',
                           child: Row(
                             children: [
-                              Icon(
+                              AppIcon(
                                 item.pinned
-                                    ? Symbols.keep_off_rounded
-                                    : Symbols.keep_rounded,
+                                    ? AppIcons.unpin
+                                    : AppIcons.pin,
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -897,7 +898,7 @@ class _LocalBookmarkCard extends StatelessWidget {
                           value: 'edit',
                           child: Row(
                             children: [
-                              const Icon(Symbols.edit_rounded, size: 18),
+                              AppIcon(AppIcons.compose, size: 18),
                               const SizedBox(width: 8),
                               Text(ctx.l10n.common_edit),
                             ],
@@ -908,10 +909,7 @@ class _LocalBookmarkCard extends StatelessWidget {
                             value: 'view_offline',
                             child: Row(
                               children: [
-                                const Icon(
-                                  Symbols.article_rounded,
-                                  size: 18,
-                                ),
+                                AppIcon(AppIcons.article, size: 18),
                                 const SizedBox(width: 8),
                                 Text(ctx.l10n.bookmarkSync_viewOfflineArticle),
                               ],
@@ -921,8 +919,8 @@ class _LocalBookmarkCard extends StatelessWidget {
                           value: 'save_offline',
                           child: Row(
                             children: [
-                              const Icon(
-                                Symbols.download_for_offline_rounded,
+                              AppIcon(
+                                AppIcons.download,
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -939,10 +937,7 @@ class _LocalBookmarkCard extends StatelessWidget {
                             value: 'sync_notion',
                             child: Row(
                               children: [
-                                const Icon(
-                                  Symbols.cloud_upload_rounded,
-                                  size: 18,
-                                ),
+                                AppIcon(AppIcons.cloudUpload, size: 18),
                                 const SizedBox(width: 8),
                                 Text(
                                   item.contentSyncedAt != null
@@ -957,10 +952,7 @@ class _LocalBookmarkCard extends StatelessWidget {
                             value: 'open_notion',
                             child: Row(
                               children: [
-                                const Icon(
-                                  Symbols.open_in_new_rounded,
-                                  size: 18,
-                                ),
+                                AppIcon(AppIcons.openInNew, size: 18),
                                 const SizedBox(width: 8),
                                 Text(ctx.l10n.bookmarkSync_openInNotion),
                               ],
@@ -970,8 +962,8 @@ class _LocalBookmarkCard extends StatelessWidget {
                           value: 'delete',
                           child: Row(
                             children: [
-                              Icon(
-                                Symbols.delete_outline_rounded,
+                              AppIcon(
+                                AppIcons.trash,
                                 size: 18,
                                 color: theme.colorScheme.error,
                               ),
@@ -1010,21 +1002,21 @@ class _LocalBookmarkCard extends StatelessWidget {
                   children: [
                     if (item.pinned)
                       _TagPill(
-                        icon: Symbols.keep_rounded,
+                        icon: AppIcons.pin,
                         label: context.l10n.bookmarks_pinned,
                         bg: theme.colorScheme.tertiaryContainer,
                         fg: theme.colorScheme.onTertiaryContainer,
                       ),
                     if (item.category != null && item.category!.isNotEmpty)
                       _TagPill(
-                        icon: Symbols.folder_rounded,
+                        icon: AppIcons.folder,
                         label: item.category!,
                         bg: theme.colorScheme.primaryContainer,
                         fg: theme.colorScheme.onPrimaryContainer,
                       ),
                     for (final tag in item.tags)
                       _TagPill(
-                        icon: Symbols.sell_rounded,
+                        icon: AppIcons.tag,
                         label: tag,
                         bg: theme.colorScheme.secondaryContainer,
                         fg: theme.colorScheme.onSecondaryContainer,
@@ -1038,14 +1030,14 @@ class _LocalBookmarkCard extends StatelessWidget {
                       ),
                     if (item.hasLocalArticle)
                       _TagPill(
-                        icon: Symbols.offline_pin_rounded,
+                        icon: AppIcons.checkCircle,
                         label: context.l10n.bookmarkSync_badgeOffline,
                         bg: theme.colorScheme.tertiaryContainer,
                         fg: theme.colorScheme.onTertiaryContainer,
                       ),
                     if (item.hasNotionBackup)
                       _TagPill(
-                        icon: Symbols.cloud_done_rounded,
+                        icon: AppIcons.cloudDone,
                         label: context.l10n.cloudBookmark_notionName,
                         bg: theme.colorScheme.surfaceContainerHigh,
                         fg: theme.colorScheme.onSurfaceVariant,
@@ -1089,7 +1081,7 @@ class _TagPill extends StatelessWidget {
     required this.fg,
   });
 
-  final IconData? icon;
+  final AppIconSpec? icon;
   final String label;
   final Color bg;
   final Color fg;
@@ -1106,7 +1098,7 @@ class _TagPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 12, color: fg),
+            AppIcon(icon!, size: 12, color: fg),
             const SizedBox(width: 4),
           ],
           Text(

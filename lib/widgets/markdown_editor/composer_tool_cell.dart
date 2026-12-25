@@ -68,7 +68,7 @@ class ToolCellBody extends StatelessWidget {
                 ),
               ),
               alignment: Alignment.center,
-              // 通过 IconTheme 统一图标尺寸和颜色（兼容 FaIcon 和 Icon）
+              // 通过 IconTheme 统一图标尺寸和颜色
               child: IconTheme.merge(
                 data: IconThemeData(
                   size: 19,
@@ -96,8 +96,8 @@ class ToolCellBody extends StatelessWidget {
                       BorderSide(color: theme.colorScheme.surface, width: 1.5),
                     ),
                   ),
-                  child: Icon(
-                    pinned ? Symbols.check_rounded : Symbols.add_rounded,
+                  child: AppIcon(
+                    pinned ? AppIcons.check : AppIcons.add,
                     size: 11,
                     color: pinned
                         ? theme.colorScheme.onPrimary

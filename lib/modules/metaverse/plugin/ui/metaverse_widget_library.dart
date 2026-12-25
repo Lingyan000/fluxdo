@@ -183,11 +183,11 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
       };
     if (source.v<bool>(['iconOnly']) == true) {
       return IconButton(onPressed: copy, tooltip: label,
-        icon: const Icon(Symbols.content_copy_rounded, size: 18));
+        icon: AppIcon(AppIcons.copy, size: 18));
     }
     return TextButton.icon(
       onPressed: copy,
-      icon: const Icon(Symbols.content_copy_rounded, size: 18),
+      icon: AppIcon(AppIcons.copy, size: 18),
       label: Text(label),
     );
   },
@@ -257,7 +257,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     final name = _text(source, ['label']).trim();
     final size = _gridDimension(source, 'size', 36).clamp(16.0, 96.0).toDouble();
     final fallback = CircleAvatar(radius: size / 2, child: ExcludeSemantics(child: name.isEmpty
-        ? Icon(Symbols.person_rounded, size: size * .6)
+        ? AppIcon(AppIcons.profile, size: size * .6)
         : Text(name.characters.first.toUpperCase(), style: Theme.of(context).textTheme.labelLarge)));
     final count = source.v<int>(['count']) ?? 0;
     final avatar = Semantics(label: name, image: true, child: ClipOval(child: _PluginImage(
@@ -337,7 +337,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
   'EmptyState': (context, source) => AppEmptyState(
     icon:
         _icon(icons, source, ['icon'], requireBundled: true) ??
-        const Icon(Symbols.shopping_bag_rounded),
+        AppIcon(AppIcons.shoppingBag),
     title: _text(source, ['title']),
     message: source.v<String>(['message']),
     action: source.optionalChild(['action']),
@@ -1047,13 +1047,13 @@ class _PluginTextInputState extends State<_PluginTextInput> {
           contentPadding: const EdgeInsets.symmetric(vertical: 12),
           hintText: widget.hint,
           prefixIcon: IconButton(
-          icon: const Icon(Symbols.search_rounded),
+          icon: AppIcon(AppIcons.magnifier),
           tooltip: widget.hint,
           onPressed: () => _submitSearch(_controller.text),
         ),
           suffixIcon: _controller.text.isEmpty ? null : IconButton(
             tooltip: context.l10n.common_clear,
-            icon: const Icon(Symbols.close_rounded),
+            icon: AppIcon(AppIcons.close),
             onPressed: () {
               setState(_controller.clear);
               widget.onChanged?.call('');

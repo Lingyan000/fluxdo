@@ -1,10 +1,11 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 设置项分组
 class SettingsGroup {
   final String title;
-  final IconData icon;
+  final AppIconSpec icon;
   final List<SettingsModel> items;
 
   /// 是否用 Card 包裹 items，默认 true。
@@ -53,7 +54,7 @@ sealed class SettingsModel {
 
 /// 布尔开关
 final class SwitchModel extends SettingsModel {
-  final IconData icon;
+  final AppIconSpec icon;
   final bool Function(WidgetRef ref) getValue;
   final void Function(WidgetRef ref, bool value) onChanged;
 
@@ -83,7 +84,7 @@ final class SwitchModel extends SettingsModel {
 
 /// 浮点滑块（字体缩放等）
 final class DoubleSliderModel extends SettingsModel {
-  final IconData icon;
+  final AppIconSpec icon;
   final double min;
   final double max;
   final int divisions;
@@ -109,7 +110,7 @@ final class DoubleSliderModel extends SettingsModel {
 
 /// 整数滑块（速率限制等）
 final class IntSliderModel extends SettingsModel {
-  final IconData icon;
+  final AppIconSpec icon;
   final int min;
   final int max;
   final String? valueSuffix;
@@ -131,7 +132,7 @@ final class IntSliderModel extends SettingsModel {
 
 /// 点击项（导航/弹出 Dialog）
 final class ActionModel extends SettingsModel {
-  final IconData icon;
+  final AppIconSpec icon;
 
   /// 是否允许副标题按内容自然换行。
   ///

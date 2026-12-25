@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
@@ -367,8 +368,8 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
                                 Row(
                                   children: [
                                     if (t.closed || t.archived) ...[
-                                      Icon(
-                                        Icons.lock_outline_rounded,
+                                      AppIcon(
+                                        AppIcons.topicClosed,
                                         size: 13,
                                         color: scheme.onSurfaceVariant,
                                       ),

@@ -118,12 +118,12 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(vertical: 12),
                       hintText: l.metaverse_marketSearch,
-                      prefixIcon: const Icon(Symbols.search_rounded),
+                      prefixIcon: AppIcon(AppIcons.magnifier),
                       suffixIcon: _query.isEmpty
                           ? null
                           : IconButton(
                               tooltip: l.common_clear,
-                              icon: const Icon(Symbols.close_rounded),
+                              icon: AppIcon(AppIcons.close),
                               onPressed: () {
                                 _searchController.clear();
                                 setState(() => _query = '');
@@ -135,7 +135,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                 ),
               ),
               IconButton(
-                icon: const Icon(Symbols.source_rounded),
+                icon: AppIcon(AppIcons.folder),
                 tooltip: l.metaverse_marketSources,
                 onPressed: () => Navigator.of(context).push(
                   InteractionPageRoute(
@@ -170,7 +170,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
         if (market.refreshing && !initialLoading) const M3eLinearProgress(),
         if (market.errors.isNotEmpty && market.entries.isNotEmpty)
           ListTile(
-            leading: const Icon(Symbols.cloud_off_rounded),
+            leading: AppIcon(AppIcons.cloudOff),
             title: Text(
               market.entries.isEmpty
                   ? l.metaverse_marketRefreshFailed
@@ -178,7 +178,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
             ),
             trailing: IconButton(
               tooltip: l.common_retry,
-              icon: const Icon(Symbols.refresh_rounded),
+              icon: AppIcon(AppIcons.reload),
               onPressed: market.refreshing
                   ? null
                   : () => ref
@@ -200,8 +200,8 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 48),
                         child: AppEmptyState(
-                          icon: Icon(market.entries.isEmpty && market.errors.isNotEmpty
-                              ? Symbols.cloud_off_rounded : Symbols.extension_rounded),
+                          icon: AppIcon(market.entries.isEmpty && market.errors.isNotEmpty
+                              ? AppIcons.cloudOff : AppIcons.plugin),
                           title: market.entries.isEmpty && market.errors.isNotEmpty
                               ? l.metaverse_marketRefreshFailed
                               : hasFilters ? l.metaverse_marketEmpty : l.metaverse_marketCatalogEmpty,
@@ -239,19 +239,19 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                           trailing: hasUpdate(entry)
                               ? Tooltip(
                                   message: l.metaverse_marketUpdates,
-                                  child: Icon(
-                                    Symbols.update_rounded,
+                                  child: AppIcon(
+                                    AppIcons.update,
                                     color: context.emphasis.accent,
                                   ),
                                 )
                               : installed.containsKey(entry.id)
                               ? Tooltip(
                                   message: l.metaverse_marketInstalled,
-                                  child: const Icon(
-                                    Symbols.check_circle_rounded,
+                                  child: AppIcon(
+                                    AppIcons.checkCircle,
                                   ),
                                 )
-                              : const Icon(Symbols.chevron_right_rounded),
+                              : AppIcon(AppIcons.chevronRight),
                           onTap: () => Navigator.of(context).push(
                             InteractionPageRoute(
                               builder: (_) =>
@@ -433,7 +433,7 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
                       Padding(padding: const EdgeInsets.only(top: 6),
                         child: Tooltip(message: l.metaverse_previewVerification,
                           child: Row(children: [
-                            Icon(Symbols.key_rounded, size: 16, color: context.emphasis.accent),
+                            AppIcon(AppIcons.key, size: 16, color: context.emphasis.accent),
                             const SizedBox(width: 4),
                             Flexible(child: Text(l.metaverse_authorSignature, style: theme.textTheme.labelMedium)),
                           ]))),
@@ -464,7 +464,7 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
           const SizedBox(height: 20),
           SegmentedCardGroup(color: PageBackgroundScope.contentColor(
             context, theme.colorScheme.surfaceContainerLow), children: [
-            MetaverseExpansionTile(leading: Icon(entry.publisherKeyFingerprint == null ? Symbols.info_rounded : Symbols.key_rounded),
+            MetaverseExpansionTile(leading: AppIcon(entry.publisherKeyFingerprint == null ? AppIcons.about : AppIcons.key),
               title: Text(!entry.publisherPreviewAvailable ? l.metaverse_publisherPending :
                 entry.publisherKeyFingerprint == null ? l.metaverse_publisherUnsigned : l.metaverse_publisherSigned),
               subtitle: entry.publisherKeyFingerprint == null ? null : Text('${entry.publisherKeyFingerprint!.substring(0,4)}…${entry.publisherKeyFingerprint!.substring(60)}', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -507,7 +507,7 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
               ListTile(
                 title: Text(l.metaverse_marketRepository),
                 subtitle: Text(entry.repository),
-                trailing: const Icon(Symbols.open_in_new_rounded),
+                trailing: AppIcon(AppIcons.openInNew),
                 onTap: () => launchExternalLink(context, entry.repository),
               ),
             ],
@@ -539,10 +539,10 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
                 : _install,
             icon: _installing
                 ? const LoadingSpinner(size: 18)
-                : Icon(
+                : AppIcon(
                     current
-                        ? Symbols.settings_rounded
-                        : Symbols.download_rounded,
+                        ? AppIcons.settings
+                        : AppIcons.download,
                   ),
             label: Text(
               current
@@ -656,9 +656,9 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
         padding: const EdgeInsets.all(16),
         children: [
           SegmentedCardGroup(children: [ListTile(
-            leading: const Icon(Symbols.update_rounded), title: Text(l.metaverse_autoUpdates),
+            leading: AppIcon(AppIcons.update), title: Text(l.metaverse_autoUpdates),
             subtitle: Text(metaverseUpdateFrequencyLabel(context, ref.watch(metaverseUpdatesProvider).value?.frequency ?? MetaverseUpdateFrequency.daily)),
-            trailing: const Icon(Symbols.chevron_right_rounded),
+            trailing: AppIcon(AppIcons.chevronRight),
             onTap: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => const MetaverseUpdatePage())),
           )]),
           const SizedBox(height: 24),
@@ -680,7 +680,7 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
                 isDense: true,
                 contentPadding: const EdgeInsets.all(16),
                 hintText: 'https://github.com/owner/repo',
-                prefixIcon: const Icon(Symbols.link_rounded),
+                prefixIcon: AppIcon(AppIcons.link),
               ),
               onChanged: (_) => setState(() => _inputError = null),
               onSubmitted: (_) => _addSource(),
@@ -699,7 +699,7 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
             onPressed: _busy || _input.text.trim().isEmpty
                 ? null
                 : _addSource,
-            icon: const Icon(Symbols.add_rounded),
+            icon: AppIcon(AppIcons.add),
             label: Text(l.metaverse_marketAddSource),
           ),
           if (_busy || market.refreshing) const LinearProgressIndicator(),
@@ -774,7 +774,7 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
                                   );
                                 }
                               },
-                        icon: const Icon(Symbols.delete_rounded),
+                        icon: AppIcon(AppIcons.trash),
                         label: Text(l.common_remove),
                       ),
                     ),

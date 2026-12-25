@@ -68,7 +68,7 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
                   IconButton(
                     tooltip: l10n.common_close,
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Symbols.close_rounded),
+                    icon: AppIcon(AppIcons.close),
                   ),
                 ],
               ),
@@ -178,10 +178,8 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
           ),
           selected: selected,
           selectedColor: colors.onSecondaryContainer,
-          leading: Icon(
-            selected
-                ? Icons.radio_button_checked
-                : Icons.radio_button_unchecked,
+          leading: AppIcon(
+            selected ? AppIcons.radioButton : AppIcons.radioButtonOff,
           ),
           title: Text(title),
           subtitle: subtitle == null ? null : Text(subtitle),

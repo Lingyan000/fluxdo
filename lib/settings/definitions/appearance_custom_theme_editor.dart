@@ -92,7 +92,7 @@ Future<void> _showThemeActions(
           children: [
             if (isCustom)
               ListTile(
-                leading: const Icon(Symbols.edit_rounded),
+                leading: AppIcon(AppIcons.compose),
                 title: Text(l10n.common_edit),
                 onTap: () {
                   close();
@@ -100,7 +100,7 @@ Future<void> _showThemeActions(
                 },
               ),
             ListTile(
-              leading: const Icon(Symbols.content_copy_rounded),
+              leading: AppIcon(AppIcons.copy),
               title: Text(l10n.appearance_customThemeDuplicate),
               onTap: () {
                 close();
@@ -109,7 +109,7 @@ Future<void> _showThemeActions(
             ),
             if (isCustom) ...[
               ListTile(
-                leading: const Icon(Symbols.share_rounded),
+                leading: AppIcon(AppIcons.share),
                 title: Text(l10n.appearance_customThemeCopyCode),
                 onTap: () async {
                   close();
@@ -122,8 +122,8 @@ Future<void> _showThemeActions(
                 },
               ),
               ListTile(
-                leading: Icon(
-                  Symbols.delete_rounded,
+                leading: AppIcon(
+                  AppIcons.trash,
                   color: Theme.of(context).colorScheme.error,
                 ),
                 title: Text(l10n.common_delete),
@@ -262,7 +262,7 @@ class _CustomThemeEditorPageState
             : ThemeSpecColor.format(color),
         style: adjusted ? TextStyle(color: cs.error) : null,
       ),
-      trailing: const Icon(Symbols.chevron_right_rounded),
+      trailing: AppIcon(AppIcons.chevronRight),
       onTap: () => _pick(color, apply),
     );
 
@@ -340,12 +340,12 @@ class _CustomThemeEditorPageState
               items: [
                 M3eButtonGroupItem(
                   value: Brightness.light,
-                  icon: const Icon(Symbols.light_mode_rounded),
+                  icon: AppIcon(AppIcons.lightMode),
                   label: Text(l10n.appearance_modeLight),
                 ),
                 M3eButtonGroupItem(
                   value: Brightness.dark,
-                  icon: const Icon(Symbols.dark_mode_rounded),
+                  icon: AppIcon(AppIcons.darkMode),
                   label: Text(l10n.appearance_modeDark),
                 ),
               ],
@@ -466,7 +466,7 @@ class _CustomThemeEditorPageState
                       );
                     });
                   }),
-                  icon: Icon(Symbols.add_rounded, color: context.emphasis.accent),
+                  icon: AppIcon(AppIcons.add, color: context.emphasis.accent),
                 ),
               ],
             ),
@@ -662,8 +662,8 @@ class _NewThemeCard extends ConsumerWidget {
                         side: BorderSide(color: cs.outlineVariant),
                       ),
                     ),
-                    child: Icon(
-                      Symbols.add_rounded,
+                    child: AppIcon(
+                      AppIcons.add,
                       color: context.emphasis.accent,
                       size: 32,
                     ),

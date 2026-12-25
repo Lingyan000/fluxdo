@@ -81,14 +81,14 @@ class _MiniAppWindowStartupState extends State<MiniAppWindowStartup> {
               ),
               body: _error != null
                   ? AppEmptyState(
-                      icon: const Icon(Symbols.error_rounded),
+                      icon: AppIcon(AppIcons.error),
                       title: context.l10n.miniApp_launchFailed,
                       message: _error is TimeoutException
                           ? context.l10n.error_requestTimeoutRetry
                           : context.l10n.miniApp_metadataFailed,
                       action: FilledButton.icon(
                         onPressed: _load,
-                        icon: const Icon(Symbols.refresh_rounded),
+                        icon: AppIcon(AppIcons.reload),
                         label: Text(context.l10n.miniApp_retry),
                       ),
                     )

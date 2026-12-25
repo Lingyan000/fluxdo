@@ -69,7 +69,7 @@ class StickerManageSheet extends ConsumerWidget {
                   );
                   if (name != null) await favorites.createCategory(name);
                 },
-                icon: const Icon(Symbols.add_rounded, size: 18),
+                icon: AppIcon(AppIcons.add, size: 18),
                 label: Text(S.current.sticker_newCategory),
               ),
             ),
@@ -246,8 +246,8 @@ class _ReorderableRow extends StatelessWidget {
                 index: index,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
-                  child: Icon(
-                    Symbols.drag_indicator_rounded,
+                  child: AppIcon(
+                    AppIcons.dragHandle,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -321,10 +321,8 @@ class _CategoryRow extends ConsumerWidget {
       leading: SizedBox.square(
         dimension: StickerGroupIcon.size,
         child: category.isDefault || category.items.isEmpty
-            ? Icon(
-                category.isDefault
-                    ? Symbols.star_rounded
-                    : Symbols.folder_rounded,
+            ? AppIcon(
+                category.isDefault ? AppIcons.star : AppIcons.folder,
                 fill: category.isDefault ? 1 : 0,
                 color: theme.colorScheme.onSurfaceVariant,
               )
@@ -334,7 +332,7 @@ class _CategoryRow extends ConsumerWidget {
       subtitle: S.current.sticker_emojiCount(category.items.length),
       onTap: () => StickerFavoriteCategorySheet.show(context, category.id),
       trailing: SwipeDismissiblePopupMenuButton<VoidCallback>(
-        icon: const Icon(Symbols.more_vert_rounded),
+        icon: AppIcon(AppIcons.moreVert),
         onSelected: (action) => action(),
         itemBuilder: (_) => [
           if (!category.isDefault)
@@ -380,7 +378,7 @@ class _GroupRow extends StatelessWidget {
       onTap: () => StickerGroupPreviewSheet.show(context, group),
       trailing: IconButton(
         tooltip: S.current.common_remove,
-        icon: const Icon(Symbols.remove_circle_rounded),
+        icon: AppIcon(AppIcons.minusCircle),
         color: Theme.of(context).colorScheme.error,
         onPressed: onRemove,
       ),

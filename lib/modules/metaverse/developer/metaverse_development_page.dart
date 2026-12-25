@@ -114,7 +114,7 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                   IconButton(
                     tooltip: l.metaverse_devDisconnect,
                     onPressed: session.busy ? null : session.stop,
-                    icon: const Icon(Symbols.link_off_rounded),
+                    icon: AppIcon(AppIcons.linkOff),
                   ),
               ],
             ),
@@ -144,7 +144,7 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                                 contentPadding: const EdgeInsets.symmetric(
                                   vertical: 14,
                                 ),
-                                prefixIcon: const Icon(Symbols.link_rounded),
+                                prefixIcon: AppIcon(AppIcons.link),
                               ),
                               onSubmitted: (_) => _connect(session),
                             ),
@@ -152,11 +152,11 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                           const SizedBox(height: 12),
                           FilledButton.icon(
                             onPressed: () => _connect(session),
-                            icon: const Icon(Symbols.cable_rounded),
+                            icon: AppIcon(AppIcons.plug),
                             label: Text(l.metaverse_devConnect),
                           ),
                           if (DevelopmentScanPage.supported || widget.scanPairing != null)
-                            TextButton.icon(icon: const Icon(Symbols.qr_code_scanner_rounded),
+                            TextButton.icon(icon: AppIcon(AppIcons.scan),
                               label: Text(l.metaverse_scanPairing), onPressed: _scan),
                         ],
                         if (session.state != 'idle')
@@ -169,8 +169,8 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                                         height: 24,
                                         child: LoadingSpinner(size: 24),
                                       )
-                                    : Icon(
-                                        Symbols.developer_mode_rounded,
+                                    : AppIcon(
+                                        AppIcons.developer,
                                         color: context.emphasis.accent,
                                       ),
                                 title: Text(switch (session.state) {
@@ -201,7 +201,7 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                                       !_reviewing
                                   ? () => _start(session)
                                   : null,
-                              icon: const Icon(Symbols.play_arrow_rounded),
+                              icon: AppIcon(AppIcons.play),
                               label: Text(
                                 host == null
                                     ? l.metaverse_devStart
@@ -225,7 +225,7 @@ class _DevelopmentPageState extends ConsumerState<MetaverseDevelopmentPage>
                                 session.diagnostics.clear();
                                 setState(() {});
                               },
-                              icon: const Icon(Symbols.delete_outline_rounded),
+                              icon: AppIcon(AppIcons.trash),
                             ),
                             children: [
                               ConstrainedBox(
@@ -327,7 +327,7 @@ class _DevelopmentPreview extends StatelessWidget {
                 for (final page in manifest.pages)
                   ListTile(
                     title: Text(manifest.pageTitle(page, context.l10n.localeName)),
-                    trailing: const Icon(Symbols.chevron_right_rounded),
+                    trailing: AppIcon(AppIcons.chevronRight),
                     onTap: () =>
                         session.navigate?.call(context, page.id, const {}),
                   ),

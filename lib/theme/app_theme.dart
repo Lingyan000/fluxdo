@@ -2,7 +2,7 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderStyle;
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderGlyph, FluxdoRenderIcons, FluxdoRenderStyle;
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../models/content_display_style.dart';
@@ -365,6 +365,7 @@ ThemeData buildAppTheme(
       M3eFlags(enabled: m3e),
       colors,
       colors.render,
+      const FluxdoRenderIcons(builder: _buildRenderIcon),
       shapes,
       shapes.render,
       emphasis,
@@ -549,6 +550,72 @@ TextStyle? _titleFont(TextStyle? style, String? titleFont) {
       ?generic,
     ],
   );
+}
+
+/// 阅读与编辑共用同一组图标。渲染包新增语义时由穷尽匹配提示宿主接入。
+Widget _buildRenderIcon(FluxdoRenderGlyph glyph, {double? size, Color? color}) {
+  final icon = switch (glyph) {
+    FluxdoRenderGlyph.about => AppIcons.about,
+    FluxdoRenderGlyph.add => AppIcons.add,
+    FluxdoRenderGlyph.addPhoto => AppIcons.addPhoto,
+    FluxdoRenderGlyph.alignCenter => AppIcons.alignCenter,
+    FluxdoRenderGlyph.alignLeft => AppIcons.alignLeft,
+    FluxdoRenderGlyph.alignRight => AppIcons.alignRight,
+    FluxdoRenderGlyph.article => AppIcons.article,
+    FluxdoRenderGlyph.audio => AppIcons.audio,
+    FluxdoRenderGlyph.back => AppIcons.back,
+    FluxdoRenderGlyph.blockSpoiler => AppIcons.blockSpoiler,
+    FluxdoRenderGlyph.bold => AppIcons.bold,
+    FluxdoRenderGlyph.boxChecked || FluxdoRenderGlyph.todo => AppIcons.boxChecked,
+    FluxdoRenderGlyph.boxUnchecked => AppIcons.boxUnchecked,
+    FluxdoRenderGlyph.cancelCircle => AppIcons.cancelCircle,
+    FluxdoRenderGlyph.carousel => AppIcons.carousel,
+    FluxdoRenderGlyph.check => AppIcons.check,
+    FluxdoRenderGlyph.checkCircle => AppIcons.checkCircle,
+    FluxdoRenderGlyph.chevronDown => AppIcons.chevronDown,
+    FluxdoRenderGlyph.chevronLeft => AppIcons.chevronLeft,
+    FluxdoRenderGlyph.chevronRight => AppIcons.chevronRight,
+    FluxdoRenderGlyph.clock => AppIcons.clock,
+    FluxdoRenderGlyph.compose => AppIcons.compose,
+    FluxdoRenderGlyph.copy => AppIcons.copy,
+    FluxdoRenderGlyph.debug => AppIcons.debug,
+    FluxdoRenderGlyph.down => AppIcons.down,
+    FluxdoRenderGlyph.download => AppIcons.download,
+    FluxdoRenderGlyph.dragHandle => AppIcons.dragHandle,
+    FluxdoRenderGlyph.expand => AppIcons.expand,
+    FluxdoRenderGlyph.film => AppIcons.film,
+    FluxdoRenderGlyph.folder => AppIcons.folder,
+    FluxdoRenderGlyph.forward => AppIcons.forward,
+    FluxdoRenderGlyph.grid => AppIcons.grid,
+    FluxdoRenderGlyph.hash => AppIcons.hash,
+    FluxdoRenderGlyph.help => AppIcons.help,
+    FluxdoRenderGlyph.idea => AppIcons.idea,
+    FluxdoRenderGlyph.imageBroken => AppIcons.imageBroken,
+    FluxdoRenderGlyph.italic => AppIcons.italic,
+    FluxdoRenderGlyph.lab => AppIcons.lab,
+    FluxdoRenderGlyph.lightning => AppIcons.lightning,
+    FluxdoRenderGlyph.listView => AppIcons.listView,
+    FluxdoRenderGlyph.moreHoriz => AppIcons.moreHoriz,
+    FluxdoRenderGlyph.network => AppIcons.network,
+    FluxdoRenderGlyph.note => AppIcons.note,
+    FluxdoRenderGlyph.numberedList => AppIcons.numberedList,
+    FluxdoRenderGlyph.openInNew => AppIcons.openInNew,
+    FluxdoRenderGlyph.photo => AppIcons.photo,
+    FluxdoRenderGlyph.play => AppIcons.play,
+    FluxdoRenderGlyph.playCircle => AppIcons.playCircle,
+    FluxdoRenderGlyph.poll => AppIcons.poll,
+    FluxdoRenderGlyph.quote => AppIcons.quote,
+    FluxdoRenderGlyph.sourceCode => AppIcons.sourceCode,
+    FluxdoRenderGlyph.strikethrough => AppIcons.strikethrough,
+    FluxdoRenderGlyph.tableOfContents => AppIcons.tableOfContents,
+    FluxdoRenderGlyph.tag => AppIcons.tag,
+    FluxdoRenderGlyph.textLines => AppIcons.textLines,
+    FluxdoRenderGlyph.trash => AppIcons.trash,
+    FluxdoRenderGlyph.up => AppIcons.up,
+    FluxdoRenderGlyph.video => AppIcons.video,
+    FluxdoRenderGlyph.warning => AppIcons.warning,
+  };
+  return AppIcon(icon, size: size, color: color);
 }
 
 /// 帖子正文的排版风格（标题字体、引用块外观、内容展示偏好）。

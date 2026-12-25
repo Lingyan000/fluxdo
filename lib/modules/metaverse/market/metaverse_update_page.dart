@@ -69,7 +69,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                 title: Text(metaverseUpdateFrequencyLabel(context, frequency)),
                 selected: frequency == current,
                 trailing: frequency == current
-                    ? const Icon(Symbols.check_rounded)
+                    ? AppIcon(AppIcons.check)
                     : null,
                 onTap: () => Navigator.of(context).pop(frequency),
               ),
@@ -96,7 +96,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
       body: updates.when(
         loading: () => const Center(child: LoadingSpinner()),
         error: (_, _) => AppEmptyState(
-          icon: const Icon(Symbols.error_outline_rounded),
+          icon: AppIcon(AppIcons.error),
           title: l.metaverse_updateFailed,
           action: TextButton(
             onPressed: () => ref.invalidate(metaverseUpdatesProvider),
@@ -111,12 +111,12 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                 M3eSwitchListTile(title: Text(l.metaverse_updatePreview), subtitle: Text(l.metaverse_updatePreviewNote),
                   value: state.preview, onChanged: _busy ? null : (value) => _run(() => ref.read(metaverseUpdatesProvider.notifier).setPreview(value))),
                 ListTile(
-                  leading: const Icon(Symbols.schedule_rounded),
+                  leading: AppIcon(AppIcons.clock),
                   title: Text(l.metaverse_updateFrequency),
                   subtitle: Text(
                     metaverseUpdateFrequencyLabel(context, state.frequency),
                   ),
-                  trailing: const Icon(Symbols.chevron_right_rounded),
+                  trailing: AppIcon(AppIcons.chevronRight),
                   onTap: _busy ? null : () => _frequency(state.frequency),
                 ),
                 ListTile(
@@ -157,7 +157,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                       dimension: 18,
                       child: LoadingSpinner(),
                     )
-                  : const Icon(Symbols.refresh_rounded),
+                  : AppIcon(AppIcons.reload),
               label: Text(
                 state.checking
                     ? l.metaverse_updateChecking

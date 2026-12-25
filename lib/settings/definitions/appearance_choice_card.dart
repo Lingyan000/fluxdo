@@ -17,7 +17,7 @@ class _AppearanceChoiceCard extends StatefulWidget {
   final bool selected;
   final FutureOr<void> Function()? onTap;
   final VoidCallback? onMore;
-  final IconData? labelIcon;
+  final AppIconSpec? labelIcon;
 
   @override
   State<_AppearanceChoiceCard> createState() => _AppearanceChoiceCardState();
@@ -113,7 +113,7 @@ class _AppearanceChoiceCardState extends State<_AppearanceChoiceCard> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(labelIcon, size: 14, color: foreground),
+                      AppIcon(labelIcon, size: 14, color: foreground),
                       const SizedBox(width: 4),
                       Flexible(child: title),
                     ],

@@ -128,7 +128,7 @@ class _StickerSearchViewState extends State<StickerSearchView> {
     if (_query.isEmpty) {
       body = PickerSearchMessage(
         S.current.emoji_searchPrompt,
-        icon: _inline ? null : Symbols.sticky_note_2_rounded,
+        icon: _inline ? null : AppIcons.stickerOutline,
       );
     } else if (sections.isEmpty) {
       body = PickerSearchMessage(S.current.sticker_searchEmpty);

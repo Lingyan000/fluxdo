@@ -49,7 +49,7 @@ class MetaversePluginService extends MetaverseService {
   }
 
   @override
-  IconData get icon => Symbols.extension_rounded;
+  AppIconSpec get icon => AppIcons.plugin;
 
   @override
   Widget buildIcon(BuildContext context, {double? size, Color? color}) =>
@@ -332,9 +332,9 @@ class MetaversePluginCard extends ConsumerWidget {
           child: Text(context.l10n.common_remove),
         ),
       ],
-      child: const Padding(
-        padding: EdgeInsets.all(8),
-        child: Icon(Symbols.more_vert_rounded),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: AppIcon(AppIcons.moreVert),
       ),
     );
   }
@@ -352,8 +352,8 @@ class MetaversePluginCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Icon(
-                Symbols.warning_rounded,
+              AppIcon(
+                AppIcons.warning,
                 size: 18,
                 color: theme.colorScheme.error,
               ),
@@ -400,7 +400,7 @@ class MetaversePluginCard extends ConsumerWidget {
               ListTile(
                 dense: true,
                 title: Text(manifest.pageTitle(page, context.l10n.localeName)),
-                trailing: const Icon(Symbols.chevron_right_rounded),
+                trailing: AppIcon(AppIcons.chevronRight),
                 onTap: () => MetaversePluginPage.open(
                   context,
                   manifest.id,

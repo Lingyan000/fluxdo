@@ -180,9 +180,7 @@ class ImageContextMenu {
       if (svgAnimation != null)
         _ImageAction(
           'toggleSvgAnimation',
-          svgAnimation.isPlaying
-              ? Symbols.pause_circle_rounded
-              : Symbols.play_circle_rounded,
+          svgAnimation.isPlaying ? AppIcons.pauseCircle : AppIcons.playCircle,
           svgAnimation.isPlaying
               ? S.current.image_pauseAnimation
               : S.current.image_playAnimation,
@@ -191,66 +189,56 @@ class ImageContextMenu {
       if (onEdit != null)
         _ImageAction(
           'edit',
-          Symbols.edit_rounded,
+          AppIcons.compose,
           editLabel ?? S.current.imageUpload_editImage,
           onEdit,
         ),
       if (onRecognize != null)
         _ImageAction(
           'recognize',
-          Symbols.document_scanner_rounded,
+          AppIcons.scan,
           S.current.imageViewer_recognizeText,
           onRecognize,
         ),
       if (onTranslate != null)
         _ImageAction(
           'translate',
-          Symbols.translate_rounded,
+          AppIcons.translate,
           S.current.imageViewer_translateImage,
           onTranslate,
         ),
       if (showViewFullImage)
-        _ImageAction(
-          'viewFull',
-          Symbols.zoom_in_rounded,
-          S.current.image_viewFull,
-          () {
-            if (!context.mounted) return;
-            ImageViewerPage.open(
-              context,
-              originalUrl,
-              thumbnailUrl: imageUrl,
-              heroTag: heroTag,
-              filenames: [fileName],
-            );
-          },
-        ),
+        _ImageAction('viewFull', AppIcons.zoomIn, S.current.image_viewFull, () {
+          if (!context.mounted) return;
+          ImageViewerPage.open(
+            context,
+            originalUrl,
+            thumbnailUrl: imageUrl,
+            heroTag: heroTag,
+            filenames: [fileName],
+          );
+        }),
       _ImageAction(
         'copyImage',
-        Symbols.content_copy_rounded,
+        AppIcons.copy,
         S.current.image_copyImage,
         () => _copyImage(originalUrl),
       ),
       if (!inline)
-        _ImageAction(
-          'copyLink',
-          Symbols.link_rounded,
-          S.current.image_copyLink,
-          () {
-            Clipboard.setData(ClipboardData(text: originalUrl));
-            ToastService.showSuccess(S.current.common_linkCopied);
-          },
-        ),
+        _ImageAction('copyLink', AppIcons.link, S.current.image_copyLink, () {
+          Clipboard.setData(ClipboardData(text: originalUrl));
+          ToastService.showSuccess(S.current.common_linkCopied);
+        }),
       _ImageAction(
         'save',
-        Symbols.save_alt_rounded,
+        AppIcons.download,
         ImageSaveUtils.actionLabel,
         () => _saveImage(originalUrl, fileName: fileName),
       ),
       if (!inline)
         _ImageAction(
           'favoriteSticker',
-          Symbols.add_reaction_rounded,
+          AppIcons.stickerOutline,
           S.current.sticker_saveImageAsSticker,
           () => _saveAsSticker(
             context,
@@ -264,14 +252,14 @@ class ImageContextMenu {
       if (ShareUtils.canShareFiles)
         _ImageAction(
           'share',
-          Symbols.share_rounded,
+          AppIcons.share,
           S.current.common_shareImage,
           () => _shareImage(originalUrl, fileName: fileName),
         ),
       if (post != null && topicId != null && onQuoteImage != null)
         _ImageAction(
           'quote',
-          Symbols.format_quote_rounded,
+          AppIcons.quote,
           S.current.common_quote,
           () => onQuoteImage(
             QuoteBuilder.build(
@@ -287,7 +275,7 @@ class ImageContextMenu {
       if (post != null && topicId != null)
         _ImageAction(
           'copyQuote',
-          Symbols.copy_all_rounded,
+          AppIcons.copyQuote,
           S.current.common_copyQuote,
           () {
             final quote = QuoteBuilder.build(
@@ -302,12 +290,7 @@ class ImageContextMenu {
           },
         ),
       if (onClose != null)
-        _ImageAction(
-          'close',
-          Symbols.close_rounded,
-          S.current.common_close,
-          onClose,
-        ),
+        _ImageAction('close', AppIcons.close, S.current.common_close, onClose),
     ];
   }
 
@@ -327,7 +310,7 @@ class ImageContextMenu {
           children: [
             for (final action in actions)
               ListTile(
-                leading: Icon(action.icon),
+                leading: AppIcon(action.icon),
                 title: Text(action.label),
                 subtitle: action.id == 'edit' && editHint != null
                     ? Text(editHint)
@@ -464,7 +447,7 @@ class _ImageAction {
   const _ImageAction(this.id, this.icon, this.label, this.run);
 
   final String id;
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   /// 纯动作,不含任何菜单关闭逻辑(关闭由菜单外壳负责)。
@@ -473,7 +456,7 @@ class _ImageAction {
 
 /// Popup Menu 菜单项行（图标 + 文字）
 class _MenuItemRow extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   const _MenuItemRow({required this.icon, required this.label});
@@ -481,7 +464,11 @@ class _MenuItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
+      children: [
+        AppIcon(icon, size: 20),
+        const SizedBox(width: 12),
+        Text(label),
+      ],
     );
   }
 }

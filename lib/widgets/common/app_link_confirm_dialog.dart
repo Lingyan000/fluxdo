@@ -390,8 +390,8 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
           borderRadius: context.shapes.borderRadius(10),
         ),
       ),
-      child: Icon(
-        Symbols.open_in_new_rounded,
+      child: AppIcon(
+        AppIcons.openInNew,
         color: colorScheme.onPrimaryContainer,
         size: 20,
       ),

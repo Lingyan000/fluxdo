@@ -193,7 +193,7 @@ class _BookmarkNameAutocompleteFieldState
                 borderRadius: context.shapes.borderRadius(12),
               ),
               counterText: '',
-              prefixIcon: const Icon(Symbols.label_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.tag, size: 20),
             ),
           ),
         );

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -177,7 +178,7 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                     textInputAction: TextInputAction.search,
                     textAlignVertical: TextAlignVertical.center,
                     decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search_rounded),
+                      prefixIcon: AppIcon(AppIcons.magnifier),
                       hintText: l10n.pm_recipientHint,
                       contentPadding: const EdgeInsetsDirectional.only(
                         top: 8,
@@ -265,7 +266,7 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                   final user = item.user;
                   return ListTile(
                     leading: user == null
-                        ? const CircleAvatar(child: Icon(Icons.group_rounded))
+                        ? CircleAvatar(child: AppIcon(AppIcons.people))
                         : SmartAvatar(
                             radius: 20,
                             imageUrl: user.getAvatarUrl(
@@ -286,10 +287,10 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                     ),
                     trailing: alreadyJoined
                         ? Text(l10n.pm_alreadyJoined)
-                        : Icon(
+                        : AppIcon(
                             checked
-                                ? Icons.check_circle_rounded
-                                : Icons.radio_button_unchecked_rounded,
+                                ? AppIcons.checkCircle
+                                : AppIcons.radioButtonOff,
                           ),
                     selected: checked,
                     enabled: !_sending && !alreadyJoined,

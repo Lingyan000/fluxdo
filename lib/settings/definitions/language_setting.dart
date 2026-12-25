@@ -15,8 +15,8 @@ SettingsModel buildLanguageSetting(BuildContext context) => CustomModel(
   builder: (context, ref) {
     final locale = ref.watch(localeProvider);
     return ListTile(
-      leading: Icon(
-        Symbols.translate_rounded,
+      leading: AppIcon(
+        AppIcons.translate,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
       title: Text(
@@ -25,7 +25,7 @@ SettingsModel buildLanguageSetting(BuildContext context) => CustomModel(
             : '${context.l10n.appearance_language} / Language',
       ),
       subtitle: Text(_localeLabel(context.l10n, locale)),
-      trailing: const Icon(Symbols.chevron_right_rounded),
+      trailing: AppIcon(AppIcons.chevronRight),
       onTap: () => _showLanguagePicker(context, ref, locale),
     );
   },
@@ -56,8 +56,8 @@ void _showLanguagePicker(
             ListTile(
               title: Text(label),
               trailing: _localeKey(locale) == _localeKey(currentLocale)
-                  ? Icon(
-                      Symbols.check_rounded,
+                  ? AppIcon(
+                      AppIcons.check,
                       color: sheetContext.emphasis.selected,
                     )
                   : null,

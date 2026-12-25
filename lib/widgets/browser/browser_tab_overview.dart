@@ -108,7 +108,7 @@ class BrowserTabOverview extends StatelessWidget {
                       IconButton(
                         tooltip: context.l10n.common_close,
                         onPressed: onDismiss,
-                        icon: const Icon(Symbols.close_rounded),
+                        icon: AppIcon(AppIcons.close),
                       ),
                     ],
                   ),
@@ -167,7 +167,7 @@ class BrowserTabOverview extends StatelessWidget {
               child: FilledButton.icon(
                 key: newPageKey,
                 onPressed: onNewPage,
-                icon: const Icon(Symbols.add_rounded),
+                icon: AppIcon(AppIcons.add),
                 label: Text(context.l10n.webview_newPage),
               ),
             ),
@@ -311,7 +311,7 @@ class BrowserTabOverview extends StatelessWidget {
                             ),
                           ),
                           onPressed: () => onCloseTab(tab),
-                          icon: const Icon(Symbols.close_rounded, size: 20),
+                          icon: AppIcon(AppIcons.close, size: 20),
                         ),
                       ),
                     ],
@@ -326,12 +326,12 @@ class BrowserTabOverview extends StatelessWidget {
                     child: Row(
                       children: [
                         iconBuilder?.call(context, tab, 22) ??
-                            Icon(
+                            AppIcon(
                               tab == activeTab
-                                  ? Symbols.check_circle_rounded
+                                  ? AppIcons.checkCircle
                                   : start
-                                  ? Symbols.explore_rounded
-                                  : Symbols.language_rounded,
+                                  ? AppIcons.compass
+                                  : AppIcons.network,
                               size: 22,
                               color: context.emphasis.accent,
                             ),

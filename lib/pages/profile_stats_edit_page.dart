@@ -189,8 +189,8 @@ class _PreviewSectionState extends ConsumerState<_PreviewSection> {
             bottom: 6,
             child: Tooltip(
               message: S.current.profileStats_loadError,
-              child: Icon(
-                Symbols.error_rounded,
+              child: AppIcon(
+                AppIcons.error,
                 size: 16,
                 color: Theme.of(context).colorScheme.error
                     .withValues(alpha: 0.6),
@@ -345,12 +345,12 @@ class _LayoutSettings extends ConsumerWidget {
                 items: [
                   M3eButtonGroupItem(
                     value: StatsLayoutMode.grid,
-                    icon: const Icon(Symbols.grid_view_rounded),
+                    icon: AppIcon(AppIcons.grid),
                     label: Text(S.current.profileStats_layoutGrid),
                   ),
                   M3eButtonGroupItem(
                     value: StatsLayoutMode.scroll,
-                    icon: const Icon(Symbols.view_column_rounded),
+                    icon: AppIcon(AppIcons.columns),
                     label: Text(S.current.profileStats_layoutScroll),
                   ),
                 ],

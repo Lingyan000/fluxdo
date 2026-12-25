@@ -364,7 +364,7 @@ class _CacheManagementSectionState
           children: [
             _buildLocalDataTile(
               theme: theme,
-              icon: Symbols.document_scanner_rounded,
+              icon: AppIcons.scan,
               title: context.l10n.dataManagement_ocrModel,
               size: _ocrModelSize,
               emptyLabel: context.l10n.dataManagement_ocrModelNotDownloaded,
@@ -372,14 +372,14 @@ class _CacheManagementSectionState
             ),
             _buildLocalDataTile(
               theme: theme,
-              icon: Symbols.smart_toy_rounded,
+              icon: AppIcons.assistant,
               title: context.l10n.dataManagement_aiChatData,
               size: _aiChatDataSize,
               onClear: _isClearing ? null : _clearAiChatData,
             ),
             _buildLocalDataTile(
               theme: theme,
-              icon: Symbols.cookie_rounded,
+              icon: AppIcons.cookie,
               title: context.l10n.dataManagement_cookieCache,
               size: _cookieCacheSize,
               onClear: _isClearing ? null : _clearCookieCache,
@@ -461,7 +461,7 @@ class _CacheManagementSectionState
 
   Widget _buildLocalDataTile({
     required ThemeData theme,
-    required IconData icon,
+    required AppIconSpec icon,
     required String title,
     required int size,
     String? emptyLabel,
@@ -471,7 +471,7 @@ class _CacheManagementSectionState
         ? emptyLabel
         : _formatCacheSize(size);
     return ListTile(
-      leading: Icon(icon),
+      leading: AppIcon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: TextButton(
@@ -725,22 +725,22 @@ class DataBackupSection extends ConsumerWidget {
     return SegmentedCardGroup(
       children: [
         ListTile(
-          leading: const Icon(Symbols.save_alt_rounded),
+          leading: AppIcon(AppIcons.download),
           title: Text(context.l10n.dataManagement_exportData),
           subtitle: Text(context.l10n.dataManagement_exportDesc),
-          trailing: Icon(
-            Symbols.chevron_right_rounded,
+          trailing: AppIcon(
+            AppIcons.chevronRight,
             color: theme.colorScheme.outline.withValues(alpha: 0.4),
             size: 20,
           ),
           onTap: () => _exportData(context, ref),
         ),
         ListTile(
-          leading: const Icon(Symbols.folder_open_rounded),
+          leading: AppIcon(AppIcons.folderOpen),
           title: Text(context.l10n.dataManagement_importData),
           subtitle: Text(context.l10n.dataManagement_importDesc),
-          trailing: Icon(
-            Symbols.chevron_right_rounded,
+          trailing: AppIcon(
+            AppIcons.chevronRight,
             color: theme.colorScheme.outline.withValues(alpha: 0.4),
             size: 20,
           ),

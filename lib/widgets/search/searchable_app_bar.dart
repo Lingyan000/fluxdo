@@ -158,12 +158,12 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     return AppBar(
       leading: widget.isSearchMode
           ? IconButton(
-              icon: const Icon(Symbols.arrow_back_rounded),
+              icon: AppIcon(AppIcons.back),
               onPressed: widget.onCloseSearch,
             )
           : (widget.onBackPressed != null
                 ? IconButton(
-                    icon: const Icon(Symbols.arrow_back_rounded),
+                    icon: AppIcon(AppIcons.back),
                     onPressed: widget.onBackPressed,
                   )
                 : null),
@@ -195,7 +195,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
                 ),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Symbols.close_rounded, size: 20),
+                        icon: AppIcon(AppIcons.close, size: 20),
                         onPressed: _handleClear,
                       )
                     : null,
@@ -208,7 +208,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
           ? [
               if (widget.showSubmitSearchButton)
                 IconButton(
-                  icon: const Icon(Symbols.search_rounded),
+                  icon: AppIcon(AppIcons.magnifier),
                   onPressed: () => _handleSubmit(_searchController.text),
                   tooltip: context.l10n.common_search,
                 ),
@@ -217,7 +217,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
           : [
               if (widget.showSearchButton)
                 IconButton(
-                  icon: const Icon(Symbols.search_rounded),
+                  icon: AppIcon(AppIcons.magnifier),
                   onPressed: widget.onSearchPressed,
                   tooltip: context.l10n.common_search,
                 ),
@@ -232,7 +232,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     return Stack(
       children: [
         IconButton(
-          icon: const Icon(Symbols.tune_rounded),
+          icon: AppIcon(AppIcons.tune),
           onPressed: widget.onFilterPressed,
           tooltip: context.l10n.common_filter,
         ),

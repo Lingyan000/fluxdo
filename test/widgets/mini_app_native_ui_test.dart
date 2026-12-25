@@ -51,6 +51,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
+import '../helpers/app_icon_finder.dart';
 
 class _RuntimePlatform extends CfTestPlatform {
   late final _runtimeController = _RuntimeController(cookies);
@@ -381,7 +382,7 @@ void main() {
         );
         await _hostDocumentLoaded(tester, platform);
         final viewSize = tester.getSize(find.byType(InAppWebView));
-        expect(find.byIcon(Symbols.expand_more_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.chevronDown), findsNothing);
         for (var i = 0; i < 2; i++) {
           final blur = i == 0;
           await ProviderScope.containerOf(
@@ -782,7 +783,7 @@ void main() {
     await tester.tap(find.text('已收藏'));
     await tester.pumpAndSettle();
     expect(feedback, hasLength(1));
-    await tester.tap(find.byIcon(Symbols.explore_rounded));
+    await tester.tap(find.descendant(of: group, matching: findAppIcon(AppIcons.compass)));
     await tester.pumpAndSettle();
     expect(tester.widget<M3eButtonGroup<bool>>(group).selected, isFalse);
     expect(find.byType(MiniAppRecentSection), findsOneWidget);

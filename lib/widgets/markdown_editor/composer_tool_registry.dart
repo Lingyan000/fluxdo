@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -27,7 +26,6 @@ class ComposerSlash {
     this.id,
     this.keywords = const [],
     this.order = 100,
-    this.icon,
     this.title,
     this.description,
     this.template,
@@ -39,7 +37,6 @@ class ComposerSlash {
   final String? id;
   final List<String> keywords;
   final int order;
-  final IconData? icon;
   final ToolLabel? title;
   final ToolLabel? description;
   final ToolLabel? template;
@@ -57,11 +54,7 @@ class ComposerTool {
     required this.source,
     required this.rich,
     this.inlineMark,
-    this.icon,
-    this.symbol,
-    this.sourceSymbol,
-    this.richSymbol,
-    this.menuSymbol,
+    required this.icon,
     this.richTitle,
     this.search,
     this.sourcePin,
@@ -85,15 +78,13 @@ class ComposerTool {
     this.element,
     this._slash,
     this.quickLabel,
-  }) : assert(icon != null || symbol != null),
-       assert(sourceShortcut == null || shortcut != null);
+  }) : assert(sourceShortcut == null || shortcut != null);
 
   /// 可在正文和脚注中直接切换的行内样式，共用执行动作和选中态。
   ComposerTool.mark({
     required String id,
     required ToolLabel title,
-    required FaIconData icon,
-    required IconData menuSymbol,
+    required AppIconSpec icon,
     required SourceCommand source,
     required MarkKind mark,
     required EditorKeyBinding shortcut,
@@ -103,7 +94,6 @@ class ComposerTool {
          group: ComposerToolGroup.format,
          title: title,
          icon: icon,
-         menuSymbol: menuSymbol,
          source: source,
          inlineMark: mark,
          rich: (context) => context.state.toggleMark(mark),
@@ -118,11 +108,7 @@ class ComposerTool {
   final ToolLabel? richTitle;
   final ToolLabel? quickLabel;
   final String? search;
-  final FaIconData? icon;
-  final IconData? symbol;
-  final IconData? sourceSymbol;
-  final IconData? richSymbol;
-  final IconData? menuSymbol;
+  final AppIconSpec icon;
   final String? glyph;
   final String? Function(RichToolSnapshot)? iconLabelBuilder;
   final String? sourcePin;
@@ -172,10 +158,7 @@ class ComposerTool {
     return options(richMode: richMode).any((child) => child.visible(context));
   }
 
-  Widget leading({required bool richMode, double? size}) {
-    final data = (richMode ? richSymbol : sourceSymbol) ?? symbol;
-    return data == null ? FaIcon(icon!, size: size) : Icon(data, size: size);
-  }
+  Widget leading({double? size}) => AppIcon(icon, size: size, fill: 0);
 
   /// 标题在工具栏是切换，斜杠替换时是直接设定，后者与删除触发词合在一个撤销步骤内。
   FutureOr<void> run(RichToolContext context) {
@@ -209,22 +192,20 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     group: ComposerToolGroup.media,
     title: (s) => s.toolPanel_image,
     richTitle: (s) => s.editor_blockImage,
-    icon: FontAwesomeIcons.image,
+    icon: AppIcons.photo,
     source: (t) => t.pickAndUploadImages(),
     rich: (c) => c.onPickImage(),
     slash: ComposerSlash(
       order: 3,
       keywords: const ['image', '图片', 'tp'],
-      icon: Icons.image_outlined,
       description: (s) => s.editor_blockImageHint,
     ),
   ),
   ComposerTool(
     id: 'attachment',
-    richSymbol: Icons.attach_file_rounded,
     group: ComposerToolGroup.media,
     title: (s) => s.toolPanel_attachment,
-    icon: FontAwesomeIcons.paperclip,
+    icon: AppIcons.attachment,
     search: 'file attachment',
     richPin: 'insert:file attachment',
     source: (t) => t.pickAndUploadFile(),
@@ -234,7 +215,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     id: 'media',
     group: ComposerToolGroup.media,
     title: (s) => s.editor_media,
-    icon: FontAwesomeIcons.film,
+    icon: AppIcons.video,
     source: null,
     rich: null,
     flatInRich: true,
@@ -244,7 +225,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
           id: audio ? 'audio' : 'video',
           group: ComposerToolGroup.media,
           title: (s) => audio ? s.editor_audio : s.editor_video,
-          symbol: audio ? Icons.audiotrack_rounded : Icons.videocam_outlined,
+          icon: audio ? AppIcons.audio : AppIcons.video,
           richPin: audio ? 'insert:audio' : 'insert:video',
           source: (t) => t.pickAndUploadMedia(isAudio: audio),
           rich: (c) => c.insertions.media(isAudio: audio),
@@ -257,7 +238,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
         id: 'voice',
         group: ComposerToolGroup.media,
         title: (s) => s.editor_voice,
-        symbol: Icons.mic_rounded,
+        icon: AppIcons.microphone,
         richPin: 'insert:voice',
         source: (t) => t.recordAndInsertVoice(),
         rich: (c) => c.insertions.voice(),
@@ -272,7 +253,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     id: 'heading',
     group: ComposerToolGroup.paragraph,
     title: (s) => s.toolPanel_heading,
-    icon: FontAwesomeIcons.heading,
+    icon: AppIcons.heading,
     source: null,
     rich: null,
     iconLabelBuilder: (s) => s.headingLevel > 0 ? 'H${s.headingLevel}' : null,
@@ -282,8 +263,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
   ComposerTool.mark(
     id: 'bold',
     title: (s) => s.toolPanel_bold,
-    icon: FontAwesomeIcons.bold,
-    menuSymbol: Symbols.format_bold_rounded,
+    icon: AppIcons.bold,
     source: (t) => t.wrapSelection(
       '**',
       '**',
@@ -296,8 +276,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
   ComposerTool.mark(
     id: 'italic',
     title: (s) => s.toolPanel_italic,
-    icon: FontAwesomeIcons.italic,
-    menuSymbol: Symbols.format_italic_rounded,
+    icon: AppIcons.italic,
     source: (t) => t.wrapSelection(
       '*',
       '*',
@@ -310,8 +289,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
   ComposerTool.mark(
     id: 'strikethrough',
     title: (s) => s.toolPanel_strikethrough,
-    icon: FontAwesomeIcons.strikethrough,
-    menuSymbol: Symbols.format_strikethrough_rounded,
+    icon: AppIcons.strikethrough,
     source: (t) => t.insertStrikethrough(),
     mark: MarkKind.lineThrough,
     shortcut: EditorShortcut.strikethrough,
@@ -322,7 +300,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
       id: ordered ? 'numberedList' : 'bulletList',
       group: ComposerToolGroup.paragraph,
       title: (s) => ordered ? s.toolPanel_numberedList : s.toolPanel_bulletList,
-      icon: ordered ? FontAwesomeIcons.listOl : FontAwesomeIcons.listUl,
+      icon: ordered ? AppIcons.numberedList : AppIcons.listView,
       source: (t) => t.applyLinePrefix(ordered ? '1. ' : '- '),
       rich: null,
       transform: (s) => s.toggleList(ordered: ordered),
@@ -336,9 +314,6 @@ final List<ComposerTool> composerTools = List.unmodifiable([
         keywords: ordered
             ? ['ol', '有序', 'yxlb']
             : ['ul', 'list', '列表', 'lb', 'wxlb'],
-        icon: ordered
-            ? Icons.format_list_numbered_rounded
-            : Icons.format_list_bulleted_rounded,
       ),
     ),
   ComposerTool(
@@ -346,7 +321,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     group: ComposerToolGroup.insert,
     title: (s) => s.toolPanel_link,
     richTitle: (s) => s.link_insertTitle,
-    icon: FontAwesomeIcons.link,
+    icon: AppIcons.link,
     source: (t) => t.insertLink(t.context),
     rich: (c) => c.onInsertLink(),
     shortcut: const EditorKeyBinding(LogicalKeyboardKey.keyK),
@@ -356,7 +331,6 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     slash: const ComposerSlash(
       order: 55,
       keywords: ['link', '链接', 'lj'],
-      icon: Icons.link_rounded,
       inline: true,
     ),
   ),
@@ -364,23 +338,19 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     id: 'quote',
     group: ComposerToolGroup.paragraph,
     title: (s) => s.toolPanel_quote,
-    icon: FontAwesomeIcons.quoteRight,
+    icon: AppIcons.quote,
     source: (t) => t.insertQuote(),
     rich: null,
     transform: (s) => s.toggleQuote(),
     isActive: (s) => s.inQuote,
     shortcut: EditorShortcut.quote,
-    slash: const ComposerSlash(
-      order: 7,
-      keywords: ['quote', '引用', 'yy'],
-      icon: Icons.format_quote_rounded,
-    ),
+    slash: const ComposerSlash(order: 7, keywords: ['quote', '引用', 'yy']),
   ),
   ComposerTool(
     id: 'aiContent',
     group: ComposerToolGroup.extensions,
     title: (s) => s.editor_aiContent,
-    symbol: Icons.auto_awesome_outlined,
+    icon: AppIcons.assistant,
     source: null,
     rich: null,
     search: 'ai content',
@@ -392,7 +362,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
           sourceValue: block.name,
           group: ComposerToolGroup.extensions,
           title: block.label,
-          symbol: block.icon,
+          icon: block.icon,
           available: (_) => AiContentBlock.available.contains(block),
           search: 'ai ${block.name}',
           richPin: 'insert:ai ${block.name}',
@@ -408,10 +378,9 @@ final List<ComposerTool> composerTools = List.unmodifiable([
   ),
   ComposerTool(
     id: 'callout',
-    richSymbol: Icons.sticky_note_2_outlined,
     group: ComposerToolGroup.blocks,
     title: (s) => s.toolPanel_callout,
-    icon: FontAwesomeIcons.noteSticky,
+    icon: AppIcons.note,
     richPin: 'insert:callout',
     source: null,
     rich: (c) => c.insertions.callout(),
@@ -420,31 +389,27 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     slash: ComposerSlash(
       order: 40,
       keywords: const ['callout', '标注', 'bz', 'note'],
-      icon: Icons.sticky_note_2_outlined,
       description: (s) => s.editor_blockCalloutHint,
     ),
   ),
   ComposerTool(
     id: 'template',
-    richSymbol: Icons.assignment_rounded,
     group: ComposerToolGroup.extensions,
     title: (s) => s.toolPanel_template,
-    icon: FontAwesomeIcons.clipboard,
+    icon: AppIcons.clipboard,
     richPin: 'insert:template',
     source: (t) => t.insertTemplate(t.context),
     rich: (c) => c.insertions.template(),
     slash: ComposerSlash(
       order: 65,
       keywords: const ['template', '模板', 'mb'],
-      icon: Icons.assignment_outlined,
       title: (s) => s.editor_blockTemplates,
     ),
   ),
   ComposerTool.mark(
     id: 'inlineCode',
     title: (s) => s.toolPanel_inlineCode,
-    icon: FontAwesomeIcons.code,
-    menuSymbol: AppIcons.code,
+    icon: AppIcons.sourceCode,
     shortcut: EditorShortcut.inlineCode,
     selectionOrder: 2,
     source: (t) => t.insertInlineCode(),
@@ -454,7 +419,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     id: 'direction',
     group: ComposerToolGroup.editing,
     title: (s) => s.editor_writingDirection,
-    symbol: Icons.swap_horiz_rounded,
+    icon: AppIcons.swap,
     richPin: 'insert:direction rtl ltr',
     search: 'direction rtl ltr',
     available: (context) =>
@@ -466,7 +431,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     id: 'clearFormatting',
     group: ComposerToolGroup.editing,
     title: (s) => s.toolbar_clearFormatting,
-    icon: FontAwesomeIcons.eraser,
+    icon: AppIcons.clearFormat,
     shortcut: EditorShortcut.clearFormatting,
     selectionOrder: 5,
     source: (t) => t.clearInlineFormatting(),
@@ -486,7 +451,6 @@ final List<ComposerTool> composerTools = List.unmodifiable([
       sourceShortcut: style == ComposerStyle.underline
           ? (t) => t.wrapSelection('[u]', '[/u]')
           : null,
-      menuSymbol: style.menuSymbol,
     ),
   for (final line in SourceLineAction.values) _lineTool(line),
   for (final element in ComposerElement.values) _elementTool(element),
@@ -496,8 +460,7 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     sourcePin: 'spoiler',
     group: ComposerToolGroup.format,
     title: (s) => s.editor_inlineSpoiler,
-    icon: FontAwesomeIcons.eyeSlash,
-    menuSymbol: AppIcons.visibilityOff,
+    icon: AppIcons.inlineSpoiler,
     available: (_) => _setting('spoiler_enabled'),
     source: (t) => t.insertSpoiler(),
     rich: (c) => c.onToggleInlineSpoiler(),
@@ -505,20 +468,18 @@ final List<ComposerTool> composerTools = List.unmodifiable([
   ),
   ComposerTool(
     id: 'encrypt',
-    richSymbol: Icons.enhanced_encryption_rounded,
     group: ComposerToolGroup.extensions,
     title: (s) => s.crypto_encrypt,
-    icon: FontAwesomeIcons.key,
+    icon: AppIcons.key,
     richPin: 'insert:encrypt',
     source: (t) => t.insertEncryptedBlock(),
     rich: (c) => c.insertions.encrypt(),
   ),
   ComposerTool(
     id: 'poll',
-    richSymbol: Icons.poll_rounded,
     group: ComposerToolGroup.extensions,
     title: (s) => s.editor_poll,
-    icon: FontAwesomeIcons.squarePollVertical,
+    icon: AppIcons.poll,
     richPin: 'insert:poll vote',
     search: 'poll vote',
     available: (context) =>
@@ -530,14 +491,13 @@ final List<ComposerTool> composerTools = List.unmodifiable([
     slash: const ComposerSlash(
       order: 64,
       keywords: ['poll', '投票', 'vote', 'tp2'],
-      icon: Icons.poll_rounded,
     ),
   ),
   ComposerTool(
     id: 'markdownSnippet',
     group: ComposerToolGroup.insert,
     title: (s) => s.editor_sourceSnippet,
-    symbol: Icons.data_object_rounded,
+    icon: AppIcons.markdownSnippet,
     richPin: 'insert:markdown snippet',
     search: 'markdown snippet',
     source: null,
@@ -546,25 +506,21 @@ final List<ComposerTool> composerTools = List.unmodifiable([
 ]);
 
 ComposerTool _lineTool(SourceLineAction line) {
-  final (icon, symbol, title) = switch (line) {
+  final (icon, title) = switch (line) {
     SourceLineAction.checklist => (
-      FontAwesomeIcons.listCheck,
-      Icons.checklist_rounded,
+      AppIcons.checklist,
       (AppLocalizations s) => s.editor_checklist,
     ),
     SourceLineAction.markDone => (
-      FontAwesomeIcons.squareCheck,
-      Icons.check_box_outlined,
+      AppIcons.solved,
       (AppLocalizations s) => s.editor_markDone,
     ),
     SourceLineAction.indentList => (
-      FontAwesomeIcons.indent,
-      Icons.format_indent_increase,
+      AppIcons.indent,
       (AppLocalizations s) => s.toolPanel_indentList,
     ),
     SourceLineAction.outdentList => (
-      FontAwesomeIcons.outdent,
-      Icons.format_indent_decrease,
+      AppIcons.outdent,
       (AppLocalizations s) => s.toolPanel_outdentList,
     ),
   };
@@ -575,7 +531,6 @@ ComposerTool _lineTool(SourceLineAction line) {
     group: ComposerToolGroup.paragraph,
     title: title,
     icon: icon,
-    sourceSymbol: symbol,
     source: (t) => t.applyLineAction(line),
     rich: switch (line) {
       SourceLineAction.checklist => null,
@@ -589,10 +544,7 @@ ComposerTool _lineTool(SourceLineAction line) {
         ? (s) => s.toggleChecklist()
         : null,
     slash: line == SourceLineAction.checklist
-        ? const ComposerSlash(
-            keywords: ['checklist', 'todo', '任务', '清单'],
-            icon: Icons.checklist_rounded,
-          )
+        ? const ComposerSlash(keywords: ['checklist', 'todo', '任务', '清单'])
         : null,
   );
 }
@@ -603,7 +555,7 @@ List<ComposerTool> _headings() => [
     title: (s) => s.toolbar_paragraph,
     group: ComposerToolGroup.paragraph,
     glyph: 'T',
-    symbol: Icons.title_rounded,
+    icon: AppIcons.heading,
     search: 'paragraph text 正文 段落',
     source: null,
     rich: (c) => c.onSetHeading(null),
@@ -631,7 +583,7 @@ List<ComposerTool> _headings() => [
       title: title,
       group: ComposerToolGroup.paragraph,
       glyph: 'H$level',
-      icon: FontAwesomeIcons.heading,
+      icon: AppIcons.heading,
       search: 'h$level heading$level 标题$level 标题 $level',
       source: (t) => t.applyLinePrefix('${'#' * level} '),
       rich: (c) => c.onSetHeading(level),
@@ -641,7 +593,6 @@ List<ComposerTool> _headings() => [
       slash: ComposerSlash(
         id: 'h$level',
         order: level <= 2 ? level : level + 5,
-        icon: Icons.title_rounded,
         keywords: [
           'h$level',
           '标题$level',
@@ -656,7 +607,7 @@ ComposerTool _elementTool(ComposerElement element) => ComposerTool(
   id: element.name,
   group: element.group,
   title: element.label,
-  symbol: element.icon,
+  icon: element.icon,
   search: element.alias,
   richPin: element.richPin,
   element: element,
@@ -686,7 +637,6 @@ ComposerTool _elementTool(ComposerElement element) => ComposerTool(
     ComposerElement.math => ComposerSlash(
       order: 42,
       keywords: const ['math', '公式', 'gs'],
-      icon: Icons.functions_rounded,
       template: (_) =>
           r'$$'
           '\nE=mc^2\n'
@@ -725,7 +675,7 @@ ComposerTool _legacyInsertBlock() => ComposerTool(
   id: 'insertBlock',
   title: (s) => s.editor_insertBlock,
   group: ComposerToolGroup.blocks,
-  icon: FontAwesomeIcons.squarePlus,
+  icon: AppIcons.insertBlock,
   legacy: true,
   source: null,
   rich: null,
@@ -741,7 +691,7 @@ ComposerTool _legacyInsertBlock() => ComposerTool(
         sourceValue: element.name,
         group: ComposerToolGroup.blocks,
         title: element.label,
-        symbol: element.icon,
+        icon: element.icon,
         available: (context) => _elementAvailable(context, element),
         source: (t) => t.insertElement(element),
         rich: null,
@@ -750,27 +700,27 @@ ComposerTool _legacyInsertBlock() => ComposerTool(
 );
 
 List<ComposerTool> _callouts() => [
-  for (final entry in const {
-    'Note': Icons.sticky_note_2_outlined,
-    'Tip': Icons.lightbulb_outline_rounded,
-    'Info': Icons.info_outline_rounded,
-    'Warning': Icons.warning_amber_rounded,
-    'Danger': Icons.bolt_rounded,
-    'Bug': Icons.bug_report_outlined,
-    'Example': Icons.science_outlined,
-    'Quote': Icons.format_quote_rounded,
-    'Abstract': Icons.subject_rounded,
-    'Todo': Icons.check_box_outlined,
-    'Success': Icons.check_circle_outline_rounded,
-    'Question': Icons.help_outline_rounded,
-    'Failure': Icons.cancel_outlined,
+  for (final entry in {
+    'Note': AppIcons.note,
+    'Tip': AppIcons.idea,
+    'Info': AppIcons.about,
+    'Warning': AppIcons.warning,
+    'Danger': AppIcons.lightning,
+    'Bug': AppIcons.debug,
+    'Example': AppIcons.lab,
+    'Quote': AppIcons.quote,
+    'Abstract': AppIcons.textLines,
+    'Todo': AppIcons.boxChecked,
+    'Success': AppIcons.checkCircle,
+    'Question': AppIcons.help,
+    'Failure': AppIcons.cancelCircle,
   }.entries)
     ComposerTool(
       id: 'callout.${entry.key.toLowerCase()}',
       sourceValue: entry.key.toLowerCase(),
       title: (_) => entry.key,
       quickLabel: (s) => '${s.toolPanel_callout} · ${entry.key}',
-      symbol: entry.value,
+      icon: entry.value,
       group: ComposerToolGroup.blocks,
       source: (t) => t.insertCallout(entry.key.toLowerCase()),
       rich: null,

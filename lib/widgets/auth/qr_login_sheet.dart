@@ -303,7 +303,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
   Widget _buildHeader(ThemeData theme, ColorScheme scheme) {
     return Row(
       children: [
-        Icon(Symbols.qr_code_rounded, size: 22, color: context.emphasis.accent),
+        AppIcon(AppIcons.qrCode, size: 22, color: context.emphasis.accent),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
@@ -317,7 +317,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
           IconButton(
             tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
             onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Symbols.close_rounded, size: 20),
+            icon: AppIcon(AppIcons.close, size: 20),
           ),
       ],
     );
@@ -335,7 +335,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
         const SizedBox(height: 20),
         FilledButton.icon(
           onPressed: _confirmAndGenerate,
-          icon: const Icon(Symbols.qr_code_rounded),
+          icon: AppIcon(AppIcons.qrCode),
           label: Text(context.l10n.login_qrGenerateAction),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         ),
@@ -355,7 +355,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Symbols.warning_rounded, size: 20, color: scheme.error),
+          AppIcon(AppIcons.warning, size: 20, color: scheme.error),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -426,7 +426,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
             const SizedBox(height: 12),
             Center(
               child: _InfoChip(
-                icon: Symbols.person_rounded,
+                icon: AppIcons.profile,
                 label: context.l10n.login_qrAccount(payload.username),
               ),
             ),
@@ -440,7 +440,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
                   )
                 : TextButton.icon(
                     onPressed: _confirmAndGenerate,
-                    icon: const Icon(Symbols.refresh_rounded, size: 18),
+                    icon: AppIcon(AppIcons.reload, size: 18),
                     label: Text(context.l10n.login_qrRefresh),
                   ),
           ),
@@ -453,7 +453,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Symbols.error_rounded, size: 48, color: scheme.error),
+        AppIcon(AppIcons.error, size: 48, color: scheme.error),
         const SizedBox(height: 12),
         Text(_error!, textAlign: TextAlign.center),
         const SizedBox(height: 16),
@@ -477,11 +477,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Symbols.check_circle_rounded,
-                  color: Colors.white,
-                  size: 40,
-                ),
+                AppIcon(AppIcons.checkCircle, color: Colors.white, size: 40),
                 const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -515,11 +511,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    Symbols.refresh_rounded,
-                    color: Colors.white,
-                    size: 40,
-                  ),
+                  AppIcon(AppIcons.reload, color: Colors.white, size: 40),
                   const SizedBox(height: 10),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -622,7 +614,7 @@ class _QrCard extends StatelessWidget {
 class _InfoChip extends StatelessWidget {
   const _InfoChip({required this.icon, required this.label});
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   @override
@@ -641,7 +633,7 @@ class _InfoChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
+          AppIcon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 6),
           Text(
             label,

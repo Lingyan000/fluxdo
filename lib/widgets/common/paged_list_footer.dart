@@ -31,11 +31,7 @@ class PagedListFooter extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.refresh_rounded,
-              size: 16,
-              color: context.emphasis.accent,
-            ),
+            AppIcon(AppIcons.reload, size: 16, color: context.emphasis.accent),
             const SizedBox(width: 6),
             Text(
               context.l10n.common_loadFailedTapRetry,

@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
@@ -541,10 +542,10 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
                           ? scheme.errorContainer
                           : scheme.primaryContainer,
                     ),
-                    child: Icon(
+                    child: AppIcon(
                       _phase == _Phase.recording
-                          ? Icons.stop_rounded
-                          : Icons.mic_rounded,
+                          ? AppIcons.stop
+                          : AppIcons.microphone,
                       size: 34,
                       color: _phase == _Phase.recording
                           ? scheme.onErrorContainer
@@ -565,9 +566,9 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
                                 ProcessingState.completed;
                         return IconButton.filledTonal(
                           iconSize: 32,
-                          icon: Icon(playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded),
+                          icon: AppIcon(
+                            playing ? AppIcons.pause : AppIcons.play,
+                          ),
                           onPressed: _togglePreview,
                         );
                       },
@@ -577,7 +578,7 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
               if (kDebugMode && _phase == _Phase.idle) ...[
                 const SizedBox(height: 10),
                 TextButton.icon(
-                  icon: const Icon(Icons.science_outlined, size: 16),
+                  icon: AppIcon(AppIcons.lab, size: 16),
                   label: const Text('生成测试音频(debug)',
                       style: TextStyle(fontSize: 12)),
                   onPressed: _debugSynthesize,
@@ -592,7 +593,7 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
                     TextButton(onPressed: _retake, child: const Text('重录')),
                     const SizedBox(width: 8),
                     FilledButton.icon(
-                      icon: const Icon(Icons.send_rounded, size: 18),
+                      icon: AppIcon(AppIcons.paperPlane, size: 18),
                       label: const Text('发送'),
                       onPressed: _send,
                     ),

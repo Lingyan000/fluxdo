@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
@@ -22,7 +23,7 @@ class ComposerBlockChoice {
   });
   final String id;
   final String label;
-  final IconData icon;
+  final AppIconSpec icon;
   final List<String> keywords;
   final String? description;
   final String? glyph;
@@ -433,11 +434,11 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        const SizedBox(
+                        SizedBox(
                           width: 48,
                           height: 48,
-                          child: Icon(
-                            Icons.search_rounded,
+                          child: AppIcon(
+                            AppIcons.magnifier,
                             key: ValueKey('composer-block-search-icon'),
                             size: 20,
                           ),
@@ -467,7 +468,7 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                             maximumSize: const Size.square(48),
                             visualDensity: VisualDensity.standard,
                           ),
-                          icon: const Icon(Icons.close_rounded, size: 18),
+                          icon: AppIcon(AppIcons.close, size: 18),
                           onPressed: () => controller.dismiss(),
                         ),
                       ],
@@ -624,7 +625,7 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                 SizedBox(
                   width: 28,
                   child: item.glyph == null
-                      ? Icon(item.icon, size: 20)
+                      ? AppIcon(item.icon, size: 20)
                       : Text(
                           item.glyph!,
                           textAlign: TextAlign.center,
@@ -650,8 +651,8 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                   ),
                 ),
                 if (item.id == widget.controller.selectedId)
-                  Icon(
-                    Icons.check_rounded,
+                  AppIcon(
+                    AppIcons.check,
                     size: 16,
                     color: colors.onSurfaceVariant,
                   ),

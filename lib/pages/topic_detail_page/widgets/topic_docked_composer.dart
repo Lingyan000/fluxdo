@@ -316,8 +316,8 @@ class TopicDockedComposer extends StatelessWidget {
                         style: theme.textTheme.labelLarge,
                       ),
                     ),
-                    Icon(
-                      Symbols.keyboard_arrow_up_rounded,
+                    AppIcon(
+                      AppIcons.chevronUp,
                       size: 18,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -346,8 +346,8 @@ class TopicDockedComposer extends StatelessWidget {
                         child: InkResponse(
                           onTap: controller.toggleMinimized,
                           radius: 14,
-                          child: Icon(
-                            Symbols.keyboard_arrow_down_rounded,
+                          child: AppIcon(
+                            AppIcons.chevronDown,
                             size: 18,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

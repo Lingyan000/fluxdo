@@ -66,8 +66,8 @@ class ClipboardTopicLinkSnackContent extends StatelessWidget {
                       ),
                     ),
                     alignment: Alignment.center,
-                    child: Icon(
-                      Symbols.link_rounded,
+                    child: AppIcon(
+                      AppIcons.link,
                       size: 19,
                       color: colorScheme.onPrimaryContainer,
                     ),
@@ -97,7 +97,7 @@ class ClipboardTopicLinkSnackContent extends StatelessWidget {
                     onPressed: onDismiss,
                     tooltip: MaterialLocalizations.of(context)
                         .closeButtonTooltip,
-                    icon: const Icon(Symbols.close_rounded),
+                    icon: AppIcon(AppIcons.close),
                     iconSize: 20,
                     style: IconButton.styleFrom(
                       foregroundColor: colorScheme.onSurfaceVariant,

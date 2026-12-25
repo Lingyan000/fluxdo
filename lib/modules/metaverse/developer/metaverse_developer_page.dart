@@ -52,7 +52,7 @@ class MetaverseDeveloperPage extends StatelessWidget {
         appBar: AppBar(
           title: Text(l.metaverse_developerCenter),
           actions: [IconButton(tooltip: l.metaverse_devTitle,
-            icon: const Icon(Symbols.developer_mode_rounded),
+            icon: AppIcon(AppIcons.developer),
             onPressed: () => Navigator.of(context).push<void>(InteractionPageRoute(
               builder: (_) => const MetaverseDevelopmentPage())),
           )],
@@ -110,12 +110,12 @@ class _ComponentGalleryState extends State<_ComponentGallery> {
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 hintText: context.l10n.metaverse_developerSearch,
-                prefixIcon: const Icon(Symbols.search_rounded),
+                prefixIcon: AppIcon(AppIcons.magnifier),
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
                         tooltip: context.l10n.common_clear,
-                        icon: const Icon(Symbols.close_rounded),
+                        icon: AppIcon(AppIcons.close),
                         onPressed: () {
                           _searchController.clear();
                           setState(() => _query = '');
@@ -147,7 +147,7 @@ class _ComponentGalleryState extends State<_ComponentGallery> {
                   examples[index].description,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
-                trailing: const Icon(Symbols.chevron_right_rounded),
+                trailing: AppIcon(AppIcons.chevronRight),
                 onTap: () => Navigator.of(context).push(
                   InteractionPageRoute(
                     builder: (_) =>
@@ -246,7 +246,7 @@ class _ComponentPreviewState extends State<MetaverseComponentPreviewPage> {
         actions: [
           IconButton(
             tooltip: l.metaverse_developerReset,
-            icon: const Icon(Symbols.restart_alt_rounded),
+            icon: AppIcon(AppIcons.reset),
             onPressed: () {
               for (final entry in widget.example.parameters.entries) {
                 _data.update(entry.key, entry.value);
@@ -418,7 +418,7 @@ class _CodeBlock extends StatelessWidget {
           ),
           IconButton(
             tooltip: context.l10n.common_copy,
-            icon: const Icon(Symbols.content_copy_rounded),
+            icon: AppIcon(AppIcons.copy),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: code));
               ToastService.showSuccess(S.current.common_copiedToClipboard);
@@ -454,26 +454,26 @@ class _DeveloperGuides extends StatelessWidget {
     final l = context.l10n;
     final sections = [
       (
-        Symbols.description_rounded,
+        AppIcons.article,
         'plugin.json',
         l.metaverse_developerManifestGuide,
       ),
-      (Symbols.code_rounded, 'src/main.ts → main.js', l.metaverse_developerScriptGuide),
-      (Symbols.storage_rounded, l.metaverse_pluginData, l.metaverse_developerStorageGuide),
-      (Symbols.apps_rounded, l.metaverse_developerNavigationTitle, l.metaverse_developerNavigationGuide),
-      (Symbols.widgets_rounded, 'ui.rfwtxt', l.metaverse_developerUiGuide),
+      (AppIcons.sourceCode, 'src/main.ts → main.js', l.metaverse_developerScriptGuide),
+      (AppIcons.storage, l.metaverse_pluginData, l.metaverse_developerStorageGuide),
+      (AppIcons.bottomBar, l.metaverse_developerNavigationTitle, l.metaverse_developerNavigationGuide),
+      (AppIcons.miniApps, 'ui.rfwtxt', l.metaverse_developerUiGuide),
       (
-        Symbols.security_rounded,
+        AppIcons.shield,
         l.metaverse_marketPermissions,
         l.metaverse_developerPermissionGuide,
       ),
       (
-        Symbols.bug_report_rounded,
+        AppIcons.debug,
         l.metaverse_pluginManage,
         l.metaverse_developerDiagnosticsGuide,
       ),
       (
-        Symbols.publish_rounded,
+        AppIcons.upload,
         '.fluxplugin',
         l.metaverse_developerPublishGuide,
       ),
@@ -485,10 +485,10 @@ class _DeveloperGuides extends StatelessWidget {
         SegmentedCardGroup(
           color: PageBackgroundScope.contentColor(context, Theme.of(context).colorScheme.surfaceContainerLow),
           children: [ListTile(
-            leading: Icon(Symbols.developer_mode_rounded, color: context.emphasis.accent),
+            leading: AppIcon(AppIcons.developer, color: context.emphasis.accent),
             title: Text(l.metaverse_devTitle),
             subtitle: Text(l.metaverse_developerConnectGuide),
-            trailing: const Icon(Symbols.chevron_right_rounded),
+            trailing: AppIcon(AppIcons.chevronRight),
             onTap: () => Navigator.of(context).push<void>(InteractionPageRoute(
               builder: (_) => const MetaverseDevelopmentPage())),
           )],
@@ -507,20 +507,20 @@ class _DeveloperGuides extends StatelessWidget {
           color: PageBackgroundScope.contentColor(context, Theme.of(context).colorScheme.surfaceContainerLow),
           children: [
             for (final step in [
-              (Symbols.create_new_folder_rounded, l.metaverse_developerCreate, l.metaverse_developerCreateGuide),
-              (Symbols.devices_rounded, l.metaverse_developerPreviewStep, l.metaverse_developerPreviewGuide),
-              (Symbols.inventory_2_rounded, l.metaverse_developerPackage, l.metaverse_developerPackageGuide),
-            ]) MetaverseExpansionTile(leading: Icon(step.$1), title: Text(step.$2),
+              (AppIcons.newFolder, l.metaverse_developerCreate, l.metaverse_developerCreateGuide),
+              (AppIcons.devices, l.metaverse_developerPreviewStep, l.metaverse_developerPreviewGuide),
+              (AppIcons.archive, l.metaverse_developerPackage, l.metaverse_developerPackageGuide),
+            ]) MetaverseExpansionTile(leading: AppIcon(step.$1), title: Text(step.$2),
               children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: SelectableText(step.$3))]),
           ],
         ),
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton.tonalIcon(icon: const Icon(Symbols.widgets_rounded),
+          FilledButton.tonalIcon(icon: AppIcon(AppIcons.miniApps),
             label: Text(l.metaverse_developerComponents),
             onPressed: () => DefaultTabController.of(context).animateTo(0)),
-          FilledButton.tonalIcon(icon: const Icon(Symbols.code_rounded),
+          FilledButton.tonalIcon(icon: AppIcon(AppIcons.sourceCode),
             label: Text(l.metaverse_developerApis),
             onPressed: () => DefaultTabController.of(context).animateTo(1)),
         ]),
@@ -562,7 +562,7 @@ class _DeveloperGuides extends StatelessWidget {
           children: [
             for (final section in sections)
               MetaverseExpansionTile(
-                leading: Icon(section.$1, color: context.emphasis.accent),
+                leading: AppIcon(section.$1, color: context.emphasis.accent),
                 title: Text(
                   section.$2,
                   style: Theme.of(context).textTheme.titleSmall,
@@ -602,7 +602,7 @@ class _DeveloperGuides extends StatelessWidget {
               (l.metaverse_developerPublishHelp, 'docs/plugins', 'https://github.com/Lingyan000/fluxdo/blob/dev/docs/plugins/publishing-and-troubleshooting.md'),
             ]) ListTile(title: Text(link.$1),
               subtitle: Text(link.$2, maxLines: 2, overflow: TextOverflow.ellipsis),
-              trailing: const Icon(Symbols.open_in_new_rounded),
+              trailing: AppIcon(AppIcons.openInNew),
               onTap: () => launchExternalLink(context, link.$3)),
           ],
         ),
@@ -663,10 +663,10 @@ class _PageChromePreviewState extends State<_PageChromePreview> {
     actions: IconButton(
       tooltip: context.l10n.common_confirm,
       isSelected: _selected,
-      icon: const Icon(Symbols.bookmark_rounded),
-      selectedIcon: const Icon(Symbols.bookmark_rounded, fill: 1),
+      icon: AppIcon(AppIcons.bookmark),
+      selectedIcon: AppIcon(AppIcons.bookmark, fill: 1),
       onPressed: () => setState(() => _selected = !_selected),
     ),
-    child: Center(child: Icon(Symbols.bookmark_rounded, size: 48, fill: _selected ? 1 : 0)),
+    child: Center(child: AppIcon(AppIcons.bookmark, size: 48, fill: _selected ? 1 : 0)),
   );
 }

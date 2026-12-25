@@ -68,7 +68,7 @@ class PostRepliesList extends StatelessWidget {
                               height: 12,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Symbols.refresh_rounded, size: 16),
+                          : AppIcon(AppIcons.reload, size: 16),
                       label: Text(context.l10n.post_loadMoreReplies),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,7 +22,7 @@ class TopicNotificationButton extends StatelessWidget {
   final bool isLoading;
   final TopicNotificationButtonStyle style;
 
-  static IconData getIcon(TopicNotificationLevel level) =>
+  static AppIconSpec getIcon(TopicNotificationLevel level) =>
       notificationLevelIcon(level.value);
 
   @override
@@ -79,7 +80,12 @@ class TopicNotificationButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(getIcon(level), size: 16, color: fgColor),
+              AppIcon(
+                getIcon(level),
+                size: 16,
+                color: fgColor,
+                fill: isWatching ? 1 : 0,
+              ),
               const SizedBox(width: 6),
               Text(
                 level.label,
@@ -145,7 +151,7 @@ class CategoryNotificationButton extends StatelessWidget {
   );
 }
 
-IconData getCategoryNotificationIcon(CategoryNotificationLevel level) =>
+AppIconSpec getCategoryNotificationIcon(CategoryNotificationLevel level) =>
     notificationLevelIcon(level.value);
 
 /// 分类详情页与侧栏共用的订阅选择入口。

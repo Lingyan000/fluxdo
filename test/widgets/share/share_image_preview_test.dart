@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:ai_model_manager/ai_model_manager.dart'
+    show AiChatMessage, ChatRole;
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -10,6 +13,7 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/widgets/common/image_capture_scope.dart';
+import 'package:fluxdo/widgets/share/ai_share_image_preview.dart';
 import 'package:fluxdo/widgets/share/share_image_art.dart';
 import 'package:fluxdo/widgets/share/share_image_preview.dart';
 import 'package:fluxdo/widgets/share/share_image_widget.dart';
@@ -179,6 +183,65 @@ void main() {
       expect(vertical, closeTo(horizontal, 2), reason: '$size 的印花被拉伸');
     }
   });
+
+  for (final ai in [false, true]) {
+    testWidgets('图片分享 · ${ai ? 'AI' : '帖子'}正文保留应用图标和独立的海报配色', (tester) async {
+      LocaleSettings.setLocaleSync(AppLocale.zh);
+      SharedPreferences.setMockInitialValues({
+        'pref_share_image_theme_index': ShareImageTheme.dark.index,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final icons = FluxdoRenderIcons(
+        builder: (glyph, {size, color}) => AppIcon(
+          AppIcons.boxChecked,
+          key: ValueKey(glyph),
+          size: size,
+          color: color,
+        ),
+      );
+      final topic = detail([
+        post(1, html: '<blockquote><p>[!todo] 待办<br>内容</p></blockquote>'),
+      ]);
+      final preview = ai
+          ? AiShareImagePreview(
+              topicTitle: topic.title,
+              topicId: topic.id,
+              messages: [
+                AiChatMessage(
+                  id: '1',
+                  role: ChatRole.assistant,
+                  content: '> [!todo] 待办\n>\n> 内容',
+                  createdAt: DateTime.utc(2026),
+                ),
+              ],
+            )
+          : ShareImagePreview(detail: topic, posts: topic.postStream.posts);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: TranslationProvider(
+            child: MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: ThemeData(
+                extensions: [
+                  icons,
+                  const FluxdoRenderStyle(quoteBackground: false),
+                ],
+              ),
+              home: Scaffold(body: preview),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final todo = find.byKey(const ValueKey(FluxdoRenderGlyph.todo));
+      expect(todo, findsOneWidget);
+      final theme = Theme.of(tester.element(todo));
+      expect(theme.brightness, Brightness.dark);
+      expect(theme.extension<FluxdoRenderIcons>(), same(icons));
+      expect(theme.extension<FluxdoRenderStyle>(), isNull);
+    });
+  }
 
   testWidgets('图片分享 · 山岚和星轨插画留在页眉，长标题独占整行并紧接作者', (tester) async {
     const title = '开源项目与使用经验分享\n长标题第二行\n长标题第三行\n长标题第四行';

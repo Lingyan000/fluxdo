@@ -1633,10 +1633,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           },
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Symbols.close_rounded),
-            onPressed: _exitSearchMode,
-          ),
+          IconButton(icon: AppIcon(AppIcons.close), onPressed: _exitSearchMode),
         ],
       );
     }
@@ -1762,8 +1759,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   alignment: PlaceholderAlignment.middle,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Symbols.mail_rounded,
+                    child: AppIcon(
+                      AppIcons.mail,
                       size: 18,
                       color: context.emphasis.accent,
                     ),
@@ -1774,8 +1771,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   alignment: PlaceholderAlignment.middle,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Symbols.lock_rounded,
+                    child: AppIcon(
+                      AppIcons.topicClosed,
                       size: 18,
                       color:
                           theme.textTheme.titleMedium?.color ??
@@ -1788,8 +1785,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   alignment: PlaceholderAlignment.middle,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Symbols.check_box_rounded,
+                    child: AppIcon(
+                      AppIcons.solved,
                       size: 18,
                       color: context.appColors.green,
                     ),
@@ -1887,8 +1884,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 alignment: PlaceholderAlignment.middle,
                 child: Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: Icon(
-                    Symbols.mail_rounded,
+                  child: AppIcon(
+                    AppIcons.mail,
                     size: 16,
                     color: context.emphasis.accent,
                   ),
@@ -1899,8 +1896,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 alignment: PlaceholderAlignment.middle,
                 child: Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: Icon(
-                    Symbols.lock_rounded,
+                  child: AppIcon(
+                    AppIcons.topicClosed,
                     size: 16,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1911,8 +1908,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 alignment: PlaceholderAlignment.middle,
                 child: Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: Icon(
-                    Symbols.check_box_rounded,
+                  child: AppIcon(
+                    AppIcons.solved,
                     size: 16,
                     color: context.appColors.green,
                   ),
@@ -1937,7 +1934,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       key: _usesEmbeddedMobileWorkspaceChrome
           ? const ValueKey('bookmark-workspace-mobile-search')
           : null,
-      icon: const Icon(Symbols.search_rounded),
+      icon: AppIcon(AppIcons.magnifier),
       tooltip: context.l10n.topicDetail_searchTopic,
       onPressed: () {
         ref
@@ -2060,11 +2057,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       key: _usesEmbeddedMobileWorkspaceChrome
           ? const ValueKey('bookmark-workspace-mobile-more')
           : null,
-      icon: const Icon(Symbols.more_vert_rounded),
+      icon: AppIcon(AppIcons.moreVert),
       tooltip: context.l10n.topicDetail_moreOptions,
       headerActions: [
         MenuQuickAction(
-          icon: Symbols.bookmark_rounded,
+          icon: AppIcons.bookmark,
           tooltip: hasEditableBookmark
               ? context.l10n.topicDetail_editBookmark
               : context.l10n.common_addBookmark,
@@ -2072,7 +2069,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           onTap: doBookmark,
         ),
         MenuQuickAction(
-          icon: Symbols.book_ribbon_rounded,
+          icon: AppIcons.readLater,
           tooltip: isInReadLater
               ? context.l10n.topicDetail_removeFromReadLater
               : context.l10n.topicDetail_addToReadLater,
@@ -2103,23 +2100,23 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         ),
         if (!detail.isPrivateMessage)
           MenuQuickAction(
-            icon: Symbols.link_rounded,
+            icon: AppIcons.link,
             tooltip: context.l10n.topicDetail_shareLink,
             onTap: _shareTopic,
           ),
         MenuQuickAction(
-          icon: Symbols.filter_list_rounded,
+          icon: AppIcons.filter,
           tooltip: context.l10n.topicDetail_filter,
           active: hasFilter,
           submenu: MenuQuickActionSubmenu(
-            icon: Symbols.filter_list_rounded,
+            icon: AppIcons.filter,
             label: context.l10n.topicDetail_filter,
             iconColor: hasFilter ? context.emphasis.selected : null,
             children: [
               // 问答话题:默认按票排序,可切按活动(时间流)
               if (detail.isPostVoting)
                 MenuQuickActionSubmenuChild(
-                  icon: Symbols.history_rounded,
+                  icon: AppIcons.history,
                   label: context.l10n.topicDetail_sortByActivity,
                   selected: notifier.isActivityMode,
                   onTap: () {
@@ -2132,9 +2129,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 ),
               if (detail.hasSummary)
                 MenuQuickActionSubmenuChild(
-                  icon: notifier.isSummaryMode
-                      ? Symbols.local_fire_department_rounded
-                      : Symbols.local_fire_department_rounded,
+                  icon: AppIcons.hot,
                   label: context.l10n.topicDetail_hotOnly,
                   selected: notifier.isSummaryMode,
                   onTap: () {
@@ -2146,7 +2141,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   },
                 ),
               MenuQuickActionSubmenuChild(
-                icon: Symbols.person_rounded,
+                icon: AppIcons.profile,
                 label: context.l10n.topicDetail_authorOnly,
                 selected: isAuthorFilter,
                 onTap: () {
@@ -2159,15 +2154,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               ),
               if (isOtherUserFilter)
                 MenuQuickActionSubmenuChild(
-                  icon: Symbols.person_search_rounded,
+                  icon: AppIcons.searchUser,
                   label: context.l10n.topicDetail_userOnly(userFilter),
                   selected: true,
                   onTap: _handleCancelFilter,
                 ),
               MenuQuickActionSubmenuChild(
-                icon: notifier.isTopLevelMode
-                    ? Symbols.account_tree_rounded
-                    : Symbols.account_tree_rounded,
+                icon: AppIcons.topLevelOnly,
                 label: context.l10n.topicDetail_topLevelOnly,
                 selected: notifier.isTopLevelMode,
                 onTap: () {
@@ -2179,14 +2172,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 },
               ),
               MenuQuickActionSubmenuChild(
-                icon: Symbols.forum_rounded,
+                icon: AppIcons.nestedView,
                 label: context.l10n.nested_title,
                 selected: _isNestedView,
                 onTap: _toggleNestedView,
               ),
               if (hasFilter)
                 MenuQuickActionSubmenuChild(
-                  icon: Symbols.filter_list_off_rounded,
+                  icon: AppIcons.filterOff,
                   label: context.l10n.common_cancel,
                   onTap: _handleCancelFilter,
                 ),
@@ -2284,8 +2277,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.menu_book_rounded,
+                AppIcon(
+                  AppIcons.readerMode,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -2300,8 +2293,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.edit_rounded,
+                AppIcon(
+                  AppIcons.compose,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -2316,8 +2309,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.image_rounded,
+                AppIcon(
+                  AppIcons.photo,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -2332,7 +2325,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Symbols.group_rounded, size: 20),
+                AppIcon(AppIcons.people, size: 20),
                 const SizedBox(width: 12),
                 Text(context.l10n.pm_conversationMembers),
               ],
@@ -2346,10 +2339,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
+                AppIcon(
                   detail.messageArchived
-                      ? Symbols.move_to_inbox_rounded
-                      : Symbols.archive_rounded,
+                      ? AppIcons.inbox
+                      : AppIcons.archive,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -2367,8 +2360,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.download_rounded,
+              AppIcon(
+                AppIcons.download,
                 size: 20,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -2382,8 +2375,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.language_rounded,
+              AppIcon(
+                AppIcons.network,
                 size: 20,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -2398,8 +2391,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.assignment_ind_outlined,
+                AppIcon(
+                  AppIcons.assignUser,
                   size: 20,
                   color: detail.isAssigned
                       ? context.emphasis.selected
@@ -2421,18 +2414,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           ),
         if (ref.read(currentUserProvider).value != null)
           ExpandablePopupMenuEntry<String>(
-            icon: Symbols.mark_email_unread_rounded,
+            icon: AppIcons.unreadMail,
             label: context.l10n.topicDetail_markUnread,
             children: [
               ExpandableMenuChild(
                 value: 'mark_unread',
-                icon: Symbols.remove_done_rounded,
+                icon: AppIcons.unread,
                 label: context.l10n.topicDetail_markUnreadLast,
                 subtitle: context.l10n.topicDetail_markUnreadLastDesc,
               ),
               ExpandableMenuChild(
                 value: 'mark_unread_all',
-                icon: Symbols.restart_alt_rounded,
+                icon: AppIcons.reset,
                 label: context.l10n.topicDetail_markUnreadAll,
                 subtitle: context.l10n.topicDetail_markUnreadAllDesc,
               ),
@@ -2444,8 +2437,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.auto_stories_rounded,
+              AppIcon(
+                AppIcons.readingSettings,
                 size: 20,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -4440,7 +4433,7 @@ class _AiAssistantActionIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!isGenerating) {
-      return const Icon(Symbols.auto_awesome_rounded);
+      return AppIcon(AppIcons.assistant);
     }
 
     final color = IconTheme.of(context).color;
@@ -4451,7 +4444,7 @@ class _AiAssistantActionIcon extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           LoadingSpinner(size: 22, color: color),
-          Icon(Symbols.auto_awesome_rounded, size: 13, color: color),
+          AppIcon(AppIcons.assistant, size: 13, color: color),
         ],
       ),
     );

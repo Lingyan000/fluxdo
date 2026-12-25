@@ -117,12 +117,12 @@ class _LoginFormState extends State<LoginForm> {
   InputDecoration _inputDecoration(
     ColorScheme scheme, {
     required String label,
-    required IconData icon,
+    required AppIconSpec icon,
     Widget? suffixIcon,
   }) {
     return InputDecoration(
       labelText: label,
-      prefixIcon: Icon(icon),
+      prefixIcon: AppIcon(icon),
       suffixIcon: suffixIcon,
     );
   }
@@ -174,7 +174,7 @@ class _LoginFormState extends State<LoginForm> {
             decoration: _inputDecoration(
               scheme,
               label: context.l10n.login_identifier,
-              icon: Symbols.person_rounded,
+              icon: AppIcons.profile,
             ),
             onSubmitted: (_) => _passwordFocus.requestFocus(),
           ),
@@ -189,15 +189,13 @@ class _LoginFormState extends State<LoginForm> {
             decoration: _inputDecoration(
               scheme,
               label: context.l10n.login_password,
-              icon: Symbols.lock_rounded,
+              icon: AppIcons.topicClosed,
               suffixIcon: IconButton(
                 tooltip: _obscure
                     ? context.l10n.login_showPassword
                     : context.l10n.login_hidePassword,
-                icon: Icon(
-                  _obscure
-                      ? Symbols.visibility_rounded
-                      : Symbols.visibility_off_rounded,
+                icon: AppIcon(
+                  _obscure ? AppIcons.preview : AppIcons.visibilityOff,
                 ),
                 onPressed: () => setState(() => _obscure = !_obscure),
               ),

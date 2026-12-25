@@ -589,7 +589,7 @@ class _MessageActionsOverlayState extends State<_MessageActionsOverlay> {
                     style: theme.textTheme.bodyMedium?.copyWith(color: color),
                   ),
                 ),
-                Icon(
+                AppIcon(
                   item.icon,
                   size: 20,
                   color: item.destructive
@@ -735,8 +735,8 @@ class _ReactionBar extends StatelessWidget {
                   customBorder: context.shapes.circle(),
                   child: Padding(
                     padding: const EdgeInsets.all(6),
-                    child: Icon(
-                      Symbols.add_rounded,
+                    child: AppIcon(
+                      AppIcons.add,
                       size: 24,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -817,7 +817,7 @@ Future<ChatMessageMenuResult?> showChatMessageContextMenu({
           height: 42,
           child: Row(
             children: [
-              Icon(
+              AppIcon(
                 item.icon,
                 size: 20,
                 color: item.destructive
@@ -887,8 +887,8 @@ class _ReactionRowEntryState extends State<_ReactionRowEntry> {
             customBorder: context.shapes.circle(),
             child: Padding(
               padding: const EdgeInsets.all(7),
-              child: Icon(
-                Symbols.add_rounded,
+              child: AppIcon(
+                AppIcons.add,
                 size: 22,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -905,7 +905,7 @@ class _ReactionRowEntryState extends State<_ReactionRowEntry> {
 /// 菜单项条目(内部与聊天页共用,故公开)
 class ChatMenuItemSpec {
   final ChatMessageAction action;
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final bool destructive;
 
@@ -928,68 +928,68 @@ List<ChatMenuItemSpec> buildChatMenuItems(
     if (caps.canReply)
       ChatMenuItemSpec(
         ChatMessageAction.reply,
-        Symbols.reply_rounded,
+        AppIcons.reply,
         l10n.chat_menuReply,
       ),
     ChatMenuItemSpec(
       ChatMessageAction.copyLink,
-      Symbols.link_rounded,
+      AppIcons.link,
       l10n.chat_menuCopyLink,
     ),
     ChatMenuItemSpec(
       ChatMessageAction.bookmark,
       caps.bookmarked
-          ? Symbols.bookmark_remove_rounded
-          : Symbols.bookmark_add_rounded,
+          ? AppIcons.bookmarkRemove
+          : AppIcons.bookmarkAdd,
       caps.bookmarked ? l10n.chat_menuRemoveBookmark : l10n.chat_menuBookmark,
     ),
     if (includeCopyText && !caps.canRestore)
       ChatMenuItemSpec(
         ChatMessageAction.copyText,
-        Symbols.content_copy_rounded,
+        AppIcons.copy,
         l10n.chat_menuCopy,
       ),
     if (!caps.canRestore)
       ChatMenuItemSpec(
         ChatMessageAction.select,
-        Symbols.checklist_rounded,
+        AppIcons.checklist,
         l10n.chat_menuSelect,
       ),
     if (caps.canEdit)
       ChatMenuItemSpec(
         ChatMessageAction.edit,
-        Symbols.edit_rounded,
+        AppIcons.compose,
         l10n.chat_menuEdit,
       ),
     if (caps.canManagePins)
       caps.pinned
           ? ChatMenuItemSpec(
               ChatMessageAction.unpin,
-              Symbols.keep_off_rounded,
+              AppIcons.unpin,
               l10n.chat_menuUnpin,
             )
           : ChatMenuItemSpec(
               ChatMessageAction.pin,
-              Symbols.keep_rounded,
+              AppIcons.pin,
               l10n.chat_menuPin,
             ),
     if (caps.canFlag)
       ChatMenuItemSpec(
         ChatMessageAction.flag,
-        Symbols.flag_rounded,
+        AppIcons.report,
         l10n.chat_menuFlag,
       ),
     if (caps.canDelete)
       ChatMenuItemSpec(
         ChatMessageAction.delete,
-        Symbols.delete_rounded,
+        AppIcons.trash,
         l10n.chat_menuDelete,
         destructive: true,
       ),
     if (caps.canRestore)
       ChatMenuItemSpec(
         ChatMessageAction.restore,
-        Symbols.restore_from_trash_rounded,
+        AppIcons.restoreTrash,
         l10n.chat_menuRestore,
       ),
   ];

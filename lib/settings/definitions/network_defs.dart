@@ -37,7 +37,7 @@ List<SettingsGroup> buildNetworkGroups(
     // 网络状态：唯一核心状态总览、可交互拓扑节点（DNS/ECH、WebView、指纹模板、出口）与异常告警
     SettingsGroup(
       title: l10n.networkSettings_status,
-      icon: Symbols.network_check_rounded,
+      icon: AppIcons.network,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -54,7 +54,7 @@ List<SettingsGroup> buildNetworkGroups(
     // 辅助功能
     SettingsGroup(
       title: l10n.networkSettings_auxiliary,
-      icon: Symbols.tune_rounded,
+      icon: AppIcons.tune,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -81,13 +81,13 @@ List<SettingsGroup> buildNetworkGroups(
     // 文件上传
     SettingsGroup(
       title: l10n.networkSettings_upload,
-      icon: Symbols.cloud_upload_rounded,
+      icon: AppIcons.cloudUpload,
       items: [
         SwitchModel(
           id: 'forceDisableMultipartUpload',
           title: l10n.networkSettings_forceDisableMultipart,
           subtitle: l10n.networkSettings_forceDisableMultipartDescription,
-          icon: Symbols.cloud_upload_rounded,
+          icon: AppIcons.cloudUpload,
           getValue: (ref) =>
               ref.watch(preferencesProvider).forceDisableMultipartUpload,
           onChanged: (ref, value) => ref
@@ -100,7 +100,7 @@ List<SettingsGroup> buildNetworkGroups(
     // 高级
     SettingsGroup(
       title: l10n.networkSettings_advanced,
-      icon: Symbols.settings_rounded,
+      icon: AppIcons.settings,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -128,13 +128,13 @@ List<SettingsGroup> buildNetworkGroups(
     // 诊断工具（按需进入独立页，平时不打扰普通用户）
     SettingsGroup(
       title: l10n.networkHub_toolsTitle,
-      icon: Symbols.troubleshoot_rounded,
+      icon: AppIcons.diagnose,
       items: [
         ActionModel(
           id: 'networkDiagnostics',
           title: l10n.networkTools_exitCheckTitle,
           subtitle: l10n.networkTools_infoDesc,
-          icon: Symbols.troubleshoot_rounded,
+          icon: AppIcons.diagnose,
           onTap: (context, ref) {
             Navigator.of(context).push(
               InteractionPageRoute(
@@ -148,7 +148,7 @@ List<SettingsGroup> buildNetworkGroups(
           title: l10n.networkCenter_tabConnections,
           subtitle:
               '${l10n.networkService_poolHttp2} · ${l10n.networkService_dnsCache}',
-          icon: Symbols.swap_horiz_rounded,
+          icon: AppIcons.swap,
           onTap: (context, ref) {
             Navigator.of(context).push(
               InteractionPageRoute(
@@ -163,7 +163,7 @@ List<SettingsGroup> buildNetworkGroups(
     // 调试与日志（直接复用成熟的应用日志页）
     SettingsGroup(
       title: l10n.networkSettings_debug,
-      icon: Symbols.bug_report_rounded,
+      icon: AppIcons.debug,
       wrapInCard: false,
       items: [
         CustomModel(
@@ -190,7 +190,7 @@ List<SettingsGroup> buildNetworkSearchGroups(BuildContext context) {
   return [
     SettingsGroup(
       title: l10n.networkSettings_status,
-      icon: Symbols.network_check_rounded,
+      icon: AppIcons.network,
       wrapInCard: false,
       items: [
         CustomModel(

@@ -19,6 +19,8 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 /// 合法的 1x1 透明 PNG Base64。
 const String _valid1x1PngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -1252,7 +1254,7 @@ void main() {
 
       // 手动点击展开思考块，确认思考文本可见
       expect(find.text('深度思考步骤XYZ'), findsNothing);
-      await tester.tap(find.byIcon(Symbols.psychology_alt_rounded));
+      await tester.tap(findAppIcon(AppIcons.thinking));
       await tester.pump();
       expect(find.text('深度思考步骤XYZ'), findsOneWidget);
 
@@ -1290,7 +1292,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('cinematic watercolor forest'), findsNothing);
-      await tester.tap(find.byIcon(Symbols.auto_fix_high_rounded));
+      await tester.tap(findAppIcon(AppIcons.magicWand));
       await tester.pump();
       expect(find.text('cinematic watercolor forest'), findsOneWidget);
 
@@ -1388,7 +1390,7 @@ void main() {
       // 2) Blocker #5 真实 UI 闭环：在 200ms 节流窗口尚未触发 flush 时多选导出，必须拿到完整 AB
       List<AiChatMessage>? exported;
       AiChatPage.debugOnExportMessages = (msgs) => exported = msgs;
-      await tester.tap(find.byIcon(Symbols.check_box_rounded));
+      await tester.tap(findAppIcon(AppIcons.solved));
       await tester.pump();
       await tester.tap(
         find.descendant(
@@ -1397,7 +1399,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.byIcon(Symbols.image_rounded));
+      await tester.tap(findAppIcon(AppIcons.photo));
       await tester.pump();
 
       expect(exported, isNotNull);

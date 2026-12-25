@@ -74,8 +74,8 @@ class SearchCapsule extends StatelessWidget {
                   child: Opacity(
                     opacity:
                         1 - const Interval(0.12, 0.7).transform(editProgress),
-                    child: Icon(
-                      Symbols.search_rounded,
+                    child: AppIcon(
+                      AppIcons.magnifier,
                       size: iconSize,
                       color: context.emphasis.accent,
                     ),
@@ -283,8 +283,8 @@ class SearchCapsuleEditor extends StatelessWidget {
                 : IconButton(
                     tooltip: context.l10n.common_clear,
                     onPressed: onClear,
-                    icon: Icon(
-                      Icons.cancel,
+                    icon: AppIcon(
+                      AppIcons.cancelCircle,
                       color: theme.colorScheme.onSurfaceVariant,
                       size: 21,
                     ),

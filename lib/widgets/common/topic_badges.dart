@@ -177,8 +177,8 @@ class RemovableTagBadge extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Symbols.close_rounded,
+              AppIcon(
+                AppIcons.close,
                 size: size.iconSize + 2,
                 color: theme.colorScheme.onSurfaceVariant.withValues(
                   alpha: 0.7,
@@ -228,8 +228,8 @@ class RemovableCategoryBadge extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.category_rounded,
+              AppIcon(
+                AppIcons.layers,
                 size: size.iconSize,
                 color: theme.colorScheme.onSecondaryContainer,
               ),
@@ -242,8 +242,8 @@ class RemovableCategoryBadge extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Symbols.close_rounded,
+              AppIcon(
+                AppIcons.close,
                 size: size.iconSize + 2,
                 color: theme.colorScheme.onSecondaryContainer.withValues(
                   alpha: 0.7,
@@ -359,6 +359,6 @@ class CategoryBadge extends StatelessWidget {
   }
 
   Widget _buildCategoryLock(Color color) {
-    return Icon(Symbols.lock_rounded, size: size.iconSize, color: color);
+    return AppIcon(AppIcons.topicClosed, size: size.iconSize, color: color);
   }
 }

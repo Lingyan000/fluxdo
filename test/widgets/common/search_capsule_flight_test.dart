@@ -7,6 +7,8 @@ import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 void main() {
   Widget buildApp({
     required SearchCapsule homeChild,
@@ -111,7 +113,7 @@ void main() {
       final field = find.byType(SearchCapsuleField);
       final icon = find.descendant(
         of: field,
-        matching: find.byIcon(Symbols.search_rounded),
+        matching: findAppIcon(AppIcons.magnifier),
       );
       Finder hint(String text) =>
           find.descendant(of: field, matching: find.text(text));

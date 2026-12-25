@@ -225,8 +225,8 @@ class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
                       // 几何居中后看着偏右,向左 1px 光学补偿。
                       child: Transform.translate(
                         offset: const Offset(-1, 0),
-                        child: Icon(
-                          Symbols.backspace_rounded,
+                        child: AppIcon(
+                          AppIcons.backspace,
                           size: 20,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -303,7 +303,7 @@ class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
                   children: [
                     _buildTabLabel(
                       theme: theme,
-                      icon: AppIcons.smileyOutline,
+                      icon: AppIcons.smile,
                       label: S.current.emoji_tab,
                       selected: _currentPage == 0,
                       width: buttonWidth,
@@ -338,7 +338,7 @@ class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
 
   Widget _buildTabLabel({
     required ThemeData theme,
-    required Object icon,
+    required AppIconSpec icon,
     required String label,
     required bool selected,
     required double width,

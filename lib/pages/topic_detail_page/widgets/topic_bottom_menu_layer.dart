@@ -404,7 +404,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
           filter.usernameFilter!.isNotEmpty)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_author'),
-          icon: Symbols.person_search_rounded,
+          icon: AppIcons.searchUser,
           label: l10n.topicDetail_userOnly(filter.usernameFilter!),
           checked: true,
           isToggle: true,
@@ -414,7 +414,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       else
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_author'),
-          icon: Symbols.person_rounded,
+          icon: AppIcons.profile,
           label: l10n.topicDetail_authorOnly,
           checked: filter.isAuthorOnlyMode,
           isToggle: true,
@@ -425,7 +425,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
         ),
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_top_level'),
-        icon: Symbols.account_tree_rounded,
+        icon: AppIcons.topLevelOnly,
         label: l10n.topicDetail_topLevelOnly,
         checked: filter.isTopLevelMode,
         isToggle: true,
@@ -436,7 +436,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       ),
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_nested'),
-        icon: Symbols.forum_rounded,
+        icon: AppIcons.nestedView,
         label: l10n.nested_title,
         checked: filter.isNestedMode,
         isToggle: true,
@@ -446,7 +446,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       if (filter.isPostVoting)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_activity'),
-          icon: Symbols.history_rounded,
+          icon: AppIcons.history,
           label: l10n.topicDetail_sortByActivity,
           checked: filter.isActivityMode,
           isToggle: true,
@@ -458,7 +458,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       if (filter.hasSummary)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_hot'),
-          icon: Symbols.local_fire_department_rounded,
+          icon: AppIcons.hot,
           label: l10n.topicDetail_hotOnly,
           checked: filter.isSummaryMode,
           isToggle: true,
@@ -474,7 +474,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
     final actionTiles = <_MenuTileSpec>[
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_read_later'),
-        icon: Symbols.book_ribbon_rounded,
+        icon: AppIcons.readLater,
         label: l10n.readLater_title,
         checked: data.isInReadLater,
         isToggle: true,
@@ -482,21 +482,21 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       ),
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_find'),
-        icon: Symbols.search_rounded,
+        icon: AppIcons.magnifier,
         label: l10n.topicDetail_searchTopic,
         onTap: () => _runAction(data.onOpenFind),
       ),
       if (data.isPrivateMessage && data.onShowMembers != null)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_members'),
-          icon: Symbols.group_rounded,
+          icon: AppIcons.people,
           label: l10n.pm_conversationMembers,
           onTap: () => _runAction(data.onShowMembers!),
         )
       else if (!data.isPrivateMessage)
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_share'),
-          icon: Symbols.link_rounded,
+          icon: AppIcons.link,
           label: l10n.topicDetail_shareLink,
           onTap: () => _runAction(data.onShareTopic),
         ),
@@ -512,7 +512,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
       else
         _MenuTileSpec(
           key: const ValueKey('bottom_menu_tile_browser'),
-          icon: Symbols.language_rounded,
+          icon: AppIcons.network,
           label: l10n.topicDetail_openInBrowser,
           onTap: () => _runAction(data.onOpenInBrowser),
         ),
@@ -592,7 +592,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                             key: const ValueKey(
                               'bottom_menu_footer_reader_mode',
                             ),
-                            icon: Symbols.menu_book_rounded,
+                            icon: AppIcons.readerMode,
                             label: l10n.topicDetail_readerMode,
                             onTap: () => _runAction(data.onOpenReaderMode!),
                           ),
@@ -604,13 +604,13 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                               _runAction(data.onOpenReadingSettings),
                           visualDensity: VisualDensity.compact,
                           tooltip: l10n.settings_reading,
-                          icon: const Icon(Symbols.tune_rounded, size: 20),
+                          icon: AppIcon(AppIcons.readingSettings, size: 20),
                         ),
                       ] else
                         Flexible(
                           child: _FooterActionButton(
                             key: const ValueKey('bottom_menu_footer_reading'),
-                            icon: Symbols.auto_stories_rounded,
+                            icon: AppIcons.readingSettings,
                             label: l10n.settings_reading,
                             onTap: () => _runAction(data.onOpenReadingSettings),
                           ),
@@ -622,7 +622,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                             key: const ValueKey(
                               'bottom_menu_footer_cancel_filter',
                             ),
-                            icon: Symbols.filter_list_off_rounded,
+                            icon: AppIcons.filterOff,
                             label: l10n.common_cancel,
                             enabled: !filter.isLoading,
                             onTap: filter.onCancelFilter,
@@ -635,7 +635,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                           onPressed: () => _runAction(data.onOpenInBrowser),
                           visualDensity: VisualDensity.compact,
                           tooltip: l10n.topicDetail_openInBrowser,
-                          icon: const Icon(Symbols.language_rounded, size: 20),
+                          icon: AppIcon(AppIcons.network, size: 20),
                         ),
                       ],
                     ],
@@ -653,8 +653,8 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
                     }
                   },
                   visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Symbols.bookmark_rounded,
+                  icon: AppIcon(
+                    AppIcons.bookmark,
                     fill: data.bookmarked ? 1 : 0,
                     color: data.bookmarked ? context.emphasis.selected : null,
                   ),
@@ -697,7 +697,7 @@ class _MenuTileSpec {
   });
 
   final Key? key;
-  final IconData icon;
+  final Object icon;
   final String label;
   final String? detail;
   final bool checked;
@@ -756,7 +756,7 @@ class _BottomMenuTile extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    AppIcon(
                       spec.icon,
                       size: 22,
                       fill: spec.checked ? 1 : 0,
@@ -804,7 +804,7 @@ class _FooterActionButton extends StatelessWidget {
     this.enabled = true,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onTap;
   final bool enabled;
@@ -828,7 +828,7 @@ class _FooterActionButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18, color: color),
+              AppIcon(icon, size: 18, color: color),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -854,7 +854,7 @@ class _RotatingCloseIcon extends StatelessWidget {
   });
 
   final double progress;
-  final IconData restIcon;
+  final AppIconSpec restIcon;
   final Color? restColor;
 
   @override
@@ -867,14 +867,14 @@ class _RotatingCloseIcon extends StatelessWidget {
           opacity: 1 - p,
           child: Transform.rotate(
             angle: (math.pi / 2) * p,
-            child: Icon(restIcon, color: restColor),
+            child: AppIcon(restIcon, color: restColor),
           ),
         ),
         Opacity(
           opacity: p,
           child: Transform.rotate(
             angle: -(math.pi / 2) * (1 - p),
-            child: const Icon(Symbols.close_rounded),
+            child: AppIcon(AppIcons.close),
           ),
         ),
       ],

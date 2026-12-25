@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
@@ -10,6 +11,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:window_manager/legacy.dart';
 
 import '../../navigation/nav_action_bus.dart';
+import '../../navigation/nav_entry.dart';
 import '../../providers/preferences_provider.dart';
 import '../../utils/platform_utils.dart';
 
@@ -21,6 +23,25 @@ class AdaptiveDestination {
     required this.selectedIcon,
     required this.label,
   });
+
+  factory AdaptiveDestination.fromEntry(BuildContext context, NavEntry entry) {
+    final icon = entry.baseIcon;
+    final builder = entry.iconBuilder;
+    // 头像和未读数只刷新对应入口，不触发整个主页面重建。
+    Widget buildIcon(bool selected) => builder == null
+        ? icon
+        : Consumer(
+            child: icon,
+            builder: (_, ref, child) => builder(ref, selected, child!),
+          );
+
+    return AdaptiveDestination(
+      id: entry.id,
+      icon: buildIcon(false),
+      selectedIcon: buildIcon(true),
+      label: entry.label(context),
+    );
+  }
 
   /// 稳定 id（home / profile / notifications / ...），用于 NavActionBus 定向派发
   /// 以及页面发布滚动进度到 [navScrollProgressProvider]。
@@ -96,12 +117,7 @@ class AdaptiveNavigationRail extends StatelessWidget {
               final selected = index == selectedIndex;
 
               return _NavigationRailItem(
-                icon: selected
-                    ? _ActiveDestinationIcon(
-                        dest: dest,
-                        defaultIcon: dest.selectedIcon,
-                      )
-                    : dest.icon,
+                icon: _DestinationIcon(dest: dest, selected: selected),
                 label: dest.label,
                 selected: selected,
                 extended: extended,
@@ -128,12 +144,7 @@ class AdaptiveNavigationRail extends StatelessWidget {
               final selected = index == selectedIndex;
 
               return _NavigationRailItem(
-                icon: selected
-                    ? _ActiveDestinationIcon(
-                        dest: dest,
-                        defaultIcon: dest.selectedIcon,
-                      )
-                    : dest.icon,
+                icon: _DestinationIcon(dest: dest, selected: selected),
                 label: dest.label,
                 selected: selected,
                 extended: extended,
@@ -148,12 +159,7 @@ class AdaptiveNavigationRail extends StatelessWidget {
               final selected = index == selectedIndex;
 
               return _NavigationRailItem(
-                icon: selected
-                    ? _ActiveDestinationIcon(
-                        dest: dest,
-                        defaultIcon: dest.selectedIcon,
-                      )
-                    : dest.icon,
+                icon: _DestinationIcon(dest: dest, selected: selected),
                 label: dest.label,
                 selected: selected,
                 extended: extended,
@@ -409,11 +415,8 @@ class _AdaptiveBottomNavigationState
           : null,
       destinations: widget.destinations.map((d) {
         return NavigationDestination(
-          icon: d.icon,
-          selectedIcon: _ActiveDestinationIcon(
-            dest: d,
-            defaultIcon: d.selectedIcon,
-          ),
+          icon: _DestinationIcon(dest: d, selected: false),
+          selectedIcon: _DestinationIcon(dest: d, selected: true),
           label: d.label,
         );
       }).toList(),
@@ -510,6 +513,39 @@ abstract final class _CapsuleMetrics {
       math.max(itemHeight * slotAspect, minSlotWidth);
 }
 
+/// 普通底栏与侧栏共用同一填充过渡，快速反选时从当前进度返回。
+class _DestinationIcon extends StatelessWidget {
+  const _DestinationIcon({required this.dest, required this.selected});
+
+  final AdaptiveDestination dest;
+  final bool selected;
+  static const _duration = Duration(milliseconds: 220);
+  static final _curve = M3eMotion.defaultEffects.curveFor(_duration);
+
+  @override
+  Widget build(BuildContext context) {
+    final child = selected ? _ActiveDestinationIcon(dest: dest) : dest.icon;
+    final fill = selected ? 1.0 : 0.0;
+    if (isReducedMotionEnabled(context)) {
+      return IconTheme.merge(
+        data: IconThemeData(fill: fill),
+        child: child,
+      );
+    }
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(dest.id),
+      tween: Tween(end: fill),
+      duration: _duration,
+      curve: _curve,
+      builder: (_, value, child) => IconTheme.merge(
+        data: IconThemeData(fill: value),
+        child: child!,
+      ),
+      child: child,
+    );
+  }
+}
+
 /// 已选中 tab 的动态图标
 ///
 /// 根据 [navScrollProgressProvider] 和用户配置的 [NavTapAction] 决定显示：
@@ -519,10 +555,9 @@ abstract final class _CapsuleMetrics {
 /// 这样用户滚到深处后就能"预览"单击会发生什么，符合 Twitter/Telegram 的交互惯例。
 /// 只应放在 NavigationBar 的 selectedIcon 位置（或侧栏 selected 状态下）。
 class _ActiveDestinationIcon extends ConsumerWidget {
-  const _ActiveDestinationIcon({required this.dest, required this.defaultIcon});
+  const _ActiveDestinationIcon({required this.dest});
 
   final AdaptiveDestination dest;
-  final Widget defaultIcon;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -541,8 +576,12 @@ class _ActiveDestinationIcon extends ConsumerWidget {
         );
 
     final child = showActionIcon
-        ? Icon(actionIcon, key: ValueKey('nav-action-${action.name}'))
-        : KeyedSubtree(key: const ValueKey('nav-default'), child: defaultIcon);
+        ? AppIcon(actionIcon, key: ValueKey('nav-action-${action.name}'))
+        : KeyedSubtree(
+            key: const ValueKey('nav-default'),
+            child: dest.selectedIcon,
+          );
+    if (isReducedMotionEnabled(context)) return child;
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 220),
@@ -841,15 +880,16 @@ class _CapsuleNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 选中只切一个色轴（TG 两端共识：图标不换 filled、字重变化很轻），
-    // 选中态用强调色与 pill 淡底同源。
+    // 悬浮底栏由移动指示器表达选中，图标保持线框，只跟随变色。
     final iconColor = selected ? scheme.primary : scheme.onSurfaceVariant;
 
     final icon = IconTheme.merge(
-      data: IconThemeData(color: iconColor, size: _CapsuleMetrics.iconSize),
-      child: selected
-          ? _ActiveDestinationIcon(dest: dest, defaultIcon: dest.selectedIcon)
-          : dest.icon,
+      data: IconThemeData(
+        color: iconColor,
+        size: _CapsuleMetrics.iconSize,
+        fill: 0,
+      ),
+      child: selected ? _ActiveDestinationIcon(dest: dest) : dest.icon,
     );
 
     return Semantics(

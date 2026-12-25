@@ -14,6 +14,8 @@ import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/common/notification_icon_button.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 ThemeData _theme(
   ShapePreset preset,
   Brightness brightness, {
@@ -71,20 +73,19 @@ void main() {
       ]) {
         final bell = find.descendant(
           of: find.byWidget(button),
-          matching: find.byIcon(Symbols.notifications_rounded),
+          matching: findAppIcon(AppIcons.notification),
         );
-        final glyph = tester.widget<RichText>(
-          find.descendant(of: bell, matching: find.byType(RichText)),
+        final icon = tester.widget<AppIcon>(bell);
+        final inherited = IconTheme.of(tester.element(bell));
+        expect(icon.color ?? inherited.color, color);
+        expect(icon.size ?? inherited.size, 24);
+        expect(icon.fill ?? inherited.fill, 0);
+        expect(
+          tester.getSize(
+            find.descendant(of: bell, matching: find.byType(CustomPaint)),
+          ),
+          const Size.square(24),
         );
-        final style = glyph.text.style!;
-        expect(style.color, color);
-        expect(style.fontSize, 24);
-        expect(style.fontVariations, const [
-          FontVariation('FILL', 0),
-          FontVariation('wght', 400),
-          FontVariation('GRAD', 0),
-          FontVariation('opsz', 24),
-        ]);
       }
       expect(find.text('3'), findsNWidgets(3));
     }

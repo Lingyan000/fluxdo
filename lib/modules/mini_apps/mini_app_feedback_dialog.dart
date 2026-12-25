@@ -334,7 +334,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
                     decoration: InputDecoration(
                       labelText: l.miniApp_reportType,
                       enabled: !_saving && _sessionValid,
-                      suffixIcon: const Icon(Symbols.arrow_drop_down_rounded),
+                      suffixIcon: AppIcon(AppIcons.chevronDown),
                     ),
                     child: Text(
                       _flags
@@ -470,8 +470,8 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
                         ? null
                         : () => setState(() => _selected = score),
                     iconSize: 36,
-                    icon: Icon(
-                      Symbols.star_rounded,
+                    icon: AppIcon(
+                      AppIcons.star,
                       fill: score <= (_selected ?? 0) ? 1 : 0,
                       color: score <= (_selected ?? 0)
                           ? theme.colorScheme.primary

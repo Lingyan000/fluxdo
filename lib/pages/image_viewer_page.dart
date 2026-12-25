@@ -599,8 +599,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(
-          Symbols.broken_image_rounded,
+        AppIcon(
+          AppIcons.imageBroken,
           color: Colors.white70,
           size: 48,
         ),
@@ -615,7 +615,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             key: _memoryRetryKey,
             style: TextButton.styleFrom(foregroundColor: Colors.white),
             onPressed: _loadMemoryImage,
-            icon: const Icon(Symbols.refresh_rounded),
+            icon: AppIcon(AppIcons.reload),
             label: Text(S.current.common_retry),
           ),
         ],
@@ -2247,21 +2247,21 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               PopupMenuItem(
                 value: 'edit',
                 child: _BytesMenuRow(
-                  icon: Symbols.edit_rounded,
+                  icon: AppIcons.compose,
                   label: S.current.imageUpload_editImage,
                 ),
               ),
             PopupMenuItem(
               value: 'recognize',
               child: _BytesMenuRow(
-                icon: Symbols.document_scanner_rounded,
+                icon: AppIcons.scanText,
                 label: S.current.imageViewer_recognizeText,
               ),
             ),
             PopupMenuItem(
               value: 'translate',
               child: _BytesMenuRow(
-                icon: Symbols.translate_rounded,
+                icon: AppIcons.translate,
                 label: S.current.imageViewer_translateImage,
               ),
             ),
@@ -2269,14 +2269,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             PopupMenuItem(
               value: 'save',
               child: _BytesMenuRow(
-                icon: Symbols.save_alt_rounded,
+                icon: AppIcons.download,
                 label: ImageSaveUtils.actionLabel,
               ),
             ),
             PopupMenuItem(
               value: 'copy',
               child: _BytesMenuRow(
-                icon: Symbols.content_copy_rounded,
+                icon: AppIcons.copy,
                 label: S.current.image_copyImage,
               ),
             ),
@@ -2285,7 +2285,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               PopupMenuItem(
                 value: 'share',
                 child: _BytesMenuRow(
-                  icon: Symbols.share_rounded,
+                  icon: AppIcons.share,
                   label: S.current.common_shareImage,
                 ),
               ),
@@ -2320,7 +2320,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           children: [
             if (!_isEditing.value)
               ListTile(
-                leading: const Icon(Symbols.edit_rounded),
+                leading: AppIcon(AppIcons.compose),
                 title: Text(S.current.imageUpload_editImage),
                 subtitle: _currentImageMayBeAnimated
                     ? Text(S.current.imageViewer_editFrameHint)
@@ -2331,7 +2331,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 },
               ),
             ListTile(
-              leading: const Icon(Symbols.document_scanner_rounded),
+              leading: AppIcon(AppIcons.scanText),
               title: Text(S.current.imageViewer_recognizeText),
               onTap: () {
                 Navigator.pop(ctx);
@@ -2339,7 +2339,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               },
             ),
             ListTile(
-              leading: const Icon(Symbols.translate_rounded),
+              leading: AppIcon(AppIcons.translate),
               title: Text(S.current.imageViewer_translateImage),
               onTap: () {
                 Navigator.pop(ctx);
@@ -2347,7 +2347,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               },
             ),
             ListTile(
-              leading: const Icon(Symbols.save_alt_rounded),
+              leading: AppIcon(AppIcons.download),
               title: Text(ImageSaveUtils.actionLabel),
               onTap: () {
                 Navigator.pop(ctx);
@@ -2355,7 +2355,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               },
             ),
             ListTile(
-              leading: const Icon(Symbols.content_copy_rounded),
+              leading: AppIcon(AppIcons.copy),
               title: Text(S.current.image_copyImage),
               onTap: () {
                 Navigator.pop(ctx);
@@ -2364,7 +2364,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             ),
             if (ShareUtils.canShareFiles)
               ListTile(
-                leading: const Icon(Symbols.share_rounded),
+                leading: AppIcon(AppIcons.share),
                 title: Text(S.current.common_shareImage),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -2870,8 +2870,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                         borderRadius: context.shapes.borderRadius(10),
                       ),
                     ),
-                    icon: const Icon(
-                      Symbols.close_rounded,
+                    icon: AppIcon(
+                      AppIcons.close,
                       size: 19,
                       color: Colors.white,
                     ),
@@ -3088,13 +3088,13 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                         children: [
                           _desktopBarButton(
                             context,
-                            icon: Symbols.content_copy_rounded,
+                            icon: AppIcons.copy,
                             tooltip: l10n.image_copyImage,
                             onTap: _imageToolsAvailable ? () => unawaited(_copyActiveContent()) : null,
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.edit_rounded,
+                            icon: AppIcons.compose,
                             busy: _isEditing.value,
                             tooltip: widget.onReply == null
                                 ? l10n.imageUpload_editImage
@@ -3103,14 +3103,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.document_scanner_rounded,
+                            icon: AppIcons.scanText,
                             active: mode == ImageLiveOverlayMode.liveText,
                             tooltip: l10n.imageViewer_recognizeText,
                             onTap: _imageToolsAvailable ? _recognizeText : null,
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.translate_rounded,
+                            icon: AppIcons.translate,
                             active: mode == ImageLiveOverlayMode.translate,
                             tooltip: l10n.imageViewer_translateImage,
                             onTap: _imageToolsAvailable ? _translateImage : null,
@@ -3118,13 +3118,13 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           _desktopBarDivider(),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.rotate_left_rounded,
+                            icon: AppIcons.rotateLeft,
                             tooltip: l10n.imageViewer_rotateLeft,
                             onTap: () => _rotateBy(-1),
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.rotate_right_rounded,
+                            icon: AppIcons.rotateRight,
                             tooltip: l10n.imageViewer_rotateRight,
                             onTap: () => _rotateBy(1),
                           ),
@@ -3132,21 +3132,21 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           if (onShare != null)
                             _desktopBarButton(
                               context,
-                              icon: Symbols.share_rounded,
+                              icon: AppIcons.share,
                               busy: _isSharing.value,
                               tooltip: l10n.common_shareImage,
                               onTap: onShare,
                             ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.save_alt_rounded,
+                            icon: AppIcons.download,
                             busy: _isSaving.value,
                             tooltip: saveTooltip,
                             onTap: onSave,
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.more_vert_rounded,
+                            icon: AppIcons.moreVert,
                             tooltip: MaterialLocalizations.of(
                               context,
                             ).moreButtonTooltip,
@@ -3155,7 +3155,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           _desktopBarDivider(),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.remove_rounded,
+                            icon: AppIcons.remove,
                             iconSize: 18,
                             tooltip: l10n.imageViewer_zoomOut,
                             onTap: () => _stepZoom(-0.5),
@@ -3168,7 +3168,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.add_rounded,
+                            icon: AppIcons.add,
                             iconSize: 18,
                             tooltip: l10n.imageViewer_zoomIn,
                             onTap: () => _stepZoom(0.5),
@@ -3182,7 +3182,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           ),
                           _desktopBarButton(
                             context,
-                            icon: Symbols.fit_screen_rounded,
+                            icon: AppIcons.fitWidth,
                             iconSize: 18,
                             tooltip: l10n.imageViewer_fitWidth,
                             onTap: _zoomToFitWidth,
@@ -3253,7 +3253,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           children: [
             _desktopBarButton(
               context,
-              icon: Symbols.chevron_left_rounded,
+              icon: AppIcons.chevronLeft,
               iconSize: 22,
               tooltip: '${materialL10n.previousPageTooltip} (←)',
               onTap: hasPrev ? () => _goToPage(currentIndex - 1) : null,
@@ -3300,7 +3300,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             const SizedBox(width: 4),
             _desktopBarButton(
               context,
-              icon: Symbols.chevron_right_rounded,
+              icon: AppIcons.chevronRight,
               iconSize: 22,
               tooltip: '${materialL10n.nextPageTooltip} (→)',
               onTap: hasNext ? () => _goToPage(currentIndex + 1) : null,
@@ -3320,7 +3320,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   Widget _desktopBarButton(
     BuildContext context, {
-    required IconData icon,
+    required AppIconSpec icon,
     required VoidCallback? onTap,
     String? tooltip,
     bool busy = false,
@@ -3343,7 +3343,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         ),
         icon: busy
             ? const LoadingSpinner(size: 15, color: Colors.white)
-            : Icon(
+            : AppIcon(
                 icon,
                 size: iconSize,
                 color: Colors.white.withValues(alpha: enabled ? 1.0 : 0.28),
@@ -3593,7 +3593,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     Positioned(
                       right: kMinInteractiveDimension,
                       child: _ViewerGlassCircleButton(
-                        icon: Symbols.more_vert_rounded,
+                        icon: AppIcons.moreVert,
                         tooltip: MaterialLocalizations.of(context)
                             .moreButtonTooltip,
                         onTap: _showTools,
@@ -3605,7 +3605,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
                       child: _ViewerGlassCircleButton(
-                        icon: Symbols.close_rounded,
+                        icon: AppIcons.close,
                         tooltip: l10n.common_close,
                         onTap: _handleEscapeAction,
                       ),
@@ -3627,7 +3627,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
                       child: _ViewerGlassCircleButton(
-                        icon: Symbols.chevron_left_rounded,
+                        icon: AppIcons.chevronLeft,
                         size: 44,
                         iconSize: 26,
                         onTap: () => _goToPage(currentIndex - 1),
@@ -3645,7 +3645,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
                       child: _ViewerGlassCircleButton(
-                        icon: Symbols.chevron_right_rounded,
+                        icon: AppIcons.chevronRight,
                         size: 44,
                         iconSize: 26,
                         onTap: () => _goToPage(currentIndex + 1),
@@ -3705,7 +3705,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   _dockButton(
-                                    Symbols.edit_rounded,
+                                    AppIcons.compose,
                                     _imageToolsAvailable ? _editCurrentImage : null,
                                     busy: _isEditing.value,
                                     tooltip: widget.onReply == null
@@ -3713,30 +3713,30 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                         : l10n.imageViewer_editReply,
                                   ),
                                   _dockButton(
-                                    Symbols.document_scanner_rounded,
+                                    AppIcons.scanText,
                                     _imageToolsAvailable ? _recognizeText : null,
                                     tooltip: l10n.imageViewer_recognizeText,
                                   ),
                                   _dockButton(
-                                    Symbols.translate_rounded,
+                                    AppIcons.translate,
                                     _imageToolsAvailable ? _translateImage : null,
                                     tooltip: l10n.imageViewer_translateImage,
                                   ),
                                   if (onShare != null)
                                     _dockButton(
-                                      Symbols.share_rounded,
+                                      AppIcons.share,
                                       onShare,
                                       busy: _isSharing.value,
                                       tooltip: l10n.common_shareImage,
                                     ),
                                   _dockButton(
-                                    Symbols.save_alt_rounded,
+                                    AppIcons.download,
                                     onSave,
                                     busy: _isSaving.value,
                                     tooltip: saveTooltip,
                                   ),
                                   _dockButton(
-                                    Symbols.more_vert_rounded,
+                                    AppIcons.moreVert,
                                     _imageToolsAvailable ? _showTools : null,
                                     tooltip: MaterialLocalizations.of(
                                       context,
@@ -3752,7 +3752,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                       color: Colors.white.withValues(alpha: 0.18),
                                     ),
                                     _dockButton(
-                                      Symbols.remove_rounded,
+                                      AppIcons.remove,
                                       () => _stepZoom(-0.5),
                                       iconSize: 18,
                                     ),
@@ -3775,7 +3775,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                       ),
                                     ),
                                     _dockButton(
-                                      Symbols.add_rounded,
+                                      AppIcons.add,
                                       () => _stepZoom(0.5),
                                       iconSize: 18,
                                     ),
@@ -3801,7 +3801,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   Widget _dockButton(
-    IconData icon,
+    AppIconSpec icon,
     VoidCallback? action, {
     bool busy = false,
     String? tooltip,
@@ -3814,7 +3814,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         onPressed: busy ? null : action,
         icon: busy
             ? const LoadingSpinner(size: 16, color: Colors.white)
-            : Icon(
+            : AppIcon(
                 icon,
                 size: iconSize,
                 color: action == null ? Colors.white38 : Colors.white,
@@ -3851,7 +3851,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Symbols.edit_rounded),
+            leading: AppIcon(AppIcons.compose),
             title: Text(
               widget.onReply == null
                   ? S.current.imageUpload_editImage
@@ -3867,7 +3867,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             },
           ),
           ListTile(
-            leading: const Icon(Symbols.document_scanner_rounded),
+            leading: AppIcon(AppIcons.scanText),
             title: Text(S.current.imageViewer_recognizeText),
             onTap: () {
               Navigator.pop(ctx);
@@ -3875,7 +3875,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             },
           ),
           ListTile(
-            leading: const Icon(Symbols.translate_rounded),
+            leading: AppIcon(AppIcons.translate),
             title: Text(S.current.imageViewer_translateImage),
             onTap: () {
               Navigator.pop(ctx);
@@ -3898,7 +3898,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             preferencesProvider.select((p) => p.imageDirectTextSelect),
           );
           return M3eSwitchListTile(
-            secondary: const Icon(Symbols.text_fields_rounded),
+            secondary: AppIcon(AppIcons.selectText),
             title: Text(S.current.imageViewer_directTextSelect),
             subtitle: Text(
               PlatformUtils.isDesktop
@@ -4093,9 +4093,9 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
     }
 
     // 不是 SVG 也不是 AVIF，显示错误图标
-    return const Center(
-      child: Icon(
-        Symbols.broken_image_rounded,
+    return Center(
+      child: AppIcon(
+        AppIcons.imageBroken,
         size: 64,
         color: Colors.white54,
       ),
@@ -4104,7 +4104,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
 }
 
 class _BytesMenuRow extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   const _BytesMenuRow({required this.icon, required this.label});
@@ -4112,7 +4112,7 @@ class _BytesMenuRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
+      children: [AppIcon(icon, size: 20), const SizedBox(width: 12), Text(label)],
     );
   }
 }
@@ -4226,7 +4226,7 @@ class _ViewerGlassCircleButton extends StatelessWidget {
     this.iconSize = 20,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final VoidCallback onTap;
   final String? tooltip;
   final double size;
@@ -4249,7 +4249,7 @@ class _ViewerGlassCircleButton extends StatelessWidget {
             child: IconButton(
               padding: EdgeInsets.zero,
               onPressed: onTap,
-              icon: Icon(icon, size: iconSize, color: Colors.white),
+              icon: AppIcon(icon, size: iconSize, color: Colors.white),
             ),
           ),
         ],
@@ -4327,9 +4327,9 @@ class _ViewerThumbTileState extends State<_ViewerThumbTile> {
                         image: widget.provider,
                         fit: BoxFit.cover,
                         filterQuality: FilterQuality.low,
-                        errorBuilder: (_, _, _) => const Center(
-                          child: Icon(
-                            Symbols.image_rounded,
+                        errorBuilder: (_, _, _) => Center(
+                          child: AppIcon(
+                            AppIcons.photo,
                             size: 18,
                             color: Colors.white38,
                           ),

@@ -92,7 +92,7 @@ List<SettingsGroup> buildAppearanceSectionGroups(
         title: section == AppearanceSection.fonts
             ? context.l10n.appearance_fontPreview
             : context.l10n.appearance_theme,
-        icon: Symbols.preview_rounded,
+        icon: AppIcons.preview,
         wrapInCard: false,
         items: [
           CustomModel(
@@ -124,7 +124,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
   };
   ActionModel entry(
     AppearanceSection section,
-    IconData icon, {
+    AppIconSpec icon, {
     String? Function(WidgetRef)? subtitle,
   }) => ActionModel(
     id: 'appearance_${section.name}',
@@ -137,13 +137,13 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
   return [
     SettingsGroup(
       title: l10n.appearance_themeMode,
-      icon: Symbols.brightness_6_rounded,
+      icon: AppIcons.themeMode,
       wrapInCard: false,
       items: [items['themePreview']!, items['themeMode']!],
     ),
     SettingsGroup(
       title: l10n.appearance_theme,
-      icon: Symbols.color_lens_rounded,
+      icon: AppIcons.palette,
       wrapInCard: false,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -171,25 +171,25 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.appearance_shape,
-      icon: Symbols.rounded_corner_rounded,
+      icon: AppIcons.corner,
       wrapInCard: false,
       items: [items['shapePreset']!],
     ),
     SettingsGroup(
       title: l10n.appearance_surfaceStyle,
-      icon: Symbols.contrast_rounded,
+      icon: AppIcons.contrast,
       items: [
         items['black']!,
-        entry(AppearanceSection.festival, Symbols.celebration_rounded),
+        entry(AppearanceSection.festival, AppIcons.festival),
       ],
     ),
     SettingsGroup(
       title: l10n.appearance_interface,
-      icon: Symbols.tune_rounded,
+      icon: AppIcons.tune,
       items: [
         entry(
           AppearanceSection.fonts,
-          Symbols.font_download_rounded,
+          AppIcons.textSize,
           subtitle: (ref) {
             final state = ref.watch(themeProvider);
             String name(String? id, String fallback) {
@@ -203,7 +203,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
         ),
         entry(
           AppearanceSection.background,
-          Symbols.wallpaper_rounded,
+          AppIcons.photo,
           subtitle: (ref) {
             final bg = ref.watch(themeProvider).isTransparentActive
                 ? l10n.appearance_styleTransparent
@@ -217,7 +217,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
         ),
         entry(
           AppearanceSection.interface,
-          Symbols.style_rounded,
+          AppIcons.cards,
           subtitle: (ref) =>
               '${l10n.appearance_emojiStyle} · ${l10n.topicCardStyle_title} · ${l10n.contentDisplayStyle_title}',
         ),
@@ -245,7 +245,7 @@ class _ThemeResetButton extends ConsumerWidget {
           : IconButton(
               tooltip: l10n.common_reset,
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Symbols.restart_alt_rounded, size: 20),
+              icon: AppIcon(AppIcons.reset, size: 20),
               onPressed: () async {
                 final confirmed = await showAppDialog<bool>(
                   context: context,
@@ -365,7 +365,7 @@ class _CompactThemeOptions extends ConsumerWidget {
             TextButton.icon(
               onPressed: () =>
                   _openAppearanceSection(context, AppearanceSection.colors),
-              icon: const Icon(Symbols.palette_rounded, size: 18),
+              icon: AppIcon(AppIcons.palette, size: 18),
               label: Text(l10n.appearance_schemeVariant),
             ),
           ],

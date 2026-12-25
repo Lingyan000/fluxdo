@@ -9,6 +9,7 @@
 /// - 「最近使用」横向 chips（历史图标），支持列表/网格展示切换
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -133,8 +134,8 @@ class _CryptoAlgorithmPickerSheetState
                 key: const ValueKey('crypto-picker-toggle-layout'),
                 tooltip: s.crypto_toggleLayout,
                 visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                icon: AppIcon(
+                  gridMode ? AppIcons.detailedList : AppIcons.grid,
                   size: 20,
                 ),
                 onPressed: () => setState(() => _gridMode = !_gridMode),
@@ -164,15 +165,15 @@ class _CryptoAlgorithmPickerSheetState
         textAlignVertical: TextAlignVertical.center,
         decoration: InputDecoration(
           hintText: s.crypto_searchHint,
-          prefixIcon: Icon(
-            Icons.search_rounded,
+          prefixIcon: AppIcon(
+            AppIcons.magnifier,
             size: 20,
             color: theme.colorScheme.onSurfaceVariant,
           ),
           suffixIcon: _query.isEmpty
               ? null
               : IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 18),
+                  icon: AppIcon(AppIcons.close, size: 18),
                   visualDensity: VisualDensity.compact,
                   onPressed: () {
                     _searchController.clear();
@@ -198,8 +199,8 @@ class _CryptoAlgorithmPickerSheetState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.search_off_rounded,
+            AppIcon(
+              AppIcons.searchEmpty,
               size: 40,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
             ),
@@ -243,8 +244,8 @@ class _CryptoAlgorithmPickerSheetState
                 final algo = CryptoToolbox.byId(recent[index])!;
                 return ActionChip(
                   key: ValueKey('crypto-recent-${algo.id}'),
-                  avatar: Icon(
-                    Icons.history_rounded,
+                  avatar: AppIcon(
+                    AppIcons.history,
                     size: 16,
                     color: context.emphasis.accent,
                   ),
@@ -391,8 +392,8 @@ class _CryptoAlgorithmPickerSheetState
                   ),
                 ),
                 if (selected)
-                  Icon(
-                    Icons.check_rounded,
+                  AppIcon(
+                    AppIcons.check,
                     size: 18,
                     color: context.emphasis.selected,
                   ),
@@ -450,8 +451,8 @@ class CryptoAlgorithmTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
-              Icon(
-                Icons.enhanced_encryption_rounded,
+              AppIcon(
+                AppIcons.secureLock,
                 size: 18,
                 color: context.emphasis.accent,
               ),
@@ -486,8 +487,8 @@ class CryptoAlgorithmTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
               ],
-              Icon(
-                Icons.unfold_more_rounded,
+              AppIcon(
+                AppIcons.unfold,
                 size: 18,
                 color: theme.colorScheme.outline,
               ),

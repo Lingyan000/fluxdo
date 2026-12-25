@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -80,8 +81,8 @@ class PrivateMessageMemberSummary extends StatelessWidget {
                 Text('+$remaining', style: style),
               ],
               const SizedBox(width: 2),
-              Icon(
-                Icons.chevron_right_rounded,
+              AppIcon(
+                AppIcons.chevronRight,
                 size: 16,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -185,7 +186,7 @@ class _PrivateMessageMembersSheetState
     return SwipeDismissiblePopupMenuButton<bool>(
       enabled: _removing == null,
       tooltip: context.l10n.common_more,
-      icon: const Icon(Icons.more_horiz_rounded),
+      icon: AppIcon(AppIcons.moreHoriz),
       itemBuilder: (ctx) => [
         PopupMenuItem(value: true, child: Text(ctx.l10n.common_remove)),
       ],
@@ -249,7 +250,7 @@ class _PrivateMessageMembersSheetState
               onPressed: _removing != null
                   ? null
                   : () => setState(() => _inviting = true),
-              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+              icon: AppIcon(AppIcons.addUser, size: 18),
               label: Text(l10n.pm_inviteParticipants),
             ),
         ],
@@ -261,7 +262,7 @@ class _PrivateMessageMembersSheetState
             if (index < groups.length) {
               final group = groups[index];
               return ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.group_rounded)),
+                leading: CircleAvatar(child: AppIcon(AppIcons.people)),
                 title: Text(group.displayName),
                 subtitle: Text(
                   group.displayName == group.name
@@ -275,7 +276,7 @@ class _PrivateMessageMembersSheetState
             }
             if (index == groups.length + users.length) {
               return ListTile(
-                leading: const Icon(Icons.logout_rounded),
+                leading: AppIcon(AppIcons.logout),
                 title: Text(l10n.pm_leaveConversation),
                 trailing: _removing == self!.id
                     ? const LoadingSpinner(size: 20)

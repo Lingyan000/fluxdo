@@ -70,7 +70,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                           key: const ValueKey('browser-leading'),
                           tooltip: l10n.webview_minimize,
                           onPressed: onMinimize,
-                          icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+                          icon: AppIcon(AppIcons.chevronDown),
                         ),
                         Expanded(
                           child: Center(
@@ -117,11 +117,11 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                                                   ),
                                               child: Row(
                                                 children: [
-                                                  Icon(
+                                                  AppIcon(
                                                     Uri.tryParse(url)?.scheme ==
                                                             'https'
-                                                        ? Symbols.lock_rounded
-                                                        : Symbols.info_rounded,
+                                                        ? AppIcons.topicClosed
+                                                        : AppIcons.about,
                                                     size: 16,
                                                   ),
                                                   const SizedBox(width: 8),
@@ -184,12 +184,12 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                               ? l10n.webview_stopLoading
                               : l10n.common_refresh,
                           onPressed: startPage ? onHistory : onReload,
-                          icon: Icon(
+                          icon: AppIcon(
                             startPage
-                                ? Symbols.history_rounded
+                                ? AppIcons.history
                                 : loading
-                                ? Symbols.close_rounded
-                                : Symbols.refresh_rounded,
+                                ? AppIcons.close
+                                : AppIcons.reload,
                           ),
                         ),
                       ],
@@ -276,7 +276,7 @@ class BrowserAddressInput extends StatelessWidget {
             tooltip: context.l10n.common_clear,
             constraints: BoxConstraints.tightFor(width: height, height: height),
             padding: EdgeInsets.zero,
-            icon: const Icon(Symbols.close_rounded, size: 18),
+            icon: AppIcon(AppIcons.close, size: 18),
             onPressed: controller.clear,
           )
         else
@@ -311,9 +311,9 @@ class BrowserAddressInput extends StatelessWidget {
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
         prefixIcon: searchIcon
-            ? const Padding(
+            ? Padding(
                 padding: EdgeInsetsDirectional.only(start: 16, end: 10),
-                child: Icon(Symbols.search_rounded, size: 22),
+                child: AppIcon(AppIcons.magnifier, size: 22),
               )
             : null,
         prefixIconConstraints: searchIcon
@@ -484,30 +484,30 @@ class BrowserBottomToolbar extends StatelessWidget {
                 children: [
                   item(
                     l10n.webview_goBack,
-                    const Icon(Symbols.chevron_left_rounded),
+                    AppIcon(AppIcons.chevronLeft),
                     canGoBack ? onBack : null,
                   ),
                   item(
                     l10n.webview_goForward,
-                    const Icon(Symbols.chevron_right_rounded),
+                    AppIcon(AppIcons.chevronRight),
                     canGoForward ? onForward : null,
                   ),
                   item(
                     l10n.webview_startPage,
-                    const Icon(Symbols.home_rounded),
+                    AppIcon(AppIcons.home),
                     onHome,
                     selected: startPage,
                   ),
                   item(
                     l10n.webview_tabsLabel,
-                    const Icon(Symbols.filter_none_rounded),
+                    AppIcon(AppIcons.tabs),
                     onTabs,
                     key: const ValueKey('browser-tabs-button'),
                     tooltip: l10n.webview_minimizedCount(tabCount),
                   ),
                   item(
                     l10n.webview_menuLabel,
-                    const Icon(Symbols.menu_rounded),
+                    AppIcon(AppIcons.menu),
                     onMenu,
                     key: const ValueKey('browser-menu'),
                     tooltip: l10n.common_more,

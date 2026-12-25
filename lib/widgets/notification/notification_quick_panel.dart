@@ -661,7 +661,7 @@ class _NotificationHeader extends ConsumerWidget {
                     }
                   }
                 : null,
-            icon: const Icon(Symbols.done_all_rounded, size: 20),
+            icon: AppIcon(AppIcons.checkAll, size: 20),
             tooltip: context.l10n.notification_markAllRead,
             style: IconButton.styleFrom(
               foregroundColor: colorScheme.onSurfaceVariant,
@@ -669,7 +669,7 @@ class _NotificationHeader extends ConsumerWidget {
           ),
           IconButton(
             onPressed: onViewAll,
-            icon: const Icon(Symbols.open_in_full_rounded, size: 20),
+            icon: AppIcon(AppIcons.expand, size: 20),
             tooltip: context.l10n.notification_viewAll,
             style: IconButton.styleFrom(
               foregroundColor: colorScheme.onSurfaceVariant,
@@ -734,13 +734,13 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
     NotificationPanelTab.other => context.l10n.notification_tabOther,
   };
 
-  static IconData _icon(NotificationPanelTab tab) => switch (tab) {
-    NotificationPanelTab.all => Symbols.notifications_rounded,
-    NotificationPanelTab.replies => Symbols.reply_rounded,
-    NotificationPanelTab.likes => Symbols.favorite_rounded,
-    NotificationPanelTab.messages => Symbols.mail_rounded,
-    NotificationPanelTab.bookmarks => Symbols.bookmark_rounded,
-    NotificationPanelTab.other => Symbols.more_horiz_rounded,
+  static AppIconSpec _icon(NotificationPanelTab tab) => switch (tab) {
+    NotificationPanelTab.all => AppIcons.notification,
+    NotificationPanelTab.replies => AppIcons.reply,
+    NotificationPanelTab.likes => AppIcons.heart,
+    NotificationPanelTab.messages => AppIcons.mail,
+    NotificationPanelTab.bookmarks => AppIcons.bookmark,
+    NotificationPanelTab.other => AppIcons.moreHoriz,
   };
 
   @override
@@ -822,7 +822,7 @@ class _PanelNotificationListState extends ConsumerState<_PanelNotificationList>
             .toList(growable: false);
         if (visibleNotifications.isEmpty) {
           return AppEmptyState(
-            icon: const AppEmptyIcon(Symbols.notifications_rounded),
+            icon: AppEmptyIcon(AppIcons.notification),
             title: context.l10n.notification_empty,
           );
         }

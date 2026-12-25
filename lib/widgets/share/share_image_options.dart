@@ -120,10 +120,8 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
                 setState(() => _all = !_all);
                 _reveal();
               },
-              icon: Icon(
-                _all
-                    ? Symbols.view_carousel_rounded
-                    : Symbols.grid_view_rounded,
+              icon: AppIcon(
+                _all ? AppIcons.carousel : AppIcons.grid,
                 size: 20,
               ),
             ),
@@ -311,7 +309,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
                   color: c.paper,
                 ),
                 child: active
-                    ? Icon(Symbols.check_rounded, color: c.ink, size: 19)
+                    ? AppIcon(AppIcons.check, color: c.ink, size: 19)
                     : null,
               ),
             ),

@@ -309,7 +309,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
                     size: 18,
                     color: Theme.of(context).colorScheme.primary,
                   )
-                : const Icon(Symbols.bolt_rounded),
+                : AppIcon(AppIcons.lightning),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8, left: 4),
@@ -351,9 +351,9 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
 
   Widget _buildRail(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final destinations = <(IconData, String)>[
-      (Symbols.settings_rounded, AiL10n.current.configTab),
-      (Symbols.layers_rounded, AiL10n.current.modelsTab),
+    final destinations = <(AppIconSpec, String)>[
+      (AppIcons.settings, AiL10n.current.configTab),
+      (AppIcons.layers, AiL10n.current.modelsTab),
     ];
 
     return SafeArea(
@@ -380,7 +380,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
                     child: SizedBox(
                       height: 56,
                       child: Center(
-                        child: Icon(
+                        child: AppIcon(
                           d.$1,
                           fill: selected ? 1 : 0,
                           color: selected
@@ -407,13 +407,13 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
       onDestinationSelected: _switchTab,
       destinations: [
         NavigationDestination(
-          icon: const Icon(Symbols.settings_rounded),
-          selectedIcon: const Icon(Symbols.settings_rounded, fill: 1),
+          icon: AppIcon(AppIcons.settings),
+          selectedIcon: AppIcon(AppIcons.settings, fill: 1),
           label: AiL10n.current.configTab,
         ),
         NavigationDestination(
-          icon: const Icon(Symbols.layers_rounded),
-          selectedIcon: const Icon(Symbols.layers_rounded, fill: 1),
+          icon: AppIcon(AppIcons.layers),
+          selectedIcon: AppIcon(AppIcons.layers, fill: 1),
           label: AiL10n.current.modelsTab,
         ),
       ],
@@ -486,14 +486,15 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
         TextField(
           controller: _apiKeyCtrl,
           obscureText: _obscureApiKey,
-          decoration: inputDeco('API Key',
-              suffix: IconButton(
-                icon: Icon(_obscureApiKey
-                    ? Symbols.visibility_off_rounded
-                    : Symbols.visibility_rounded),
-                onPressed: () =>
-                    setState(() => _obscureApiKey = !_obscureApiKey),
-              )),
+          decoration: inputDeco(
+            'API Key',
+            suffix: IconButton(
+              icon: AppIcon(
+                _obscureApiKey ? AppIcons.visibilityOff : AppIcons.preview,
+              ),
+              onPressed: () => setState(() => _obscureApiKey = !_obscureApiKey),
+            ),
+          ),
         ),
         // 测试模型按钮挪到 AppBar 右上角(闪电图标),避免表单中段塞按钮
         // 显得割裂,且两个 tab 都能复用同一个入口。
@@ -513,7 +514,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
         // 模型列表
         _models.isEmpty
             ? AppEmptyState(
-                icon: const Icon(Symbols.layers_rounded),
+                icon: AppIcon(AppIcons.layers),
                 title: AiL10n.current.addModelManually,
               )
             : ReorderableListView.builder(
@@ -566,7 +567,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
                 children: [
                   // 获取模型
                   _FloatingPill(
-                    icon: Symbols.cloud_download_rounded,
+                    icon: AppIcons.cloudDownload,
                     label: AiL10n.current.fetchModels,
                     outlined: true,
                     onTap: _fetchAndSelectModels,
@@ -574,7 +575,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
                   const SizedBox(width: 6),
                   // 手动添加
                   _FloatingPill(
-                    icon: Symbols.add_rounded,
+                    icon: AppIcons.add,
                     label: AiL10n.current.manuallyAdd,
                     filled: true,
                     onTap: _addModelManually,
@@ -647,8 +648,11 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Symbols.delete_rounded,
-                      color: cs.error.withValues(alpha: 0.7), size: 20),
+                  icon: AppIcon(
+                    AppIcons.trash,
+                    color: cs.error.withValues(alpha: 0.7),
+                    size: 20,
+                  ),
                   tooltip: AiL10n.current.remove,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() => _removeModelAt(index)),
@@ -673,7 +677,7 @@ class _FloatingPill extends StatelessWidget {
     this.filled = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onTap;
   final bool outlined;
@@ -705,7 +709,7 @@ class _FloatingPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18, color: cs.primary),
+              AppIcon(icon, size: 18, color: cs.primary),
               const SizedBox(width: 8),
               Text(
                 label,
@@ -875,16 +879,15 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
                       onChanged: (value) => setState(() => _search = value),
                       decoration: InputDecoration(
                         hintText: AiL10n.current.searchModelsHint,
-                        prefixIcon:
-                            const Icon(Symbols.search_rounded, size: 20),
+                        prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                         isDense: true,
                         suffixIcon: filtered.isEmpty
                             ? null
                             : IconButton(
-                                icon: Icon(
+                                icon: AppIcon(
                                   allActive
-                                      ? Symbols.deselect_rounded
-                                      : Symbols.select_all_rounded,
+                                      ? AppIcons.deselect
+                                      : AppIcons.selectAll,
                                   size: 22,
                                   color: cs.onSurface.withValues(alpha: 0.7),
                                 ),
@@ -913,7 +916,7 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Symbols.error_rounded, size: 48, color: cs.error),
+              AppIcon(AppIcons.error, size: 48, color: cs.error),
               const SizedBox(height: 12),
               Text(_error!,
                   textAlign: TextAlign.center,
@@ -979,10 +982,10 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                 child: Row(
                   children: [
-                    Icon(
+                    AppIcon(
                       isCollapsed
-                          ? Symbols.chevron_right_rounded
-                          : Symbols.expand_more_rounded,
+                          ? AppIcons.chevronRight
+                          : AppIcons.chevronDown,
                       size: 20,
                       color: cs.onSurfaceVariant,
                     ),
@@ -1009,12 +1012,12 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 2),
-                        child: Icon(
+                        child: AppIcon(
                           groupAllActive
-                              ? Symbols.check_box_rounded
+                              ? AppIcons.solved
                               : (groupActiveCount > 0
-                                  ? Symbols.indeterminate_check_box_rounded
-                                  : Symbols.check_box_outline_blank_rounded),
+                                    ? AppIcons.indeterminateCheckBox
+                                    : AppIcons.unanswered),
                           size: 20,
                           color: groupAllActive || groupActiveCount > 0
                               ? cs.primary

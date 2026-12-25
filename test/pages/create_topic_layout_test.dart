@@ -34,6 +34,7 @@ import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:fluxdo/widgets/topic/topic_editor_helpers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo_render/editor.dart' show FluxdoEditor;
+import '../helpers/app_icon_finder.dart';
 
 void main() {
   for (final variant in [
@@ -235,7 +236,15 @@ void main() {
           );
         }
         expect(tester.getSize(publish), const Size(48, 48));
-        expect(find.byTooltip(S.current.common_publish), findsOneWidget);
+        final publishTooltip = find.ancestor(
+          of: publish,
+          matching: find.byType(Tooltip),
+        );
+        expect(publishTooltip, findsOneWidget);
+        expect(
+          tester.widget<Tooltip>(publishTooltip).message,
+          S.current.common_publish,
+        );
         final chrome = ComposerChromeScope.maybeOf(tester.element(appbar))!;
         chrome.hide();
         await tester.pump();
@@ -256,12 +265,19 @@ void main() {
           find.descendant(of: appbar, matching: find.byType(BackButton)),
           findsOneWidget,
         );
-        expect(tester.getSize(find.byWidget(toolbar.leading!)).width, 56);
+        expect(
+          tester.getSize(find.byWidget(toolbar.leading!)).width,
+          grid.leadingWidth,
+        );
         final more = find.byKey(const ValueKey('composer-header-more'));
         if (width < 480) {
           expect(tester.getSize(more), const Size(44, 44));
-          expect(tester.getRect(publish).left - tester.getRect(more).right, 8);
-          expect(find.byIcon(Symbols.delete_rounded), findsNothing);
+          expect(
+            tester.getRect(publish).left,
+            tester.getRect(more).right,
+            reason: '浮动胶囊内的更多与发布触区应相邻且不重叠',
+          );
+          expect(findAppIcon(AppIcons.trash), findsNothing);
           await tester.tap(more);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 250));

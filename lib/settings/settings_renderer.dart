@@ -53,7 +53,7 @@ class SettingsRenderer extends ConsumerWidget {
     return M3eSwitchListTile(
       title: Text(m.title),
       subtitle: subtitle != null ? Text(subtitle) : null,
-      secondary: Icon(
+      secondary: AppIcon(
         m.icon,
         color: value
             ? context.emphasis.selected
@@ -81,7 +81,7 @@ class SettingsRenderer extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Icon(m.icon, color: context.emphasis.accent),
+              AppIcon(m.icon, color: context.emphasis.accent),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -134,7 +134,7 @@ class SettingsRenderer extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          Icon(m.icon, size: 22, color: theme.colorScheme.onSurfaceVariant),
+          AppIcon(m.icon, size: 22, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
@@ -185,7 +185,7 @@ class SettingsRenderer extends ConsumerWidget {
     final displaySub = dynamicSub ?? m.subtitle;
 
     return ListTile(
-      leading: Icon(m.icon, color: theme.colorScheme.onSurfaceVariant),
+      leading: AppIcon(m.icon, color: theme.colorScheme.onSurfaceVariant),
       title: Text(m.title),
       subtitle: displaySub != null
           ? Text(
@@ -200,8 +200,8 @@ class SettingsRenderer extends ConsumerWidget {
               ),
             )
           : null,
-      trailing: Icon(
-        Symbols.chevron_right_rounded,
+      trailing: AppIcon(
+        AppIcons.chevronRight,
         color: theme.colorScheme.onSurfaceVariant,
       ),
       onTap: () => m.onTap(context, ref),

@@ -158,7 +158,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           settings: const RouteSettings(name: 'settings-detail-empty'),
           builder: (context) => Scaffold(
             body: MasterDetailEmptyState(
-              icon: Symbols.settings_rounded,
+              icon: AppIcons.settings,
               iconSize: 56,
               iconSpacing: 12,
               message: context.l10n.settings_selectHint,
@@ -203,10 +203,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 textAlignVertical: TextAlignVertical.center,
                 decoration: InputDecoration(
                   hintText: l10n.settings_searchHint,
-                  prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+                  prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                   suffixIcon: _query.isNotEmpty
                       ? IconButton(
-                          icon: const Icon(Symbols.clear_rounded, size: 18),
+                          icon: AppIcon(AppIcons.close, size: 18),
                           onPressed: () {
                             _searchController.clear();
                             setState(() => _query = '');
@@ -271,8 +271,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.search_off_rounded,
+            AppIcon(
+              AppIcons.searchEmpty,
               size: 48,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
             ),
@@ -306,7 +306,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   borderRadius: context.shapes.borderRadius(8),
                 ),
               ),
-              child: Icon(
+              child: AppIcon(
                 result.categoryIcon,
                 color: result.categoryColor,
                 size: 18,
@@ -325,8 +325,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 fontSize: 11,
               ),
             ),
-            trailing: Icon(
-              Symbols.chevron_right_rounded,
+            trailing: AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 18,
             ),
@@ -348,46 +348,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         SegmentedCardGroup(
           children: [
             _buildOptionTile(
-              icon: Symbols.color_lens_rounded,
+              icon: AppIcons.palette,
               iconColor: context.appColors.teal,
               title: l10n.settings_appearance,
               onTap: () => _openSettingsPage((_) => const AppearancePage()),
             ),
             _buildOptionTile(
-              icon: Symbols.auto_stories_rounded,
+              icon: AppIcons.readingSettings,
               iconColor: context.appColors.deepOrange,
               title: l10n.settings_reading,
               onTap: () =>
                   _openSettingsPage((_) => const ReadingSettingsPage()),
             ),
             _buildOptionTile(
-              icon: Symbols.network_check_rounded,
+              icon: AppIcons.network,
               iconColor: context.appColors.blueGrey,
               title: l10n.settings_network,
               onTap: () =>
                   _openSettingsPage((_) => const NetworkSettingsPage()),
             ),
             _buildOptionTile(
-              icon: Symbols.tune_rounded,
+              icon: AppIcons.preferences,
               iconColor: context.appColors.deepPurple,
               title: l10n.settings_preferences,
               onTap: () => _openSettingsPage((_) => const PreferencesPage()),
             ),
             _buildOptionTile(
-              icon: Symbols.view_day_rounded,
+              icon: AppIcons.bottomBar,
               iconColor: context.appColors.amber,
               title: l10n.settings_bottomNav,
               onTap: () =>
                   _openSettingsPage((_) => const BottomNavSettingsPage()),
             ),
             _buildOptionTile(
-              icon: Symbols.storage_rounded,
+              icon: AppIcons.storage,
               iconColor: context.appColors.brown,
               title: l10n.settings_dataManagement,
               onTap: () => _openSettingsPage((_) => const DataManagementPage()),
             ),
             _buildOptionTile(
-              icon: Symbols.bookmarks_rounded,
+              icon: AppIcons.bookmarkSync,
               iconColor: context.appColors.deepPurple,
               title: l10n.bookmarkSync_settingsTitle,
               onTap: () => _openSettingsPage(
@@ -397,14 +397,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             // 快捷键（仅桌面端）
             if (PlatformUtils.isDesktop)
               _buildOptionTile(
-                icon: Symbols.keyboard_rounded,
+                icon: AppIcons.keyboard,
                 iconColor: context.appColors.cyan,
                 title: l10n.settings_shortcuts,
                 onTap: () =>
                     _openSettingsPage((_) => const ShortcutSettingsPage()),
               ),
             _buildOptionTile(
-              icon: Symbols.info_rounded,
+              icon: AppIcons.about,
               iconColor: context.appColors.indigo,
               title: l10n.settings_about,
               onTap: () => _openSettingsPage((_) => const AboutPage()),
@@ -416,7 +416,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Widget _buildOptionTile({
-    required IconData icon,
+    required AppIconSpec icon,
     Color? iconColor,
     required String title,
     required VoidCallback onTap,
@@ -438,7 +438,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
-              child: Icon(icon, color: finalIconColor, size: 20),
+              child: AppIcon(icon, color: finalIconColor, size: 20),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -450,8 +450,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
             ),
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),

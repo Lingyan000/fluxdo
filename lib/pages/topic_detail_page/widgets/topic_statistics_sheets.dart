@@ -104,7 +104,7 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
             height: 160,
             child: Center(
               child: TextButton.icon(
-                icon: const Icon(Symbols.refresh_rounded),
+                icon: AppIcon(AppIcons.reload),
                 label: Text(l10n.common_loadFailedTapRetry),
                 onPressed: () =>
                     setState(() => _future = widget.load(refresh: true)),
@@ -115,7 +115,7 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
         final posts = snapshot.data ?? const <SearchPost>[];
         if (posts.isEmpty) {
           return AppEmptyState(
-            icon: const Icon(Symbols.favorite_rounded),
+            icon: AppIcon(AppIcons.heart),
             title: l10n.topicDetail_noLikedReplies,
           );
         }
@@ -177,7 +177,7 @@ class _ListItem extends StatelessWidget {
 class _CountPill extends StatelessWidget {
   const _CountPill({this.icon, required this.value, this.unit});
 
-  final IconData? icon;
+  final AppIconSpec? icon;
   final String value;
   final String? unit;
 
@@ -290,10 +290,10 @@ class _LinkRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final icon = link.attachment
-        ? Symbols.attach_file_rounded
+        ? AppIcons.attachment
         : link.internal
-        ? Symbols.forum_rounded
-        : Symbols.public_rounded;
+        ? AppIcons.discussion
+        : AppIcons.network;
     final meta = [
       if (link.domain.isNotEmpty) link.domain,
       if (link.clicks > 0) context.l10n.topicDetail_linkClicks(link.clicks),
@@ -309,7 +309,7 @@ class _LinkRow extends StatelessWidget {
           ),
           child: SizedBox.square(
             dimension: 36,
-            child: Icon(icon, size: 20, color: colorScheme.onSurfaceVariant),
+            child: AppIcon(icon, size: 20, color: colorScheme.onSurfaceVariant),
           ),
         ),
         const SizedBox(width: 12),
@@ -389,7 +389,7 @@ class _LikedReplyBody extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             _CountPill(
-              icon: Symbols.favorite_rounded,
+              icon: AppIcons.heart,
               value: NumberUtils.formatCount(post.likeCount),
             ),
           ],

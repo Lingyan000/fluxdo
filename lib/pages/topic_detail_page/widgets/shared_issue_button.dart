@@ -154,8 +154,8 @@ class _SharedIssueButtonState extends ConsumerState<SharedIssueButton> {
                   ),
                 )
               else
-                Icon(
-                  Symbols.front_hand_rounded,
+                AppIcon(
+                  AppIcons.hand,
                   fill: _userMarked ? 1 : 0,
                   size: 18,
                   color: _userMarked

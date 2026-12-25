@@ -33,8 +33,8 @@ class ErudaCard extends StatelessWidget {
                     ? '已开启：页面右下角 ⚙ 可看 Console / Network / Elements'
                     : '关闭（默认）。开启后可在页面内查看网络 / 控制台 / 元素',
               ),
-              secondary: Icon(
-                Symbols.terminal_rounded,
+              secondary: AppIcon(
+                AppIcons.debug,
                 fill: enabled ? 1 : 0,
                 color: enabled
                     ? context.emphasis.selected
@@ -51,8 +51,8 @@ class ErudaCard extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.info_rounded,
+                    AppIcon(
+                      AppIcons.about,
                       size: 14,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

@@ -200,8 +200,8 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
         IconButton(
           tooltip: _graph ? l.networkMap_showList : l.networkMap_showGraph,
           onPressed: applying ? null : () => setState(() => _graph = !_graph),
-          icon: Icon(
-            _graph ? Symbols.view_agenda_rounded : Symbols.hub_rounded,
+          icon: AppIcon(
+            _graph ? AppIcons.cards : AppIcons.nodes,
             size: 20,
           ),
         ),
@@ -216,7 +216,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                   dimension: 20,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Symbols.refresh_rounded, size: 20),
+              : AppIcon(AppIcons.reload, size: 20),
         ),
       ],
     );
@@ -235,23 +235,23 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
           else ...[
             ListTile(
               tileColor: tileHighlight('core'),
-              leading: const Icon(Symbols.fingerprint_rounded),
+              leading: AppIcon(AppIcons.fingerprint),
               title: Text(l.networkStatus_template),
               subtitle: Text(widget.templateName),
-              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              trailing: AppIcon(AppIcons.chevronRight, size: 20),
               onTap: widget.onTemplate,
             ),
             ListTile(
               tileColor: tileHighlight('dns'),
-              leading: const Icon(Symbols.dns_rounded),
+              leading: AppIcon(AppIcons.storage),
               title: const Text('DNS / ECH'),
               subtitle: Text(widget.dns),
-              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              trailing: AppIcon(AppIcons.chevronRight, size: 20),
               onTap: widget.onDns,
             ),
             ListTile(
               tileColor: tileHighlight('webview'),
-              leading: const Icon(Symbols.language_rounded),
+              leading: AppIcon(AppIcons.webView),
               title: const Text('WebView'),
               subtitle: Text(
                 widget.webViewRouteLabel ??
@@ -261,15 +261,15 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                               : l.networkStatus_systemNetwork)
                         : l.networkMap_bypassed),
               ),
-              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              trailing: AppIcon(AppIcons.chevronRight, size: 20),
               onTap: widget.onCompatibility,
             ),
             ListTile(
               tileColor: tileHighlight('outbound'),
-              leading: const Icon(Symbols.public_rounded),
+              leading: AppIcon(AppIcons.network),
               title: Text(l.networkMap_outbound),
               subtitle: Text(widget.outbound),
-              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              trailing: AppIcon(AppIcons.chevronRight, size: 20),
               onTap: widget.onProxy,
             ),
           ],
@@ -335,7 +335,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                 98 * scale,
                                 _Control(
                                   id: 'dns',
-                                  icon: Symbols.dns_rounded,
+                                  icon: AppIcons.storage,
                                   title: 'DNS / ECH',
                                   value: widget.dns,
                                   detail: l.networkStatus_dnsScope,
@@ -351,7 +351,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                 98 * scale,
                                 _Control(
                                   id: 'webview',
-                                  icon: Symbols.language_rounded,
+                                  icon: AppIcons.webView,
                                   title: 'WebView',
                                   value:
                                       widget.webViewRouteLabel ??
@@ -429,8 +429,8 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                                           ),
                                                     ),
                                               ),
-                                              child: Icon(
-                                                Symbols.hub_rounded,
+                                              child: AppIcon(
+                                                AppIcons.nodes,
                                                 size: 28,
                                                 color: c.onPrimaryContainer,
                                               ),
@@ -469,8 +469,8 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                                 mainAxisAlignment:
                                                     MainAxisAlignment.center,
                                                 children: [
-                                                  Icon(
-                                                    Symbols.fingerprint_rounded,
+                                                  AppIcon(
+                                                    AppIcons.fingerprint,
                                                     size: 13,
                                                     color: c.onSurfaceVariant,
                                                   ),
@@ -493,9 +493,9 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                                     ),
                                                   ),
                                                   const SizedBox(width: 2),
-                                                  Icon(
-                                                    Symbols
-                                                        .chevron_right_rounded,
+                                                  AppIcon(
+                                                    AppIcons
+                                                        .chevronRight,
                                                     size: 13,
                                                     color: c.onSurfaceVariant,
                                                   ),
@@ -516,7 +516,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                 58 * scale,
                                 _Control(
                                   id: 'outbound',
-                                  icon: Symbols.public_rounded,
+                                  icon: AppIcons.network,
                                   title: l.networkMap_outbound,
                                   value: widget.outbound,
                                   detail: fallback
@@ -557,7 +557,7 @@ class _Control extends StatelessWidget {
     this.highlighted = false,
   });
   final String id, title, value, detail;
-  final IconData icon;
+  final AppIconSpec icon;
   final Color color;
   final VoidCallback onTap;
   final bool horizontal;
@@ -621,11 +621,11 @@ class _Control extends StatelessWidget {
               child: horizontal
                   ? Row(
                       children: [
-                        Icon(icon, size: 20, color: color),
+                        AppIcon(icon, size: 20, color: color),
                         const SizedBox(width: 12),
                         Expanded(child: text),
-                        Icon(
-                          Symbols.chevron_right_rounded,
+                        AppIcon(
+                          AppIcons.chevronRight,
                           size: 18,
                           color: c.onSurfaceVariant,
                         ),
@@ -637,10 +637,10 @@ class _Control extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            Icon(icon, size: 19, color: color),
+                            AppIcon(icon, size: 19, color: color),
                             const Spacer(),
-                            Icon(
-                              Symbols.chevron_right_rounded,
+                            AppIcon(
+                              AppIcons.chevronRight,
                               size: 16,
                               color: c.onSurfaceVariant,
                             ),

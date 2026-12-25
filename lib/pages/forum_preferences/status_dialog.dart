@@ -55,7 +55,7 @@ class PreferenceStatusEmoji extends StatelessWidget {
   Widget build(BuildContext context) => EmojiImage(
     name,
     size: size,
-    placeholder: Icon(Symbols.mood_rounded, size: size),
+    placeholder: AppIcon(AppIcons.smile, size: size),
   );
 }
 
@@ -325,7 +325,7 @@ class _StatusDialogState extends State<StatusDialog> {
                               ? TimeUtils.formatDetailTime(_customExpiry)
                               : _expiryChoices[_expiry]!,
                         ),
-                        trailing: const Icon(Symbols.chevron_right_rounded),
+                        trailing: AppIcon(AppIcons.chevronRight),
                         onTap: _pickExpiry,
                       ),
                     ],

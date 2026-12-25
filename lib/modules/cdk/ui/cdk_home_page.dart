@@ -35,7 +35,7 @@ class CdkHomePage extends StatelessWidget {
             '${CdkClient.origin}/dashboard',
             mode: LinkOpenMode.inApp,
           ),
-          icon: const Icon(Symbols.open_in_browser_rounded),
+          icon: AppIcon(AppIcons.webView),
         ),
       ],
     ),
@@ -268,7 +268,7 @@ class _ReceiptsState extends State<_Receipts>
               textAlignVertical: TextAlignVertical.center,
               decoration: InputDecoration(
                 hintText: context.l10n.cdk_searchReceipts,
-                prefixIcon: const Icon(Symbols.search_rounded),
+                prefixIcon: AppIcon(AppIcons.magnifier),
                 isDense: true,
               ),
               onChanged: (value) {
@@ -289,8 +289,8 @@ class _ReceiptsState extends State<_Receipts>
                 horizontal: 20,
                 vertical: 12,
               ),
-              leading: Icon(
-                Symbols.key_rounded,
+              leading: AppIcon(
+                AppIcons.key,
                 color: context.emphasis.accent,
               ),
               title: Text(
@@ -409,7 +409,7 @@ class _PagedState<T> extends State<_Paged<T>> {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 72),
                 child: AppEmptyState(
-                  icon: const Icon(Symbols.inbox_rounded),
+                  icon: AppIcon(AppIcons.inbox),
                   title: context.l10n.cdk_empty,
                 ),
               );
@@ -493,7 +493,7 @@ class _OverviewState extends ConsumerState<_Overview>
             IconButton(
               tooltip: l.common_refresh,
               onPressed: () => setState(_reload),
-              icon: const Icon(Symbols.refresh_rounded),
+              icon: AppIcon(AppIcons.reload),
             ),
           ],
         ),

@@ -113,10 +113,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: Icon(
-              starred ? Symbols.star_rounded : Symbols.star_outline_rounded,
-              fill: starred ? 1 : 0,
-            ),
+            leading: AppIcon(AppIcons.star, fill: starred ? 1 : 0),
             title: Text(
               starred
                   ? sheetContext.l10n.chat_unstar
@@ -126,15 +123,13 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
           ),
           if (hasUnread)
             ListTile(
-              leading: const Icon(Symbols.mark_chat_read_rounded),
+              leading: AppIcon(AppIcons.chatRead),
               title: Text(sheetContext.l10n.chat_markRead),
               onTap: () => Navigator.pop(sheetContext, 'read'),
             ),
           ListTile(
-            leading: Icon(
-              muted
-                  ? Symbols.notifications_rounded
-                  : Symbols.notifications_off_rounded,
+            leading: AppIcon(
+              muted ? AppIcons.notification : AppIcons.notificationOff,
             ),
             title: Text(
               muted
@@ -144,8 +139,8 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
             onTap: () => Navigator.pop(sheetContext, 'mute'),
           ),
           ListTile(
-            leading: Icon(
-              Symbols.logout_rounded,
+            leading: AppIcon(
+              AppIcons.logout,
               color: Theme.of(sheetContext).colorScheme.error,
             ),
             title: Text(
@@ -201,7 +196,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
         title: Text(context.l10n.chat_title),
         actions: [
           IconButton(
-            icon: const Icon(Symbols.search_rounded),
+            icon: AppIcon(AppIcons.magnifier),
             tooltip: context.l10n.chat_searchAll,
             onPressed: () => Navigator.push(
               context,
@@ -209,7 +204,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
             ),
           ),
           IconButton(
-            icon: const Icon(Symbols.explore_rounded),
+            icon: AppIcon(AppIcons.compass),
             tooltip: context.l10n.chat_browseChannels,
             onPressed: () => Navigator.push(
               context,
@@ -282,7 +277,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
                   heroTag: 'newChat',
                   onPressed: _openNewChat,
                   tooltip: context.l10n.chat_newChat,
-                  child: const Icon(Symbols.add_comment_rounded),
+                  child: AppIcon(AppIcons.addCommentBubble),
                 )
               : const SizedBox.shrink(),
         ),
@@ -350,7 +345,7 @@ class _ChannelListView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (channels.isEmpty) {
       return MasterDetailEmptyState(
-        icon: Symbols.forum_rounded,
+        icon: AppIcons.chat,
         message: emptyMessage,
         detail: false,
       );
@@ -454,8 +449,8 @@ class _ChatChannelTile extends StatelessWidget {
                               ),
                               if (muted) ...[
                                 const SizedBox(width: 4),
-                                Icon(
-                                  Symbols.notifications_off_rounded,
+                                AppIcon(
+                                  AppIcons.notificationOff,
                                   size: 14,
                                   color: theme.colorScheme.outline,
                                 ),

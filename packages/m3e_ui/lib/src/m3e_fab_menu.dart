@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart' show UiShapesContext;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,14 +30,15 @@ class M3eFabMenuButton extends StatefulWidget {
     required this.expanded,
     required this.icon,
     required this.onPressed,
-    this.closeIcon = const Icon(Icons.close),
+    Widget? closeIcon,
     this.tooltip,
     this.focusNode,
-  });
+  }) : _closeIcon = closeIcon;
 
   final bool expanded;
   final Widget icon;
-  final Widget closeIcon;
+  final Widget? _closeIcon;
+  Widget get closeIcon => _closeIcon ?? AppIcon(AppIcons.close);
   final VoidCallback onPressed;
   final String? tooltip;
   final FocusNode? focusNode;

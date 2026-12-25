@@ -82,7 +82,9 @@ widget SearchPage = PageLayout(
 
 颜色也接受 `0xAARRGGBB` 字符串；优先使用主题 token，让明暗主题和自定义背景保持一致。
 
-图标采用静态 SVG 随 `.fluxplugin` 打包的方式提供，由构建工具在打包期自动提取并纳入包签名，运行时完全离线渲染：
+## 图标
+
+图标以静态 SVG 随 `.fluxplugin` 提供，构建工具在打包时自动提取并纳入包签名，运行时离线渲染。自定义图标的画布、描边、留白和选中态见 [FluxDO 界面图标规范](../icon-guidelines.md#元宇宙插件)。
 
 - 无前缀名称（如 `storefront`、`favorite`）默认从 Material Symbols Rounded（400 / 24px）提取；显式前缀支持 `ms:<name>`（Material Symbols）、`lucide:<name>`（Lucide）以及 `local:<name>`（项目 `icons/<name>.svg` 自定义静态 SVG）。
 - 单色图标（默认 `monochrome: true`）自动继承宿主 `IconTheme` 的尺寸、颜色与禁用态透明度；`IconButton(selected: true)` 与底栏选中态在提供 `filledSvg` 时自动切换为实心变体；多色自定义图标（`monochrome: false`）保留自身配色。

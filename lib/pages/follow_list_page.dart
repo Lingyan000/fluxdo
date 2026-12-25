@@ -103,7 +103,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                 child: TextButton.icon(
                   onPressed: () =>
                       showFollowingFeedLegacyUsers(context, legacyUsers),
-                  icon: const Icon(Symbols.history_rounded),
+                  icon: AppIcon(AppIcons.history),
                   label: Text(context.l10n.followingFeed_legacyUsers),
                 ),
               ),
@@ -122,8 +122,8 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Symbols.group_rounded,
+                        AppIcon(
+                          AppIcons.people,
                           size: 48,
                           color: context.appColors.grey[400],
                         ),

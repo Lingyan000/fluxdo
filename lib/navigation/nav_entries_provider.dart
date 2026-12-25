@@ -27,22 +27,9 @@ List<NavEntry> pluginNavigationEntries(
         NavEntry(
           id: pluginNavigationId(plugin.id, page.id),
           kind: NavEntryKind.page,
-          iconData: Symbols.extension_rounded,
-          selectedIconData: Symbols.extension_rounded,
-          customIconBuilder: (_, ref) => _navIcon(
-            ref,
-            plugin,
-            page.id,
-            navigation.icon,
-            selected: false,
-          ),
-          customSelectedIconBuilder: (_, ref) => _navIcon(
-            ref,
-            plugin,
-            page.id,
-            navigation.icon,
-            selected: true,
-          ),
+          icon: AppIcons.plugin,
+          customIcon: _pluginIcon(plugin, navigation.icon),
+          iconBuilder: (ref, _, icon) => _withBadge(ref, plugin, page.id, icon),
           label: (context) => plugin.manifest.text('pages.${page.id}.navigation.label', navigation.label, context.l10n.localeName),
           description: (context) =>
               plugin.enabled &&
@@ -64,18 +51,24 @@ List<NavEntry> pluginNavigationEntries(
         ),
 ];
 
-Widget _navIcon(
+Widget? _pluginIcon(InstalledMetaversePlugin plugin, String? name) {
+  final asset = plugin.shellIcons.resolve(name ?? plugin.manifest.icon);
+  if (asset == null) return null;
+  // SVG 只有两帧，取整组填充过渡的中点切换。悬浮底栏始终给 0。
+  return Builder(
+    builder: (context) => MetaversePluginIcon(
+      asset: asset,
+      filled: (IconTheme.of(context).fill ?? 0) >= .5,
+    ),
+  );
+}
+
+Widget _withBadge(
   WidgetRef ref,
   InstalledMetaversePlugin plugin,
   String page,
-  String? name, {
-  required bool selected,
-}) {
-  final icon = MetaversePluginIcon(
-    icons: plugin.shellIcons,
-    name: name ?? plugin.manifest.icon,
-    filled: selected,
-  );
+  Widget icon,
+) {
   if (!plugin.manifest.requiredFeatures.contains('navigationBadge')) {
     return icon;
   }

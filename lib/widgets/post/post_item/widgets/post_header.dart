@@ -7,7 +7,6 @@ import '../../../../providers/core_providers.dart';
 import '../../../../providers/message_bus/session_channel_providers.dart';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../constants.dart';
@@ -272,8 +271,8 @@ class PostHeader extends ConsumerWidget {
                   // 版主盾牌图标（版主或分类群组版主）
                   if (post.moderator || post.groupModerator) ...[
                     const SizedBox(width: 4),
-                    FaIcon(
-                      FontAwesomeIcons.shieldHalved,
+                    AppIcon(
+                      AppIcons.shield,
                       size: 12,
                       color: context.emphasis.accent,
                     ),
@@ -472,8 +471,8 @@ class PostHeader extends ConsumerWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           else
-            Icon(
-              Symbols.reply_rounded,
+            AppIcon(
+              AppIcons.reply,
               size: 14,
               color: UiEmphasis.of(theme).accent,
             ),

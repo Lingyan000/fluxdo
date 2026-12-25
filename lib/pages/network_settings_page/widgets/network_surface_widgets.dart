@@ -123,7 +123,7 @@ class NetworkIconBadge extends StatelessWidget {
     this.size = 32,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final NetworkTone tone;
   final double size;
 
@@ -162,7 +162,7 @@ class NetworkIconBadge extends StatelessWidget {
           borderRadius: context.shapes.borderRadius(10),
         ),
       ),
-      child: Icon(icon, size: size * 0.54, color: fg),
+      child: AppIcon(icon, size: size * 0.54, color: fg),
     );
   }
 }
@@ -180,7 +180,7 @@ class NetworkCompactAction extends StatelessWidget {
 
   final String label;
   final VoidCallback? onPressed;
-  final IconData? icon;
+  final AppIconSpec? icon;
   final bool primary;
   final bool danger;
 
@@ -222,8 +222,8 @@ class NetworkCompactAction extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (icon != null) ...[
-                Icon(icon, size: 15, color: fg),
+              if (icon case final icon?) ...[
+                AppIcon(icon, size: 15, color: fg),
                 const SizedBox(width: 5),
               ],
               Text(
@@ -411,7 +411,7 @@ Future<void> showNetworkDetailSheet(
               IconButton(
                 tooltip: dialogContext.l10n.common_close,
                 onPressed: () => Navigator.pop(dialogContext),
-                icon: const Icon(Symbols.close_rounded),
+                icon: AppIcon(AppIcons.close),
               ),
             ],
           ),

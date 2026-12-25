@@ -500,8 +500,8 @@ class _PaneActiveIndicatorState extends ConsumerState<_PaneActiveIndicator>
         ? context.l10n.shortcuts_navigation
         : context.l10n.shortcuts_content;
     final icon = widget.pane == ActivePane.master
-        ? Symbols.list_rounded
-        : Symbols.article_rounded;
+        ? AppIcons.listView
+        : AppIcons.article;
 
     return Stack(
       children: [
@@ -527,7 +527,7 @@ class _PaneActiveIndicatorState extends ConsumerState<_PaneActiveIndicator>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      AppIcon(
                         icon,
                         size: 18,
                         color: theme.colorScheme.onInverseSurface,

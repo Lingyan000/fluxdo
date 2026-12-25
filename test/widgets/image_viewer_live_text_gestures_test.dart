@@ -22,6 +22,8 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 class _ReadyModelStore extends Fake implements OcrModelStore {
   @override
   Future<bool> isReady() async => true;
@@ -267,7 +269,7 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
     await tester.longPressAt(const Offset(140, 230));
     await _waitForSelection(tester);
-    final more = find.byIcon(Symbols.more_vert_rounded);
+    final more = findAppIcon(AppIcons.moreVert);
     expect(more.hitTestable(), findsNothing);
     await tester.tapAt(const Offset(140, 410));
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
@@ -284,7 +286,7 @@ void main() {
         await tester.longPressAt(const Offset(140, 230));
         await _waitForSelection(tester);
       }
-      await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+      await tester.tap(findAppIcon(AppIcons.moreVert));
       await tester.pumpAndSettle();
       expect(find.text(S.current.image_copyLink), findsOneWidget);
       expect(find.text(S.current.sticker_saveImageAsSticker), findsOneWidget);

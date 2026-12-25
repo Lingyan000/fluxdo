@@ -45,7 +45,9 @@ void main() {
     await tester.enterText(find.byType(TextField).at(2), 'test-key');
     await tester.pump();
 
-    await tester.tap(find.byIcon(Symbols.layers_rounded));
+    await tester.tap(
+      find.byWidgetPredicate((w) => w is AppIcon && w.icon == AppIcons.layers),
+    );
     await tester.pumpAndSettle();
 
     final modelAFinder = find.text('Model A');

@@ -185,8 +185,8 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
               child: Row(
                 children: [
                   if (option.$1 == widget.currentFilter)
-                    Icon(
-                      Symbols.check_rounded,
+                    AppIcon(
+                      AppIcons.check,
                       size: 16,
                       color: context.emphasis.selected,
                     )
@@ -211,8 +211,8 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
                   children: [
                     const SizedBox(width: 16),
                     if (subset == widget.currentSubset)
-                      Icon(
-                        Symbols.check_rounded,
+                      AppIcon(
+                        AppIcons.check,
                         size: 16,
                         color: context.emphasis.selected,
                       )
@@ -234,7 +234,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
         items.add(const PopupMenuDivider());
         items.add(
           ExpandablePopupMenuEntry<Object>(
-            icon: Symbols.sort_rounded,
+            icon: AppIcons.sort,
             label: S.current.topic_sortTooltip(widget.currentOrder.label),
             iconColor: orderActive ? context.emphasis.selected : null,
             labelColor: orderActive ? colorScheme.primary : null,
@@ -262,8 +262,8 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
               value: _selectTagsValue,
               child: Row(
                 children: [
-                  Icon(
-                    Symbols.label_rounded,
+                  AppIcon(
+                    AppIcons.tag,
                     size: 16,
                     color: widget.selectedTagCount > 0
                         ? colorScheme.primary
@@ -292,8 +292,8 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
               value: _dismissAllValue,
               child: Row(
                 children: [
-                  Icon(
-                    Symbols.done_all_rounded,
+                  AppIcon(
+                    AppIcons.checkAll,
                     size: 16,
                     color: colorScheme.onSurfaceVariant,
                   ),
@@ -356,10 +356,10 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
                       turns: _menuOpen ? 0.5 : 0,
                       duration: const Duration(milliseconds: 340),
                       curve: Curves.easeOutBack,
-                      child: Icon(
-                        Symbols.keyboard_arrow_down_rounded,
+                      child: AppIcon(
+                        AppIcons.chevronDown,
                         size: 15,
-                        weight: 600,
+                        strokeWidth: 2.2,
                         color: _menuOpen
                             ? colorScheme.onSecondaryContainer
                             : colorScheme.onSurfaceVariant,
@@ -401,8 +401,8 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
                       ),
                     ),
                   const SizedBox(width: 2),
-                  Icon(
-                    Symbols.arrow_drop_down_rounded,
+                  AppIcon(
+                    AppIcons.chevronDown,
                     size: 18,
                     color: colorScheme.onSurfaceVariant,
                   ),
@@ -438,22 +438,22 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
     }
   }
 
-  static IconData _orderIcon(TopicSortOrder order) {
+  static AppIconSpec _orderIcon(TopicSortOrder order) {
     switch (order) {
       case TopicSortOrder.defaultOrder:
-        return Symbols.sort_rounded;
+        return AppIcons.sort;
       case TopicSortOrder.activity:
-        return Symbols.update_rounded;
+        return AppIcons.update;
       case TopicSortOrder.created:
-        return Symbols.calendar_today_rounded;
+        return AppIcons.calendar;
       case TopicSortOrder.views:
-        return Symbols.visibility_rounded;
+        return AppIcons.preview;
       case TopicSortOrder.posts:
-        return Symbols.chat_bubble_rounded;
+        return AppIcons.comment;
       case TopicSortOrder.likes:
-        return Symbols.favorite_rounded;
+        return AppIcons.heart;
       case TopicSortOrder.posters:
-        return Symbols.group_rounded;
+        return AppIcons.people;
     }
   }
 }

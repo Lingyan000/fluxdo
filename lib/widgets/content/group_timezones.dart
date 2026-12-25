@@ -185,7 +185,11 @@ class _ZoneRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 2),
-                Icon(AppIcons.chevronRight, size: 18, color: secondary?.color),
+                AppIcon(
+                  AppIcons.chevronRight,
+                  size: 18,
+                  color: secondary?.color,
+                ),
               ],
             ),
           );
@@ -257,7 +261,7 @@ class _MembersState extends State<_Members> {
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: s.group_searchMembers,
-                  prefixIcon: const Icon(AppIcons.search),
+                  prefixIcon: AppIcon(AppIcons.magnifier),
                   suffixIcon: _search.text.isEmpty
                       ? null
                       : IconButton(
@@ -266,7 +270,7 @@ class _MembersState extends State<_Members> {
                             _search.clear();
                             _filter('');
                           },
-                          icon: const Icon(AppIcons.close),
+                          icon: AppIcon(AppIcons.close),
                         ),
                 ),
               ),
@@ -275,7 +279,7 @@ class _MembersState extends State<_Members> {
         Flexible(
           child: _matches.isEmpty
               ? AppEmptyState(
-                  icon: const Icon(Symbols.search_off_rounded),
+                  icon: AppIcon(AppIcons.searchEmpty),
                   title: s.search_noResults,
                 )
               : ListView.builder(

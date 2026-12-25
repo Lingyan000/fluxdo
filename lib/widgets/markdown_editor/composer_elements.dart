@@ -1,8 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show PluginBlockKind;
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../l10n/s.dart';
 import 'composer_target.dart';
@@ -11,33 +9,25 @@ import 'composer_tool_action.dart';
 /// 历史群组时区只读。其他扩展块沿用工具注册的图标、名称和编辑能力。
 extension ComposerPlugin on PluginBlockKind {
   ComposerElement? get element => ComposerElement.byId[name];
-  IconData get icon => element?.icon ?? Icons.public_rounded;
+  AppIconSpec get icon => element?.icon ?? AppIcons.network;
   String label(AppLocalizations s) => element?.label(s) ?? s.editor_timezones;
 }
 
 /// 行内或块级元素的公共定义。旧固定键独立保存，更新搜索词无需迁移用户偏好。
 enum ComposerElement {
-  table(
-    'table',
-    Icons.table_chart_outlined,
-    group: ComposerToolGroup.insert,
-    richPin: 'insert:table',
-  ),
+  table('table', group: ComposerToolGroup.insert, richPin: 'insert:table'),
   customTable(
     'custom table tsv excel',
-    Icons.table_rows_outlined,
     group: ComposerToolGroup.insert,
     richPin: 'insert:custom table tsv excel',
   ),
   codeBlock(
     'code block fence',
-    Icons.code_rounded,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:code block fence',
   ),
   inlineMath(
     'inline math latex',
-    Icons.functions_rounded,
     group: ComposerToolGroup.insert,
     richPin: 'insert:inline math latex',
     inline: true,
@@ -45,46 +35,35 @@ enum ComposerElement {
   ),
   math(
     'math formula',
-    Icons.calculate_outlined,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:math formula',
     setting: 'discourse_math_enabled',
   ),
   hr(
     'divider rule',
-    Icons.horizontal_rule_rounded,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:divider rule',
   ),
   details(
     'details collapse',
-    Icons.expand_circle_down_outlined,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:details collapse',
     setting: 'details_enabled',
   ),
   blockSpoiler(
     'spoiler',
-    Icons.blur_on_rounded,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:spoiler',
     setting: 'spoiler_enabled',
   ),
-  quoteCard(
-    'quote',
-    Icons.format_quote_rounded,
-    group: ComposerToolGroup.blocks,
-    richPin: 'insert:quote',
-  ),
+  quoteCard('quote', group: ComposerToolGroup.blocks, richPin: 'insert:quote'),
   quoteReply(
     'quote reply',
-    Icons.reply_rounded,
     group: ComposerToolGroup.insert,
     richPin: 'insert:quote reply',
   ),
   footnote(
     'footnote',
-    Icons.superscript_rounded,
     group: ComposerToolGroup.insert,
     richPin: 'insert:footnote',
     inline: true,
@@ -92,81 +71,61 @@ enum ComposerElement {
   ),
   date(
     'date time',
-    Icons.event_rounded,
     group: ComposerToolGroup.insert,
     richPin: 'insert:date time',
     inline: true,
     setting: 'discourse_local_dates_enabled',
   ),
-  toc(
-    'toc',
-    Icons.toc_rounded,
-    group: ComposerToolGroup.blocks,
-    richPin: 'insert:toc',
-  ),
-  wrap(
-    'wrap',
-    Icons.data_object_rounded,
-    group: ComposerToolGroup.blocks,
-    richPin: 'insert:wrap',
-  ),
+  toc('toc', group: ComposerToolGroup.blocks, richPin: 'insert:toc'),
+  wrap('wrap', group: ComposerToolGroup.blocks, richPin: 'insert:wrap'),
   mermaid(
     'mermaid',
-    Icons.account_tree_outlined,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:mermaid',
     setting: 'discourse_mermaid_enabled',
   ),
   imageGrid(
     'image grid',
-    Icons.grid_view_rounded,
     group: ComposerToolGroup.media,
     richPin: 'insert:image grid',
   ),
   carousel(
     'image carousel',
-    Icons.view_carousel_outlined,
     group: ComposerToolGroup.media,
     richPin: 'insert:image carousel',
   ),
   excerpt(
     'excerpt',
-    Icons.short_text_rounded,
     group: ComposerToolGroup.blocks,
     richPin: 'insert:excerpt',
   ),
   event(
     'event',
-    Icons.event_available_rounded,
     group: ComposerToolGroup.extensions,
     richPin: 'insert:event',
     setting: 'discourse_post_event_enabled',
   ),
   calendar(
     'calendar',
-    Icons.calendar_month_outlined,
     group: ComposerToolGroup.extensions,
     richPin: 'insert:calendar',
     setting: 'calendar_enabled',
   ),
   graphviz(
     'graphviz',
-    Icons.hub_outlined,
     group: ComposerToolGroup.extensions,
     richPin: 'insert:graphviz',
     setting: 'discourse_graphviz_enabled',
   ),
   policy(
     'policy',
-    Icons.fact_check_outlined,
     group: ComposerToolGroup.extensions,
     richPin: 'insert:policy',
     setting: 'policy_enabled',
   );
 
   const ComposerElement(
-    this.alias,
-    this.icon, {
+    this.alias, {
     required this.group,
     this.richPin,
     this.inline = false,
@@ -177,7 +136,33 @@ enum ComposerElement {
   final ComposerToolGroup group;
   final String? richPin;
   final String alias;
-  final IconData icon;
+
+  /// 工具栏、选择菜单、斜杠命令和块操作共用。
+  AppIconSpec get icon => switch (this) {
+    table => AppIcons.table,
+    customTable => AppIcons.tableRows,
+    codeBlock => AppIcons.codeBlock,
+    inlineMath => AppIcons.formula,
+    math => AppIcons.formulaBlock,
+    hr => AppIcons.horizontalRule,
+    details => AppIcons.details,
+    mermaid => AppIcons.flowchart,
+    graphviz => AppIcons.graphviz,
+    blockSpoiler => AppIcons.blockSpoiler,
+    quoteCard => AppIcons.quoteCard,
+    quoteReply => AppIcons.reply,
+    footnote => AppIcons.footnote,
+    date => AppIcons.dateTime,
+    calendar => AppIcons.calendar,
+    toc => AppIcons.tableOfContents,
+    wrap => AppIcons.braces,
+    excerpt => AppIcons.article,
+    imageGrid => AppIcons.grid,
+    carousel => AppIcons.carousel,
+    event => AppIcons.calendarDone,
+    policy => AppIcons.checklist,
+  };
+
   final bool inline;
   final String? setting;
 
@@ -239,61 +224,34 @@ enum ComposerStyle {
   underline(
     'u',
     MarkKind.underline,
-    FontAwesomeIcons.underline,
-    Symbols.format_underlined_rounded,
     shortcut: EditorShortcut.underline,
     group: ComposerToolGroup.format,
   ),
-  highlight(
-    'mark',
-    MarkKind.markStyle,
-    FontAwesomeIcons.highlighter,
-    Symbols.format_ink_highlighter_rounded,
-  ),
-  keyboardKey(
-    'kbd',
-    MarkKind.kbd,
-    FontAwesomeIcons.keyboard,
-    Symbols.keyboard_rounded,
-  ),
-  superscript(
-    'sup',
-    MarkKind.superscript,
-    FontAwesomeIcons.superscript,
-    Symbols.superscript_rounded,
-  ),
-  subscript(
-    'sub',
-    MarkKind.subscript,
-    FontAwesomeIcons.subscript,
-    Symbols.subscript_rounded,
-  ),
-  small(
-    'small',
-    MarkKind.smallStyle,
-    FontAwesomeIcons.textHeight,
-    Symbols.text_decrease_rounded,
-  ),
-  big(
-    'big',
-    MarkKind.bigStyle,
-    FontAwesomeIcons.textHeight,
-    Symbols.text_increase_rounded,
-  );
+  highlight('mark', MarkKind.markStyle),
+  keyboardKey('kbd', MarkKind.kbd),
+  superscript('sup', MarkKind.superscript),
+  subscript('sub', MarkKind.subscript),
+  small('small', MarkKind.smallStyle),
+  big('big', MarkKind.bigStyle);
 
   const ComposerStyle(
     this.tag,
-    this.mark,
-    this.icon,
-    this.menuSymbol, {
+    this.mark, {
     this.shortcut,
     this.group = ComposerToolGroup.typography,
   });
   final ComposerToolGroup group;
   final String tag;
   final MarkKind mark;
-  final FaIconData icon;
-  final IconData menuSymbol;
+  AppIconSpec get icon => switch (this) {
+    underline => AppIcons.underline,
+    highlight => AppIcons.highlight,
+    keyboardKey => AppIcons.keyboard,
+    superscript => AppIcons.superscript,
+    subscript => AppIcons.subscript,
+    small => AppIcons.textSmall,
+    big => AppIcons.textLarge,
+  };
   final EditorKeyBinding? shortcut;
   String label(AppLocalizations s) => switch (this) {
     underline => s.editor_shortcutUnderline,

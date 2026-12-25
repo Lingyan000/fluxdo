@@ -10,6 +10,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show LocalDateRun, PluginBlockNode;
@@ -410,7 +411,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                    icon: AppIcon(AppIcons.calendar, size: 16),
                     label: Text(_dateStr),
                     onPressed: _pickDate,
                   ),
@@ -418,7 +419,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.schedule_outlined, size: 16),
+                    icon: AppIcon(AppIcons.clock, size: 16),
                     label: Text(_timeStr ?? l10n.editor_dateAllDay),
                     onPressed: _pickTime,
                   ),
@@ -426,7 +427,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 if (hasTime)
                   IconButton(
                     tooltip: l10n.editor_clearTime,
-                    icon: const Icon(Icons.close, size: 16),
+                    icon: AppIcon(AppIcons.close, size: 16),
                     onPressed: () => setState(() {
                       _time = null;
                       _timeChanged = true;

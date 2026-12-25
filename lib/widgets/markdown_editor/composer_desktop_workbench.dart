@@ -371,8 +371,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                     contentPadding: const EdgeInsets.symmetric(
                                       vertical: 8,
                                     ),
-                                    prefixIcon: Icon(
-                                      Symbols.search_rounded,
+                                    prefixIcon: AppIcon(
+                                      AppIcons.magnifier,
                                       size: 16,
                                       color: colors.onSurfaceVariant,
                                     ),
@@ -388,8 +388,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                               _filterController.clear();
                                               setState(() {});
                                             },
-                                            icon: const Icon(
-                                              Symbols.close_rounded,
+                                            icon: AppIcon(
+                                              AppIcons.close,
                                               size: 15,
                                             ),
                                           )
@@ -445,10 +445,10 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                 horizontal: 10,
                               ),
                             ),
-                            icon: Icon(
+                            icon: AppIcon(
                               widget.anchor!.customizing
                                   ? AppIcons.check
-                                  : AppIcons.edit,
+                                  : AppIcons.compose,
                               size: 16,
                             ),
                             label: Text(

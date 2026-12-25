@@ -36,7 +36,7 @@ class _MetaverseExpansionTileState extends State<MetaverseExpansionTile> {
           ? Duration.zero
           : _duration,
       curve: M3eMotion.defaultSpatial.curveFor(_duration),
-      child: const Icon(Symbols.expand_more_rounded),
+      child: AppIcon(AppIcons.chevronDown),
     ),
     children: widget.children,
   );

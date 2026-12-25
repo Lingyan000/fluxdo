@@ -3141,18 +3141,18 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         final label = _formatLinkToolbarLabel(href);
 
         Widget iconAction(
-          IconData icon,
+          AppIconSpec icon,
           String tooltip,
           VoidCallback? onPressed,
         ) => IconButton(
           tooltip: tooltip,
           onPressed: onPressed,
-          icon: Icon(icon, size: 19),
+          icon: AppIcon(icon, size: 19),
         );
 
         final actions = <Widget>[
-          iconAction(Icons.edit_rounded, '编辑链接', _editLinkAtCaret),
-          iconAction(Icons.copy_rounded, '复制链接', () {
+          iconAction(AppIcons.compose, '编辑链接', _editLinkAtCaret),
+          iconAction(AppIcons.copy, '复制链接', () {
             Clipboard.setData(ClipboardData(text: href));
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(
               const SnackBar(
@@ -3161,14 +3161,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
               ),
             );
           }),
-          if (showUnlink)
-            iconAction(Icons.link_off_rounded, '移除链接', _unlinkAtCaret),
+          if (showUnlink) iconAction(AppIcons.linkOff, '移除链接', _unlinkAtCaret),
           if (showRemovePreview)
-            iconAction(
-              Icons.close_fullscreen_rounded,
-              '移除预览',
-              _demoteInlineOneboxAtCaret,
-            ),
+            iconAction(AppIcons.collapse, '移除预览', _demoteInlineOneboxAtCaret),
           if (showPreview)
             _loadingLinkPreview
                 ? Tooltip(
@@ -3188,11 +3183,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                       ),
                     ),
                   )
-                : iconAction(
-                    Icons.expand_rounded,
-                    '加载预览',
-                    _convertLinkToPreview,
-                  ),
+                : iconAction(AppIcons.unfold, '加载预览', _convertLinkToPreview),
         ];
 
         return FadingEdgeScrollView(
@@ -3229,7 +3220,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                     .borderRadius(10),
                               ),
                             ),
-                            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                            icon: AppIcon(AppIcons.openInNew, size: 16),
                             label: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 140),
                               child: Text(
@@ -3251,7 +3242,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                   scheme.primary,
                                 ),
                               ),
-                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          icon: AppIcon(AppIcons.openInNew, size: 18),
                         ),
               ],
             ),
@@ -3498,25 +3489,26 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       // href 缩略标签(显式链接及行内预览显示:剥站内 origin / mailto / https 前缀)
       final label = _formatLinkToolbarLabel(href);
 
-      Widget btn(IconData icon, String tooltip, VoidCallback? onTap) => Tooltip(
-        message: tooltip,
-        // 桌面 hover 即弹提示 + 条重定位时残影叠字:加等待窗
-        waitDuration: const Duration(milliseconds: 600),
-        child: InkWell(
-          onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(8),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Icon(icon, size: 17, color: scheme.onSurfaceVariant),
-          ),
-        ),
-      );
+      Widget btn(AppIconSpec icon, String tooltip, VoidCallback? onTap) =>
+          Tooltip(
+            message: tooltip,
+            // 桌面 hover 即弹提示 + 条重定位时残影叠字:加等待窗
+            waitDuration: const Duration(milliseconds: 600),
+            child: InkWell(
+              onTap: onTap,
+              customBorder: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: AppIcon(icon, size: 17, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          );
 
       final leftButtons = <Widget>[
-        btn(Icons.edit_rounded, '编辑链接', _editLinkAtCaret),
-        btn(Icons.copy_rounded, '复制链接', () {
+        btn(AppIcons.compose, '编辑链接', _editLinkAtCaret),
+        btn(AppIcons.copy, '复制链接', () {
           Clipboard.setData(ClipboardData(text: href));
           ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
             const SnackBar(
@@ -3525,13 +3517,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             ),
           );
         }),
-        if (showUnlink) btn(Icons.link_off_rounded, '移除链接', _unlinkAtCaret),
+        if (showUnlink) btn(AppIcons.linkOff, '移除链接', _unlinkAtCaret),
         if (showRemovePreview)
-          btn(
-            Icons.close_fullscreen_rounded,
-            '移除预览',
-            _demoteInlineOneboxAtCaret,
-          ),
+          btn(AppIcons.collapse, '移除预览', _demoteInlineOneboxAtCaret),
         if (showPreview)
           _loadingLinkPreview
               ? Tooltip(
@@ -3549,7 +3537,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                     ),
                   ),
                 )
-              : btn(Icons.expand_rounded, '加载预览', _convertLinkToPreview),
+              : btn(AppIcons.unfold, '加载预览', _convertLinkToPreview),
       ];
 
       const barH = 40.0;
@@ -3616,8 +3604,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(
-                                      Icons.open_in_new_rounded,
+                                    AppIcon(
+                                      AppIcons.openInNew,
                                       size: 15,
                                       color: scheme.primary,
                                     ),
@@ -4004,7 +3992,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         additionalActions: [
           if (request.target is EditorBlockTarget &&
               _editor?.textBlockById(request.target.blockId) != null)
-            ComposerObjectAction('切换块类型', Icons.text_fields_rounded, () {
+            ComposerObjectAction('切换块类型', AppIcons.textSize, () {
               final anchor =
                   request.globalAnchorRect ??
                   ((request.globalPosition ?? session.menu.rect.topLeft) &
@@ -5096,12 +5084,11 @@ class _RichToolbarState extends State<_RichToolbar> {
   }
 
   Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
-    final showKeyboard = widget.isEmojiPanelVisible && widget.emojiPopover == null;
+    final showKeyboard =
+        widget.isEmojiPanelVisible && widget.emojiPopover == null;
     final button = IconButton(
-      icon: Icon(
-        showKeyboard
-            ? Symbols.keyboard_rounded
-            : Symbols.sentiment_satisfied_rounded,
+      icon: AppIcon(
+        showKeyboard ? AppIcons.keyboard : AppIcons.smile,
         size: 20,
       ),
       tooltip: showKeyboard
@@ -5216,7 +5203,10 @@ class _RichToolbarState extends State<_RichToolbar> {
                     redo ? S.current.toolbar_redo : S.current.toolbar_undo,
                     redo ? 'redo' : 'undo',
                   ),
-                  icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+                  icon: AppIcon(
+                    redo ? AppIcons.redoAction : AppIcons.undoAction,
+                    size: 19,
+                  ),
                   onPressed: (redo ? canRedo : canUndo)
                       ? () => _runDesktopHistory(redo: redo, inTable: inTable)
                       : null,
@@ -5408,7 +5398,7 @@ class _RichToolbarState extends State<_RichToolbar> {
         ),
         icon: label != null
             ? ComposerHeadingGlyph(label)
-            : tool.leading(richMode: true, size: tool.icon == null ? 19 : 17),
+            : tool.leading(size: 19),
         itemBuilder: (context) {
           final colors = Theme.of(context).colorScheme;
           return [
@@ -5443,8 +5433,8 @@ class _RichToolbarState extends State<_RichToolbar> {
                       ),
                     ),
                     if (option.isActive?.call(snap) == true)
-                      Icon(
-                        Icons.check_rounded,
+                      AppIcon(
+                        AppIcons.check,
                         size: 16,
                         color: context.emphasis.selected,
                       ),
@@ -5465,7 +5455,7 @@ class _RichToolbarState extends State<_RichToolbar> {
       isSelected: active,
       icon: label != null
           ? ComposerHeadingGlyph(label)
-          : tool.leading(richMode: true, size: tool.icon == null ? 19 : 17),
+          : tool.leading(size: 19),
       onPressed: !enabled
           ? null
           : (anchored ? exec : () => _desktopAction(exec)),
@@ -5487,7 +5477,10 @@ class _RichToolbarState extends State<_RichToolbar> {
       final enabled = redo ? actions.canRedo : actions.canUndo;
       return IconButton(
         tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
-        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+        icon: AppIcon(
+          redo ? AppIcons.redoAction : AppIcons.undoAction,
+          size: 19,
+        ),
         style: composerToolButtonStyle(context),
         onPressed: enabled ? (redo ? actions.redo : actions.undo) : null,
       );

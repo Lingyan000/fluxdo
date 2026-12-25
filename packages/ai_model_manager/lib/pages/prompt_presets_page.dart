@@ -55,7 +55,7 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
         actions: [
           IconButton(
             tooltip: AiL10n.current.quickPromptsAddNew,
-            icon: const Icon(Symbols.add_rounded),
+            icon: AppIcon(AppIcons.add),
             onPressed: _addNew,
           ),
           SwipeDismissiblePopupMenuButton<String>(
@@ -76,7 +76,7 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Symbols.content_paste_rounded, size: 20),
+                  leading: AppIcon(AppIcons.clipboard, size: 20),
                   title: Text(AiL10n.current.presetImport),
                 ),
               ),
@@ -86,7 +86,7 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
                   child: ListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    leading: const Icon(Symbols.file_upload_rounded, size: 20),
+                    leading: AppIcon(AppIcons.upload, size: 20),
                     title: Text(AiL10n.current.presetExportAll),
                   ),
                 ),
@@ -95,7 +95,7 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Symbols.restart_alt_rounded, size: 20),
+                  leading: AppIcon(AppIcons.reset, size: 20),
                   title: Text(AiL10n.current.quickPromptsResetBuiltIns),
                 ),
               ),
@@ -112,12 +112,12 @@ class _PromptPresetsPageState extends ConsumerState<PromptPresetsPage> {
                 M3eButtonGroupItem(
                   value: PromptType.image,
                   label: Text(AiL10n.current.quickPromptsImageTab),
-                  icon: const Icon(Symbols.image_rounded),
+                  icon: AppIcon(AppIcons.photo),
                 ),
                 M3eButtonGroupItem(
                   value: PromptType.text,
                   label: Text(AiL10n.current.quickPromptsTextTab),
-                  icon: const Icon(Symbols.chat_rounded),
+                  icon: AppIcon(AppIcons.chat),
                 ),
               ],
               selected: _type,
@@ -396,7 +396,7 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
             trailingActions: [
               if (!preset.builtIn)
                 SwipeAction(
-                  icon: Symbols.edit_rounded,
+                  icon: AppIcons.compose,
                   color: Theme.of(context).colorScheme.primary,
                   foregroundColor: Theme.of(context).colorScheme.onPrimary,
                   label: AiL10n.current.edit,
@@ -405,8 +405,8 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
               if (preset.builtIn)
                 SwipeAction(
                   icon: preset.hidden
-                      ? Symbols.visibility_rounded
-                      : Symbols.visibility_off_rounded,
+                      ? AppIcons.preview
+                      : AppIcons.visibilityOff,
                   color: Theme.of(context).colorScheme.tertiary,
                   foregroundColor: Theme.of(context).colorScheme.onTertiary,
                   label: preset.hidden
@@ -424,7 +424,7 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                 ),
               if (!preset.builtIn)
                 SwipeAction(
-                  icon: Symbols.content_copy_rounded,
+                  icon: AppIcons.copy,
                   color: Theme.of(context).colorScheme.secondary,
                   foregroundColor: Theme.of(context).colorScheme.onSecondary,
                   label: AiL10n.current.presetExport,
@@ -432,7 +432,7 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                 ),
               if (!preset.builtIn)
                 SwipeAction(
-                  icon: Symbols.delete_rounded,
+                  icon: AppIcons.trash,
                   color: Theme.of(context).colorScheme.error,
                   foregroundColor: Theme.of(context).colorScheme.onError,
                   label: AiL10n.current.delete,
@@ -461,8 +461,8 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                         index: index,
                         child: Padding(
                           padding: const EdgeInsets.all(8),
-                          child: Icon(
-                            Symbols.drag_indicator_rounded,
+                          child: AppIcon(
+                            AppIcons.dragHandle,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
@@ -505,8 +505,8 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                                 ),
                                 if (preset.hidden) ...[
                                   const SizedBox(width: 6),
-                                  Icon(
-                                    Symbols.visibility_off_rounded,
+                                  AppIcon(
+                                    AppIcons.visibilityOff,
                                     size: 14,
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -534,8 +534,8 @@ class _ReorderableGroupState extends ConsumerState<_ReorderableGroup> {
                         tooltip: preset.pinned
                             ? AiL10n.current.quickPromptsUnpin
                             : AiL10n.current.quickPromptsPin,
-                        icon: Icon(
-                          Symbols.push_pin_rounded,
+                        icon: AppIcon(
+                          AppIcons.pin,
                           fill: preset.pinned ? 1 : 0,
                           size: 18,
                           color: preset.pinned

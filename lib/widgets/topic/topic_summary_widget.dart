@@ -131,8 +131,8 @@ class TopicSummaryWidget extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            Symbols.info_rounded,
+          AppIcon(
+            AppIcons.about,
             size: 20,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -172,8 +172,8 @@ class TopicSummaryWidget extends ConsumerWidget {
           // 标题栏
           Row(
             children: [
-              Icon(
-                Symbols.auto_awesome_rounded,
+              AppIcon(
+                AppIcons.assistant,
                 size: 18,
                 color: context.emphasis.accent,
               ),
@@ -282,7 +282,7 @@ class TopicSummaryWidget extends ConsumerWidget {
                 if (summary.canRegenerate && summary.outdated)
                   TextButton.icon(
                     onPressed: onRegenerate ?? () => _refreshSummary(ref),
-                    icon: const Icon(Symbols.refresh_rounded, size: 16),
+                    icon: AppIcon(AppIcons.reload, size: 16),
                     label: Text(S.current.common_refresh),
                     style: TextButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -564,8 +564,8 @@ class _CollapsibleTopicSummaryState
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Symbols.auto_awesome_rounded,
+                    AppIcon(
+                      AppIcons.assistant,
                       size: 16,
                       color: context.emphasis.accent,
                     ),
@@ -585,8 +585,8 @@ class _CollapsibleTopicSummaryState
                       turns: _isExpanded ? 0.5 : 0,
                       duration: const Duration(milliseconds: 300),
                       curve: Curves.easeOutCubic,
-                      child: Icon(
-                        Symbols.expand_more_rounded,
+                      child: AppIcon(
+                        AppIcons.chevronDown,
                         size: 18,
                         color: context.emphasis.accent,
                       ),

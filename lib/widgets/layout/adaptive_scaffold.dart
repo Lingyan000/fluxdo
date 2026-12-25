@@ -339,8 +339,8 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                 ? Row(
                     children: [
                       const SizedBox(width: 16),
-                      Icon(
-                        Symbols.add_rounded,
+                      AppIcon(
+                        AppIcons.add,
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                         size: 22,
                       ),
@@ -360,8 +360,8 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                     ],
                   )
                 : Center(
-                    child: Icon(
-                      Symbols.add_rounded,
+                    child: AppIcon(
+                      AppIcons.add,
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                       size: 22,
                     ),

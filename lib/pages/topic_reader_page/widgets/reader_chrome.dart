@@ -255,7 +255,7 @@ class ReaderBottomCapsule extends StatelessWidget {
                       if (showToc) ...[
                         _CapsuleAction(
                           key: const ValueKey('reader_capsule_toc'),
-                          icon: Symbols.toc_rounded,
+                          icon: AppIcons.tableOfContents,
                           label: l10n.reader_toc,
                           active: tocActive,
                           onTap: onTapToc,
@@ -271,7 +271,7 @@ class ReaderBottomCapsule extends StatelessWidget {
                       ],
                       _CapsuleAction(
                         key: const ValueKey('reader_capsule_typesetting'),
-                        icon: Symbols.text_fields_rounded,
+                        icon: AppIcons.textSize,
                         label: l10n.reader_typesetting,
                         active: false,
                         onTap: onTapTypesetting,
@@ -297,7 +297,7 @@ class _CapsuleAction extends StatelessWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final bool active;
   final VoidCallback onTap;
@@ -323,7 +323,7 @@ class _CapsuleAction extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 19, color: iconColor),
+                AppIcon(icon, size: 19, color: iconColor),
                 const SizedBox(width: 7),
                 Text(
                   label,

@@ -32,7 +32,7 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
       appBar: AppBar(
         leading: _manageMode
             ? IconButton(
-                icon: const Icon(Symbols.close_rounded),
+                icon: AppIcon(AppIcons.close),
                 tooltip: AiL10n.current.cancel,
                 onPressed: _exitManageMode,
               )
@@ -99,7 +99,7 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
     if (_manageMode) {
       return [
         IconButton(
-          icon: const Icon(Symbols.delete_rounded),
+          icon: AppIcon(AppIcons.trash),
           tooltip: AiL10n.current.deleteSelectedProviders,
           onPressed:
               _selectedIds.isEmpty ? null : () => _confirmBatchDelete(context),
@@ -111,12 +111,12 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
       if (providers.isNotEmpty)
         IconButton(
           key: const ValueKey('provider_manage_button'),
-          icon: const Icon(Symbols.checklist_rounded),
+          icon: AppIcon(AppIcons.checklist),
           tooltip: AiL10n.current.manage,
           onPressed: _enterManageMode,
         ),
       IconButton(
-        icon: const Icon(Symbols.add_rounded),
+        icon: AppIcon(AppIcons.add),
         tooltip: AiL10n.current.addProvider,
         onPressed: () => _navigateToEdit(context),
       ),
@@ -125,12 +125,12 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
 
   Widget _buildEmpty(BuildContext context) {
     return AppEmptyState(
-      icon: const Icon(Symbols.dns_rounded),
+      icon: AppIcon(AppIcons.nodes),
       title: AiL10n.current.noProviderConfigured,
       message: AiL10n.current.addProviderHint,
       action: FilledButton.icon(
         onPressed: () => _navigateToEdit(context),
-        icon: const Icon(Symbols.add_rounded),
+        icon: AppIcon(AppIcons.add),
         label: Text(AiL10n.current.addProvider),
       ),
     );
@@ -289,14 +289,14 @@ class _ProviderReorderSection extends StatelessWidget {
               enableLongPressMenu: false,
               trailingActions: [
                 SwipeAction(
-                  icon: Symbols.edit_rounded,
+                  icon: AppIcons.compose,
                   color: Theme.of(context).colorScheme.primary,
                   foregroundColor: Theme.of(context).colorScheme.onPrimary,
                   label: AiL10n.current.edit,
                   onPressed: () => onEdit(provider),
                 ),
                 SwipeAction(
-                  icon: Symbols.delete_rounded,
+                  icon: AppIcons.trash,
                   color: Theme.of(context).colorScheme.error,
                   foregroundColor: Theme.of(context).colorScheme.onError,
                   label: AiL10n.current.delete,
@@ -491,8 +491,8 @@ class _ProviderCard extends StatelessWidget {
                       ? AiL10n.current.unpinProvider
                       : AiL10n.current.pinProvider,
                   onPressed: onTogglePin,
-                  icon: Icon(
-                    Symbols.push_pin_rounded,
+                  icon: AppIcon(
+                    AppIcons.pin,
                     fill: provider.pinned ? 1 : 0,
                     size: 20,
                     color: provider.pinned
@@ -500,8 +500,8 @@ class _ProviderCard extends StatelessWidget {
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                Icon(
-                  Symbols.chevron_right_rounded,
+                AppIcon(
+                  AppIcons.chevronRight,
                   color: theme.colorScheme.outline.withValues(alpha: 0.4),
                   size: 20,
                 ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show PluginBlockKind, PluginBlockNode;
@@ -76,7 +77,7 @@ class PluginBlockPreview extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(node.kind.icon, size: 20, color: context.emphasis.accent),
+                AppIcon(node.kind.icon, size: 20, color: context.emphasis.accent),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

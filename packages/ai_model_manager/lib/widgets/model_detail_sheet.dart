@@ -169,11 +169,12 @@ class _ModelDetailSheetState extends State<_ModelDetailSheet> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
           child: FilledButton.icon(
             onPressed: _save,
-            icon: Icon(isNew ? Symbols.add_rounded : Symbols.check_rounded,
-                size: 20),
-            label: Text(isNew
-                ? AiL10n.current.modelDetailAddTitle
-                : AiL10n.current.modelDetailConfirm),
+            icon: AppIcon(isNew ? AppIcons.add : AppIcons.check, size: 20),
+            label: Text(
+              isNew
+                  ? AiL10n.current.modelDetailAddTitle
+                  : AiL10n.current.modelDetailConfirm,
+            ),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedSuperellipseBorder(
@@ -321,7 +322,7 @@ class _ModelDetailSheetState extends State<_ModelDetailSheet> {
                 Center(
                   child: TextButton.icon(
                     onPressed: _resetToAuto,
-                    icon: const Icon(Symbols.restart_alt_rounded, size: 18),
+                    icon: AppIcon(AppIcons.reset, size: 18),
                     label: Text(AiL10n.current.modelDetailResetAuto),
                   ),
                 ),
@@ -417,7 +418,7 @@ class _CapabilityPreview extends StatelessWidget {
                     )
                   : Wrap(spacing: 6, runSpacing: 4, children: chips),
             ),
-            Icon(Symbols.tune_rounded, size: 18, color: cs.onSurfaceVariant),
+            AppIcon(AppIcons.tune, size: 18, color: cs.onSurfaceVariant),
           ],
         ),
       ),
@@ -531,8 +532,8 @@ class _SegmentedMulti extends StatelessWidget {
                             if (isSelected[i])
                               Padding(
                                 padding: const EdgeInsets.only(right: 6),
-                                child: Icon(
-                                  Symbols.check_rounded,
+                                child: AppIcon(
+                                  AppIcons.check,
                                   size: 16,
                                   color: cs.primary,
                                 ),
@@ -612,7 +613,7 @@ class _CopyButtonState extends State<_CopyButton> {
               ),
             ),
             padding: const EdgeInsets.all(8),
-            child: Icon(Symbols.content_copy_rounded, size: 18, color: color),
+            child: AppIcon(AppIcons.copy, size: 18, color: color),
           ),
         ),
       ),

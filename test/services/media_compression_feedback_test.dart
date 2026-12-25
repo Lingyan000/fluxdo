@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/media_transcoder/media_compressor.dart';
 import 'package:fluxdo/services/media_transcoder/media_transcoder.dart';
@@ -8,6 +9,7 @@ import 'package:fluxdo/widgets/markdown_editor/media_upload_helper.dart';
 import 'package:fluxdo/widgets/markdown_editor/voice_recorder_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:record/record.dart';
+import '../helpers/app_icon_finder.dart';
 
 class _FakeAudioRecorder implements AudioRecorder {
   _FakeAudioRecorder({
@@ -400,7 +402,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.tap(findAppIcon(AppIcons.microphone));
     await tester.pump();
     expect(permRecorder.permissionEntered.isCompleted, isTrue);
 
@@ -429,7 +431,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.tap(findAppIcon(AppIcons.microphone));
     await tester.pump();
     expect(recorder.startEntered.isCompleted, isTrue);
     expect(recorder.startedPath, isNotNull);
@@ -497,7 +499,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 启动录音并挂起在 recorder.start()
-      await tester.tap(find.byIcon(Icons.mic_rounded));
+      await tester.tap(findAppIcon(AppIcons.microphone));
       await tester.pump();
       expect(recorder.startEntered.isCompleted, isTrue);
       expect(recorder.startedPath, isNotNull);
@@ -557,12 +559,12 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.tap(findAppIcon(AppIcons.microphone));
     await tester.pump();
     final undeliveredPath = undeliveredRecorder.startedPath!;
     expect(File(undeliveredPath).existsSync(), isTrue);
 
-    await tester.tap(find.byIcon(Icons.stop_rounded));
+    await tester.tap(findAppIcon(AppIcons.stop));
     await tester.pump();
     await pumpUntil(() => find.text('发送').evaluate().isNotEmpty);
     expect(find.text('发送'), findsOneWidget);
@@ -603,10 +605,10 @@ void main() {
     await tester.tap(find.text('OPEN_DELIVER'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.tap(findAppIcon(AppIcons.microphone));
     await tester.pump();
     final deliveredPath = deliveredRecorder.startedPath!;
-    await tester.tap(find.byIcon(Icons.stop_rounded));
+    await tester.tap(findAppIcon(AppIcons.stop));
     await tester.pump();
     await pumpUntil(() => find.text('发送').evaluate().isNotEmpty);
 
@@ -649,7 +651,7 @@ void main() {
     );
 
     // 第一次点击录制：start() 写入字节后抛错，应兜底 stop() 并删除磁盘残件且保持面板活跃
-    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.tap(findAppIcon(AppIcons.microphone));
     await tester.pump();
     await pumpUntil(
       () =>
@@ -667,15 +669,15 @@ void main() {
 
     // 放行第二次点击录制：重新启动成功并可正常停录
     shouldFailStart = false;
-    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.tap(findAppIcon(AppIcons.microphone));
     await tester.pump();
-    await pumpUntil(() => find.byIcon(Icons.stop_rounded).evaluate().isNotEmpty);
+    await pumpUntil(() => findAppIcon(AppIcons.stop).evaluate().isNotEmpty);
 
     expect(retryRecorder.startedPaths, hasLength(2));
     final retryPath = retryRecorder.startedPaths.last;
     expect(File(retryPath).existsSync(), isTrue);
 
-    await tester.tap(find.byIcon(Icons.stop_rounded));
+    await tester.tap(findAppIcon(AppIcons.stop));
     await tester.pump();
     await pumpUntil(() => find.text('发送').evaluate().isNotEmpty);
     expect(find.text('发送'), findsOneWidget);

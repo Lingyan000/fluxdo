@@ -251,7 +251,7 @@ class _StartFailedRow extends StatelessWidget {
     final l10n = context.l10n;
     final error = NetCoreService.instance.lastError;
     return _NoticeRow(
-      icon: Symbols.error_rounded,
+      icon: AppIcons.error,
       isError: true,
       message: l10n.networkStatus_startFailed,
       actions: [
@@ -295,7 +295,7 @@ class _FallbackRow extends StatelessWidget {
     final service = CoreFallbackService.instance;
     final reason = service.fallbackReason;
     return _NoticeRow(
-      icon: Symbols.info_rounded,
+      icon: AppIcons.about,
       isError: true,
       message: l10n.networkAdapter_autoFallbackDesc,
       actions: [
@@ -373,7 +373,7 @@ class _SessionCompatRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return _NoticeRow(
-      icon: Symbols.call_split_rounded,
+      icon: AppIcons.routeSplit,
       message: l10n.cf_sessionCompatEnabled,
       actions: [
         TextButton(
@@ -428,7 +428,7 @@ class _ProtocolMismatchRow extends StatelessWidget {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final supportsSiteTunnel = NetworkSettingsService.supportsWebViewSiteTunnel;
     return _NoticeRow(
-      icon: Symbols.sync_alt_rounded,
+      icon: AppIcons.swap,
       message: l10n.cf_protocolMismatchHint(
         report.core.http ?? 'http/2',
         report.webview.http ?? 'http/3',
@@ -462,8 +462,8 @@ class _ExitIpMismatchRow extends StatelessWidget {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return _NoticeRow(
       icon: canRecommendSiteTunnel
-          ? Symbols.sync_alt_rounded
-          : Symbols.call_split_rounded,
+          ? AppIcons.swap
+          : AppIcons.routeSplit,
       message: canRecommendSiteTunnel
           ? l10n.cf_exitIpMismatchUseSiteTunnelHint
           : l10n.cf_exitIpMismatchHint,
@@ -501,7 +501,7 @@ class _NoticeRow extends StatelessWidget {
     this.actions = const [],
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String message;
   final bool isError;
   final List<Widget> actions;
@@ -521,7 +521,7 @@ class _NoticeRow extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 18, color: accent),
+                AppIcon(icon, size: 18, color: accent),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -581,7 +581,7 @@ Future<void> _showNodeSettings(
               IconButton(
                 tooltip: context.l10n.common_close,
                 onPressed: () => Navigator.pop(context),
-                icon: const Icon(Symbols.close_rounded),
+                icon: AppIcon(AppIcons.close),
               ),
             ],
           ),

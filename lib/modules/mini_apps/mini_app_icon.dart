@@ -32,7 +32,7 @@ class MiniAppIcon extends StatelessWidget {
                   color: foreground,
                 ),
               )
-            : Icon(Symbols.apps_rounded, size: size * .48, color: foreground),
+            : AppIcon(AppIcons.miniApps, size: size * .48, color: foreground),
       ),
     );
     return SizedBox.square(

@@ -54,11 +54,7 @@ class KeywordFilterHintBar extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.visibility_off_rounded,
-                  size: 14,
-                  color: mutedColor,
-                ),
+                AppIcon(AppIcons.visibilityOff, size: 14, color: mutedColor),
                 const SizedBox(width: 6),
                 Text(
                   l10n.topic_keywordFilter_hiddenCount(hiddenCount),

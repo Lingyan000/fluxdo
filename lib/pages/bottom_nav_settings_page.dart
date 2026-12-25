@@ -201,11 +201,16 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
     final all = [
       ...registered,
       for (final id in _enabledIds)
-        if (isPluginNavigationId(id) && !registered.any((entry) => entry.id == id))
-          NavEntry(id: id, kind: NavEntryKind.page,
-            iconData: Symbols.extension_rounded, selectedIconData: Symbols.extension_rounded,
+        if (isPluginNavigationId(id) &&
+            !registered.any((entry) => entry.id == id))
+          NavEntry(
+            id: id,
+            kind: NavEntryKind.page,
+            icon: AppIcons.plugin,
             label: (_) => l10n.metaverse_navigationUnavailable,
-            description: (_) => id, available: false),
+            description: (_) => id,
+            available: false,
+          ),
     ];
     final byId = {for (final e in all) e.id: e};
     final enabled = _enabledIds
@@ -412,7 +417,7 @@ class _PreviewBar extends StatelessWidget {
   }
 }
 
-class _PreviewItem extends StatelessWidget {
+class _PreviewItem extends ConsumerWidget {
   const _PreviewItem({
     required super.key,
     required this.entry,
@@ -429,8 +434,11 @@ class _PreviewItem extends StatelessWidget {
   final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final floating = ref.watch(
+      preferencesProvider.select((p) => p.bottomNavFloating),
+    );
     final core = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: SizedBox(
@@ -455,10 +463,13 @@ class _PreviewItem extends StatelessWidget {
                       ),
                     ),
                     alignment: Alignment.center,
-                    child: Icon(
-                      entry.selectedIconData,
-                      size: 22,
-                      color: theme.colorScheme.onSecondaryContainer,
+                    child: IconTheme.merge(
+                      data: IconThemeData(
+                        fill: floating ? 0 : 1,
+                        size: 22,
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
+                      child: entry.baseIcon,
                     ),
                   ),
                   if (canRemove)
@@ -480,8 +491,8 @@ class _PreviewItem extends StatelessWidget {
                               ),
                             ),
                           ),
-                          child: Icon(
-                            Symbols.close_rounded,
+                          child: AppIcon(
+                            AppIcons.close,
                             size: 12,
                             color: theme.colorScheme.onErrorContainer,
                           ),
@@ -492,8 +503,8 @@ class _PreviewItem extends StatelessWidget {
                     Positioned(
                       top: -4,
                       right: 0,
-                      child: Icon(
-                        Symbols.lock_rounded,
+                      child: AppIcon(
+                        AppIcons.topicClosed,
                         size: 14,
                         color: theme.colorScheme.onSurfaceVariant.withValues(
                           alpha: 0.55,
@@ -582,7 +593,10 @@ class _AvailableTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ListTile(
-      leading: Icon(entry.iconData),
+      leading: IconTheme.merge(
+        data: const IconThemeData(fill: 0),
+        child: entry.baseIcon,
+      ),
       title: Text(entry.label(context)),
       subtitle: needsLogin
           ? Text(
@@ -593,8 +607,8 @@ class _AvailableTile extends StatelessWidget {
             )
           : entry.description == null ? null : Text(entry.description!(context)),
       trailing: IconButton(
-        icon: Icon(
-          Symbols.add_circle_rounded,
+        icon: AppIcon(
+          AppIcons.plusCircle,
           color: canAdd
               ? theme.colorScheme.primary
               : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
@@ -634,7 +648,7 @@ class _GestureGroup extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
           child: Row(
             children: [
-              Icon(group.icon, size: 18, color: context.emphasis.accent),
+              AppIcon(group.icon, size: 18, color: context.emphasis.accent),
               const SizedBox(width: 8),
               Text(
                 group.title,

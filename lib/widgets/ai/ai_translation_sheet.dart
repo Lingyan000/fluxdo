@@ -315,12 +315,12 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
             if (_streaming)
               TextButton.icon(
                 onPressed: _stop,
-                icon: const Icon(Symbols.stop_rounded),
+                icon: AppIcon(AppIcons.stop),
                 label: Text(l10n.ai_stopGenerate),
               ),
             TextButton.icon(
               onPressed: _result.isEmpty ? null : _copy,
-              icon: const Icon(Symbols.content_copy_rounded),
+              icon: AppIcon(AppIcons.copy),
               label: Text(l10n.common_copy),
             ),
           ],

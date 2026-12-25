@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 import 'diagram_test_utils.dart';
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   tearDown(SvgResvgService.debugReset);
@@ -128,7 +129,7 @@ void main() {
       tester.widget<RawGestureImage>(find.byType(RawGestureImage)).picture,
       isNotNull,
     );
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     final before = tester.getRect(find.byType(DiagramPreview));
     await tester.tap(find.byTooltip(S.current.editor_showSource));
@@ -194,8 +195,8 @@ void main() {
       ),
     );
     // 工具栏在第一帧排版前即可点击，重复点击不应打开两个查看器。
-    await tester.tap(find.byIcon(Symbols.pan_zoom_rounded));
-    await tester.tap(find.byIcon(Symbols.pan_zoom_rounded));
+    await tester.tap(findAppIcon(AppIcons.zoomIn));
+    await tester.tap(findAppIcon(AppIcons.zoomIn));
     await waitForDiagram(tester, find.byType(ImageViewerPage));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
@@ -206,7 +207,7 @@ void main() {
     expect(await ready, isTrue);
     final before = tester.getSize(find.byType(AspectRatio).first);
     for (final target in [
-      find.byIcon(Symbols.pan_zoom_rounded),
+      findAppIcon(AppIcons.zoomIn),
       find.byType(DiagramCanvas),
     ]) {
       await tester.tap(target);
@@ -216,7 +217,7 @@ void main() {
       expect(raw.picture, isNotNull);
       expect(raw.image, isNull);
       expect(raw.controller.config.maxScale, 16);
-      await tester.tap(find.byIcon(Symbols.add_rounded));
+      await tester.tap(findAppIcon(AppIcons.add));
       await tester.pumpAndSettle();
       expect(raw.controller.details!.totalScale, greaterThan(1));
       await tester.binding.handlePopRoute();

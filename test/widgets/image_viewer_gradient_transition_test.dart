@@ -19,6 +19,8 @@ import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 void main() {
   const url = 'https://example.test/portrait.png';
   const size = Size(200, 400);
@@ -267,7 +269,7 @@ void main() {
     expect(GlassCaptureHost.debugLastCapture, (snapshots: 1, panes: 3));
     expect(find.byType(GlassBackdrop), findsNWidgets(3));
     expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
-    final close = tester.element(find.byIcon(Symbols.close_rounded));
+    final close = tester.element(findAppIcon(AppIcons.close));
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
@@ -277,14 +279,14 @@ void main() {
 
     // 按住关闭按钮跨过采样切换点，切换时不能丢失当前手势。
     final press = await tester.startGesture(
-      tester.getCenter(find.byIcon(Symbols.close_rounded)),
+      tester.getCenter(findAppIcon(AppIcons.close)),
     );
     // 工具栏比图片先落位。不能等 Hero 结束才让玻璃读到下面的图片。
     await tester.pump(const Duration(milliseconds: 40));
     expect(flight, findsOneWidget);
     expect(find.byType(GlassBackdrop), findsNothing);
     expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(3));
-    expect(tester.element(find.byIcon(Symbols.close_rounded)), same(close));
+    expect(tester.element(findAppIcon(AppIcons.close)), same(close));
     await press.up();
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
@@ -295,7 +297,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 64));
     expect(find.byType(GlassBackdrop), findsNWidgets(2));
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(find.byType(GlassBackdrop), findsNothing);
@@ -334,7 +336,7 @@ void main() {
     await open(tester);
     await tester.pumpAndSettle();
     final before = await edgeBrightness(tester);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 8));
     final after = await edgeBrightness(tester);
@@ -352,7 +354,7 @@ void main() {
     );
     expect(find.byType(CoverContainFlightImage), findsOneWidget);
     final before = await edgeBrightness(tester);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump();
     final after = await edgeBrightness(tester);
     await tester.pumpAndSettle();
@@ -393,7 +395,7 @@ void main() {
     await backGesture('cancelBackGesture');
     await tester.pumpAndSettle();
     expect(await edgeBrightness(tester), before);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
@@ -404,7 +406,7 @@ void main() {
     final before = await edgeBrightness(tester);
     expect(before.first, 255);
     expect(before.last, 255);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 8));
     expect(find.byType(CoverContainFlightImage), findsOneWidget);

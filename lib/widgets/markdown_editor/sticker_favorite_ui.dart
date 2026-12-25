@@ -77,10 +77,8 @@ class _CategoryPickerBody extends ConsumerWidget {
       children: [
         for (final category in options)
           ListTile(
-            leading: Icon(
-              category.isDefault
-                  ? Symbols.star_rounded
-                  : Symbols.folder_rounded,
+            leading: AppIcon(
+              category.isDefault ? AppIcons.star : AppIcons.folder,
               fill: category.isDefault ? 1 : 0,
             ),
             title: Text(stickerFavoriteCategoryLabel(category)),
@@ -89,13 +87,13 @@ class _CategoryPickerBody extends ConsumerWidget {
               style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
             ),
             trailing: category.id == current
-                ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
+                ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                 : null,
             onTap: () =>
                 saveTo(category.id, stickerFavoriteCategoryLabel(category)),
           ),
         ListTile(
-          leading: const Icon(Symbols.add_rounded),
+          leading: AppIcon(AppIcons.add),
           title: Text(S.current.sticker_newCategory),
           onTap: () async {
             final name = await showStickerCategoryNameDialog(

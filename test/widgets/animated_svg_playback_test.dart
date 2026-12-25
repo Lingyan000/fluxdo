@@ -12,6 +12,8 @@ import 'package:fluxdo/widgets/content/animated_svg_view.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -92,8 +94,8 @@ void main() {
 
     await pump(tester, svg, inlineAutoPlay: false, controller: controller);
     await waitFor(tester, () => find.byType(RawImage).evaluate().isNotEmpty);
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-    expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.pause), findsNothing);
     expect(controller.hasAnimations, isFalse);
     expect(controller.isPlaying, isFalse);
 
@@ -101,7 +103,7 @@ void main() {
     // 同源码命中内存首帧时也要记住没有动画。
     await pump(tester, svg, inlineAutoPlay: false, controller: controller);
     expect(find.byType(RawImage), findsOneWidget);
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
     expect(controller.hasAnimations, isFalse);
     expect(controller.isPlaying, isFalse);
 
@@ -112,8 +114,8 @@ void main() {
       matching: find.byType(CustomPaint),
     );
     await waitFor(tester, () => paint.evaluate().isNotEmpty);
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-    expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.pause), findsNothing);
     expect(controller.isPlaying, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
@@ -141,8 +143,8 @@ void main() {
     );
     await waitFor(tester, () => controller.isPlaying);
     // 绝不出现常驻悬浮按钮遮挡画面。
-    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-    expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.pause), findsNothing);
 
     final registryEntry = AnimatedSvgPlaybackRegistry.lookup(
       'https://images.test/inline-auto.svg',

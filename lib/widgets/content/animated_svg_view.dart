@@ -2873,9 +2873,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
   void _showInlineMenu(BuildContext context, {Offset? pointer}) {
     if (!_hasAnimations) return;
     final playing = _isPlaying || _pendingPlay;
-    final icon = playing
-        ? Symbols.pause_circle_rounded
-        : Symbols.play_circle_rounded;
+    final icon = playing ? AppIcons.pauseCircle : AppIcons.playCircle;
     final label = playing
         ? S.current.image_pauseAnimation
         : S.current.image_playAnimation;
@@ -2895,7 +2893,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
               value: true,
               child: Row(
                 children: [
-                  Icon(icon, size: 20),
+                  AppIcon(icon, size: 20),
                   const SizedBox(width: 12),
                   Text(label),
                 ],
@@ -2916,7 +2914,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: Icon(icon),
+            leading: AppIcon(icon),
             title: Text(label),
             onTap: () {
               Navigator.pop(ctx);

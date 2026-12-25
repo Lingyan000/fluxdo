@@ -61,7 +61,7 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     AppEmptyIcon(
-                      Symbols.pending_actions_rounded,
+                      AppIcons.pending,
                       size: 64,
                       color: context.appColors.grey,
                     ),
@@ -110,7 +110,7 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
       stackProvider: selectedPendingPaneProvider,
       master: list,
       emptyDetail: MasterDetailEmptyState(
-        icon: Symbols.pending_actions_rounded,
+        icon: AppIcons.pending,
         message: context.l10n.layout_selectTopicHint,
       ),
     );
@@ -293,8 +293,8 @@ class _PendingPostCard extends StatelessWidget {
         ? context.l10n.review_typeNewTopic
         : context.l10n.review_typeReply;
     final typeIcon = pending.isNewTopic
-        ? Symbols.add_circle_rounded
-        : Symbols.reply_rounded;
+        ? AppIcons.plusCircle
+        : AppIcons.reply;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -323,7 +323,7 @@ class _PendingPostCard extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
+                        AppIcon(
                           typeIcon,
                           size: 14,
                           color: theme.colorScheme.onTertiaryContainer,
@@ -340,8 +340,8 @@ class _PendingPostCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Icon(
-                    Symbols.hourglass_top_rounded,
+                  AppIcon(
+                    AppIcons.hourglass,
                     size: 14,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

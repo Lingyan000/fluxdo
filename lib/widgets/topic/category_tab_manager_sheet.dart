@@ -64,7 +64,7 @@ Widget _buildCategoryIcon(
   }
 
   if (category.readRestricted) {
-    return Icon(Symbols.lock_rounded, size: size * 0.7, color: color);
+    return AppIcon(AppIcons.topicClosed, size: size * 0.7, color: color);
   }
 
   return _buildColorDot(color, size * 0.5);
@@ -233,7 +233,7 @@ class _BrowseContent extends ConsumerWidget {
                   ),
                 );
               },
-              icon: const Icon(Symbols.edit_rounded, size: 14),
+              icon: AppIcon(AppIcons.compose, size: 14),
               label: Text(S.current.common_edit),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
@@ -437,8 +437,8 @@ class _CategoryGridItem extends StatelessWidget {
                 ),
               ),
               if (hasSubs)
-                Icon(
-                  Symbols.arrow_drop_down_rounded,
+                AppIcon(
+                  AppIcons.chevronDown,
                   size: 14,
                   color: colorScheme.outline,
                 ),
@@ -776,8 +776,8 @@ class _PinnedCategoryTile extends StatelessWidget {
             ),
             GestureDetector(
               onTap: onRemove,
-              child: Icon(
-                Symbols.remove_circle_rounded,
+              child: AppIcon(
+                AppIcons.minusCircle,
                 size: 20,
                 color: colorScheme.error,
               ),
@@ -785,8 +785,8 @@ class _PinnedCategoryTile extends StatelessWidget {
             const SizedBox(width: 12),
             ReorderableDragStartListener(
               index: index,
-              child: Icon(
-                Symbols.drag_indicator_rounded,
+              child: AppIcon(
+                AppIcons.dragHandle,
                 size: 20,
                 color: colorScheme.outline,
               ),

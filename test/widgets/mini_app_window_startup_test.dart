@@ -14,6 +14,8 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 void main() {
   testWidgets('独立窗口向系统提交小程序名称，主题切换后保持身份', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -105,7 +107,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(AppEmptyState), findsOneWidget);
-    final errorIcon = tester.element(find.byIcon(Symbols.error_rounded));
+    final errorIcon = tester.element(findAppIcon(AppIcons.error));
     expect(IconTheme.of(errorIcon).size, 48);
     expect(IconTheme.of(errorIcon).opticalSize, 24);
     await tester.tap(find.byType(FilledButton));

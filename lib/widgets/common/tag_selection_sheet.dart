@@ -245,8 +245,8 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              Symbols.info_rounded,
+                            AppIcon(
+                              AppIcons.about,
                               size: 16,
                               color: context.emphasis.accent,
                             ),
@@ -309,15 +309,15 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                                         padding: EdgeInsets.all(12),
                                         child: LoadingSpinner(size: 20),
                                       )
-                                    : Icon(
-                                        Symbols.search_rounded,
+                                    : AppIcon(
+                                        AppIcons.magnifier,
                                         size: 20,
                                         color: theme.colorScheme.onSurface,
                                       ),
                                 suffixIcon: _searchController.text.isNotEmpty
                                     ? IconButton(
-                                        icon: const Icon(
-                                          Symbols.cancel_rounded,
+                                        icon: AppIcon(
+                                          AppIcons.cancelCircle,
                                           size: 18,
                                         ),
                                         color:
@@ -417,12 +417,12 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                                 : null,
                             trailing:
                                 _currentSelectedTags.length >= widget.maxTags
-                                ? Icon(
-                                    Symbols.block_rounded,
+                                ? AppIcon(
+                                    AppIcons.block,
                                     color: theme.colorScheme.outline,
                                   )
-                                : Icon(
-                                    Symbols.add_circle_rounded,
+                                : AppIcon(
+                                    AppIcons.plusCircle,
                                     color: context.emphasis.accent,
                                   ),
                             onTap: () => _toggleTag(tag.name),

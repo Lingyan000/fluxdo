@@ -39,13 +39,13 @@ class _ApiGalleryState extends State<_ApiGallery> {
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 hintText: l.metaverse_apiSearch,
-                prefixIcon: const Icon(Symbols.search_rounded),
+                prefixIcon: AppIcon(AppIcons.magnifier),
                 suffixIcon: query.isEmpty
                     ? null
                     : IconButton(
                         tooltip: l.common_clear,
                         onPressed: () => setState(_search.clear),
-                        icon: const Icon(Symbols.close_rounded),
+                        icon: AppIcon(AppIcons.close),
                       ),
               ),
               onChanged: (_) => setState(() {}),
@@ -55,7 +55,7 @@ class _ApiGalleryState extends State<_ApiGallery> {
         Expanded(
           child: examples.isEmpty
               ? AppEmptyState(
-                  icon: const Icon(Symbols.search_rounded),
+                  icon: AppIcon(AppIcons.magnifier),
                   title: l.common_noData,
                 )
               : ListView.builder(
@@ -77,7 +77,7 @@ class _ApiGalleryState extends State<_ApiGallery> {
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                         subtitle: Text(example.description(l)),
-                        trailing: const Icon(Symbols.chevron_right_rounded),
+                        trailing: AppIcon(AppIcons.chevronRight),
                         onTap: () => Navigator.of(context).push(
                           InteractionPageRoute(
                             builder: (_) =>
@@ -522,7 +522,7 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
             onPressed: _running ? null : _run,
             icon: _running
                 ? const LoadingSpinner(size: 18)
-                : const Icon(Symbols.play_arrow_rounded),
+                : AppIcon(AppIcons.play),
             label: Text(l.metaverse_developerRun),
           ),
           if (_result != null) ...[

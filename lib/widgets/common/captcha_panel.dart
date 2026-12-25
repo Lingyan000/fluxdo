@@ -25,8 +25,8 @@ Future<T?> showCaptchaSheet<T>({
   Widget shell(BuildContext context) => AppSheetScaffold(
     titleWidget: Row(
       children: [
-        Icon(
-          Symbols.verified_user_rounded,
+        AppIcon(
+          AppIcons.verifiedUser,
           size: 22,
           color: context.emphasis.accent,
         ),
@@ -178,8 +178,8 @@ class CaptchaPanel extends StatelessWidget {
                       child: Row(
                         children: [
                           if (phase == CaptchaPanelPhase.failed)
-                            Icon(
-                              Symbols.error_outline_rounded,
+                            AppIcon(
+                              AppIcons.error,
                               color: theme.colorScheme.error,
                             )
                           else

@@ -795,20 +795,20 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
               children: [
                 _jumpButton(
                   theme,
-                  Symbols.vertical_align_top_rounded,
+                  AppIcons.toTop,
                   l10n.topic_timelineTop,
                   () => _select(1),
                 ),
                 if (lastRead != null && lastRead < _total)
                   _jumpButton(
                     theme,
-                    Symbols.bookmark_flag_rounded,
+                    AppIcons.bookmark,
                     l10n.topic_timelineLastRead,
                     () => _select(lastRead),
                   ),
                 _jumpButton(
                   theme,
-                  Symbols.vertical_align_bottom_rounded,
+                  AppIcons.toBottom,
                   l10n.topic_timelineLatest,
                   () => _select(_total),
                 ),
@@ -846,13 +846,13 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
             onPressed: _selectedIndex > 1 ? () => _step(-1) : null,
             tooltip: l10n.progressGesture_action_previousPost,
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Symbols.keyboard_arrow_up_rounded),
+            icon: AppIcon(AppIcons.chevronUp),
           ),
           IconButton(
             onPressed: _selectedIndex < _total ? () => _step(1) : null,
             tooltip: l10n.progressGesture_action_nextPost,
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+            icon: AppIcon(AppIcons.chevronDown),
           ),
         ],
       ),
@@ -861,13 +861,13 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
 
   Widget _jumpButton(
     ThemeData theme,
-    IconData icon,
+    AppIconSpec icon,
     String label,
     VoidCallback onPressed,
   ) {
     return TextButton.icon(
       onPressed: onPressed,
-      icon: Icon(icon, size: 16),
+      icon: AppIcon(icon, size: 16),
       label: Text(label),
       style: TextButton.styleFrom(
         foregroundColor: theme.colorScheme.onSurfaceVariant,

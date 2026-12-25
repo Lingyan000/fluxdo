@@ -5,8 +5,8 @@ import 'package:app_icons/app_icons.dart';
 ///
 /// iconRaw 可以是：
 /// - emoji 字符（首 rune > 0xFF）：直接用 Text 渲染
-/// - Material icon name（小写下划线）：查表
-/// - 未知：fallback 到 Symbols.auto_awesome_rounded
+/// - 历史图标名（小写下划线）：使用对应的自绘图标
+/// - 未知：回退到 [AppIcons.assistant]。
 class PresetIcon extends StatelessWidget {
   const PresetIcon({
     super.key,
@@ -28,8 +28,13 @@ class PresetIcon extends StatelessWidget {
         style: TextStyle(fontSize: size * 0.95, height: 1),
       );
     }
-    final icon = _materialIconMap[iconRaw] ?? Symbols.auto_awesome_rounded;
-    return Icon(icon, size: size, color: color);
+    // 早期预设存储的三个名称没有轮廓后缀。
+    final name = switch (iconRaw) {
+      'image' || 'brush' || 'draw' => '${iconRaw}_outlined',
+      _ => iconRaw,
+    };
+    final icon = _presetIcons[name] ?? AppIcons.assistant;
+    return AppIcon(icon, size: size, color: color);
   }
 
   static bool _looksLikeEmoji(String s) {
@@ -41,56 +46,30 @@ class PresetIcon extends StatelessWidget {
   }
 }
 
-/// 暴露给 IconEmojiPicker 使用的 outlined icon 候选集
-const List<String> kBuiltInIconNames = [
-  'image_outlined',
-  'brush_outlined',
-  'draw_outlined',
-  'palette_outlined',
-  'auto_awesome_outlined',
-  'lightbulb_outlined',
-  'summarize_outlined',
-  'translate_outlined',
-  'question_answer_outlined',
-  'smart_toy_outlined',
-  'emoji_emotions_outlined',
-  'camera_alt_outlined',
-  'movie_outlined',
-  'map_outlined',
-  'favorite_outline',
-  'star_outline',
-  'share_outlined',
-  'crop_din_outlined',
-  'view_in_ar_outlined',
-  'sticky_note_2_outlined',
-  'grid_4x4',
-];
+/// 选择器按预设名的声明顺序展示图标。
+final List<String> kBuiltInIconNames = List.unmodifiable(_presetIcons.keys);
 
-/// Material icon name → IconData 映射
-const Map<String, IconData> _materialIconMap = {
-  'image_outlined': Symbols.image_rounded,
-  'brush_outlined': Symbols.brush_rounded,
-  'draw_outlined': Symbols.draw_rounded,
-  'palette_outlined': Symbols.palette_rounded,
-  'auto_awesome_outlined': Symbols.auto_awesome_rounded,
-  'lightbulb_outlined': Symbols.lightbulb_rounded,
-  'summarize_outlined': Symbols.summarize_rounded,
-  'translate_outlined': Symbols.translate_rounded,
-  'question_answer_outlined': Symbols.question_answer_rounded,
-  'smart_toy_outlined': Symbols.smart_toy_rounded,
-  'emoji_emotions_outlined': Symbols.emoji_emotions_rounded,
-  'camera_alt_outlined': Symbols.camera_alt_rounded,
-  'movie_outlined': Symbols.movie_rounded,
-  'map_outlined': Symbols.map_rounded,
-  'favorite_outline': Symbols.favorite_rounded,
-  'star_outline': Symbols.star_rounded,
-  'share_outlined': Symbols.share_rounded,
-  'crop_din_outlined': Symbols.crop_din_rounded,
-  'view_in_ar_outlined': Symbols.view_in_ar_rounded,
-  'sticky_note_2_outlined': Symbols.sticky_note_2_rounded,
-  'grid_4x4': Symbols.grid_4x4_rounded,
-  // 兼容历史 chip 用的图标（防止预设 iconRaw 找不到时降级）
-  'image': Symbols.image_rounded,
-  'brush': Symbols.brush_rounded,
-  'draw': Symbols.draw_rounded,
+/// 保留已有预设中存储的图标名称，对应到应用自绘图标。
+final _presetIcons = <String, AppIconSpec>{
+  'image_outlined': AppIcons.photo,
+  'brush_outlined': AppIcons.paintBrush,
+  'draw_outlined': AppIcons.pen,
+  'palette_outlined': AppIcons.palette,
+  'auto_awesome_outlined': AppIcons.assistant,
+  'lightbulb_outlined': AppIcons.idea,
+  'summarize_outlined': AppIcons.article,
+  'translate_outlined': AppIcons.translate,
+  'question_answer_outlined': AppIcons.discussion,
+  'smart_toy_outlined': AppIcons.robot,
+  'emoji_emotions_outlined': AppIcons.smile,
+  'camera_alt_outlined': AppIcons.camera,
+  'movie_outlined': AppIcons.film,
+  'map_outlined': AppIcons.map,
+  'favorite_outline': AppIcons.heart,
+  'star_outline': AppIcons.star,
+  'share_outlined': AppIcons.share,
+  'crop_din_outlined': AppIcons.boxUnchecked,
+  'view_in_ar_outlined': AppIcons.cube,
+  'sticky_note_2_outlined': AppIcons.note,
+  'grid_4x4': AppIcons.table,
 };

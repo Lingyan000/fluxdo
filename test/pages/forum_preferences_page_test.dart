@@ -259,8 +259,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byIcon(Symbols.account_circle_rounded), findsOneWidget);
-      expect(find.byIcon(Symbols.shield_rounded), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == AppIcons.account,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == AppIcons.privacy,
+        ),
+        findsOneWidget,
+      );
       expect(find.text('论坛界面'), findsNothing);
       expect(find.text('论坛导航'), findsNothing);
       await _capture(tester, captureDir, 'preferences-navigation-$width');

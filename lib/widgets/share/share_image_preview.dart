@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderIcons;
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -203,7 +204,7 @@ class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
               foregroundColor: theme.colorScheme.onSurface,
             ),
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Symbols.close_rounded, size: 21),
+            icon: AppIcon(AppIcons.close, size: 21),
           ),
           Flexible(
             child: Tooltip(
@@ -215,7 +216,7 @@ class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                 ),
                 onPressed: () => Navigator.of(context).pop(false),
-                icon: const Icon(Symbols.edit_rounded, size: 16),
+                icon: AppIcon(AppIcons.compose, size: 16),
                 label: Text(
                   l10n.share_selectedPosts(widget.posts.length),
                   maxLines: 1,
@@ -231,8 +232,8 @@ class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
               foregroundColor: theme.colorScheme.onSurface,
             ),
             onPressed: _action != null ? null : _toggleZoom,
-            icon: Icon(
-              _fitAll ? Symbols.zoom_in_rounded : Symbols.fit_screen_rounded,
+            icon: AppIcon(
+              _fitAll ? AppIcons.zoomIn : AppIcons.fitWidth,
               size: 22,
             ),
           ),
@@ -357,7 +358,7 @@ class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
                 onPressed: enabled ? () => _export(_Action.save) : null,
                 icon: _action == _Action.save
                     ? const LoadingSpinner(size: 18)
-                    : const Icon(Symbols.save_alt_rounded, size: 20),
+                    : AppIcon(AppIcons.download, size: 20),
                 label: Text(
                   ImageSaveUtils.actionLabel,
                   maxLines: 1,
@@ -377,7 +378,7 @@ class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
                 onPressed: enabled ? () => _export(_Action.share) : null,
                 icon: _action == _Action.share
                     ? const LoadingSpinner(size: 18)
-                    : const Icon(Symbols.share_rounded, size: 20),
+                    : AppIcon(AppIcons.share, size: 20),
                 label: Text(
                   context.l10n.common_shareImage,
                   maxLines: 1,
@@ -501,7 +502,7 @@ class _PosterThemeState extends State<_PosterTheme> {
         brightness: widget.dark ? Brightness.dark : Brightness.light,
       ),
       fontFamily: parent.textTheme.bodyMedium?.fontFamily,
-      extensions: [context.shapes],
+      extensions: [context.shapes, ?parent.extension<FluxdoRenderIcons>()],
     );
   }
 

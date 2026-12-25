@@ -145,7 +145,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
             IconButton(
               tooltip: context.l10n.login_qrPickImage,
               onPressed: _handling ? null : _pickFromGallery,
-              icon: const Icon(Symbols.photo_library_rounded),
+              icon: AppIcon(AppIcons.gallery),
             ),
         ],
       ),
@@ -248,7 +248,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: _handling ? null : _pickFromGallery,
-                  icon: const Icon(Symbols.photo_library_rounded, size: 20),
+                  icon: AppIcon(AppIcons.gallery, size: 20),
                   label: Text(context.l10n.login_qrPickImage),
                 ),
               ],
@@ -267,11 +267,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.qr_code_scanner_rounded,
-                size: 72,
-                color: context.emphasis.accent,
-              ),
+              AppIcon(AppIcons.scan, size: 72, color: context.emphasis.accent),
               const SizedBox(height: 20),
               Text(
                 context.l10n.login_qrGalleryOnlyHint,
@@ -281,7 +277,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
               const SizedBox(height: 28),
               FilledButton.icon(
                 onPressed: _handling ? null : _pickFromGallery,
-                icon: const Icon(Symbols.photo_library_rounded),
+                icon: AppIcon(AppIcons.gallery),
                 label: Text(context.l10n.login_qrPickImage),
                 style: FilledButton.styleFrom(minimumSize: const Size(220, 52)),
               ),
@@ -310,8 +306,8 @@ class _CameraErrorPane extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                Symbols.no_photography_rounded,
+              AppIcon(
+                AppIcons.cameraOff,
                 color: Colors.white70,
                 size: 48,
               ),
@@ -334,7 +330,7 @@ class _CameraErrorPane extends StatelessWidget {
               const SizedBox(height: 20),
               FilledButton.icon(
                 onPressed: onPickImage,
-                icon: const Icon(Symbols.photo_library_rounded),
+                icon: AppIcon(AppIcons.gallery),
                 label: Text(context.l10n.login_qrPickImage),
               ),
             ],

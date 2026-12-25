@@ -29,6 +29,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import '../support/url_launcher_test_platform.dart';
+import '../helpers/app_icon_finder.dart';
 
 class _Images implements HttpClientAdapter {
   Completer<void>? gate;
@@ -192,7 +193,7 @@ void main() {
     expect(options.path, '/uploads/lookup-urls');
     handler.resolve(Response(requestOptions: options, data: <dynamic>[]));
     await tester.pumpAndSettle();
-    final broken = find.byIcon(Symbols.broken_image_rounded);
+    final broken = findAppIcon(AppIcons.imageBroken);
     expect(broken, findsOneWidget);
     await tester.tapAt(tester.getCenter(broken) + const Offset(30, 20));
     expect(opened, [789, 789]);
@@ -235,7 +236,7 @@ void main() {
 
       adapter.fail = true;
       await pump(tester, callbacks, html('failure'));
-      await waitFor(tester, find.byIcon(Symbols.broken_image_rounded));
+      await waitFor(tester, findAppIcon(AppIcons.imageBroken));
       await tester.tapAt(tester.getTopLeft(source) + const Offset(3, 3));
       expect(opened, [123, 123, 123]);
       expect(find.byType(ImageViewerPage), findsNothing);
@@ -278,8 +279,8 @@ void main() {
       }
       final control = AnimatedSvgPlaybackRegistry.lookup(url);
       expect(control, isNotNull);
-      expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
-      expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+      expect(findAppIcon(AppIcons.play), findsNothing);
+      expect(findAppIcon(AppIcons.pause), findsNothing);
 
       // 主体点击仍打开外层链接。
       await tester.tapAt(

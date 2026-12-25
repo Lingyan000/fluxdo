@@ -96,7 +96,7 @@ class MetaversePermissionList extends StatelessWidget {
 
   Widget _row(BuildContext context, MetaversePluginPermission permission) {
     final (icon, title, note) = _presentation(context, manifest, permission);
-    final leading = Icon(icon, color: context.emphasis.accent);
+    final leading = AppIcon(icon, color: context.emphasis.accent);
     final subtitle = note == null ? null : Text(note);
     if (permission.manageable) {
       return M3eSwitchListTile(
@@ -117,7 +117,7 @@ class MetaversePermissionList extends StatelessWidget {
   }
 }
 
-(IconData, String, String?) _presentation(
+(AppIconSpec, String, String?) _presentation(
   BuildContext context,
   MetaversePluginManifest manifest,
   MetaversePluginPermission permission,
@@ -125,67 +125,67 @@ class MetaversePermissionList extends StatelessWidget {
   final l = context.l10n;
   return switch (permission) {
     MetaversePluginPermission.sandbox => (
-      Symbols.extension_rounded,
+      AppIcons.plugin,
       l.metaverse_permissionSandbox,
       l.metaverse_permissionSandboxNote,
     ),
     MetaversePluginPermission.network => (
-      Symbols.public_rounded,
+      AppIcons.network,
       l.metaverse_permissionNetwork,
       l.metaverse_permissionNetworkNote,
     ),
     MetaversePluginPermission.foregroundTasks => (
-      Symbols.schedule_rounded,
+      AppIcons.clock,
       l.metaverse_foregroundTasks,
       manifest.tasks.map((task) => manifest.text('tasks.${task.id}.title', task.title, l.localeName)).join(' · '),
     ),
     MetaversePluginPermission.identity => (
-      Symbols.person_rounded,
+      AppIcons.profile,
       l.metaverse_permissionIdentity,
       l.metaverse_permissionIdentityNote,
     ),
     MetaversePluginPermission.serviceAccount => (
-      Symbols.account_circle_rounded,
+      AppIcons.account,
       l.metaverse_permissionAccount,
       l.metaverse_permissionAccountNote,
     ),
     MetaversePluginPermission.payments => (
-      Symbols.payments_rounded,
+      AppIcons.payment,
       l.metaverse_nativePayTitle,
       l.metaverse_permissionPaymentNote,
     ),
     MetaversePluginPermission.forumProfiles => (
-      Symbols.person_rounded,
+      AppIcons.profile,
       l.metaverse_forumProfiles,
       null,
     ),
     MetaversePluginPermission.forumActivity => (
-      Symbols.forum_rounded,
+      AppIcons.discussion,
       l.metaverse_permissionForumActivity,
       l.metaverse_forumActivity,
     ),
     MetaversePluginPermission.forumFollowing => (
-      Symbols.group_rounded,
+      AppIcons.people,
       l.metaverse_forumFollowing,
       null,
     ),
     MetaversePluginPermission.background => (
-      Symbols.schedule_rounded,
+      AppIcons.clock,
       l.metaverse_backgroundTasks,
       l.metaverse_permissionBackgroundNote,
     ),
     MetaversePluginPermission.notifications => (
-      Symbols.notifications_rounded,
+      AppIcons.notification,
       l.metaverse_pluginNotifications,
       l.metaverse_permissionNotificationNote,
     ),
     MetaversePluginPermission.links => (
-      Symbols.link_rounded,
+      AppIcons.link,
       l.metaverse_permissionLinks,
       manifest.linkHosts.join(' · '),
     ),
     MetaversePluginPermission.publicImages => (
-      Symbols.image_rounded,
+      AppIcons.photo,
       l.metaverse_permissionImages,
       l.metaverse_pluginPublicImages,
     ),
@@ -236,7 +236,7 @@ Future<bool> showMetaversePermissionRequest(
                         p,
                       );
                       return ListTile(
-                        leading: Icon(icon, color: context.emphasis.accent),
+                        leading: AppIcon(icon, color: context.emphasis.accent),
                         title: Text(title),
                         subtitle: note == null ? null : Text(note),
                       );

@@ -59,7 +59,7 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
     final notices = <Widget>[
       if (detail.slowModeSeconds > 0 && !detail.closed)
         _NoticeRow(
-          icon: Symbols.hourglass_top_rounded,
+          icon: AppIcons.hourglass,
           text: l10n.topicDetail_slowModeNotice(
             _formatDuration(context, Duration(seconds: detail.slowModeSeconds)),
           ),
@@ -67,12 +67,12 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
       if (timerText != null)
         Tooltip(
           message: TimeUtils.formatTooltipTime(timer!.executeAt),
-          child: _NoticeRow(icon: Symbols.schedule_rounded, text: timerText),
+          child: _NoticeRow(icon: AppIcons.clock, text: timerText),
         ),
       // 该字段由服务端按审核权限下发，不能从个人待审回复数量推导。
       if (detail.queuedPostsCount > 0)
         _NoticeRow(
-          icon: Symbols.pending_actions_rounded,
+          icon: AppIcons.pending,
           text: l10n.topicDetail_queuedPostsNotice(detail.queuedPostsCount),
         ),
     ];
@@ -166,7 +166,7 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
 class _NoticeRow extends StatelessWidget {
   const _NoticeRow({required this.icon, required this.text});
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String text;
 
   @override
@@ -178,7 +178,7 @@ class _NoticeRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ExcludeSemantics(
-            child: Icon(
+            child: AppIcon(
               icon,
               size: 20,
               color: theme.colorScheme.onSurfaceVariant,

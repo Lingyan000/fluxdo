@@ -78,7 +78,7 @@ Future<void> showFollowingFeedLegacyUsers(
     footer: Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
       child: FilledButton.icon(
-        icon: const Icon(Symbols.content_copy_rounded),
+        icon: AppIcon(AppIcons.copy),
         label: Text(context.l10n.followingFeed_copyLegacyUsers),
         onPressed: users.isEmpty ? null : () async {
           await Clipboard.setData(ClipboardData(text: users.join('\n')));
@@ -107,7 +107,7 @@ Future<void> showFollowingFeedLegacyUsers(
         return ListTile(
           leading: SmartAvatar(radius: 20, fallbackText: username),
           title: Text(username),
-          trailing: const Icon(Symbols.chevron_right_rounded),
+          trailing: AppIcon(AppIcons.chevronRight),
           onTap: () => Navigator.of(context).pop(username),
         );
       },

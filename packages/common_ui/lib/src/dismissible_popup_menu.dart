@@ -69,7 +69,7 @@ class MenuQuickAction {
     this.submenu,
   }) : assert(onTap != null || submenu != null, 'onTap 和 submenu 至少要提供一个');
 
-  final IconData icon;
+  final Object icon;
   final VoidCallback? onTap;
   final String? tooltip;
   final bool enabled;
@@ -88,7 +88,7 @@ class MenuQuickActionSubmenu {
     this.labelColor,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final List<MenuQuickActionSubmenuChild> children;
   final Color? iconColor;
@@ -104,7 +104,7 @@ class MenuQuickActionSubmenuChild {
     this.selected = false,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final VoidCallback onTap;
   final String? subtitle;
@@ -205,7 +205,7 @@ class _QuickActionButton extends StatelessWidget {
           child: SizedBox(
             width: 40,
             height: 40,
-            child: Icon(
+            child: AppIcon(
               action.icon,
               size: 20,
               fill: action.active ? 1 : 0,
@@ -386,7 +386,7 @@ class ExpandablePopupMenuEntry<T> extends PopupMenuEntry<T> {
     this.labelColor,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final List<ExpandableMenuChild<T>> children;
   final Color? iconColor;
@@ -413,7 +413,7 @@ class ExpandableMenuChild<T> {
   });
 
   final T value;
-  final IconData icon;
+  final Object icon;
   final String label;
   final String? subtitle;
   final bool selected;
@@ -481,7 +481,7 @@ class _ExpandableHeader extends StatelessWidget {
     this.trailing,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final Color iconColor;
   final Color labelColor;
@@ -496,7 +496,7 @@ class _ExpandableHeader extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           children: [
-            Icon(icon, size: 20, color: iconColor),
+            AppIcon(icon, size: 20, color: iconColor),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -521,10 +521,8 @@ class _SubmenuChevron extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool rtl = Directionality.of(context) == TextDirection.rtl;
-    final Widget icon = Icon(
-      rtl
-          ? Symbols.keyboard_arrow_left_rounded
-          : Symbols.keyboard_arrow_right_rounded,
+    final Widget icon = AppIcon(
+      rtl ? AppIcons.chevronLeft : AppIcons.chevronRight,
       size: 20,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
@@ -546,7 +544,7 @@ class _SubmenuRowTile extends StatelessWidget {
     this.subtitle,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final String? subtitle;
   final bool selected;
@@ -566,7 +564,7 @@ class _SubmenuRowTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             children: [
-              Icon(icon, size: 20, fill: selected ? 1 : 0, color: fg),
+              AppIcon(icon, size: 20, fill: selected ? 1 : 0, color: fg),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -595,8 +593,8 @@ class _SubmenuRowTile extends StatelessWidget {
                 ),
               ),
               if (selected)
-                Icon(
-                  Symbols.check_rounded,
+                AppIcon(
+                  AppIcons.check,
                   size: 18,
                   color: context.emphasis.selected,
                 ),
@@ -626,7 +624,7 @@ class _SubmenuRoute extends PopupRoute<void>
     this.reducedMotion = false,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final Color? iconColor;
   final Color? labelColor;
@@ -1992,7 +1990,7 @@ class _SwipeDismissiblePopupMenuButtonState<T>
     }
 
     return IconButton(
-      icon: widget.icon ?? const Icon(Symbols.more_vert_rounded),
+      icon: widget.icon ?? AppIcon(AppIcons.moreVert),
       padding: widget.padding,
       splashRadius: widget.splashRadius,
       iconSize: widget.iconSize ?? popupMenuTheme.iconSize ?? iconTheme.size,
@@ -2018,7 +2016,7 @@ class _SwipeDismissiblePopupMenuButtonState<T>
 ///   menu 缩放 + 蒙层。
 Future<void> showAnchoredSubmenu({
   required BuildContext context,
-  required IconData icon,
+  required Object icon,
   required String label,
   required List<MenuQuickActionSubmenuChild> children,
   Color? iconColor,
@@ -2036,7 +2034,7 @@ Future<void> showAnchoredSubmenu({
 
 Future<void> _showAnchoredSubmenu({
   required BuildContext context,
-  required IconData icon,
+  required Object icon,
   required String label,
   required List<MenuQuickActionSubmenuChild> children,
   Color? iconColor,

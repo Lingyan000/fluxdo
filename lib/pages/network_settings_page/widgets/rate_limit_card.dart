@@ -95,8 +95,8 @@ class _RateLimitCardState extends ConsumerState<RateLimitCard> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
-                  Icon(
-                    Symbols.tune_rounded,
+                  AppIcon(
+                    AppIcons.tune,
                     size: 18,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -110,8 +110,8 @@ class _RateLimitCardState extends ConsumerState<RateLimitCard> {
                   AnimatedRotation(
                     turns: advancedOpen ? 0.5 : 0,
                     duration: const Duration(milliseconds: 180),
-                    child: Icon(
-                      Symbols.expand_more_rounded,
+                    child: AppIcon(
+                      AppIcons.chevronDown,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
@@ -130,7 +130,7 @@ class _RateLimitCardState extends ConsumerState<RateLimitCard> {
               child: Column(
                 children: [
                   _SliderTile(
-                    icon: Symbols.swap_horiz_rounded,
+                    icon: AppIcons.swap,
                     label: l10n.networkSettings_maxConcurrent,
                     helper: l10n.networkSettings_maxConcurrentDesc,
                     value: prefs.maxConcurrent,
@@ -140,7 +140,7 @@ class _RateLimitCardState extends ConsumerState<RateLimitCard> {
                   ),
                   const Divider(height: 1, indent: 56),
                   _SliderTile(
-                    icon: Symbols.speed_rounded,
+                    icon: AppIcons.speed,
                     label: l10n.networkSettings_maxPerWindow,
                     helper: l10n.networkSettings_maxPerWindowDesc,
                     value: prefs.maxPerWindow,
@@ -150,7 +150,7 @@ class _RateLimitCardState extends ConsumerState<RateLimitCard> {
                   ),
                   const Divider(height: 1, indent: 56),
                   _SliderTile(
-                    icon: Symbols.timer_rounded,
+                    icon: AppIcons.timer,
                     label: l10n.networkSettings_windowSeconds,
                     helper: l10n.networkSettings_windowSecondsDesc,
                     value: prefs.windowSeconds,
@@ -255,7 +255,7 @@ class _Header extends StatelessWidget {
           IconButton(
             tooltip: context.l10n.networkSettings_rateLimitReset,
             onPressed: onReset,
-            icon: const Icon(Symbols.restore_rounded, size: 20),
+            icon: AppIcon(AppIcons.history, size: 20),
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ],
@@ -329,7 +329,7 @@ class _PresetSelector extends StatelessWidget {
 }
 
 class _SliderTile extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final String? helper;
   final int value;
@@ -359,7 +359,7 @@ class _SliderTile extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 14),
-            child: Icon(
+            child: AppIcon(
               icon,
               size: 22,
               color: theme.colorScheme.onSurfaceVariant,

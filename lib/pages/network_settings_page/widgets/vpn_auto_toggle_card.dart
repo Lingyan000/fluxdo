@@ -34,8 +34,8 @@ class VpnAutoToggleCard extends StatelessWidget {
             M3eSwitchListTile(
               title: Text(context.l10n.vpnToggle_title),
               subtitle: Text(context.l10n.vpnToggle_subtitle),
-              secondary: Icon(
-                Symbols.swap_horiz_rounded,
+              secondary: AppIcon(
+                AppIcons.swap,
                 fill: enabled ? 1 : 0,
                 color: enabled
                     ? context.emphasis.selected
@@ -46,7 +46,7 @@ class VpnAutoToggleCard extends StatelessWidget {
             ),
             if (enabled)
               ListTile(
-                leading: const Icon(Symbols.rule_rounded),
+                leading: AppIcon(AppIcons.checklist),
                 title: Text(context.l10n.vpnToggle_detectionMode),
                 subtitle: Text(_detectionDescription(context, service)),
                 trailing: SwipeDismissiblePopupMenuButton<VpnDetectionMode>(
@@ -63,8 +63,8 @@ class VpnAutoToggleCard extends StatelessWidget {
                         child: Row(
                           children: [
                             if (mode == service.detectionMode)
-                              Icon(
-                                Symbols.check_rounded,
+                              AppIcon(
+                                AppIcons.check,
                                 size: 18,
                                 color: context.emphasis.selected,
                               )
@@ -86,7 +86,7 @@ class VpnAutoToggleCard extends StatelessWidget {
                       children: [
                         Text(_detectionLabel(context, service.detectionMode)),
                         const SizedBox(width: 4),
-                        const Icon(Symbols.arrow_drop_down_rounded, size: 20),
+                        AppIcon(AppIcons.chevronDown, size: 20),
                       ],
                     ),
                   ),
@@ -100,8 +100,8 @@ class VpnAutoToggleCard extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.vpn_lock_rounded,
+                    AppIcon(
+                      AppIcons.privacy,
                       fill: vpnActive ? 1 : 0,
                       size: 16,
                       color: vpnActive
@@ -132,8 +132,8 @@ class VpnAutoToggleCard extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Symbols.info_rounded,
+                    AppIcon(
+                      AppIcons.about,
                       size: 16,
                       color: context.emphasis.accent,
                     ),

@@ -138,8 +138,8 @@ class AiShareImageWidget extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        Icon(
-          Symbols.auto_awesome_rounded,
+        AppIcon(
+          AppIcons.assistant,
           size: 16,
           color: textColor.withValues(alpha: 0.5),
         ),
@@ -180,8 +180,8 @@ class AiShareImageWidget extends StatelessWidget {
     final isUser = message.role == ChatRole.user;
     return Row(
       children: [
-        Icon(
-          isUser ? Symbols.person_rounded : Symbols.auto_awesome_rounded,
+        AppIcon(
+          isUser ? AppIcons.profile : AppIcons.assistant,
           size: 14,
           color: secondaryTextColor,
         ),
@@ -290,18 +290,16 @@ class AiShareImageWidget extends StatelessWidget {
         // 生成标识
         Row(
           children: [
-            Icon(
-              Symbols.auto_awesome_rounded,
-              size: 12,
-              color: secondaryTextColor,
-            ),
+            AppIcon(AppIcons.assistant, size: 12, color: secondaryTextColor),
             const SizedBox(width: 4),
-            Text(
-              S.current.share_generatedByAi,
-              style: TextStyle(fontSize: 11, color: secondaryTextColor),
+            Expanded(
+              child: Text(
+                S.current.share_generatedByAi,
+                style: TextStyle(fontSize: 11, color: secondaryTextColor),
+              ),
             ),
             if (time.isNotEmpty) ...[
-              const Spacer(),
+              const SizedBox(width: 4),
               Text(
                 time,
                 style: TextStyle(fontSize: 11, color: secondaryTextColor),
@@ -313,7 +311,7 @@ class AiShareImageWidget extends StatelessWidget {
         // 链接
         Row(
           children: [
-            Icon(Symbols.link_rounded, size: 12, color: secondaryTextColor),
+            AppIcon(AppIcons.link, size: 12, color: secondaryTextColor),
             const SizedBox(width: 4),
             Expanded(
               child: Text(

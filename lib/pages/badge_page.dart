@@ -1,12 +1,10 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart' hide Badge;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../models/badge.dart';
 import '../services/discourse/discourse_service.dart';
 import '../widgets/common/relative_time_text.dart';
-import '../utils/font_awesome_helper.dart';
 import '../services/discourse_cache_manager.dart';
 import '../utils/url_helper.dart';
 import '../widgets/common/error_view.dart';
@@ -131,8 +129,8 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                     sliver: SliverToBoxAdapter(
                       child: Row(
                         children: [
-                          Icon(
-                            Symbols.group_rounded,
+                          AppIcon(
+                            AppIcons.people,
                             color: context.emphasis.accent,
                             size: 22,
                           ),
@@ -180,8 +178,8 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(
-                                  Symbols.person_off_rounded,
+                                AppIcon(
+                                  AppIcons.people,
                                   size: 48,
                                   color: Theme.of(context).colorScheme.outline
                                       .withValues(alpha: 0.5),
@@ -256,6 +254,9 @@ class _BadgePageState extends ConsumerState<BadgePage> {
   }
 
   Widget _buildLargeBadgeIcon(Badge badge, Color color) {
+    Widget fallback() =>
+        BadgeUIUtils.buildBadgeIcon(badge.icon, size: 100, color: color);
+
     if (badge.imageUrl != null && badge.imageUrl!.isNotEmpty) {
       return Image(
         image: discourseImageProvider(
@@ -264,17 +265,10 @@ class _BadgePageState extends ConsumerState<BadgePage> {
         width: 100,
         height: 100,
         fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => _buildIconFallback(badge, color, 100),
+        errorBuilder: (_, _, _) => fallback(),
       );
     }
-    return _buildIconFallback(badge, color, 100);
-  }
-
-  Widget _buildIconFallback(Badge badge, Color color, double size) {
-    final iconData = badge.icon != null && badge.icon!.isNotEmpty
-        ? (FontAwesomeHelper.getIcon(badge.icon!) ?? FontAwesomeIcons.medal)
-        : FontAwesomeIcons.medal;
-    return FaIcon(iconData, size: size, color: color);
+    return fallback();
   }
 }
 
@@ -394,8 +388,8 @@ class _BadgeInfoCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
-                Symbols.emoji_events_rounded,
+              AppIcon(
+                AppIcons.trophy,
                 size: 20,
                 color: theme.colorScheme.secondary,
               ),
@@ -479,15 +473,15 @@ class _UserBadgeItem extends StatelessWidget {
                       ),
                       if (user.admin == true) ...[
                         const SizedBox(width: 4),
-                        Icon(
-                          Symbols.shield_rounded,
+                        AppIcon(
+                          AppIcons.shield,
                           size: 14,
                           color: context.appColors.red.shade700,
                         ),
                       ] else if (user.moderator == true) ...[
                         const SizedBox(width: 4),
-                        Icon(
-                          Symbols.shield_rounded,
+                        AppIcon(
+                          AppIcons.shield,
                           size: 14,
                           color: context.appColors.blue.shade700,
                         ),
@@ -523,8 +517,8 @@ class _UserBadgeItem extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          Icon(
-                            Symbols.article_rounded,
+                          AppIcon(
+                            AppIcons.article,
                             size: 14,
                             color: context.emphasis.accent,
                           ),

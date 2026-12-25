@@ -637,8 +637,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
           if (isDeletedPlaceholder)
             SizedBox(
               width: metrics.gutterWidth,
-              child: Icon(
-                Symbols.delete_rounded,
+              child: AppIcon(
+                AppIcons.trash,
                 size: 14,
                 color: theme.colorScheme.onSurfaceVariant.withValues(
                   alpha: 0.4,
@@ -659,8 +659,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
           width: metrics.gutterWidth,
           height: metrics.avatarSize,
           child: Center(
-            child: Icon(
-              Symbols.delete_rounded,
+            child: AppIcon(
+              AppIcons.trash,
               size: 18,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
             ),
@@ -1203,8 +1203,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
         ],
         if (post.replyToPostNumber > 0 && post.replyToUser != null) ...[
           const SizedBox(width: 4),
-          Icon(
-            Symbols.subdirectory_arrow_right_rounded,
+          AppIcon(
+            AppIcons.nestedReply,
             size: 13,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
           ),
@@ -1476,8 +1476,8 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.subdirectory_arrow_right_rounded,
+              AppIcon(
+                AppIcons.nestedReply,
                 size: 14,
                 color: context.emphasis.accent,
               ),

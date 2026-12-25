@@ -271,7 +271,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
             textAlignVertical: TextAlignVertical.center,
             decoration: InputDecoration(
               hintText: context.l10n.forumPrefs_search,
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: 16,
@@ -280,7 +280,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                   ? null
                   : IconButton(
                       tooltip: context.l10n.common_clear,
-                      icon: const Icon(Symbols.close_rounded, size: 20),
+                      icon: AppIcon(AppIcons.close, size: 20),
                       onPressed: () {
                         _searchController.clear();
                         setState(() => _query = '');
@@ -298,7 +298,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
             for (final section in _sections)
               ListTile(
                 key: ValueKey(section),
-                leading: Icon(
+                leading: AppIcon(
                   preferenceSectionIcon(section),
                   color: context.emphasis.accent,
                 ),
@@ -313,7 +313,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                   overflow: TextOverflow.ellipsis,
                   style: compact ? Theme.of(context).textTheme.bodySmall : null,
                 ),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+                trailing: AppIcon(AppIcons.chevronRight, size: 20),
                 onTap: _saving || _operationBusy
                     ? null
                     : () => _select(section),
@@ -323,7 +323,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
       ),
       if (_sections.isEmpty)
         AppEmptyState(
-          icon: const Icon(Symbols.search_rounded),
+          icon: AppIcon(AppIcons.magnifier),
           title: context.l10n.search_noResults,
         ),
     ],
@@ -334,7 +334,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
     Widget Function(ForumPreferenceField) control,
   ) => SettingsGroup(
     title: fields.first.group,
-    icon: Symbols.image_rounded,
+    icon: AppIcons.photo,
     wrapInCard: false,
     items: [
       CustomModel(
@@ -416,7 +416,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                   children: [
                     Row(
                       children: [
-                        Icon(
+                        AppIcon(
                           preferenceSectionIcon(section),
                           color: context.emphasis.accent,
                         ),
@@ -469,12 +469,12 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                   if (_loadError != null)
                     SettingsGroup(
                       title: '',
-                      icon: Symbols.error_rounded,
+                      icon: AppIcons.error,
                       items: [
                         ActionModel(
                           id: 'forum-reload',
                           title: ErrorUtils.getErrorInfo(_loadError!).message,
-                          icon: Symbols.refresh_rounded,
+                          icon: AppIcons.reload,
                           onTap: (_, _) => _load(preserveDraft: true),
                         ),
                       ],
@@ -580,7 +580,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
         : null,
     icon: _saving
         ? const LoadingSpinner(size: 18)
-        : const Icon(Symbols.check_rounded, size: 18),
+        : AppIcon(AppIcons.check, size: 18),
     label: Text(
       _saving ? context.l10n.common_loading : context.l10n.common_save,
     ),
@@ -609,7 +609,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
             );
           } else if (!_data!.canEdit) {
             body = AppEmptyState(
-              icon: const Icon(Symbols.lock_rounded),
+              icon: AppIcon(AppIcons.topicClosed),
               title: context.l10n.forumPrefs_readOnly,
             );
           } else {
@@ -629,10 +629,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               ),
               emptyPane: PageBackdrop(
                 child: AppEmptyState(
-                  icon: const AppEmptyIcon(
-                    Symbols.settings_rounded,
-                    detail: true,
-                  ),
+                  icon: AppEmptyIcon(AppIcons.settings, detail: true),
                   title: context.l10n.settings_selectHint,
                 ),
               ),

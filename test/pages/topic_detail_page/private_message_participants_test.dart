@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../helpers/app_icon_finder.dart';
 
 const _params = TopicDetailParams(42);
 
@@ -201,7 +204,7 @@ void main() {
     expect(nextAvatar.left, greaterThan(firstAvatar.left));
     expect(nextAvatar.left, lessThan(firstAvatar.right));
     final namesRect = tester.getRect(find.text(names));
-    final arrow = tester.getRect(find.byIcon(Icons.chevron_right_rounded));
+    final arrow = tester.getRect(findAppIcon(AppIcons.chevronRight));
     expect(namesRect.left, greaterThan(nextAvatar.right));
     expect(arrow.left - namesRect.right, inInclusiveRange(0, 6));
     final entry = tester.getRect(find.byTooltip('会话成员'));
@@ -258,7 +261,7 @@ void main() {
       isTrue,
     );
     final extra = tester.getRect(find.text('+3'));
-    final arrow = tester.getRect(find.byIcon(Icons.chevron_right_rounded));
+    final arrow = tester.getRect(findAppIcon(AppIcons.chevronRight));
     final entry = tester.getRect(find.byTooltip('会话成员'));
     expect(tester.getRect(names).right, lessThanOrEqualTo(extra.left));
     expect(arrow.left - extra.right, inInclusiveRange(0, 6));
@@ -372,7 +375,7 @@ void main() {
 
     final sheet = find.byType(AppSheetScaffold);
     expect(tester.widget<AppSheetScaffold>(sheet).showDragHandle, isTrue);
-    final searchIcon = find.byIcon(Icons.search_rounded);
+    final searchIcon = findAppIcon(AppIcons.magnifier);
     final iconCenter = tester.getCenter(searchIcon).dy;
     final hint = find.text('搜索用户或群组');
     expect(tester.getCenter(hint).dy, closeTo(iconCenter, 1));

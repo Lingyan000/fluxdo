@@ -353,8 +353,8 @@ class FluxdoRenderCallbacks {
       width: size,
       height: size,
       gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Icon(
-        Symbols.broken_image_rounded,
+      errorBuilder: (_, _, _) => AppIcon(
+        AppIcons.imageBroken,
         size: size,
         color: Theme.of(ctx).colorScheme.outline,
       ),
@@ -946,8 +946,8 @@ class FluxdoRenderCallbacks {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : Icon(
-                                Symbols.broken_image_rounded,
+                            : AppIcon(
+                                AppIcons.imageBroken,
                                 color: Theme.of(context).colorScheme.outline,
                                 size: 24,
                               ),
@@ -1489,7 +1489,7 @@ class FluxdoRenderCallbacks {
                     errorBuilder: ImageCaptureScope.active(lbCtx)
                         ? (context) => ImageCaptureScope.placeholder(
                             context,
-                            const Icon(Symbols.broken_image_rounded),
+                            AppIcon(AppIcons.imageBroken),
                             failed: true,
                           )
                         : null,
@@ -1960,7 +1960,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Symbols.error_rounded, color: theme.colorScheme.error),
+            AppIcon(AppIcons.error, color: theme.colorScheme.error),
             const SizedBox(height: 8),
             Text(
               S.current.codeBlock_chartLoadFailed,
@@ -1969,7 +1969,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
             const SizedBox(height: 8),
             TextButton.icon(
               onPressed: retry,
-              icon: const Icon(Symbols.refresh_rounded, size: 16),
+              icon: AppIcon(AppIcons.reload, size: 16),
               label: Text(S.current.common_retry),
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -2032,10 +2032,10 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                       children: [
                         BlurReplaceSwitcher(
                           preset: BlurTransitionPreset.micro,
-                          child: Icon(
+                          child: AppIcon(
                             _showCode
-                                ? Symbols.auto_graph_rounded
-                                : Symbols.code_rounded,
+                                ? AppIcons.trend
+                                : AppIcons.sourceCode,
                             key: ValueKey(_showCode),
                             size: 16,
                             color: theme.colorScheme.onSurface.withValues(
@@ -2072,8 +2072,8 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(6),
-                      child: Icon(
-                        Symbols.pan_zoom_rounded,
+                      child: AppIcon(
+                        AppIcons.zoomIn,
                         size: 16,
                         color: theme.colorScheme.onSurface.withValues(
                           alpha: 0.7,
@@ -2384,8 +2384,8 @@ class _VideoErrorFallback extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.videocam_off_rounded,
+            AppIcon(
+              AppIcons.videoOff,
               size: 32,
               color: theme.colorScheme.outline,
             ),

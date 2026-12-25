@@ -152,7 +152,7 @@ class _ContentDisplayStyleSettingsPageState
         _buildSectionHeader(
           theme,
           l10n.contentDisplayStyle_preview,
-          Symbols.preview_rounded,
+          AppIcons.preview,
         ),
         const SizedBox(height: 12),
         _buildPreviewCard(context, theme, style),
@@ -161,7 +161,7 @@ class _ContentDisplayStyleSettingsPageState
         _buildSectionHeader(
           theme,
           l10n.contentDisplayStyle_tableGroup,
-          Symbols.table_chart_rounded,
+          AppIcons.cards,
         ),
         const SizedBox(height: 12),
         SegmentedCardGroup(
@@ -226,7 +226,7 @@ class _ContentDisplayStyleSettingsPageState
             onPressed: style.isDefault
                 ? null
                 : () => _update(ContentDisplayStyle.defaults),
-            icon: const Icon(Symbols.restart_alt_rounded),
+            icon: AppIcon(AppIcons.reset),
             label: Text(l10n.contentDisplayStyle_resetDefault),
           ),
         ),
@@ -292,10 +292,10 @@ class _ContentDisplayStyleSettingsPageState
     );
   }
 
-  Widget _buildSectionHeader(ThemeData theme, String title, IconData icon) {
+  Widget _buildSectionHeader(ThemeData theme, String title, AppIconSpec icon) {
     return Row(
       children: [
-        Icon(icon, size: 18, color: context.emphasis.accent),
+        AppIcon(icon, size: 18, color: context.emphasis.accent),
         const SizedBox(width: 8),
         Text(
           title,

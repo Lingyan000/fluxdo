@@ -204,10 +204,10 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       key: _selected == 'input' ? _selectedKey : null,
                       selected: _selected == 'input',
                       selectedTileColor: _highlight(context),
-                      leading: Icon(
+                      leading: AppIcon(
                         target?.isSearch == true
-                            ? Symbols.search_rounded
-                            : Symbols.language_rounded,
+                            ? AppIcons.magnifier
+                            : AppIcons.network,
                       ),
                       title: Text(
                         text,
@@ -221,7 +221,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                             ? l10n.webview_searchWith(engine.label)
                             : l10n.webview_go,
                       ),
-                      trailing: const Icon(Symbols.arrow_forward_rounded),
+                      trailing: AppIcon(AppIcons.forward),
                       onTap: target == null ? null : () => onNavigate(text),
                     ),
                   ),
@@ -238,7 +238,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       ),
                       minLeadingWidth: 24,
                       horizontalTitleGap: 12,
-                      leading: const Icon(Symbols.link_rounded),
+                      leading: AppIcon(AppIcons.link),
                       onTap: onReturnToPage,
                       title: Text(
                         currentTitle.isEmpty
@@ -255,7 +255,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       trailing: IconButton(
                         tooltip: l10n.common_copyLink,
                         onPressed: onCopyCurrent,
-                        icon: const Icon(Symbols.content_copy_rounded),
+                        icon: AppIcon(AppIcons.copy),
                       ),
                     ),
                   ),
@@ -267,7 +267,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       context,
                       item.title,
                       item.url,
-                      Symbols.star_rounded,
+                      AppIcons.star,
                     ),
                 ],
                 if (recent.isNotEmpty) ...[
@@ -278,7 +278,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       context,
                       item.title,
                       item.url,
-                      Symbols.history_rounded,
+                      AppIcons.history,
                     ),
                 ],
                 if (!compact &&
@@ -292,8 +292,8 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                     ),
                     child: Column(
                       children: [
-                        Icon(
-                          Symbols.travel_explore_rounded,
+                        AppIcon(
+                          AppIcons.compass,
                           size: 48,
                           color: context.emphasis.accent,
                         ),
@@ -360,7 +360,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
       icon: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Symbols.search_rounded, size: 16),
+          AppIcon(AppIcons.magnifier, size: 16),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -371,7 +371,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
             ),
           ),
           const SizedBox(width: 4),
-          const Icon(Symbols.expand_more_rounded, size: 16),
+          AppIcon(AppIcons.chevronDown, size: 16),
         ],
       ),
     );
@@ -390,7 +390,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     BuildContext context,
     String title,
     String url,
-    IconData icon,
+    AppIconSpec icon,
   ) => ListTile(
     key: _selected == url ? _selectedKey : null,
     selected: _selected == url,
@@ -401,7 +401,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     shape: RoundedRectangleBorder(
       borderRadius: context.shapes.borderRadius(16),
     ),
-    leading: Icon(icon, size: 22),
+    leading: AppIcon(icon, size: 22),
     title: Text(
       title.isEmpty ? browserDisplayHost(url) : title,
       maxLines: 1,
@@ -414,7 +414,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     ),
     trailing: IconButton(
       tooltip: context.l10n.webview_editAddress,
-      icon: const Icon(Symbols.north_west_rounded, size: 20),
+      icon: AppIcon(AppIcons.useSearchTerm, size: 20),
       onPressed: () => widget.onEdit(url),
     ),
     onTap: () => widget.onNavigate(url),

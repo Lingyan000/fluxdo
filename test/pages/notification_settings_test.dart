@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -460,11 +461,27 @@ void main() {
     final service = _NotificationService()
       ..level = TagNotificationLevel.watchingFirstPost;
     final container = await _pumpPage(tester, service);
+    final levels = [
+      ('静音', TagNotificationLevel.muted, AppIcons.notificationOff),
+      ('常规', TagNotificationLevel.regular, AppIcons.notification),
+      ('跟踪', TagNotificationLevel.tracking, AppIcons.notificationTracking),
+      ('关注', TagNotificationLevel.watching, AppIcons.notificationWatching),
+      (
+        '关注新话题',
+        TagNotificationLevel.watchingFirstPost,
+        AppIcons.notificationNewTopic,
+      ),
+    ];
 
     await tester.tap(_subscriptionButton());
     await tester.pumpAndSettle();
-    for (final label in ['静音', '常规', '跟踪', '关注', '关注新话题']) {
-      expect(find.widgetWithText(ListTile, label), findsOneWidget);
+    for (final (label, level, glyph) in levels) {
+      final tile = tester.widget<ListTile>(
+        find.widgetWithText(ListTile, label),
+      );
+      final icon = tile.leading! as AppIcon;
+      expect(icon.icon, same(glyph), reason: label);
+      expect(icon.fill, level == service.level ? 1 : 0, reason: label);
     }
     expect(find.text('此标签有新话题时通知'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -476,16 +493,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.writes, isEmpty);
 
-    for (final (label, level) in [
-      ('静音', TagNotificationLevel.muted),
-      ('常规', TagNotificationLevel.regular),
-      ('跟踪', TagNotificationLevel.tracking),
-      ('关注', TagNotificationLevel.watching),
-      ('关注新话题', TagNotificationLevel.watchingFirstPost),
-    ]) {
+    for (final (label, level, glyph) in levels) {
       await _selectLevel(tester, label);
       await tester.pumpAndSettle();
       expect(service.writes.last, ('开发', level));
+      final button = tester.widget<IconButton>(_subscriptionButton());
+      expect((button.icon as AppIcon).icon, same(glyph), reason: label);
       expect(
         find.byTooltip('${S.current.topic_notificationSettings}: $label'),
         findsOneWidget,

@@ -28,8 +28,8 @@ class CfVerifyCard extends ConsumerWidget {
     return SegmentedCardGroup(
       children: [
         M3eSwitchListTile(
-          secondary: Icon(
-            Symbols.shield_rounded,
+          secondary: AppIcon(
+            AppIcons.shield,
             color: autoEnabled
                 ? context.emphasis.selected
                 : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -43,8 +43,8 @@ class CfVerifyCard extends ConsumerWidget {
         ),
         if (CfAutoTap.isSupported)
           M3eSwitchListTile(
-            secondary: Icon(
-              Symbols.touch_app_rounded,
+            secondary: AppIcon(
+              AppIcons.fingerTap,
               color: autoTapEnabled
                   ? context.emphasis.selected
                   : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -60,7 +60,7 @@ class CfVerifyCard extends ConsumerWidget {
           leading: const ExcludeSemantics(child: CloudflareMark.icon()),
           title: Text(context.l10n.cfVerify_title),
           subtitle: Text(context.l10n.error_securityChallenge),
-          trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+          trailing: AppIcon(AppIcons.chevronRight, size: 20),
           onTap: () => _showManualVerify(context),
         ),
       ],

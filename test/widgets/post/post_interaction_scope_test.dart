@@ -17,6 +17,7 @@ import 'package:fluxdo/widgets/post/post_item/widgets/post_solution_banner.dart'
 import 'package:fluxdo/widgets/post/post_links.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/app_icon_finder.dart';
 
 Post _post(String html, {int id = 1}) => Post.fromJson({
   'id': id,
@@ -107,18 +108,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(t.codeBlock_expand));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Symbols.wrap_text_rounded));
+    await tester.tap(findAppIcon(AppIcons.wrapText));
     await tester.pumpAndSettle();
     await tester.pumpWidget(_app(post, visible: false));
     await tester.pumpWidget(_app(post));
-    expect(find.byIcon(Symbols.unfold_less_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.fold), findsOneWidget);
     expect(
       tester
           .widget<VirtualizedCodeView>(find.byType(VirtualizedCodeView))
           .wrapWidth,
       isNotNull,
     );
-    await tester.tap(find.byIcon(Symbols.unfold_less_rounded));
+    await tester.tap(findAppIcon(AppIcons.fold));
     await tester.pumpAndSettle();
     await tester.pumpWidget(_app(post, visible: false));
     await tester.pumpWidget(_app(post));
@@ -151,7 +152,7 @@ void main() {
     await tester.tap(find.text('乙'));
     await tester.pumpWidget(_app(post, visible: false));
     await tester.pumpWidget(_app(post));
-    expect(find.byIcon(Symbols.check_box_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.boxChecked), findsOneWidget);
     expect(post.pollsVotes, isNull);
     await tester.tap(find.text(t.poll_viewResults));
     await tester.pumpAndSettle();
@@ -159,18 +160,18 @@ void main() {
     await tester.pumpWidget(_app(post, visible: false));
     await tester.pumpWidget(_app(post));
     expect(find.text(t.poll_percentage), findsOneWidget);
-    expect(find.byIcon(Symbols.check_circle_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.checkCircle), findsNothing);
     expect(post.pollsVotes, isNull);
 
     // 同一份正文收到新的服务端投票记录后，旧草稿必须失效。
     await tester.pumpWidget(_app(post, visible: false));
     post.applyPollUpdate('poll', post.polls!.single, ['a']);
     await tester.pumpWidget(_app(post));
-    expect(find.byIcon(Symbols.check_circle_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.checkCircle), findsOneWidget);
     await tester.tap(find.text(t.poll_vote));
     await tester.pumpAndSettle();
     expect(
-      tester.getCenter(find.byIcon(Symbols.check_box_rounded)).dy,
+      tester.getCenter(findAppIcon(AppIcons.boxChecked)).dy,
       closeTo(tester.getCenter(find.text('甲')).dy, 1),
     );
   });
@@ -199,7 +200,7 @@ void main() {
     await tester.pumpWidget(build());
     expect(find.text(t.post_moreLinks(1)), findsNothing);
     expect(
-      find.byIcon(Symbols.subdirectory_arrow_right_rounded),
+      findAppIcon(AppIcons.nestedReply),
       findsNWidgets(6),
     );
   });
@@ -253,7 +254,7 @@ void main() {
       ),
     );
     await tester.pumpWidget(build());
-    await tester.tap(find.byIcon(Symbols.chevron_right_rounded));
+    await tester.tap(findAppIcon(AppIcons.chevronRight));
     await tester.pumpAndSettle();
     expect(find.text('2 / 11'), findsOneWidget);
     await tester.pumpWidget(_app(post, visible: false));

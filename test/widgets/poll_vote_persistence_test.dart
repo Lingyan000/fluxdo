@@ -12,6 +12,7 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/content/discourse_html_content/builders/poll_builder.dart';
+import '../helpers/app_icon_finder.dart';
 
 void main() {
   Poll makePoll({required int voters, int votesA = 0, int votesB = 0}) {
@@ -150,9 +151,9 @@ void main() {
 
       expect(find.byType(LinearProgressIndicator), findsNWidgets(2),
           reason: 'hasVoted=true 应显示条形结果,而不是选项列表');
-      expect(find.byIcon(Symbols.check_circle_rounded), findsOneWidget,
+      expect(findAppIcon(AppIcons.checkCircle), findsOneWidget,
           reason: '自己投的选项应有勾选标记');
-      expect(find.byIcon(Symbols.radio_button_unchecked_rounded), findsNothing,
+      expect(findAppIcon(AppIcons.radioButtonOff), findsNothing,
           reason: '不应回到未投票的选项界面');
     });
 
@@ -161,7 +162,7 @@ void main() {
       await tester.pump();
 
       expect(find.byType(LinearProgressIndicator), findsNothing);
-      expect(find.byIcon(Symbols.radio_button_unchecked_rounded),
+      expect(findAppIcon(AppIcons.radioButtonOff),
           findsNWidgets(2));
     });
   });

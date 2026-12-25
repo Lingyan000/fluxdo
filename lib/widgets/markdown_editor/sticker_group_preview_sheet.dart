@@ -170,12 +170,12 @@ class _SubscribeButton extends ConsumerWidget {
       child: isSubscribed
           ? OutlinedButton.icon(
               onPressed: () => notifier.unsubscribe(group.id),
-              icon: const Icon(Symbols.remove_rounded, size: 18),
+              icon: AppIcon(AppIcons.remove, size: 18),
               label: Text(S.current.sticker_removeGroup),
             )
           : FilledButton.icon(
               onPressed: () => notifier.subscribe(group),
-              icon: const Icon(Symbols.add_rounded, size: 18),
+              icon: AppIcon(AppIcons.add, size: 18),
               label: Text(S.current.sticker_addGroupCount(count)),
             ),
     );

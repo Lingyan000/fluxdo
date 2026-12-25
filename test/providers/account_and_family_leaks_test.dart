@@ -69,6 +69,8 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 User _makeUser(int id, String username, {int unread = 0}) {
   return User(
     id: id,
@@ -3268,9 +3270,14 @@ void main() {
         await tester.pumpAndSettle();
 
         // 1. A 点击更多菜单 -> 添加书签，挂起 bookmarkPost 请求
-        await tester.tap(find.byIcon(Symbols.more_horiz_rounded));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(PostFooterSection),
+            matching: findAppIcon(AppIcons.moreHoriz),
+          ),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(Symbols.bookmark_rounded));
+        await tester.tap(findAppIcon(AppIcons.bookmark));
         await tester.pump();
         await bookmarkStarted.future;
 

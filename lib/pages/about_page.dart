@@ -199,7 +199,11 @@ class _AboutPageState extends State<AboutPage> {
     showAppDialog(
       context: context,
       builder: (context) => AlertDialog(
-        icon: Icon(Symbols.check_circle_rounded, size: 48, color: context.appColors.green),
+        icon: AppIcon(
+          AppIcons.checkCircle,
+          size: 48,
+          color: context.appColors.green,
+        ),
         title: Text(context.l10n.about_latestVersion),
         content: Text(context.l10n.about_noUpdateContent(currentVersion)),
         actions: [
@@ -216,7 +220,7 @@ class _AboutPageState extends State<AboutPage> {
     showAppDialog(
       context: context,
       builder: (context) => AlertDialog(
-        icon: Icon(Symbols.error_rounded, size: 48, color: context.appColors.red),
+        icon: AppIcon(AppIcons.error, size: 48, color: context.appColors.red),
         title: Text(context.l10n.about_checkUpdateFailed),
         content: Text(context.l10n.about_checkUpdateError(error)),
         actions: [
@@ -283,12 +287,12 @@ class _AboutPageState extends State<AboutPage> {
               children: [
                 _buildListTile(
                   context,
-                  icon: Symbols.update_rounded,
+                  icon: AppIcons.reload,
                   title: context.l10n.about_checkUpdate,
                   onTap: _checkForUpdate,
                 ),
                 M3eSwitchListTile(
-                  secondary: const Icon(Icons.science_outlined),
+                  secondary: AppIcon(AppIcons.lab),
                   title: Text(context.l10n.about_checkBetaUpdates),
                   value: _checkBetaUpdates ?? false,
                   onChanged: _checkBetaUpdates == null
@@ -297,7 +301,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.swap_horiz_rounded,
+                  icon: AppIcons.swap,
                   title: context.l10n.update_githubProxy,
                   subtitle: _githubProxy.isEmpty
                       ? context.l10n.update_githubProxyDirect
@@ -306,7 +310,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.description_rounded,
+                  icon: AppIcons.article,
                   title: context.l10n.about_openSourceLicense,
                   onTap: () => showLicensePage(
                     context: context,
@@ -339,7 +343,7 @@ class _AboutPageState extends State<AboutPage> {
                   ),
                 _buildListTile(
                   context,
-                  icon: Symbols.code_rounded,
+                  icon: AppIcons.sourceCode,
                   title: context.l10n.about_sourceCode,
                   subtitle: 'GitHub',
                   onTap: () => launchUrl(
@@ -349,7 +353,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.article_rounded,
+                  icon: AppIcons.article,
                   title: context.l10n.about_appLogs,
                   onTap: () => Navigator.push(
                     context,
@@ -359,7 +363,7 @@ class _AboutPageState extends State<AboutPage> {
                 // 性能诊断(开发者向工具,文案暂不接入 l10n)
                 _buildListTile(
                   context,
-                  icon: Symbols.speed_rounded,
+                  icon: AppIcons.speed,
                   title: '性能诊断',
                   onTap: () => Navigator.push(
                     context,
@@ -370,7 +374,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.bug_report_rounded,
+                  icon: AppIcons.debug,
                   title: context.l10n.about_feedback,
                   onTap: () => launchUrl(
                     Uri.parse('https://github.com/Lingyan000/fluxdo/issues'),
@@ -411,17 +415,24 @@ class _AboutPageState extends State<AboutPage> {
 
   Widget _buildListTile(
     BuildContext context, {
-    required IconData icon,
+    required AppIconSpec icon,
     required String title,
     String? subtitle,
     required VoidCallback onTap,
   }) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      leading: AppIcon(
+        icon,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
       title: Text(title),
       subtitle: subtitle != null ? Text(subtitle) : null,
-      trailing: Icon(Symbols.chevron_right_rounded, size: 20, color: context.appColors.grey),
+      trailing: AppIcon(
+        AppIcons.chevronRight,
+        size: 20,
+        color: context.appColors.grey,
+      ),
       onTap: onTap,
     );
   }

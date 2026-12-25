@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -76,11 +77,7 @@ Iterable<(ComposerBlockChoice, ComposerTool)> sourceSlashCommands(
           label: tool.hasMenu
               ? '${tool.label(s)} · ${item.title(s)}'
               : item.title(s),
-          icon:
-              item.sourceSymbol ??
-              item.symbol ??
-              item.slash?.icon ??
-              Icons.text_fields,
+          icon: item.icon,
           group: group.label,
           keywords: item.keywords,
         );
@@ -241,7 +238,7 @@ class SourceAutocomplete extends TextInputFormatter {
                   id: '#${item.ref}',
                   label: item.text,
                   description: item.secondaryText ?? '#${item.ref}',
-                  icon: Icons.tag_rounded,
+                  icon: AppIcons.tag,
                 ),
               );
             }
@@ -260,7 +257,7 @@ class SourceAutocomplete extends TextInputFormatter {
                 id: name,
                 label: name,
                 description: hit.matchedAlias,
-                icon: Icons.emoji_emotions_outlined,
+                icon: AppIcons.smile,
               ),
             );
           }

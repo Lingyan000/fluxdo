@@ -18,7 +18,6 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:app_icons/app_icons.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/s.dart';
@@ -269,11 +268,11 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
   Future<void> _showCursorMenu() async {
     final l10n = context.l10n;
     final entries = [
-      (l10n.composer_cursorLeft, Icons.arrow_back_rounded),
-      (l10n.composer_cursorRight, Icons.arrow_forward_rounded),
-      (l10n.composer_cursorUp, Icons.arrow_upward_rounded),
-      (l10n.composer_cursorDown, Icons.arrow_downward_rounded),
-      (l10n.composer_cursorSelect, Icons.select_all_rounded),
+      (l10n.composer_cursorLeft, AppIcons.back),
+      (l10n.composer_cursorRight, AppIcons.forward),
+      (l10n.composer_cursorUp, AppIcons.up),
+      (l10n.composer_cursorDown, AppIcons.down),
+      (l10n.composer_cursorSelect, AppIcons.selectAll),
     ];
     final picked = await showComposerActionMenu<int>(
       context: context,
@@ -283,12 +282,12 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
             value: i,
             child: Row(
               children: [
-                Icon(entries[i].$2, size: 20),
+                AppIcon(entries[i].$2, size: 20),
                 const SizedBox(width: 12),
                 Expanded(child: Text(entries[i].$1)),
                 if (i == 4 && _selecting)
-                  Icon(
-                    Icons.check,
+                  AppIcon(
+                    AppIcons.check,
                     size: 18,
                     color: context.emphasis.selected,
                   ),
@@ -368,13 +367,13 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
             ),
           ),
           child: _selecting
-              ? Icon(
-                  Symbols.text_select_start_rounded,
+              ? AppIcon(
+                  AppIcons.selectText,
                   size: 18,
                   color: context.emphasis.accent,
                 )
-              : FaIcon(
-                  FontAwesomeIcons.iCursor,
+              : AppIcon(
+                  AppIcons.cursor,
                   size: 16,
                   color: active
                       ? context.emphasis.selected

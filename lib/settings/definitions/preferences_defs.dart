@@ -34,14 +34,14 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
   return [
     SettingsGroup(
       title: l10n.preferences_basic,
-      icon: Symbols.tune_rounded,
+      icon: AppIcons.tune,
       items: [
         buildLanguageSetting(context),
         SwitchModel(
           id: 'anonymousShare',
           title: l10n.preferences_anonymousShare,
           subtitle: l10n.preferences_anonymousShareDesc,
-          icon: Symbols.visibility_off_rounded,
+          icon: AppIcons.anonymousShare,
           getValue: (ref) => ref.watch(preferencesProvider).anonymousShare,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setAnonymousShare(v),
@@ -50,7 +50,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'autoFillLogin',
           title: l10n.preferences_autoFillLogin,
           subtitle: l10n.preferences_autoFillLoginDesc,
-          icon: Symbols.password_rounded,
+          icon: AppIcons.password,
           getValue: (ref) => ref.watch(preferencesProvider).autoFillLogin,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setAutoFillLogin(v),
@@ -59,7 +59,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'homeRefreshButton',
           title: l10n.preferences_homeRefreshButton,
           subtitle: l10n.preferences_homeRefreshButtonDesc,
-          icon: Symbols.refresh_rounded,
+          icon: AppIcons.reload,
           getValue: (ref) => ref.watch(preferencesProvider).homeRefreshButton,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setHomeRefreshButton(v),
@@ -68,7 +68,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'clipboardTopicLinkDetection',
           title: l10n.preferences_clipboardTopicLinkDetection,
           subtitle: l10n.preferences_clipboardTopicLinkDetectionDesc,
-          icon: Symbols.content_paste_rounded,
+          icon: AppIcons.clipboard,
           getValue: (ref) =>
               ref.watch(preferencesProvider).clipboardTopicLinkDetection,
           onChanged: (ref, v) => ref
@@ -81,7 +81,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             id: 'defaultLinkSettings',
             title: l10n.settings_defaultLinks,
             subtitle: l10n.settings_defaultLinksDesc,
-            icon: Symbols.link_rounded,
+            icon: AppIcons.link,
             wrapSubtitle: true,
             onTap: (context, ref) async {
               final opened = await AppLinkService.openDefaultLinkSettings();
@@ -97,13 +97,13 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.preferences_contentFilter,
-      icon: Symbols.filter_alt_rounded,
+      icon: AppIcons.filter,
       items: [
         ActionModel(
           id: 'topicFilterKeywords',
           title: l10n.preferences_topicFilterKeywords,
           subtitle: l10n.preferences_topicFilterKeywordsDesc,
-          icon: Symbols.filter_alt_off_rounded,
+          icon: AppIcons.keywordFilter,
           wrapSubtitle: true,
           getDynamicSubtitle: (ref) {
             final count = ref
@@ -119,7 +119,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'blockedUsernames',
           title: l10n.preferences_blockedUsernames,
           subtitle: l10n.preferences_blockedUsernamesDesc,
-          icon: Symbols.person_off_rounded,
+          icon: AppIcons.ignoreUser,
           wrapSubtitle: true,
           getDynamicSubtitle: (ref) {
             final count = ref
@@ -137,7 +137,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'showFilterHint',
           title: l10n.preferences_showFilterHint,
           subtitle: l10n.preferences_showFilterHintDesc,
-          icon: Symbols.visibility_rounded,
+          icon: AppIcons.preview,
           getValue: (ref) => ref.watch(preferencesProvider).showFilterHint,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setShowFilterHint(v),
@@ -146,13 +146,13 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.preferences_interaction,
-      icon: Symbols.gesture_rounded,
+      icon: AppIcons.gesture,
       items: [
         ActionModel(
           id: 'miniAppEngine',
           title: l10n.miniApp_engine,
           subtitle: l10n.miniApp_engineSettingDescription,
-          icon: Symbols.apps_rounded,
+          icon: AppIcons.miniApps,
           getDynamicSubtitle: (ref) => miniAppEngineLabel(
             context,
             ref.watch(preferencesProvider).miniAppEngine,
@@ -175,7 +175,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             id: 'miniAppPullEnabled',
             title: l10n.miniApp_pullSetting,
             subtitle: l10n.miniApp_pullSettingDescription,
-            icon: Symbols.swipe_down_rounded,
+            icon: AppIcons.swipeDown,
             getValue: (ref) =>
                 ref.watch(preferencesProvider).miniAppPullEnabled,
             onChanged: (ref, v) =>
@@ -188,7 +188,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             id: 'portraitLock',
             title: l10n.preferences_portraitLock,
             subtitle: l10n.preferences_portraitLockDesc,
-            icon: Symbols.screen_lock_portrait_rounded,
+            icon: AppIcons.screenLock,
             getValue: (ref) => ref.watch(preferencesProvider).portraitLock,
             onChanged: (ref, v) =>
                 ref.read(preferencesProvider.notifier).setPortraitLock(v),
@@ -200,7 +200,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             id: 'exitOnSingleBack',
             title: l10n.preferences_exitOnSingleBack,
             subtitle: l10n.preferences_exitOnSingleBackDesc,
-            icon: Symbols.exit_to_app_rounded,
+            icon: AppIcons.logout,
             getValue: (ref) => ref.watch(preferencesProvider).exitOnSingleBack,
             onChanged: (ref, v) =>
                 ref.read(preferencesProvider.notifier).setExitOnSingleBack(v),
@@ -227,7 +227,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
                 ? l10n.imageViewer_directTextSelectDescMobileSystem
                 : l10n.imageViewer_directTextSelectDescMobile;
           },
-          icon: Symbols.document_scanner_rounded,
+          icon: AppIcons.scan,
           getValue: (ref) =>
               ref.watch(preferencesProvider).imageDirectTextSelect,
           onChanged: (ref, v) => ref
@@ -239,7 +239,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             id: 'ocrEngine',
             title: l10n.imageViewer_ocrEngine,
             subtitle: l10n.imageViewer_ocrEngineSystemDesc,
-            icon: Symbols.memory_rounded,
+            icon: AppIcons.chip,
             getDynamicSubtitle: (ref) =>
                 ref.watch(preferencesProvider).ocrEngine ==
                     OcrEnginePreference.system
@@ -265,8 +265,8 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
                               : l10n.imageViewer_ocrEngineLitertDesc,
                         ),
                         trailing: option == current
-                            ? Icon(
-                                Symbols.check_rounded,
+                            ? AppIcon(
+                                AppIcons.check,
                                 color: ctx.emphasis.accent,
                               )
                             : null,
@@ -288,13 +288,13 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.preferences_editor,
-      icon: Symbols.edit_note_rounded,
+      icon: AppIcons.draft,
       items: [
         SwitchModel(
           id: 'autoPanguSpacing',
           title: l10n.preferences_autoPanguSpacing,
           subtitle: l10n.preferences_autoPanguSpacingDesc,
-          icon: Symbols.auto_fix_high_rounded,
+          icon: AppIcons.mixOptimize,
           getValue: (ref) => ref.watch(preferencesProvider).autoPanguSpacing,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setAutoPanguSpacing(v),
@@ -303,7 +303,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'useRichComposer',
           title: l10n.preferences_useRichComposer,
           subtitle: l10n.preferences_useRichComposerDesc,
-          icon: Symbols.edit_document_rounded,
+          icon: AppIcons.compose,
           getValue: (ref) => ref.watch(preferencesProvider).useRichComposer,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setUseRichComposer(v),
@@ -312,7 +312,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'composerEnterSoftBreak',
           title: l10n.preferences_composerEnterSoftBreak,
           subtitle: l10n.preferences_composerEnterSoftBreakDesc,
-          icon: Symbols.keyboard_return_rounded,
+          icon: AppIcons.enter,
           getValue: (ref) =>
               ref.watch(preferencesProvider).composerEnterSoftBreak,
           onChanged: (ref, v) => ref
@@ -325,7 +325,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'composerLiveRender',
           title: l10n.preferences_composerLiveRender,
           subtitle: l10n.preferences_composerLiveRenderDesc,
-          icon: Symbols.preview_rounded,
+          icon: AppIcons.preview,
           getValue: (ref) => ref.watch(preferencesProvider).composerLiveRender,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setComposerLiveRender(v),
@@ -335,7 +335,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ActionModel(
           id: 'stickerSource',
           title: l10n.preferences_stickerSource,
-          icon: Symbols.sticky_note_2_rounded,
+          icon: AppIcons.note,
           getDynamicSubtitle: (ref) =>
               ref.watch(stickerMarketServiceProvider).baseUrl,
           onTap: (context, ref) => _showStickerBaseUrlDialog(context, ref),
@@ -344,7 +344,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'stickerThumbnailProxy',
           title: l10n.preferences_stickerThumbnailProxy,
           subtitle: l10n.preferences_stickerThumbnailProxyDesc,
-          icon: Symbols.bolt_rounded,
+          icon: AppIcons.lightning,
           getValue: (ref) => ref.watch(stickerThumbnailProxyProvider),
           onChanged: (ref, v) =>
               ref.read(stickerThumbnailProxyProvider.notifier).set(v),
@@ -353,7 +353,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'stickerDynamicOrder',
           title: l10n.preferences_stickerDynamicOrder,
           subtitle: l10n.preferences_stickerDynamicOrderDesc,
-          icon: Symbols.swap_vert_rounded,
+          icon: AppIcons.traffic,
           getValue: (ref) => ref.watch(stickerDynamicOrderProvider),
           onChanged: (ref, v) =>
               ref.read(stickerDynamicOrderProvider.notifier).set(v),
@@ -362,7 +362,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'stickerInsertScale',
           title: l10n.preferences_stickerInsertScale,
           subtitle: l10n.preferences_stickerInsertScaleDesc,
-          icon: Symbols.photo_size_select_large_rounded,
+          icon: AppIcons.imageSize,
           min: 10,
           max: 100,
           valueSuffix: '%',
@@ -374,7 +374,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'stickerTransferExternal',
           title: l10n.preferences_stickerTransferExternal,
           subtitle: l10n.preferences_stickerTransferExternalDesc,
-          icon: Symbols.cloud_upload_rounded,
+          icon: AppIcons.cloudUpload,
           getValue: (ref) => ref.watch(stickerTransferExternalProvider),
           onChanged: (ref, v) =>
               ref.read(stickerTransferExternalProvider.notifier).set(v),
@@ -383,13 +383,13 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     ),
     SettingsGroup(
       title: l10n.preferences_ai,
-      icon: Symbols.psychology_rounded,
+      icon: AppIcons.assistant,
       items: [
         SwitchModel(
           id: 'aiPostReview',
           title: l10n.preferences_aiPostReview,
           subtitle: l10n.preferences_aiPostReviewDesc,
-          icon: Symbols.fact_check_rounded,
+          icon: AppIcons.checklist,
           getValue: (ref) => ref.watch(preferencesProvider).aiPostReviewEnabled,
           onChanged: (ref, v) async {
             final notifier = ref.read(preferencesProvider.notifier);
@@ -407,7 +407,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ActionModel(
           id: 'aiPostReviewModel',
           title: l10n.preferences_aiPostReviewModel,
-          icon: Symbols.psychology_alt_rounded,
+          icon: AppIcons.thinking,
           getDynamicSubtitle: (ref) {
             final selected = ref.watch(aiPostReviewSelectedModelProvider);
             if (selected == null) {
@@ -422,7 +422,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'aiTranslation',
           title: l10n.ai_translationEnabled,
           subtitle: l10n.ai_translationEnabledDesc,
-          icon: Symbols.translate_rounded,
+          icon: AppIcons.translate,
           getValue: (ref) =>
               ref.watch(preferencesProvider).aiTranslationEnabled,
           onChanged: (ref, v) async {
@@ -444,7 +444,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ActionModel(
           id: 'translationEngine',
           title: l10n.ai_translationEngine,
-          icon: Symbols.translate_rounded,
+          icon: AppIcons.translate,
           getDynamicSubtitle: (ref) => translationEngineLabel(
             ref.watch(preferencesProvider).translationEngine,
           ),
@@ -472,7 +472,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ActionModel(
           id: 'aiTranslationTargetLanguage',
           title: l10n.ai_translationTargetLanguage,
-          icon: Symbols.translate_rounded,
+          icon: AppIcons.translate,
           getDynamicSubtitle: (ref) {
             final preferred = ref.watch(
               preferencesProvider.select(
@@ -490,7 +490,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ActionModel(
           id: 'aiTranslationModel',
           title: l10n.ai_translationModel,
-          icon: Symbols.psychology_alt_rounded,
+          icon: AppIcons.thinking,
           getDynamicSubtitle: (ref) {
             final selected = ref.watch(aiTranslationSelectedModelProvider);
             if (selected == null) {
@@ -506,13 +506,13 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     if (Platform.isAndroid)
       SettingsGroup(
         title: l10n.preferences_advanced,
-        icon: Symbols.bug_report_rounded,
+        icon: AppIcons.debug,
         items: [
           SwitchModel(
             id: 'crashlytics',
             title: l10n.preferences_crashlytics,
             subtitle: l10n.preferences_crashlyticsDesc,
-            icon: Symbols.bug_report_rounded,
+            icon: AppIcons.debug,
             getValue: (ref) => ref.watch(preferencesProvider).crashlytics,
             onChanged: (ref, v) =>
                 ref.read(preferencesProvider.notifier).setCrashlytics(v),
@@ -525,7 +525,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             id: 'renderGlesBackend',
             title: l10n.preferences_renderGlesBackend,
             subtitle: l10n.preferences_renderGlesBackendDesc,
-            icon: Symbols.layers_rounded,
+            icon: AppIcons.layers,
             // 检测到过渲染崩溃时追加「建议开启」，让点过「暂不开启」
             // 的用户之后仍能在设置里找到线索
             subtitleBuilder: (ref) {
@@ -550,13 +550,13 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
 
     SettingsGroup(
       title: l10n.crypto_settingsGroup,
-      icon: Symbols.key_rounded,
+      icon: AppIcons.key,
       items: [
         SwitchModel(
           id: 'cryptoRememberPassword',
           title: l10n.crypto_settingsRememberPassword,
           subtitle: l10n.crypto_settingsRememberPasswordDesc,
-          icon: Symbols.password_rounded,
+          icon: AppIcons.password,
           getValue: (ref) =>
               ref.watch(preferencesProvider).cryptoRememberPassword,
           onChanged: (ref, v) => ref
@@ -566,7 +566,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ActionModel(
           id: 'cryptoClearRememberedPasswords',
           title: l10n.crypto_settingsClearPasswords,
-          icon: Symbols.delete_rounded,
+          icon: AppIcons.trash,
           getDynamicSubtitle: (ref) => l10n.crypto_secureStorageNote,
           onTap: (context, ref) async {
             final confirmed = await showInteractionDialog<bool>(
@@ -659,10 +659,10 @@ void _showAiTranslationLanguagePicker(BuildContext context, WidgetRef ref) {
           onPressed: () => Navigator.pop(dialogContext, ''),
           child: Row(
             children: [
-              Icon(
+              AppIcon(
                 current == null || current.isEmpty
-                    ? Symbols.radio_button_checked_rounded
-                    : Symbols.radio_button_unchecked_rounded,
+                    ? AppIcons.radioButton
+                    : AppIcons.radioButtonOff,
                 color: current == null || current.isEmpty
                     ? Theme.of(dialogContext).colorScheme.primary
                     : null,
@@ -678,10 +678,10 @@ void _showAiTranslationLanguagePicker(BuildContext context, WidgetRef ref) {
             onPressed: () => Navigator.pop(dialogContext, entry.key),
             child: Row(
               children: [
-                Icon(
+                AppIcon(
                   entry.key == current
-                      ? Symbols.radio_button_checked_rounded
-                      : Symbols.radio_button_unchecked_rounded,
+                      ? AppIcons.radioButton
+                      : AppIcons.radioButtonOff,
                   color: entry.key == current
                       ? Theme.of(dialogContext).colorScheme.primary
                       : null,
@@ -805,7 +805,7 @@ class _TopicFilterKeywordsDialogState
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                icon: const Icon(Symbols.clear_all_rounded, size: 18),
+                icon: AppIcon(AppIcons.clearList, size: 18),
                 label: Text(l10n.common_clear),
                 onPressed: () => setState(() {
                   _keywords.clear();
@@ -916,7 +916,7 @@ class _BlockedUsernamesDialogState extends State<_BlockedUsernamesDialog> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                icon: const Icon(Symbols.clear_all_rounded, size: 18),
+                icon: AppIcon(AppIcons.clearList, size: 18),
                 label: Text(l10n.common_clear),
                 onPressed: () => setState(() {
                   _usernames.clear();

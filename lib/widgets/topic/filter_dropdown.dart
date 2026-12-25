@@ -112,8 +112,8 @@ class FilterDropdown extends ConsumerWidget {
                 child: Row(
                   children: [
                     if (option.$1 == currentFilter)
-                      Icon(
-                        Symbols.check_rounded,
+                      AppIcon(
+                        AppIcons.check,
                         size: 16,
                         color: context.emphasis.selected,
                       )
@@ -170,8 +170,8 @@ class FilterDropdown extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 2),
-          Icon(
-            Symbols.arrow_drop_down_rounded,
+          AppIcon(
+            AppIcons.chevronDown,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -186,8 +186,8 @@ class FilterDropdown extends ConsumerWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.filter_list_rounded,
+          AppIcon(
+            AppIcons.filter,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -244,8 +244,8 @@ class OrderDropdown extends StatelessWidget {
             child: Row(
               children: [
                 if (isSelected)
-                  Icon(
-                    Symbols.check_rounded,
+                  AppIcon(
+                    AppIcons.check,
                     size: 16,
                     color: context.emphasis.selected,
                   )
@@ -255,10 +255,8 @@ class OrderDropdown extends StatelessWidget {
                 Expanded(child: Text(order.label)),
                 // 当前选中的非默认项显示方向箭头
                 if (isSelected && order != TopicSortOrder.defaultOrder)
-                  Icon(
-                    ascending
-                        ? Symbols.arrow_upward_rounded
-                        : Symbols.arrow_downward_rounded,
+                  AppIcon(
+                    ascending ? AppIcons.up : AppIcons.down,
                     size: 14,
                     color: context.emphasis.selected,
                   ),
@@ -301,16 +299,14 @@ class OrderDropdown extends StatelessWidget {
           ),
           const SizedBox(width: 2),
           if (isActive)
-            Icon(
-              ascending
-                  ? Symbols.arrow_upward_rounded
-                  : Symbols.arrow_downward_rounded,
+            AppIcon(
+              ascending ? AppIcons.up : AppIcons.down,
               size: 14,
               color: context.emphasis.selected,
             )
           else
-            Icon(
-              Symbols.arrow_drop_down_rounded,
+            AppIcon(
+              AppIcons.chevronDown,
               size: 18,
               color: colorScheme.onSurfaceVariant,
             ),
@@ -329,8 +325,8 @@ class OrderDropdown extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.sort_rounded,
+          AppIcon(
+            AppIcons.sort,
             size: 18,
             color: isActive
                 ? context.emphasis.selected
@@ -342,10 +338,8 @@ class OrderDropdown extends StatelessWidget {
               currentOrder.label,
               style: TextStyle(fontSize: 12, color: context.emphasis.selected),
             ),
-            Icon(
-              ascending
-                  ? Symbols.arrow_upward_rounded
-                  : Symbols.arrow_downward_rounded,
+            AppIcon(
+              ascending ? AppIcons.up : AppIcons.down,
               size: 12,
               color: context.emphasis.selected,
             ),
@@ -398,8 +392,8 @@ class NewSubsetDropdown extends StatelessWidget {
             child: Row(
               children: [
                 if (isSelected)
-                  Icon(
-                    Symbols.check_rounded,
+                  AppIcon(
+                    AppIcons.check,
                     size: 16,
                     color: context.emphasis.selected,
                   )
@@ -445,8 +439,8 @@ class NewSubsetDropdown extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 2),
-          Icon(
-            Symbols.arrow_drop_down_rounded,
+          AppIcon(
+            AppIcons.chevronDown,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -465,9 +459,10 @@ class NewSubsetDropdown extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            isActive ? Symbols.filter_alt_rounded : Symbols.filter_list_rounded,
+          AppIcon(
+            AppIcons.filter,
             size: 18,
+            fill: isActive ? 1 : 0,
             color: isActive
                 ? colorScheme.primary
                 : colorScheme.onSurfaceVariant,

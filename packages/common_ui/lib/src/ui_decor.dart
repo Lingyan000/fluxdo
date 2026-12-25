@@ -1,23 +1,25 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/widgets.dart';
 
-typedef UiEmptyIconBuilder =
-    Widget Function(
-      BuildContext context,
-      IconData icon, {
-      required bool detail,
-    });
+typedef UiEmptyIconBuilder = Widget Function(
+  BuildContext context,
+  Object icon, {
+  required bool detail,
+});
 
-typedef UiLoadingBuilder =
-    Widget Function(BuildContext context, double size, {Color? color});
+typedef UiLoadingBuilder = Widget Function(
+  BuildContext context,
+  double size, {
+  Color? color,
+});
 
 /// 下拉和收起时 `pullProgress` 在 0..1 之间，松手进入刷新后为 null。
-typedef UiRefreshBuilder =
-    Widget Function(
-      BuildContext context,
-      double size, {
-      required double? pullProgress,
-      Color? color,
-    });
+typedef UiRefreshBuilder = Widget Function(
+  BuildContext context,
+  double size, {
+  required double? pullProgress,
+  Color? color,
+});
 
 /// 宿主注入的点缀（例如节日期间）：组件库只预留位置，内容由应用决定。
 ///
@@ -69,9 +71,9 @@ class AppEmptyIcon extends StatelessWidget {
     this.detail = false,
     this.size,
     this.color,
-  });
+  }) : assert(icon is IconData || icon is AppIconSpec);
 
-  final IconData icon;
+  final Object icon;
   final bool detail;
   final double? size;
   final Color? color;
@@ -80,6 +82,6 @@ class AppEmptyIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final builder = UiDecor.maybeOf(context)?.emptyIcon;
     return builder?.call(context, icon, detail: detail) ??
-        Icon(icon, size: size, color: color);
+        AppIcon(icon, size: size, color: color);
   }
 }

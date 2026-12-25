@@ -309,8 +309,8 @@ class _NestedThreadSheetContentState
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  Symbols.refresh_rounded,
+                                AppIcon(
+                                  AppIcons.reload,
                                   size: 16,
                                   color: context.emphasis.accent,
                                 ),

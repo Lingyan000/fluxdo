@@ -113,8 +113,8 @@ class TopicDetailHeader extends ConsumerWidget {
                       alignment: PlaceholderAlignment.middle,
                       child: Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: Icon(
-                          Symbols.lock_rounded,
+                        child: AppIcon(
+                          AppIcons.topicClosed,
                           size: 20,
                           color: theme.colorScheme.outline,
                         ),
@@ -125,8 +125,8 @@ class TopicDetailHeader extends ConsumerWidget {
                       alignment: PlaceholderAlignment.middle,
                       child: Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: Icon(
-                          Symbols.check_box_rounded,
+                        child: AppIcon(
+                          AppIcons.solved,
                           size: 20,
                           color: context.appColors.green,
                         ),
@@ -153,10 +153,10 @@ class TopicDetailHeader extends ConsumerWidget {
           if (detail.isPrivateMessage) ...[
             TopicLabelBadge(
               label: context.l10n.pm_privateMessage,
-              leading: Icon(
-                Symbols.mail_rounded,
-                size: BadgeSize.compact.iconSize,
-                applyTextScaling: true,
+              leading: AppIcon(
+                AppIcons.mail,
+                size: MediaQuery.textScalerOf(context)
+                    .scale(BadgeSize.compact.iconSize),
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
@@ -240,8 +240,8 @@ class TopicDetailHeader extends ConsumerWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.assignment_ind_rounded,
+                    AppIcon(
+                      AppIcons.manageAccount,
                       size: 16,
                       color: context.emphasis.accent,
                     ),
@@ -259,7 +259,7 @@ class TopicDetailHeader extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right_rounded, size: 16),
+                    AppIcon(AppIcons.chevronRight, size: 16),
                   ],
                 ),
               ),
@@ -276,14 +276,14 @@ class TopicDetailHeader extends ConsumerWidget {
                   children: [
                     _buildMetadataItem(
                       context,
-                      Symbols.chat_bubble_rounded,
+                      AppIcons.comment,
                       '${detail.postsCount > 0 ? detail.postsCount - 1 : 0}',
                       label: context.l10n.topicDetail_replyLabel,
                     ),
                     if (showTopicStatistics)
                       _buildMetadataItem(
                         context,
-                        Symbols.visibility_rounded,
+                        AppIcons.preview,
                         NumberUtils.formatCount(detail.views),
                         label: context.l10n.topicDetail_viewsLabel,
                         onTap: () => showTopicViewStatsSheet(
@@ -295,11 +295,8 @@ class TopicDetailHeader extends ConsumerWidget {
                     if (detail.createdAt != null)
                       RelativeTimeText(
                         dateTime: detail.createdAt,
-                        builder: (time) => _buildMetadataItem(
-                          context,
-                          Symbols.schedule_rounded,
-                          time,
-                        ),
+                        builder: (time) =>
+                            _buildMetadataItem(context, AppIcons.clock, time),
                       ),
                   ],
                 ),
@@ -341,7 +338,7 @@ class TopicDetailHeader extends ConsumerWidget {
 
   Widget _buildMetadataItem(
     BuildContext context,
-    IconData icon,
+    AppCustomIcon icon,
     String text, {
     String? label,
     VoidCallback? onTap,
@@ -378,7 +375,7 @@ class TopicDetailHeader extends ConsumerWidget {
           // 可点开明细的项末尾带小箭头，与统计行一致
           if (onTap != null)
             inlineIconSpan(
-              Symbols.chevron_right_rounded,
+              AppIcons.chevronRight,
               size: 14,
               color: muted.withValues(alpha: 0.5),
               textStyle: theme.textTheme.bodySmall ?? const TextStyle(),

@@ -178,6 +178,7 @@ class _AiChatInputState extends State<AiChatInput> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final canPickImage = widget.allowAttachments && !widget.isGenerating;
 
     return Container(
       padding: EdgeInsets.only(
@@ -269,7 +270,7 @@ class _AiChatInputState extends State<AiChatInput> {
                 icon: AnimatedRotation(
                   turns: _toolsExpanded ? 0.125 : 0,
                   duration: const Duration(milliseconds: 200),
-                  child: const Icon(Symbols.add_rounded, size: 20),
+                  child: AppIcon(AppIcons.add, size: 20),
                 ),
                 tooltip: _toolsExpanded
                     ? context.l10n.common_close
@@ -286,7 +287,7 @@ class _AiChatInputState extends State<AiChatInput> {
               widget.isGenerating
                   ? IconButton.filled(
                       onPressed: widget.onStop,
-                      icon: const Icon(Symbols.stop_rounded, size: 20),
+                      icon: AppIcon(AppIcons.stop, size: 20),
                       style: IconButton.styleFrom(
                         backgroundColor: theme.colorScheme.errorContainer,
                         foregroundColor: theme.colorScheme.onErrorContainer,
@@ -297,7 +298,7 @@ class _AiChatInputState extends State<AiChatInput> {
                     )
                   : IconButton.filled(
                       onPressed: _canSend ? _handleSend : null,
-                      icon: const Icon(Symbols.arrow_upward_rounded, size: 20),
+                      icon: AppIcon(AppIcons.up, size: 20),
                       style: IconButton.styleFrom(
                         backgroundColor: _canSend
                             ? theme.colorScheme.primary
@@ -327,11 +328,9 @@ class _AiChatInputState extends State<AiChatInput> {
                     child: Row(
                       children: [
                         _ToolCard(
-                          icon: Symbols.camera_alt_rounded,
+                          icon: AppIcons.camera,
                           label: context.l10n.ai_toolsCamera,
-                          // 非多模态模型 → 视觉置灰（onTap 也是 null 不响应）
-                          dimmed: !widget.allowAttachments,
-                          onTap: widget.allowAttachments && !widget.isGenerating
+                          onTap: canPickImage
                               ? () {
                                   setState(() => _toolsExpanded = false);
                                   _pickImage(ImageSource.camera);
@@ -340,10 +339,9 @@ class _AiChatInputState extends State<AiChatInput> {
                         ),
                         const SizedBox(width: 10),
                         _ToolCard(
-                          icon: Symbols.photo_library_rounded,
+                          icon: AppIcons.gallery,
                           label: context.l10n.ai_toolsPhotos,
-                          dimmed: !widget.allowAttachments,
-                          onTap: widget.allowAttachments && !widget.isGenerating
+                          onTap: canPickImage
                               ? () {
                                   setState(() => _toolsExpanded = false);
                                   _pickImage(ImageSource.gallery);
@@ -352,13 +350,12 @@ class _AiChatInputState extends State<AiChatInput> {
                         ),
                         const SizedBox(width: 10),
                         _ToolCard(
-                          icon: widget.isImageMode
-                              ? Symbols.brush_rounded
-                              : Symbols.brush_rounded,
+                          icon: AppIcons.paintBrush,
                           label: widget.isImageMode
                               ? context.l10n.ai_modeBackToChat
                               : context.l10n.ai_modeSwitchToImage,
                           active: widget.isImageMode,
+                          // 没有图像模型时保留点击入口，引导用户去设置。
                           dimmed:
                               !widget.canEnterImageMode && !widget.isImageMode,
                           onTap: widget.onToggleImageMode == null
@@ -389,7 +386,7 @@ class _ToolCard extends StatelessWidget {
     this.dimmed = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onTap;
   final bool active;
@@ -404,7 +401,7 @@ class _ToolCard extends StatelessWidget {
         : (isDark ? Colors.white10 : const Color(0xFFF2F3F5));
     final fg = active
         ? theme.colorScheme.onPrimaryContainer
-        : (dimmed
+        : (dimmed || onTap == null
               ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
               : theme.colorScheme.onSurface);
     return Expanded(
@@ -423,7 +420,7 @@ class _ToolCard extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 24, color: fg),
+                AppIcon(icon, size: 24, color: fg, fill: active ? 1 : 0),
                 const SizedBox(height: 6),
                 Text(
                   label,
@@ -475,13 +472,9 @@ class _PendingAttachmentTile extends StatelessWidget {
               customBorder: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(9999),
               ),
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.all(2),
-                child: Icon(
-                  Symbols.close_rounded,
-                  size: 12,
-                  color: Colors.white,
-                ),
+                child: AppIcon(AppIcons.close, size: 12, color: Colors.white),
               ),
             ),
           ),
@@ -534,6 +527,6 @@ class _PendingAttachmentTile extends StatelessWidget {
     width: size,
     height: size,
     color: Colors.black12,
-    child: const Icon(Symbols.image_rounded),
+    child: AppIcon(AppIcons.photo),
   );
 }

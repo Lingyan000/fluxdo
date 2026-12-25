@@ -573,7 +573,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                 actions: [
                   IconButton(
                     tooltip: context.l10n.group_allGroups,
-                    icon: const Icon(Symbols.groups_rounded),
+                    icon: AppIcon(AppIcons.people),
                     onPressed: () => Navigator.of(context).push(
                       InteractionPageRoute(builder: (_) => const GroupsPage()),
                     ),
@@ -628,15 +628,15 @@ class _GroupPageState extends ConsumerState<GroupPage>
                                   tabs: [
                                     for (final (icon, label) in [
                                       (
-                                        Symbols.group_rounded,
+                                        AppIcons.people,
                                         context.l10n.group_members,
                                       ),
                                       (
-                                        Symbols.article_rounded,
+                                        AppIcons.article,
                                         context.l10n.group_activity,
                                       ),
                                       (
-                                        Symbols.shield_rounded,
+                                        AppIcons.shield,
                                         context.l10n.group_permissions,
                                       ),
                                     ])
@@ -645,7 +645,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             ExcludeSemantics(
-                                              child: Icon(icon, size: 18),
+                                              child: AppIcon(icon, size: 18),
                                             ),
                                             const SizedBox(width: 8),
                                             Text(label),
@@ -698,26 +698,26 @@ class _GroupPageState extends ConsumerState<GroupPage>
                   context: context,
                   targetUsername: group.group.name,
                 ),
-          icon: const Icon(Symbols.mail_rounded, size: 18),
+          icon: AppIcon(AppIcons.mail, size: 18),
           label: Text(context.l10n.group_message),
         ),
       if (group.isMember && group.publicExit)
         OutlinedButton.icon(
           onPressed: disabled ? null : _changeMembership,
-          icon: const Icon(Symbols.logout_rounded, size: 18),
+          icon: AppIcon(AppIcons.logout, size: 18),
           label: Text(context.l10n.group_leave),
         )
       else if (!group.isMember && group.publicAdmission)
         FilledButton.icon(
           onPressed: disabled ? null : _changeMembership,
-          icon: const Icon(Symbols.group_add_rounded, size: 18),
+          icon: AppIcon(AppIcons.groupAdd, size: 18),
           label: Text(context.l10n.group_join),
         )
       else if (!group.isMember && group.allowMembershipRequests)
         FilledButton.icon(
           onPressed: disabled || _requestSent ? null : _requestMembership,
-          icon: Icon(
-            _requestSent ? Symbols.check_rounded : Symbols.person_add_rounded,
+          icon: AppIcon(
+            _requestSent ? AppIcons.check : AppIcons.addUser,
             size: 18,
           ),
           label: Text(
@@ -821,12 +821,12 @@ class _GroupPageState extends ConsumerState<GroupPage>
     );
   }
 
-  Widget _emptySliver({required String title, IconData? icon}) =>
+  Widget _emptySliver({required String title, AppIconSpec? icon}) =>
       SliverFillRemaining(
         hasScrollBody: false,
         child: AppEmptyState(
           title: title,
-          icon: Icon(icon ?? Symbols.group_rounded),
+          icon: AppIcon(icon ?? AppIcons.people),
         ),
       );
 
@@ -841,10 +841,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
         ? const Center(child: LoadingSpinner())
         : error != null
         ? ErrorView(error: error, onRetry: retry)
-        : AppEmptyState(
-            title: empty,
-            icon: const AppEmptyIcon(Symbols.inbox_rounded),
-          ),
+        : AppEmptyState(title: empty, icon: AppEmptyIcon(AppIcons.inbox)),
   );
 
   Widget _buildMemberColumns() => Padding(
@@ -887,10 +884,8 @@ class _GroupPageState extends ConsumerState<GroupPage>
                     ),
                     if (order == _memberOrder) ...[
                       const SizedBox(width: 4),
-                      Icon(
-                        _ascending
-                            ? Symbols.arrow_upward_rounded
-                            : Symbols.arrow_downward_rounded,
+                      AppIcon(
+                        _ascending ? AppIcons.up : AppIcons.down,
                         size: 14,
                       ),
                     ],
@@ -908,7 +903,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
       return [
         _emptySliver(
           title: context.l10n.group_membersHidden,
-          icon: Symbols.lock_rounded,
+          icon: AppIcons.topicClosed,
         ),
       ];
     }
@@ -933,7 +928,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                     decoration: InputDecoration(
                       visualDensity: VisualDensity.standard,
                       hintText: context.l10n.group_searchMembers,
-                      prefixIcon: const Icon(Symbols.search_rounded),
+                      prefixIcon: AppIcon(AppIcons.magnifier),
                       suffixIcon: _query.isEmpty
                           ? null
                           : IconButton(
@@ -942,7 +937,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                                 _searchController.clear();
                                 _onSearchChanged('');
                               },
-                              icon: const Icon(Symbols.close_rounded),
+                              icon: AppIcon(AppIcons.close),
                             ),
                     ),
                   ),
@@ -952,7 +947,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
               SwipeDismissiblePopupMenuButton<({GroupMemberOrder? order})>(
                 tooltip: context.l10n.group_sortMembers,
                 enabled: !_loading,
-                icon: const Icon(Symbols.sort_rounded),
+                icon: AppIcon(AppIcons.sort),
                 onSelected: (selection) => _sortMembers(
                   selection.order,
                   selection.order == null ||
@@ -978,11 +973,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                   onPressed: _loading
                       ? null
                       : () => _sortMembers(_memberOrder, !_ascending),
-                  icon: Icon(
-                    _ascending
-                        ? Symbols.arrow_upward_rounded
-                        : Symbols.arrow_downward_rounded,
-                  ),
+                  icon: AppIcon(_ascending ? AppIcons.up : AppIcons.down),
                 ),
             ],
           ),
@@ -1036,7 +1027,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
       return [
         _emptySliver(
           title: context.l10n.group_activityHidden,
-          icon: Symbols.lock_rounded,
+          icon: AppIcons.topicClosed,
         ),
       ];
     }
@@ -1077,7 +1068,11 @@ class _GroupPageState extends ConsumerState<GroupPage>
               const SizedBox(height: 8),
               TextButton.icon(
                 onPressed: _loading ? null : _selectCategory,
-                icon: const Icon(Symbols.filter_list_rounded, size: 18),
+                icon: AppIcon(
+                  AppIcons.filter,
+                  size: 18,
+                  fill: _categoryId == null ? 0 : 1,
+                ),
                 label: Text(
                   categoryLabel,
                   maxLines: 2,

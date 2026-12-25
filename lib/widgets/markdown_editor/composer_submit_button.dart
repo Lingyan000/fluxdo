@@ -26,7 +26,7 @@ class ComposerSubmitButton extends StatefulWidget {
   final bool animateFlight;
 
   /// 保存编辑等动作可提供自己的图标；默认纸飞机才播放起飞。
-  final IconData? icon;
+  final AppIconSpec? icon;
 
   @override
   State<ComposerSubmitButton> createState() => _ComposerSubmitButtonState();

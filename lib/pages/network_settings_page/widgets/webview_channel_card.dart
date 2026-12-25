@@ -29,8 +29,8 @@ List<Widget> buildWebViewChannelSwitchTiles(
   return [
     if (supportsSiteTunnel)
       M3eSwitchListTile(
-        secondary: Icon(
-          Symbols.sync_alt_rounded,
+        secondary: AppIcon(
+          AppIcons.swap,
           color: siteTunnel ? context.emphasis.selected : mutedColor,
         ),
         title: Text(l10n.webviewAdapter_siteTunnelTitle),
@@ -60,8 +60,8 @@ List<Widget> buildWebViewChannelSwitchTiles(
         },
       ),
     M3eSwitchListTile(
-      secondary: Icon(
-        Symbols.language_rounded,
+      secondary: AppIcon(
+        AppIcons.network,
         fill: enabled ? 1 : 0,
         color: enabled ? context.emphasis.selected : mutedColor,
       ),
@@ -87,8 +87,8 @@ List<Widget> buildWebViewChannelSwitchTiles(
       },
     ),
     M3eSwitchListTile(
-      secondary: Icon(
-        Symbols.call_split_rounded,
+      secondary: AppIcon(
+        AppIcons.routeSplit,
         color: autoFallback ? context.emphasis.selected : mutedColor,
       ),
       title: Text(l10n.webviewAdapter_autoFallbackTitle),

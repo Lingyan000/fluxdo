@@ -48,15 +48,15 @@ enum _NotificationTab {
     all || reactions || boosts => null,
   };
 
-  IconData get icon => switch (this) {
-    all => Symbols.notifications_rounded,
-    replies => Symbols.reply_rounded,
-    mentions => Symbols.alternate_email_rounded,
-    likes => Symbols.favorite_rounded,
-    reactions => Symbols.add_reaction_rounded,
-    boosts => Symbols.rocket_launch_rounded,
-    edits => Symbols.edit_rounded,
-    links => Symbols.link_rounded,
+  AppIconSpec get icon => switch (this) {
+    all => AppIcons.notification,
+    replies => AppIcons.reply,
+    mentions => AppIcons.mention,
+    likes => AppIcons.heart,
+    reactions => AppIcons.react,
+    boosts => AppIcons.boost,
+    edits => AppIcons.compose,
+    links => AppIcons.link,
   };
 
   String label(BuildContext context) => switch (this) {
@@ -78,10 +78,10 @@ extension on NotificationReadFilter {
     NotificationReadFilter.read => context.l10n.notification_filterRead,
   };
 
-  IconData get icon => switch (this) {
-    NotificationReadFilter.all => Symbols.notifications_rounded,
-    NotificationReadFilter.unread => Symbols.notifications_unread_rounded,
-    NotificationReadFilter.read => Symbols.done_all_rounded,
+  AppIconSpec get icon => switch (this) {
+    NotificationReadFilter.all => AppIcons.notification,
+    NotificationReadFilter.unread => AppIcons.unread,
+    NotificationReadFilter.read => AppIcons.checkAll,
   };
 }
 
@@ -166,7 +166,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
             centerTitle: true,
             actions: [
               IconButton(
-                icon: const Icon(Symbols.done_all_rounded),
+                icon: AppIcon(AppIcons.checkAll),
                 onPressed: canMarkRead
                     ? () async {
                         await ref
@@ -258,13 +258,13 @@ class _SideNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget item({
-      required IconData icon,
+      required AppIconSpec icon,
       required String label,
       required bool selected,
       required VoidCallback onTap,
     }) => ListTile(
       key: ValueKey(label),
-      leading: Icon(
+      leading: AppIcon(
         icon,
         color: selected ? context.emphasis.selected : context.emphasis.accent,
       ),
@@ -380,7 +380,7 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
           }
           if (visible.isEmpty && (items.isEmpty || !notifier.hasMore)) {
             return AppEmptyState(
-              icon: const AppEmptyIcon(Symbols.notifications_rounded),
+              icon: AppEmptyIcon(AppIcons.notification),
               title: widget.emptyTitle,
             );
           }
@@ -653,7 +653,7 @@ class _ReceivedBoostsTab extends ConsumerWidget {
             actionActor: boost.booster,
             actorVerb: context.l10n.notification_verbBoosted,
             actionLabel: context.l10n.notification_verbBoosted,
-            actionIcon: Symbols.rocket_launch_rounded,
+            actionIcon: AppIcons.boost,
             title: boost.topicTitle ?? '',
             occurredAt: boost.createdAt,
             postNumber: boost.postNumber,

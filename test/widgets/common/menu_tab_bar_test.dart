@@ -180,7 +180,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ShaderMask), findsNothing);
     final replyIcon = tester.widget<Icon>(find.byIcon(Icons.reply));
-    expect(replyIcon.fill, isNull);
+    expect(
+      replyIcon.fill ??
+          IconTheme.of(tester.element(find.byIcon(Icons.reply))).fill,
+      0,
+    );
     final tabBar = tester.widget<TabBar>(find.byType(TabBar));
     final hostContext = tester.element(find.byType(TabBar));
     expect(tabBar.labelColor, hostContext.emphasis.selected);

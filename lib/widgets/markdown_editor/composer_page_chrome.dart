@@ -18,7 +18,7 @@ class ComposerActionButton extends StatelessWidget {
     this.busy = false,
     this.color,
   });
-  final Object icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onPressed;
   final bool busy;
@@ -298,8 +298,8 @@ class ComposerTopicKindPicker extends StatelessWidget {
                   ),
                 ),
                 if (value == question)
-                  Icon(
-                    Symbols.check_rounded,
+                  AppIcon(
+                    AppIcons.check,
                     size: 18,
                     color: context.emphasis.selected,
                   ),
@@ -324,10 +324,8 @@ class ComposerTopicKindPicker extends StatelessWidget {
                   alignment: PlaceholderAlignment.middle,
                   child: Padding(
                     padding: const EdgeInsets.only(left: 6),
-                    child: Icon(
-                      locked
-                          ? Symbols.lock_rounded
-                          : Symbols.expand_more_rounded,
+                    child: AppIcon(
+                      locked ? AppIcons.topicClosed : AppIcons.chevronDown,
                       size: 16,
                       color: colors.onSurfaceVariant,
                     ),

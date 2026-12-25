@@ -42,8 +42,8 @@ class TopicParticipantAvatars extends StatelessWidget {
             color: scheme.secondaryContainer,
             border: ring,
           ),
-          child: Icon(
-            Symbols.group_rounded,
+          child: AppIcon(
+            AppIcons.people,
             size: 14,
             color: scheme.onSecondaryContainer,
           ),

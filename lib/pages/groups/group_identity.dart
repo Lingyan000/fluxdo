@@ -56,32 +56,32 @@ class GroupMembershipLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final (icon, label) = switch (group) {
       UserGroupDetail(isOwner: true) => (
-        Symbols.shield_person_rounded,
+        AppIcons.verifiedUser,
         context.l10n.group_owner,
       ),
       UserGroupDetail(isMember: true) => (
-        Symbols.check_circle_rounded,
+        AppIcons.checkCircle,
         context.l10n.group_joined,
       ),
       UserGroupDetail(automatic: true) => (
-        Symbols.manage_accounts_rounded,
+        AppIcons.manageAccount,
         context.l10n.group_automaticGroups,
       ),
       UserGroupDetail(publicAdmission: true) => (
-        Symbols.group_add_rounded,
+        AppIcons.groupAdd,
         context.l10n.group_openAdmission,
       ),
       UserGroupDetail(allowMembershipRequests: true) => (
-        Symbols.person_add_rounded,
+        AppIcons.addUser,
         context.l10n.group_request,
       ),
-      _ => (Symbols.lock_outline_rounded, context.l10n.group_invitationOnly),
+      _ => (AppIcons.topicClosed, context.l10n.group_invitationOnly),
     };
     final theme = Theme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
+        AppIcon(
           icon,
           size: 16,
           color: group.isMember || group.isOwner

@@ -213,9 +213,9 @@ class ShareSelectableAvatar extends StatelessWidget {
                               color: checked ? accent : colors.surface,
                             ),
                             child: checked
-                                ? Icon(
-                                    Symbols.check_rounded,
-                                    weight: 700,
+                                ? AppIcon(
+                                    AppIcons.check,
+                                    strokeWidth: 2.2,
                                     size: badge - 5,
                                     color: mark,
                                   )
@@ -271,7 +271,7 @@ class ShareSelectionBar extends StatelessWidget implements PreferredSizeWidget {
           leading: IconButton(
             tooltip: l10n.common_cancel,
             onPressed: onCancel,
-            icon: const Icon(Symbols.close_rounded),
+            icon: AppIcon(AppIcons.close),
           ),
           titleSpacing: 0,
           centerTitle: false,
@@ -293,7 +293,7 @@ class ShareSelectionBar extends StatelessWidget implements PreferredSizeWidget {
                         key: ValueKey(post.id),
                         label: Text('#${post.postNumber}'),
                         onDeleted: () => selection.toggle(post),
-                        deleteIcon: const Icon(Symbols.close_rounded, size: 16),
+                        deleteIcon: AppIcon(AppIcons.close, size: 16),
                       );
                     },
                   ),

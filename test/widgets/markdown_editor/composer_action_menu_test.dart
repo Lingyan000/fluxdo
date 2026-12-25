@@ -1,5 +1,7 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_object_toolbar.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_action_menu.dart';
 
@@ -110,7 +112,7 @@ void main() {
             viewInsets: EdgeInsets.only(bottom: keyboard),
             textScaler: TextScaler.linear(textScale),
           ),
-          child: child!,
+          child: TranslationProvider(child: child!),
         ),
         home: Scaffold(
           resizeToAvoidBottomInset: false,
@@ -131,7 +133,7 @@ void main() {
                       for (final label in labels)
                         ComposerObjectAction(
                           label,
-                          Icons.image_outlined,
+                          AppIcons.photo,
                           () => onAction(label),
                         ),
                     ],

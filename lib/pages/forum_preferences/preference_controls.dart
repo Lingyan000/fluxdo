@@ -219,7 +219,7 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
             if (widget.choices.length > 8)
               TextField(
                 decoration: InputDecoration(
-                  prefixIcon: const Icon(Symbols.search_rounded),
+                  prefixIcon: AppIcon(AppIcons.magnifier),
                   hintText: context.l10n.common_search,
                 ),
                 onChanged: (value) => setState(() => _query = value),
@@ -236,7 +236,7 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
                       title: Text(item.value),
                       selected: _selected.contains(item.key),
                       trailing: _selected.contains(item.key)
-                          ? const Icon(Symbols.check_rounded)
+                          ? AppIcon(AppIcons.check)
                           : null,
                       onTap: () => Navigator.of(context).pop([item.key]),
                     );
@@ -438,7 +438,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
       width: 28,
       height: 28,
       child: url == null || url.isEmpty
-          ? const Icon(Symbols.block_rounded, size: 22)
+          ? AppIcon(AppIcons.block, size: 22)
           : FlairBadge(
               flairUrl: url,
               flairName: name,
@@ -488,7 +488,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
         final birthday = _birthday;
         return ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Symbols.cake_rounded),
+          leading: AppIcon(AppIcons.cake),
           title: Text(field.label),
           subtitle: Text(
             birthday == null
@@ -496,11 +496,11 @@ class _PreferenceControlState extends State<PreferenceControl> {
                 : MaterialLocalizations.of(context).formatCompactDate(birthday),
           ),
           trailing: birthday == null
-              ? const Icon(Symbols.chevron_right_rounded)
+              ? AppIcon(AppIcons.chevronRight)
               : IconButton(
                   tooltip: context.l10n.common_clear,
                   onPressed: () => widget.onChanged(''),
-                  icon: const Icon(Symbols.close_rounded),
+                  icon: AppIcon(AppIcons.close),
                 ),
           onTap: _pickBirthday,
         );
@@ -517,7 +517,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
                   : null,
               trailing: IconButton(
                 tooltip: context.l10n.common_add,
-                icon: const Icon(Symbols.person_add_rounded),
+                icon: AppIcon(AppIcons.addUser),
                 onPressed: _pickUsers,
               ),
               onTap: _pickUsers,
@@ -558,7 +558,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
               subtitle: Text(
                 field.choices[widget.value] ?? context.l10n.forumPrefs_none,
               ),
-              trailing: const Icon(Symbols.expand_more_rounded),
+              trailing: AppIcon(AppIcons.chevronDown),
               onTap: _pick,
             ),
             if (field.help != null)
@@ -598,7 +598,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
                 ? context.l10n.forumPrefs_none
                 : values.map((value) => labels[value] ?? '$value').join(', '),
           ),
-          trailing: const Icon(Symbols.chevron_right_rounded),
+          trailing: AppIcon(AppIcons.chevronRight),
           onTap: _pick,
         );
       case ForumPreferenceKind.image:
@@ -628,7 +628,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
                         errorBuilder: (_, _, _) => Center(
                           child: TextButton.icon(
                             onPressed: () => setState(() => _imageRetry++),
-                            icon: const Icon(Symbols.refresh_rounded, size: 20),
+                            icon: AppIcon(AppIcons.reload, size: 20),
                             label: Text(context.l10n.common_loadFailedTapRetry),
                           ),
                         ),
@@ -637,8 +637,8 @@ class _PreferenceControlState extends State<PreferenceControl> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              Symbols.add_photo_alternate_rounded,
+                            AppIcon(
+                              AppIcons.addPhoto,
                               size: 28,
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -664,10 +664,10 @@ class _PreferenceControlState extends State<PreferenceControl> {
                       onPressed: _uploading ? null : _upload,
                       icon: _uploading
                           ? const LoadingSpinner(size: 18)
-                          : Icon(
+                          : AppIcon(
                               hasImage
-                                  ? Symbols.edit_rounded
-                                  : Symbols.add_photo_alternate_rounded,
+                                  ? AppIcons.compose
+                                  : AppIcons.addPhoto,
                               size: 18,
                             ),
                       label: Text(
@@ -689,7 +689,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
                             setState(() => _error = null);
                             widget.onChanged('');
                           },
-                    icon: const Icon(Symbols.delete_outline_rounded, size: 20),
+                    icon: AppIcon(AppIcons.trash, size: 20),
                   ),
               ],
             ),

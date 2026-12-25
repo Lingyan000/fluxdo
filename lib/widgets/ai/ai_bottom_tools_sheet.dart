@@ -55,7 +55,7 @@ class _AiBottomToolsSheet extends StatelessWidget {
       child: Row(
         children: [
           _ToolCard(
-            icon: Symbols.camera_alt_rounded,
+            icon: AppIcons.camera,
             label: S.current.ai_toolsCamera,
             onTap: onCamera == null
                 ? null
@@ -66,7 +66,7 @@ class _AiBottomToolsSheet extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           _ToolCard(
-            icon: Symbols.photo_library_rounded,
+            icon: AppIcons.gallery,
             label: S.current.ai_toolsPhotos,
             onTap: onPhotos == null
                 ? null
@@ -77,7 +77,7 @@ class _AiBottomToolsSheet extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           _ToolCard(
-            icon: Symbols.brush_rounded,
+            icon: AppIcons.paintBrush,
             label: imageMode
                 ? S.current.ai_modeBackToChat
                 : S.current.ai_modeSwitchToImage,
@@ -107,7 +107,7 @@ class _ToolCard extends StatelessWidget {
     this.dimmed = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback? onTap;
 
@@ -145,7 +145,7 @@ class _ToolCard extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 26, fill: active ? 1 : 0, color: fg),
+                AppIcon(icon, size: 26, fill: active ? 1 : 0, color: fg),
                 const SizedBox(height: 6),
                 Text(
                   label,

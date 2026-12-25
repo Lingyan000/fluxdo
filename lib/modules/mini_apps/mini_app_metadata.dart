@@ -75,7 +75,7 @@ class MiniAppDeveloper extends StatelessWidget {
               ),
             ),
             if (showRole && app.authorUsername.isNotEmpty)
-              const Icon(Symbols.chevron_right_rounded),
+              AppIcon(AppIcons.chevronRight),
           ],
         ),
       ),
@@ -106,8 +106,8 @@ class MiniAppStatistics extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Symbols.star_rounded,
+              AppIcon(
+                AppIcons.star,
                 size: compact ? 14 : 18,
                 fill: 1,
                 color: context.emphasis.selected,

@@ -123,7 +123,7 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
                             editor.toggleMark(mark);
                             _focus.requestFocus();
                           },
-                          icon: tool.leading(richMode: true, size: 16),
+                          icon: tool.leading(size: 16),
                         ),
                   ],
                 ),

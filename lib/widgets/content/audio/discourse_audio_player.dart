@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:just_audio/just_audio.dart';
@@ -210,7 +211,7 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.error_outline_rounded, size: 18, color: scheme.error),
+            AppIcon(AppIcons.error, size: 18, color: scheme.error),
             const SizedBox(width: 6),
             Text(
               context.l10n.mediaPlayer_voiceLoadFailed,
@@ -249,10 +250,9 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
                     return Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
+                        AppIcon(
+                          playing ? AppIcons.pause : AppIcons.play,
+                          fill: 1,
                           size: 28,
                           color: scheme.onPrimaryContainer,
                         ),
@@ -499,7 +499,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
       constraints: const BoxConstraints(minHeight: 40),
       child: Row(
         children: [
-          Icon(Icons.error_outline_rounded, size: 20, color: scheme.error),
+          AppIcon(AppIcons.error, size: 20, color: scheme.error),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -647,22 +647,23 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
         color: fgColor,
       );
     } else if (widget.isPlaying) {
-      icon = Icon(
-        Icons.pause_rounded,
+      icon = AppIcon(
+        AppIcons.pause,
         key: const ValueKey('pause'),
         size: 22,
         color: fgColor,
       );
     } else if (widget.isCompleted) {
-      icon = Icon(
-        Icons.replay_rounded,
+      icon = AppIcon(
+        AppIcons.replay,
         key: const ValueKey('replay'),
         size: 20,
         color: fgColor,
       );
     } else {
-      icon = Icon(
-        Icons.play_arrow_rounded,
+      icon = AppIcon(
+        AppIcons.play,
+        fill: 1,
         key: const ValueKey('play'),
         size: 24,
         color: fgColor,

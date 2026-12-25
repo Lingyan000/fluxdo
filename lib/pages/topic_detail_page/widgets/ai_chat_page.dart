@@ -371,11 +371,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     final result = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        icon: Icon(
-          Symbols.image_rounded,
-          color: context.emphasis.accent,
-          size: 32,
-        ),
+        icon: AppIcon(AppIcons.photo, color: context.emphasis.accent, size: 32),
         title: Text(S.current.ai_imageModelMissingTitle),
         content: Text(S.current.ai_imageModelMissingMessage),
         actions: [
@@ -723,13 +719,13 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
       ),
       if (chatState.messages.isNotEmpty)
         IconButton(
-          icon: const Icon(Symbols.check_box_rounded),
+          icon: AppIcon(AppIcons.solved),
           tooltip: context.l10n.ai_multiSelectExport,
           iconSize: 20,
           onPressed: _enterSelectionMode,
         ),
       SwipeDismissiblePopupMenuButton<String>(
-        icon: const Icon(Symbols.more_vert_rounded),
+        icon: AppIcon(AppIcons.moreVert),
         tooltip: context.l10n.ai_moreTooltip,
         iconSize: 20,
         onSelected: (value) {
@@ -746,7 +742,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
           PopupMenuItem(
             value: 'new_session',
             child: ListTile(
-              leading: const Icon(Symbols.add_comment_rounded),
+              leading: AppIcon(AppIcons.addCommentBubble),
               title: Text(context.l10n.ai_newSession),
               dense: true,
               contentPadding: EdgeInsets.zero,
@@ -756,7 +752,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             PopupMenuItem(
               value: 'history',
               child: ListTile(
-                leading: const Icon(Symbols.history_rounded),
+                leading: AppIcon(AppIcons.history),
                 title: Text(context.l10n.ai_sessionHistory),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -766,7 +762,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             PopupMenuItem(
               value: 'clear',
               child: ListTile(
-                leading: const Icon(Symbols.delete_rounded),
+                leading: AppIcon(AppIcons.trash),
                 title: Text(context.l10n.ai_clearChat),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -913,8 +909,8 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             ? const Color(0xFFEA580C)
             : theme.colorScheme.primary;
         final iconData = isImage
-            ? Symbols.palette_rounded
-            : Symbols.chat_bubble_rounded;
+            ? AppIcons.palette
+            : AppIcons.comment;
         final title = isImage
             ? context.l10n.ai_imageGenTitle
             : context.l10n.ai_askTitle;
@@ -934,7 +930,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
               Positioned(
                 right: -28,
                 top: -20,
-                child: Icon(
+                child: AppIcon(
                   iconData,
                   size: 180,
                   color: accent.withValues(alpha: 0.06),
@@ -1078,7 +1074,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
-              icon: const Icon(Symbols.close_rounded),
+              icon: AppIcon(AppIcons.close),
               iconSize: 20,
               onPressed: _exitSelectionMode,
             ),
@@ -1093,7 +1089,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
           onPressed: _selectedMessageIds.isEmpty
               ? null
               : _exportSelectedMessages,
-          icon: const Icon(Symbols.image_rounded, size: 18),
+          icon: AppIcon(AppIcons.photo, size: 18),
           label: Text(context.l10n.ai_exportImage),
           style: FilledButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1459,8 +1455,8 @@ class _SessionHistorySheetState extends State<_SessionHistorySheet> {
           final isCurrent = session.id == widget.currentSessionId;
 
           return ListTile(
-            leading: Icon(
-              Symbols.chat_bubble_rounded,
+            leading: AppIcon(
+              AppIcons.comment,
               fill: isCurrent ? 1 : 0,
               size: 20,
               color: isCurrent
@@ -1484,8 +1480,8 @@ class _SessionHistorySheetState extends State<_SessionHistorySheet> {
             trailing: isCurrent
                 ? null
                 : IconButton(
-                    icon: Icon(
-                      Symbols.delete_rounded,
+                    icon: AppIcon(
+                      AppIcons.trash,
                       size: 18,
                       color: theme.colorScheme.error,
                     ),
@@ -1634,7 +1630,7 @@ class _ThinkingButton extends StatelessWidget {
         ),
       ),
       trailing: isSelected
-          ? Icon(Symbols.check_rounded, color: context.emphasis.selected, size: 20)
+          ? AppIcon(AppIcons.check, color: context.emphasis.selected, size: 20)
           : null,
       onTap: () {
         _setConfig(ref.read(aiThinkingConfigProvider).copyWith(level: level));
@@ -1647,8 +1643,8 @@ class _ThinkingButton extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final isSelected = current.level == ThinkingLevel.custom;
     return ListTile(
-      leading: Icon(
-        Symbols.tune_rounded,
+      leading: AppIcon(
+        AppIcons.tune,
         size: 22,
         color: isSelected ? context.emphasis.selected : cs.onSurfaceVariant,
       ),

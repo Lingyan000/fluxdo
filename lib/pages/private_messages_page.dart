@@ -193,7 +193,7 @@ class _PrivateMessagesPageState extends ConsumerState<PrivateMessagesPage>
             heroTag: 'composePm',
             onPressed: _composeNewMessage,
             tooltip: context.l10n.pm_newTitle,
-            child: const Icon(Icons.edit_rounded),
+            child: AppIcon(AppIcons.compose),
           ),
         ),
       ),
@@ -398,7 +398,11 @@ class _PrivateMessageTabViewState extends ConsumerState<_PrivateMessageTabView>
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Symbols.mail_rounded, size: 64, color: context.appColors.grey),
+                  AppIcon(
+                    AppIcons.mail,
+                    size: 64,
+                    color: context.appColors.grey,
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     context.l10n.privateMessages_empty,

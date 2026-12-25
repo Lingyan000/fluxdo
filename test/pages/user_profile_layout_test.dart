@@ -23,6 +23,7 @@ import 'package:fluxdo/pages/topic_detail_page/topic_detail_page.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo/widgets/user/user_profile_cover.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 
 import 'package:visibility_detector/visibility_detector.dart';
@@ -524,7 +525,7 @@ void main() {
         }
         expect(copied, [user.username, user.username]);
       }
-      expect(find.byIcon(Symbols.fullscreen_rounded), findsNothing);
+      expect(findAppIcon(AppIcons.expand), findsNothing);
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
       if (!hidden) {
         expect(service.requestedFilters, isEmpty);
@@ -560,13 +561,16 @@ void main() {
           await tester.tap(contact);
           await tester.pumpAndSettle();
           expect(
-            find.widgetWithIcon(PopupMenuItem<String>, Symbols.mail_rounded),
+            find.ancestor(
+              of: findAppIcon(AppIcons.mail),
+              matching: find.byType(PopupMenuItem<String>),
+            ),
             findsOneWidget,
           );
           expect(
-            find.widgetWithIcon(
-              PopupMenuItem<String>,
-              Symbols.chat_bubble_rounded,
+            find.ancestor(
+              of: findAppIcon(AppIcons.comment),
+              matching: find.byType(PopupMenuItem<String>),
             ),
             findsOneWidget,
           );
@@ -624,7 +628,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('关于'), findsNothing);
         expect(
-          find.widgetWithIcon(PopupMenuItem<String>, Symbols.settings_rounded),
+          find.ancestor(
+            of: findAppIcon(AppIcons.settings),
+            matching: find.byType(PopupMenuItem<String>),
+          ),
           variant.visitor ? findsNothing : findsOneWidget,
         );
         expect(
@@ -634,7 +641,10 @@ void main() {
         if (variant.visitor) {
           expect(find.byType(PopupMenuDivider), findsNothing);
           expect(
-            find.widgetWithIcon(PopupMenuItem<String>, Symbols.mail_rounded),
+            find.ancestor(
+              of: findAppIcon(AppIcons.mail),
+              matching: find.byType(PopupMenuItem<String>),
+            ),
             findsNothing,
           );
         }
@@ -805,7 +815,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('profile-more-menu')));
         await tester.pumpAndSettle();
         expect(
-          find.widgetWithIcon(PopupMenuItem<String>, Symbols.share_rounded),
+          find.ancestor(
+            of: findAppIcon(AppIcons.share),
+            matching: find.byType(PopupMenuItem<String>),
+          ),
           findsOneWidget,
         );
         await tester.tapAt(const Offset(12, 760));
@@ -918,14 +931,19 @@ void main() {
       }
       _expectToolbarColor(tester, theme);
       if (!hidden && !failSummary) {
-        final stat = find.ancestor(
-          of: find.text('获赞'),
-          matching: find.byType(InkWell),
-        ).first;
+        final stat = find
+            .ancestor(of: find.text('获赞'), matching: find.byType(InkWell))
+            .first;
         expect(tester.widget<InkWell>(stat).onTap != null, canSeeReceivedLikes);
-        expect(find.descendant(of: stat, matching: find.text('100')), findsOneWidget);
         expect(
-          find.descendant(of: stat, matching: find.byIcon(Symbols.chevron_right_rounded)),
+          find.descendant(of: stat, matching: find.text('100')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: stat,
+            matching: findAppIcon(AppIcons.chevronRight),
+          ),
           canSeeReceivedLikes ? findsOneWidget : findsNothing,
         );
         final summaryScrollable = find.descendant(
@@ -957,22 +975,30 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('profile-more-menu')));
       await tester.pumpAndSettle();
       expect(
-        find.widgetWithIcon(PopupMenuItem<String>, Symbols.share_rounded),
+        find.ancestor(
+          of: findAppIcon(AppIcons.share),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
         findsOneWidget,
       );
-      expect(
-        find.widgetWithIcon(PopupMenuItem<String>, Symbols.search_rounded),
-        findsOneWidget,
+      final menuSearch = find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: findAppIcon(AppIcons.magnifier),
       );
+      expect(menuSearch, findsOneWidget);
+      expect(tester.getSize(menuSearch), const Size.square(20));
       if (variant.visitor) {
         expect(
-          find.widgetWithIcon(PopupMenuItem<String>, Symbols.mail_rounded),
+          find.ancestor(
+            of: findAppIcon(AppIcons.mail),
+            matching: find.byType(PopupMenuItem<String>),
+          ),
           findsOneWidget,
         );
         expect(
-          find.widgetWithIcon(
-            PopupMenuItem<String>,
-            Symbols.chat_bubble_rounded,
+          find.ancestor(
+            of: findAppIcon(AppIcons.comment),
+            matching: find.byType(PopupMenuItem<String>),
           ),
           findsOneWidget,
         );
@@ -1660,10 +1686,13 @@ void _expectFollowColors(WidgetTester tester, ThemeData theme) {
 void _expectToolbarColor(WidgetTester tester, ThemeData theme) {
   final icon = find.descendant(
     of: find.byKey(const ValueKey('profile-more-menu')),
-    matching: find.byType(RichText),
+    matching: findAppIcon(AppIcons.moreVert),
   );
-  final glyph = tester.renderObject<RenderParagraph>(icon);
-  expect(glyph.text.style?.color, theme.appBarTheme.actionsIconTheme?.color);
+  final glyph = tester.widget<AppIcon>(icon);
+  expect(
+    glyph.color ?? IconTheme.of(tester.element(icon)).color,
+    theme.appBarTheme.actionsIconTheme?.color,
+  );
 }
 
 Future<void> _loadCaptureFonts() async {

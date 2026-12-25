@@ -21,7 +21,7 @@ class MenuTabItem<T> {
   }) : assert(menuBuilder == null || onSelected != null);
 
   final String label;
-  final IconData icon;
+  final Object icon;
   final PopupMenuItemBuilder<T>? menuBuilder;
   final ValueChanged<T>? onSelected;
   final T? selectedValue;
@@ -291,7 +291,7 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
       child: Badge(
         isLabelVisible: !labelMode && _countText(item) != null,
         label: Text(_countText(item) ?? ''),
-        child: Icon(item.icon, size: 22),
+        child: AppIcon(item.icon, size: 22),
       ),
     );
     final label = Row(
@@ -304,9 +304,7 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
         ],
         if (item.menuBuilder != null) ...[
           const SizedBox(width: 4),
-          const ExcludeSemantics(
-            child: Icon(Symbols.expand_more_rounded, size: 18),
-          ),
+          ExcludeSemantics(child: AppIcon(AppIcons.chevronDown, size: 18)),
         ],
       ],
     );

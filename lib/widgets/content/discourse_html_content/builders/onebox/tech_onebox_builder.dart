@@ -306,7 +306,7 @@ class TechOneboxBuilder {
             children: [
               if (score.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.arrow_upward_rounded,
+                  icon: AppIcons.up,
                   value: score,
                   iconColor: const Color(0xFFff6600),
                 ),
@@ -314,7 +314,7 @@ class TechOneboxBuilder {
                 const SizedBox(width: 16),
               if (comments.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.chat_bubble_rounded,
+                  icon: AppIcons.comment,
                   value: comments,
                 ),
               if (clickCount != null && clickCount.isNotEmpty) ...[
@@ -405,8 +405,8 @@ class TechOneboxBuilder {
               ),
               child: Row(
                 children: [
-                  const Icon(
-                    Symbols.content_paste_rounded,
+                  AppIcon(
+                    AppIcons.clipboard,
                     size: 16,
                     color: Colors.white,
                   ),
@@ -436,8 +436,8 @@ class TechOneboxBuilder {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Symbols.visibility_rounded,
+                          AppIcon(
+                            AppIcons.preview,
                             size: 10,
                             color: Colors.white,
                           ),

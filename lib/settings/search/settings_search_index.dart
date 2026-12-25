@@ -24,7 +24,7 @@ import '../../theme/app_colors.dart';
 class SettingsSearchResult {
   final SettingsModel model;
   final String categoryName;
-  final IconData categoryIcon;
+  final AppIconSpec categoryIcon;
   final Color categoryColor;
 
   /// 构建目标页面，支持高亮定位
@@ -46,7 +46,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
   List<SettingsSearchResult> fromGroups(
     List<SettingsGroup> groups, {
     required String categoryName,
-    required IconData categoryIcon,
+    required AppIconSpec categoryIcon,
     required Color categoryColor,
     required Widget Function({String? highlightId}) pageBuilder,
   }) {
@@ -72,7 +72,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
     ...fromGroups(
       buildReadingGroups(context),
       categoryName: l10n.settings_reading,
-      categoryIcon: Symbols.auto_stories_rounded,
+      categoryIcon: AppIcons.readingSettings,
       categoryColor: context.appColors.deepOrange,
       pageBuilder: ({highlightId}) =>
           ReadingSettingsPage(highlightId: highlightId),
@@ -80,14 +80,14 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
     ...fromGroups(
       buildPreferencesGroups(context),
       categoryName: l10n.settings_preferences,
-      categoryIcon: Symbols.tune_rounded,
+      categoryIcon: AppIcons.preferences,
       categoryColor: context.appColors.deepPurple,
       pageBuilder: ({highlightId}) => PreferencesPage(highlightId: highlightId),
     ),
     ...fromGroups(
       buildBottomNavGroups(context),
       categoryName: l10n.settings_bottomNav,
-      categoryIcon: Symbols.view_day_rounded,
+      categoryIcon: AppIcons.bottomBar,
       categoryColor: context.appColors.amber,
       pageBuilder: ({highlightId}) =>
           BottomNavSettingsPage(highlightId: highlightId),
@@ -95,7 +95,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
     ...fromGroups(
       buildAppearanceSearchGroups(context),
       categoryName: l10n.settings_appearance,
-      categoryIcon: Symbols.color_lens_rounded,
+      categoryIcon: AppIcons.palette,
       categoryColor: context.appColors.teal,
       pageBuilder: ({highlightId}) =>
           switch (appearanceSectionForSetting(highlightId)) {
@@ -109,7 +109,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
     ...fromGroups(
       buildNetworkSearchGroups(context),
       categoryName: l10n.settings_network,
-      categoryIcon: Symbols.network_check_rounded,
+      categoryIcon: AppIcons.network,
       categoryColor: context.appColors.blueGrey,
       pageBuilder: ({highlightId}) =>
           NetworkSettingsPage(highlightId: highlightId),
@@ -117,7 +117,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
     ...fromGroups(
       buildDataManagementGroups(context),
       categoryName: l10n.settings_dataManagement,
-      categoryIcon: Symbols.storage_rounded,
+      categoryIcon: AppIcons.storage,
       categoryColor: context.appColors.brown,
       pageBuilder: ({highlightId}) =>
           DataManagementPage(highlightId: highlightId),
@@ -127,7 +127,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
       ...fromGroups(
         buildShortcutGroups(context),
         categoryName: l10n.settings_shortcuts,
-        categoryIcon: Symbols.keyboard_rounded,
+        categoryIcon: AppIcons.keyboard,
         categoryColor: context.appColors.cyan,
         pageBuilder: ({highlightId}) =>
             ShortcutSettingsPage(highlightId: highlightId),

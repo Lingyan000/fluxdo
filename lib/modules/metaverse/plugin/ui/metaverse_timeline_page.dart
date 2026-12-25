@@ -349,7 +349,7 @@ class _PluginTimelinePageState extends State<_PluginTimelinePage> {
               bottom: 12,
               child: FilledButton.tonalIcon(
                 onPressed: _latest,
-                icon: const Icon(Symbols.arrow_downward_rounded, size: 18),
+                icon: AppIcon(AppIcons.down, size: 18),
                 label: Text(context.l10n.metaverse_timelineLatest),
               ),
             ),

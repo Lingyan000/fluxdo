@@ -169,8 +169,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
         return SegmentedCardGroup(
           children: [
             M3eSwitchListTile(
-              secondary: Icon(
-                Symbols.speed_rounded,
+              secondary: AppIcon(
+                AppIcons.speed,
                 fill: enabled ? 1 : 0,
                 color: enabled ? context.emphasis.selected : mutedColor,
               ),
@@ -190,7 +190,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Symbols.info_rounded, size: 16, color: mutedColor),
+                    AppIcon(AppIcons.about, size: 16, color: mutedColor),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -221,8 +221,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
               ),
             if (enabled)
               M3eSwitchListTile(
-                secondary: Icon(
-                  Symbols.hub_rounded,
+                secondary: AppIcon(
+                  AppIcons.nodes,
                   color: settings.atlasEnabled
                       ? context.emphasis.selected
                       : mutedColor,
@@ -234,7 +234,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
               ),
             if (enabled && settings.atlasEnabled)
               ListTile(
-                leading: Icon(Symbols.link_rounded, color: mutedColor),
+                leading: AppIcon(AppIcons.link, color: mutedColor),
                 title: Text(l10n.edgeSelect_atlasUrlTitle),
                 subtitle: Text(
                   settings.isUsingDefaultAtlasUrl
@@ -246,8 +246,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: Icon(
-                  Symbols.edit_rounded,
+                trailing: AppIcon(
+                  AppIcons.compose,
                   size: 18,
                   color: mutedColor,
                 ),
@@ -255,8 +255,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
               ),
             if (enabled)
               M3eSwitchListTile(
-                secondary: Icon(
-                  Symbols.public_rounded,
+                secondary: AppIcon(
+                  AppIcons.network,
                   color: settings.communityEnabled
                       ? context.emphasis.selected
                       : mutedColor,
@@ -283,8 +283,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Symbols.error_outline_rounded,
+          AppIcon(
+            AppIcons.error,
             size: 16,
             color: theme.colorScheme.error,
           ),
@@ -312,8 +312,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Symbols.info_rounded,
+          AppIcon(
+            AppIcons.about,
             size: 16,
             color: context.emphasis.accent,
           ),
@@ -396,7 +396,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
               const SizedBox(width: 12),
               OutlinedButton.icon(
                 onPressed: _reselecting ? null : _handleReselect,
-                icon: const Icon(Symbols.refresh_rounded, size: 18),
+                icon: AppIcon(AppIcons.reload, size: 18),
                 label: Text(l10n.edgeSelect_reselect),
               ),
             ],
@@ -610,8 +610,8 @@ class _EdgeSelectEnableConfirmDialogState
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.tune_rounded,
+                    AppIcon(
+                      AppIcons.tune,
                       size: 18,
                       color: context.emphasis.accent,
                     ),
@@ -625,10 +625,10 @@ class _EdgeSelectEnableConfirmDialogState
                         ),
                       ),
                     ),
-                    Icon(
+                    AppIcon(
                       _customizeExpanded
-                          ? Symbols.expand_less_rounded
-                          : Symbols.expand_more_rounded,
+                          ? AppIcons.chevronUp
+                          : AppIcons.chevronDown,
                       size: 20,
                       color: mutedColor,
                     ),

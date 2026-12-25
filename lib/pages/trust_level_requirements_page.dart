@@ -574,8 +574,8 @@ class _TrustLevelRequirementsPageState
               Positioned(
                 right: -20,
                 top: -20,
-                child: Icon(
-                  Symbols.verified_user_rounded,
+                child: AppIcon(
+                  AppIcons.verifiedUser,
                   size: 200,
                   color: context.emphasis.accent.withValues(alpha: 0.05),
                 ),
@@ -1022,8 +1022,8 @@ class _TrustLevelRequirementsPageState
                   color: iconBg,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
-                  veto.isMet ? Symbols.check_rounded : Symbols.close_rounded,
+                child: AppIcon(
+                  veto.isMet ? AppIcons.check : AppIcons.close,
                   size: 16,
                   color: iconColor,
                 ),
@@ -1089,10 +1089,10 @@ class _TrustLevelRequirementsPageState
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
+                AppIcon(
                   _data!.isStatusMet
-                      ? Symbols.check_circle_rounded
-                      : Symbols.cancel_rounded,
+                      ? AppIcons.checkCircle
+                      : AppIcons.cancelCircle,
                   color: statusColor,
                   size: 20,
                 ),
@@ -1161,8 +1161,8 @@ class _TrustLevelRequirementsPageState
                             ),
                             shape: context.shapes.circle(),
                           ),
-                          child: Icon(
-                            Symbols.star_rounded,
+                          child: AppIcon(
+                            AppIcons.star,
                             color: context.emphasis.accent,
                             size: 28,
                           ),
@@ -1282,10 +1282,8 @@ class _TrustLevelRequirementsPageState
           children: [
             Row(
               children: [
-                Icon(
-                  isMet
-                      ? Symbols.check_circle_rounded
-                      : Symbols.radio_button_unchecked_rounded,
+                AppIcon(
+                  isMet ? AppIcons.checkCircle : AppIcons.radioButtonOff,
                   color: color,
                   size: 18,
                 ),

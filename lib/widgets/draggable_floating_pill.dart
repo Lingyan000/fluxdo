@@ -14,7 +14,7 @@ class DraggableFloatingPill extends StatefulWidget {
   final bool tapToExpand;
 
   /// 前导图标。
-  final IconData icon;
+  final AppIconSpec? icon;
 
   /// 自带颜色的标志（如品牌 logo），提供时取代 [icon]，不跟随内容色。
   final Widget? mark;
@@ -33,7 +33,7 @@ class DraggableFloatingPill extends StatefulWidget {
     this.initialTop = 100,
     this.initiallyExpanded = false,
     this.tapToExpand = true,
-    this.icon = Symbols.gpp_maybe_rounded,
+    this.icon,
     this.mark,
     this.busy = false,
     this.emphasized = false,
@@ -220,8 +220,8 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                               trackColor: contentColor.withValues(alpha: 0.2),
                             ),
                             widget.mark ??
-                                Icon(
-                                  widget.icon,
+                                AppIcon(
+                                  widget.icon ?? AppIcons.securityAlert,
                                   fill: 1,
                                   size: 12,
                                   color: contentColor,
@@ -231,8 +231,8 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                       )
                     else
                       widget.mark ??
-                          Icon(
-                            widget.icon,
+                          AppIcon(
+                            widget.icon ?? AppIcons.securityAlert,
                             fill: _isExpanded ? 1 : 0,
                             size: _iconSize,
                             color: contentColor,
@@ -260,8 +260,8 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                     if (_isExpanded)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Icon(
-                          Symbols.chevron_right_rounded,
+                        child: AppIcon(
+                          AppIcons.chevronRight,
                           size: 16,
                           color: contentColor.withValues(alpha: 0.7),
                         ),

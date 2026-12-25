@@ -169,7 +169,7 @@ class _ChatChannelMembersPageState
                     alpha: 0.5,
                   ),
                 ),
-                prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+                prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                 isDense: true,
                 filled: true,
                 fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
@@ -273,8 +273,8 @@ class _ChatChannelMembersPageState
           : null,
       trailing: !isSelf && widget.canRemoveMembers
           ? IconButton(
-              icon: Icon(
-                Symbols.person_remove_rounded,
+              icon: AppIcon(
+                AppIcons.removeUser,
                 size: 20,
                 color: theme.colorScheme.error,
               ),

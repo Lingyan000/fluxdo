@@ -25,32 +25,32 @@ class NotificationLevelButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = context.l10n.topic_notificationSettings;
+    final subscribed = errorTooltip == null && (level ?? 1) >= 2;
     return IconButton(
       tooltip: errorTooltip ?? (label == null ? title : '$title: $label'),
       onPressed: isLoading ? null : onPressed,
-      color: errorTooltip == null && (level ?? 1) >= 2
-          ? Theme.of(context).colorScheme.primary
-          : null,
+      color: subscribed ? Theme.of(context).colorScheme.primary : null,
       icon: isLoading
           ? const SizedBox.square(
               dimension: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : Icon(
+          : AppIcon(
               errorTooltip == null
                   ? notificationLevelIcon(level)
-                  : Symbols.sync_problem_rounded,
+                  : AppIcons.syncError,
+              fill: subscribed ? 1 : 0,
             ),
     );
   }
 }
 
-IconData notificationLevelIcon(int? level) => switch (level) {
-  0 => Symbols.notifications_off_rounded,
-  2 => Symbols.notifications_rounded,
-  3 => Symbols.notifications_active_rounded,
-  4 => Symbols.notification_add_rounded,
-  _ => Symbols.notifications_none_rounded,
+AppIconSpec notificationLevelIcon(int? level) => switch (level) {
+  0 => AppIcons.notificationOff,
+  2 => AppIcons.notificationTracking,
+  3 => AppIcons.notificationWatching,
+  4 => AppIcons.notificationNewTopic,
+  _ => AppIcons.notification,
 };
 
 class NotificationLevelOption<T> {
@@ -62,7 +62,7 @@ class NotificationLevelOption<T> {
   });
 
   final T value;
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final String description;
 }
@@ -90,8 +90,9 @@ void showNotificationLevelSelectionSheet<T>({
             children: options.map((option) {
               final isSelected = option.value == currentLevel;
               return ListTile(
-                leading: Icon(
+                leading: AppIcon(
                   option.icon,
+                  fill: isSelected ? 1 : 0,
                   color: isSelected ? context.emphasis.selected : null,
                 ),
                 title: Text(
@@ -110,10 +111,7 @@ void showNotificationLevelSelectionSheet<T>({
                   ),
                 ),
                 trailing: isSelected
-                    ? Icon(
-                        Symbols.check_rounded,
-                        color: context.emphasis.selected,
-                      )
+                    ? AppIcon(AppIcons.check, color: context.emphasis.selected)
                     : null,
                 onTap: () {
                   Navigator.pop(sheetContext);

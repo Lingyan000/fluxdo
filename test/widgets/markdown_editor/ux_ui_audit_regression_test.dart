@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +26,7 @@ import 'package:fluxdo/widgets/markdown_editor/composer_block_hover.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_block_picker.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_desktop_layout.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_object_toolbar.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_table_panel.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tool_style.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
@@ -461,14 +463,18 @@ void main() {
       await tester.pump();
 
       // 点桌面工具栏「粗体」按钮应被禁用拦截，不得修改背后正文 pendingMarks。
-      final boldBtn = find.byTooltip('粗体 (Ctrl+B)');
+      final boldBtn = find.byTooltip(
+        '${S.current.toolPanel_bold}${composerShortcutHint('bold')}',
+      );
       expect(boldBtn, findsOneWidget);
       await tester.tap(boldBtn, warnIfMissed: false);
       await tester.pump();
       expect(editor.pendingMarks, isNull);
 
       // 点桌面工具栏「撤销」按钮：应先撤销格内修改回到 'H1'，绝不删掉背后正文「追加」。
-      final undoBtn = find.byTooltip('${S.current.toolbar_undo} (Ctrl+Z)');
+      final undoBtn = find.byTooltip(
+        '${S.current.toolbar_undo}${composerShortcutHint('undo')}',
+      );
       expect(undoBtn, findsOneWidget);
       await tester.tap(undoBtn);
       await tester.pump();
@@ -1312,10 +1318,10 @@ void main() {
                     dismiss: () {},
                     after: () {},
                     actions: [
-                      ComposerObjectAction('复制', Icons.copy, () {}),
+                      ComposerObjectAction('复制', AppIcons.copy, () {}),
                       ComposerObjectAction(
                         '删除段落',
-                        Icons.delete_outline,
+                        AppIcons.trash,
                         () {},
                         destructive: true,
                       ),

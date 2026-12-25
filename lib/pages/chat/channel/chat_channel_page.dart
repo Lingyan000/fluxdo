@@ -1146,7 +1146,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         appBar: _selecting
             ? AppBar(
                 leading: IconButton(
-                  icon: const Icon(Symbols.close_rounded),
+                  icon: AppIcon(AppIcons.close),
                   onPressed: _exitSelection,
                 ),
                 title: Text(
@@ -1162,7 +1162,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                 title: _buildTitle(channel),
                 actions: [
                   SwipeDismissiblePopupMenuButton<String>(
-                    icon: const Icon(Symbols.more_vert_rounded),
+                    icon: AppIcon(AppIcons.moreVert),
                     onSelected: (value) {
                       switch (value) {
                         case 'search':
@@ -1180,7 +1180,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                         value: 'search',
                         child: Row(
                           children: [
-                            const Icon(Symbols.search_rounded, size: 20),
+                            AppIcon(AppIcons.magnifier, size: 20),
                             const SizedBox(width: 12),
                             Text(menuContext.l10n.chat_searchInChannel),
                           ],
@@ -1190,7 +1190,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                         value: 'summarize',
                         child: Row(
                           children: [
-                            const Icon(Symbols.summarize_rounded, size: 20),
+                            AppIcon(AppIcons.article, size: 20),
                             const SizedBox(width: 12),
                             Text(menuContext.l10n.chat_summarize),
                           ],
@@ -1200,7 +1200,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                         value: 'refresh',
                         child: Row(
                           children: [
-                            const Icon(Symbols.refresh_rounded, size: 20),
+                            AppIcon(AppIcons.reload, size: 20),
                             const SizedBox(width: 12),
                             Text(menuContext.l10n.chat_refresh),
                           ],
@@ -1323,7 +1323,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                   heroTag: 'chatJumpBottom_${widget.channelId}',
                   elevation: 2,
                   onPressed: _jumpToLatest,
-                  child: const Icon(Symbols.keyboard_double_arrow_down_rounded),
+                  child: AppIcon(AppIcons.doubleDown),
                 ),
               ),
             ),
@@ -1635,8 +1635,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Icon(
-              selected ? Symbols.check_circle_rounded : Symbols.circle_rounded,
+            child: AppIcon(
+              selected ? AppIcons.checkCircle : AppIcons.radioButtonOff,
               fill: selected ? 1 : 0,
               size: 22,
               color: selected

@@ -1078,7 +1078,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
       ],
       emptyDetail: MasterDetailEmptyState(
-        icon: Symbols.preview_rounded,
+        icon: AppIcons.preview,
         iconSize: 56,
         message: context.l10n.search_selectResultHint,
       ),
@@ -1303,7 +1303,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         UiDecor.maybeOf(context)?.emptyIcon != null) {
       return _withSearchTools(
         child: AppEmptyState(
-          icon: const AppEmptyIcon(Symbols.search_rounded),
+          icon: AppEmptyIcon(AppIcons.magnifier),
           title: context.l10n.search_emptyHint,
         ),
       );
@@ -1407,8 +1407,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       caseSensitive: false,
     ).firstMatch(query);
     return SearchListRow(
-      leading: Icon(
-        Symbols.history_rounded,
+      leading: AppIcon(
+        AppIcons.history,
         size: 20,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
         semanticLabel: context.l10n.search_recentSearches,
@@ -1430,7 +1430,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       onTap: () => _runRecentSearch(query),
       trailing: IconButton(
         tooltip: context.l10n.common_edit,
-        icon: const Icon(Symbols.north_west_rounded, size: 18),
+        icon: AppIcon(AppIcons.useSearchTerm, size: 18),
         onPressed: () => _editQuery(SearchQuery(query).withoutOrder),
       ),
     );
@@ -1620,7 +1620,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return Padding(
       padding: EdgeInsets.only(bottom: keyboardInset),
       child: AppEmptyState(
-        icon: const AppEmptyIcon(Symbols.search_off_rounded),
+        icon: AppEmptyIcon(AppIcons.searchEmpty),
         title: context.l10n.search_noResults,
         message: waiting ? null : context.l10n.search_tryOtherKeywords,
         // 关键词搜不到时 AI 语义搜索可能还在途，结果回来会替换掉这个空态
@@ -1749,10 +1749,7 @@ class _SearchUserCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(
-                Symbols.chevron_right_rounded,
-                color: theme.colorScheme.outline,
-              ),
+              AppIcon(AppIcons.chevronRight, color: theme.colorScheme.outline),
             ],
           ),
         ),

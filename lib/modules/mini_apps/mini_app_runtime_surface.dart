@@ -143,7 +143,7 @@ class MiniAppLaunchSurface extends StatelessWidget {
                       const SizedBox(height: 24),
                       FilledButton.icon(
                         onPressed: onRetry,
-                        icon: const Icon(Symbols.refresh_rounded),
+                        icon: AppIcon(AppIcons.reload),
                         label: Text(l.miniApp_retry),
                       ),
                       if (onUseWebEngine != null)
@@ -240,8 +240,8 @@ class MiniAppPermissionSurface extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (!compact)
-                          Icon(
-                            Symbols.shield_rounded,
+                          AppIcon(
+                            AppIcons.shield,
                             size: 36,
                             color: context.emphasis.accent,
                           ),

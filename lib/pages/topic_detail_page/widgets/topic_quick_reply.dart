@@ -489,8 +489,8 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
               if (target != null)
                 Row(
                   children: [
-                    Icon(
-                      Symbols.reply_rounded,
+                    AppIcon(
+                      AppIcons.reply,
                       size: 16,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -513,7 +513,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                       tooltip: l10n.common_cancel,
                       visualDensity: VisualDensity.compact,
                       iconSize: 16,
-                      icon: const Icon(Symbols.close_rounded),
+                      icon: AppIcon(AppIcons.close),
                     ),
                   ],
                 ),
@@ -572,10 +572,8 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                     tooltip: _emojiMode
                         ? l10n.topicDetail_quickReplyKeyboard
                         : l10n.topicDetail_quickReplyEmoji,
-                    icon: Icon(
-                      _emojiMode
-                          ? Symbols.keyboard_rounded
-                          : Symbols.mood_rounded,
+                    icon: AppIcon(
+                      _emojiMode ? AppIcons.keyboard : AppIcons.smile,
                     ),
                     color: _emojiMode
                         ? context.emphasis.selected
@@ -586,12 +584,12 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                       ? IconButton.filledTonal(
                           onPressed: _expand,
                           tooltip: l10n.topicDetail_quickReplyExpand,
-                          icon: const Icon(Symbols.open_in_full_rounded),
+                          icon: AppIcon(AppIcons.expand),
                         )
                       : IconButton(
                           onPressed: _expand,
                           tooltip: l10n.topicDetail_quickReplyExpand,
-                          icon: const Icon(Symbols.open_in_full_rounded),
+                          icon: AppIcon(AppIcons.expand),
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                   // 最小字数计数（与完整编辑器同一组件与口径），放在发送按钮

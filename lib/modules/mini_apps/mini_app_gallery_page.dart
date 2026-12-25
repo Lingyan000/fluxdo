@@ -309,7 +309,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                     controller: _search,
                     focusNode: _searchFocus,
                     hintText: l.miniApp_search,
-                    leading: const Icon(Symbols.search_rounded),
+                    leading: AppIcon(AppIcons.magnifier),
                     constraints: const BoxConstraints(minHeight: 48),
                     backgroundColor: WidgetStatePropertyAll(
                       theme.colorScheme.surfaceContainerLow,
@@ -324,7 +324,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                       if (_search.text.isNotEmpty)
                         IconButton(
                           tooltip: l.common_clear,
-                          icon: const Icon(Symbols.close_rounded),
+                          icon: AppIcon(AppIcons.close),
                           onPressed: () {
                             _search.clear();
                             _filter();
@@ -380,16 +380,12 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                                           M3eButtonGroupItem(
                                             value: false,
                                             label: Text(l.miniApp_discover),
-                                            icon: const Icon(
-                                              Symbols.explore_rounded,
-                                            ),
+                                            icon: AppIcon(AppIcons.compass),
                                           ),
                                           M3eButtonGroupItem(
                                             value: true,
                                             label: Text(l.miniApp_favorites),
-                                            icon: const Icon(
-                                              Symbols.bookmark_rounded,
-                                            ),
+                                            icon: AppIcon(AppIcons.bookmark),
                                           ),
                                         ],
                                         selected: _directory.favorites,
@@ -452,10 +448,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                                                     theme.textTheme.labelLarge,
                                               ),
                                               const SizedBox(width: 4),
-                                              const Icon(
-                                                Symbols.sort_rounded,
-                                                size: 18,
-                                              ),
+                                              AppIcon(AppIcons.sort, size: 18),
                                             ],
                                           ),
                                         ),
@@ -501,9 +494,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                                                   _directory.hasMore
                                                   ? _directory.loadMore()
                                                   : _directory.refresh(),
-                                              icon: const Icon(
-                                                Symbols.refresh_rounded,
-                                              ),
+                                              icon: AppIcon(AppIcons.reload),
                                               label: Text(l.miniApp_retry),
                                             )
                                           : _directory.hasMore

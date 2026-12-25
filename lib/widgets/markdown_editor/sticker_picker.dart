@@ -186,7 +186,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         // 「我的表情包」(排序、移除、收藏分类)放在市场里,面板顶栏只留「+」
         Builder(
           builder: (sheetContext) => IconButton(
-            icon: const Icon(Symbols.tune_rounded, size: 20),
+            icon: AppIcon(AppIcons.tune, size: 20),
             visualDensity: VisualDensity.compact,
             tooltip: S.current.sticker_manageTooltip,
             onPressed: () => StickerManageSheet.show(sheetContext),
@@ -249,13 +249,13 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         .any((c) => c.id != favoriteCategory && !c.isDefault);
     return [
       StickerPreviewAction(
-        icon: Symbols.send_rounded,
+        icon: AppIcons.paperPlane,
         label: S.current.common_send,
         onSelected: () => _onStickerTap(sticker),
       ),
       if (favoriteCategory == null)
         StickerPreviewAction(
-          icon: Symbols.star_rounded,
+          icon: AppIcons.star,
           label: S.current.sticker_favoriteAction,
           onSelected: () => _favorite(sticker),
         )
@@ -263,28 +263,29 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         if (hasOtherCategories ||
             favoriteCategory != StickerFavoriteCategory.defaultId)
           StickerPreviewAction(
-            icon: Symbols.drive_file_move_rounded,
+            icon: AppIcons.moveFile,
             label: S.current.sticker_favoriteMove,
             onSelected: () => _openForegroundSheet(
               (context) => showFavoriteCategoryPicker(context, sticker),
             ),
           ),
         StickerPreviewAction(
-          icon: Symbols.star_rounded,
+          icon: AppIcons.star,
           label: S.current.sticker_unfavorite,
+          selected: true,
           destructive: true,
           onSelected: () => favorites.remove({sticker.url}),
         ),
       ],
       if (sticker.groupId.isNotEmpty)
         StickerPreviewAction(
-          icon: Symbols.photo_library_rounded,
+          icon: AppIcons.gallery,
           label: S.current.sticker_viewGroup,
           onSelected: () => _openGroupPreview(sticker.groupId),
         ),
       if (target.origin == _recentOrigin)
         StickerPreviewAction(
-          icon: Symbols.delete_rounded,
+          icon: AppIcons.trash,
           label: S.current.sticker_removeFromRecent,
           destructive: true,
           onSelected: () => _removeRecent(sticker),
@@ -526,8 +527,8 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Symbols.sticky_note_2_rounded,
+          AppIcon(
+            AppIcons.stickerOutline,
             size: 48,
             color: theme.colorScheme.outline.withValues(alpha: 0.5),
           ),
@@ -539,7 +540,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
           const SizedBox(height: 12),
           FilledButton.tonalIcon(
             onPressed: _openMarket,
-            icon: const Icon(Symbols.add_rounded, size: 18),
+            icon: AppIcon(AppIcons.add, size: 18),
             label: Text(S.current.sticker_addFromMarket),
           ),
         ],
@@ -626,7 +627,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
         children: [
           // 搜索在最左,与表情面板同一位置
           IconButton(
-            icon: const Icon(Symbols.search_rounded, size: 20),
+            icon: AppIcon(AppIcons.magnifier, size: 20),
             visualDensity: compact ? VisualDensity.compact : null,
             onPressed: _openSearch,
             tooltip: S.current.sticker_searchTooltip,
@@ -683,8 +684,8 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
                               valueListenable: _activeGroupIndex,
                               builder: (_, raw, _) {
                                 final activeIndex = raw.clamp(0, totalTabs - 1);
-                                return Icon(
-                                  Symbols.access_time_rounded,
+                                return AppIcon(
+                                  AppIcons.clock,
                                   size: 20,
                                   color: activeIndex == index
                                       ? theme.colorScheme.primary
@@ -736,7 +737,7 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
             color: theme.colorScheme.outlineVariant,
           ),
           IconButton(
-            icon: const Icon(Symbols.add_circle_rounded, size: 20),
+            icon: AppIcon(AppIcons.plusCircle, size: 20),
             visualDensity: compact ? VisualDensity.compact : null,
             onPressed: _openMarket,
             tooltip: S.current.sticker_addTooltip,
@@ -841,8 +842,8 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
       final theme = Theme.of(context);
       return ValueListenableBuilder<int>(
         valueListenable: _activeGroupIndex,
-        builder: (_, raw, _) => Icon(
-          Symbols.star_rounded,
+        builder: (_, raw, _) => AppIcon(
+          AppIcons.star,
           size: 20,
           fill: 1,
           color: raw.clamp(0, totalTabs - 1) == index
@@ -1049,8 +1050,8 @@ class _StickerGroupSliverContent extends ConsumerWidget {
                   ),
                 ),
                 IconButton(
-                  icon: Icon(
-                    Symbols.info_rounded,
+                  icon: AppIcon(
+                    AppIcons.about,
                     size: 18,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

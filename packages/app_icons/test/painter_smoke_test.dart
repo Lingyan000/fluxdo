@@ -1,49 +1,67 @@
-// SmileyPainter / StickerPainter 的 golden 测试 —— 同时打印各 fill 状态的视觉，
-// 校验没有崩溃 + 描边/填充语义正确（线框态外圆有 stroke，实心态有 fill）。
+import 'dart:ui' as ui;
+
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('SmileyPainter outlined 与 filled 都能渲染', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppIcon(AppIcons.smileyOutline, size: 48, color: Colors.black),
-                const SizedBox(width: 8),
-                AppIcon(AppIcons.smileyOutline,
-                    size: 48, color: Colors.black, fill: 1),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
+  testWidgets('表情和视图开关在同一颜色下有可见的填充变化', (tester) async {
+    expect(AppIcons.smileyOutline, same(AppIcons.smile));
+    await tester.runAsync(() async {
+      for (final icon in [
+        AppIcons.smile,
+        AppIcons.nestedView,
+        AppIcons.topLevelOnly,
+      ]) {
+        const size = 22;
+        Future<int> coverage(double fill) async {
+          final recorder = ui.PictureRecorder();
+          icon
+              .painterBuilder(color: Colors.black, fill: fill, strokeWidth: 2)
+              .paint(Canvas(recorder), const Size.square(22));
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(size, size);
+          picture.dispose();
+          final bytes = await image.toByteData();
+          image.dispose();
+          var alpha = 0;
+          for (var i = 3; i < bytes!.lengthInBytes; i += 4) {
+            alpha += bytes.getUint8(i);
+          }
+          return alpha;
+        }
+
+        expect(await coverage(1), greaterThan(await coverage(0)));
+      }
+    });
   });
 
-  testWidgets('StickerPainter outlined 与 filled 都能渲染', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppIcon(AppIcons.stickerOutline, size: 48, color: Colors.black),
-                const SizedBox(width: 8),
-                AppIcon(AppIcons.stickerOutline,
-                    size: 48, color: Colors.black, fill: 1),
-              ],
+  for (final (name, icon) in [
+    ('表情', AppIcons.smile),
+    ('表情包', AppIcons.stickerOutline),
+  ]) {
+    testWidgets('$name 标签切换选中状态时重绘并保持尺寸和中心', (tester) async {
+      for (final size in [16.0, 18.0, 48.0]) {
+        CustomPainter? previous;
+        for (final fill in [0.0, 1.0, 0.0]) {
+          await tester.pumpWidget(
+            Center(
+              child: AppIcon(icon, size: size, color: Colors.black, fill: fill),
             ),
-          ),
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-  });
+          );
+          final paint = find.byType(CustomPaint);
+          expect(tester.getSize(paint), Size.square(size));
+          expect(
+            tester.getCenter(paint),
+            tester.getCenter(find.byType(Center).first),
+          );
+          final painter = tester.widget<CustomPaint>(paint).painter!;
+          if (previous != null) {
+            expect(painter.shouldRepaint(previous), isTrue);
+          }
+          previous = painter;
+        }
+      }
+    });
+  }
 }

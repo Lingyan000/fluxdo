@@ -56,8 +56,8 @@ class UpdateDialog extends StatelessWidget {
             Positioned(
               right: -30,
               top: -20,
-              child: Icon(
-                Symbols.rocket_launch_rounded,
+              child: AppIcon(
+                AppIcons.boost,
                 size: 200,
                 color: context.emphasis.accent.withValues(alpha: 0.05),
               ),
@@ -80,8 +80,8 @@ class UpdateDialog extends StatelessWidget {
                             borderRadius: context.shapes.borderRadius(12),
                           ),
                         ),
-                        child: Icon(
-                          Symbols.auto_awesome_rounded,
+                        child: AppIcon(
+                          AppIcons.assistant,
                           color: colorScheme.onPrimaryContainer,
                           size: 20,
                         ),
@@ -109,8 +109,8 @@ class UpdateDialog extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
                                 ),
-                                child: Icon(
-                                  Symbols.arrow_right_alt_rounded,
+                                child: AppIcon(
+                                  AppIcons.forward,
                                   size: 16,
                                   color: colorScheme.outline,
                                 ),

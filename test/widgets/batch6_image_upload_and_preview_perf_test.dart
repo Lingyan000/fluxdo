@@ -15,6 +15,8 @@ import 'package:fluxdo/widgets/markdown_editor/image_upload_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 const _testPng1x1 = <int>[
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
   0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -298,7 +300,7 @@ void main() {
       final scrollView = tester.widget<CustomScrollView>(scrollViewFinder);
       expect(scrollView.shrinkWrap, isFalse);
       expect(find.byType(Image), findsNWidgets(2));
-      expect(find.byIcon(Symbols.close_rounded), findsNWidgets(2));
+      expect(findAppIcon(AppIcons.close), findsNWidgets(2));
       expect(find.byType(Slider), findsOneWidget);
 
       final viewportSize = tester.getSize(scrollViewFinder);
@@ -700,11 +702,11 @@ void main() {
             isTrue,
           );
           await tester.ensureVisible(
-            find.byIcon(Symbols.photo_size_select_large_rounded),
+            findAppIcon(AppIcons.imageSize),
           );
           await tester.pumpAndSettle();
           expect(
-            find.byIcon(Symbols.photo_size_select_large_rounded),
+            findAppIcon(AppIcons.imageSize),
             findsOneWidget,
           );
           expect(flutterErrors, isEmpty);
@@ -838,7 +840,7 @@ void main() {
           final sliderFinder = find.byType(Slider);
           expect(sliderFinder, findsOneWidget);
           expect(
-            find.byIcon(Symbols.photo_size_select_large_rounded),
+            findAppIcon(AppIcons.imageSize),
             findsOneWidget,
           );
           expect(flutterErrors, isEmpty);
@@ -1007,7 +1009,7 @@ void main() {
             ),
           );
           expect(rawImage.image, isNotNull);
-          expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+          expect(findAppIcon(AppIcons.imageBroken), findsNothing);
           expect(find.text(S.current.appearance_bgImage), findsOneWidget);
           await tester.pump(const Duration(milliseconds: 16));
         }
@@ -1032,7 +1034,7 @@ void main() {
             isNotNull,
             reason: '经 gaplessPlayback 切换 B 解码期间每一帧都不得闪白',
           );
-          expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+          expect(findAppIcon(AppIcons.imageBroken), findsNothing);
           final provider = imageWidget.image as AdaptiveFileImage;
           if (provider.file.path == fileB.path && rawImage.image != null) {
             final pixel = await _samplePixel(tester, rawImage.image!, 56, 56);
@@ -1086,7 +1088,7 @@ void main() {
         );
         expect(requestedPaths, [existingFile.path]);
         expect(find.byType(Image), findsNothing);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.imageBroken), findsNothing);
         expect(find.text(S.current.appearance_bgImage), findsOneWidget);
 
         // 2. 返回 true 后展示 AdaptiveFileImage(112×112, cover)。
@@ -1138,14 +1140,14 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(find.byType(Image), findsNothing);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.imageBroken), findsOneWidget);
         expect(find.text(S.current.appearance_bgMissing), findsOneWidget);
 
         pending[pathB]!.single.complete(true);
         await tester.pump();
         await tester.pump();
         expect(find.byType(Image), findsNothing);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.imageBroken), findsOneWidget);
         expect(find.text(S.current.appearance_bgMissing), findsOneWidget);
 
         // 5. 反向代次隔离：快速切换 D -> existingFile，后返回的过期 D=false 不得覆盖有效预览。
@@ -1189,7 +1191,7 @@ void main() {
           ),
         );
         expect(requestedPaths.length, countBeforeNull);
-        expect(find.byIcon(Symbols.broken_image_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.imageBroken), findsOneWidget);
 
         // 7. 默认真实 File.exists() 路径准确识别存在与缺失。
         await tester.pumpWidget(
@@ -1218,7 +1220,7 @@ void main() {
         );
         await _pumpUntilCondition(
           tester,
-          () => find.byIcon(Symbols.broken_image_rounded).evaluate().isNotEmpty,
+          () => findAppIcon(AppIcons.imageBroken).evaluate().isNotEmpty,
           timeoutMessage: '默认真实 File.exists() 未在缺失文件上回退缺失态',
         );
       },

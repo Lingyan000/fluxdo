@@ -729,8 +729,8 @@ class _StaticSvgViewState extends State<StaticSvgView> {
 
         if (_error) {
           if (widget.errorBuilder != null) return widget.errorBuilder!(context);
-          return Icon(
-            Symbols.broken_image_rounded,
+          return AppIcon(
+            AppIcons.imageBroken,
             size: 24,
             color: Theme.of(context).colorScheme.outline,
           );
@@ -2479,8 +2479,8 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
 
     if (_error) {
       if (widget.errorBuilder != null) return widget.errorBuilder!(context);
-      return Icon(
-        Symbols.broken_image_rounded,
+      return AppIcon(
+        AppIcons.imageBroken,
         size: 24,
         color: Theme.of(context).colorScheme.outline,
       );

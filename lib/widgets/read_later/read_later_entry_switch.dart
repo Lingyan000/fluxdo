@@ -92,8 +92,8 @@ class _ReadLaterEntryControlsState
             });
             _autoHide(const Duration(milliseconds: 1600));
           },
-          icon: Icon(
-            Symbols.swap_horiz_rounded,
+          icon: AppIcon(
+            AppIcons.swap,
             size: 24,
             color: widget.foreground,
           ),

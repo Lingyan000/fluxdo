@@ -9,6 +9,8 @@ environment:
 resolution: workspace
 
 dependencies:
+  app_icons:
+    path: ../app_icons
   material_ui: ^1.11.1
   common_ui:
     path: ../common_ui

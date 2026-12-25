@@ -116,8 +116,8 @@ class _RevisionSheetFrame extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
           child: Row(
             children: [
-              Icon(
-                Symbols.history_rounded,
+              AppIcon(
+                AppIcons.history,
                 size: 18,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -132,7 +132,7 @@ class _RevisionSheetFrame extends StatelessWidget {
               ),
               IconButton(
                 tooltip: MaterialLocalizations.of(context).closeButtonLabel,
-                icon: const Icon(Symbols.close_rounded, size: 20),
+                icon: AppIcon(AppIcons.close, size: 20),
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
             ],

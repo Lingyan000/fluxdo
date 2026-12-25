@@ -10,6 +10,7 @@
 ///    循环漫游（自动跳过分隔符与禁用按钮）、`Tab` 越界回焦正文与 `Esc` 关闭回焦。
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_render/editor.dart'
     show primaryModifierHeld, shiftModifierHeld;
@@ -333,7 +334,7 @@ class _ComposerReplacedToolbarBarState
                     focusNode: _backFocusNode,
                     tooltip: spec.backTooltip ?? S.current.common_back,
                     onPressed: _handleBack,
-                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                    icon: AppIcon(AppIcons.chevronLeft, size: 22),
                   ),
                   const ComposerToolbarDivider(),
                   Expanded(child: Builder(builder: spec.builder)),

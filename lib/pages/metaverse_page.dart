@@ -202,7 +202,7 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
             actions: [
               IconButton(
                 icon: Badge.count(count: attention.length, isLabelVisible: attention.isNotEmpty,
-                  child: const Icon(Symbols.extension_rounded)),
+                  child: AppIcon(AppIcons.plugin)),
                 tooltip: context.l10n.metaverse_pluginManage,
                 onPressed: () => Navigator.of(context).push(InteractionPageRoute(
                   builder: (_) => const MetaversePluginManagementPage(),
@@ -255,10 +255,10 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
                     color: PageBackgroundScope.contentColor(context, theme.colorScheme.surfaceContainerLow),
                     children: [ListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      leading: Icon(Symbols.explore_rounded, color: context.emphasis.accent),
+                      leading: AppIcon(AppIcons.compass, color: context.emphasis.accent),
                       title: Text(context.l10n.metaverse_discoverPlugins),
                       subtitle: Text(context.l10n.metaverse_discoverPluginsNote),
-                      trailing: const Icon(Symbols.chevron_right_rounded),
+                      trailing: AppIcon(AppIcons.chevronRight),
                       onTap: () => tabs.animateTo(1),
                     )],
                   ),
@@ -381,7 +381,7 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
                 if (service.canRemove)
                   IconButton(
                     tooltip: context.l10n.common_remove,
-                    icon: const Icon(Symbols.delete_rounded),
+                    icon: AppIcon(AppIcons.trash),
                     onPressed: () => _confirmRemove(service),
                   ),
                 FilledButton(
@@ -430,8 +430,8 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
               if (_installing)
                 const LoadingSpinner(size: 24)
               else
-                Icon(
-                  Symbols.add_circle_rounded,
+                AppIcon(
+                  AppIcons.plusCircle,
                   size: 28,
                   color: context.emphasis.accent,
                 ),
@@ -455,7 +455,7 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Symbols.chevron_right_rounded, size: 20),
+              AppIcon(AppIcons.chevronRight, size: 20),
             ],
           ),
         ),

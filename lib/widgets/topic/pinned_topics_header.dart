@@ -115,8 +115,8 @@ class PinnedTopicsHeader extends StatelessWidget {
                                       MediaQuery.reduceMotionOf(context))
                                   ? Duration.zero
                                   : const Duration(milliseconds: 180),
-                              child: Icon(
-                                Symbols.expand_more_rounded,
+                              child: AppIcon(
+                                AppIcons.chevronDown,
                                 size: 20,
                                 color: colors.onSurfaceVariant,
                               ),
@@ -138,7 +138,7 @@ class PinnedTopicsHeader extends StatelessWidget {
                     ),
                     icon: markingRead
                         ? const LoadingSpinner(size: 20)
-                        : const Icon(Symbols.done_all_rounded, size: 20),
+                        : AppIcon(AppIcons.checkAll, size: 20),
                   ),
               ],
             ),
