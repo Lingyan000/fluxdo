@@ -6,17 +6,31 @@ import 'dart:ui' show IsolateNameServer;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/services/connectivity_service.dart';
 import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_diagnostics.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
+import 'package:fluxdo/services/network/doh/ech_dns_policy.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/doh_proxy/per_device_cert_service.dart';
+import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
+import 'package:fluxdo/services/network/fingerprint/fingerprint_template_service.dart';
+import 'package:fluxdo/services/network/proxy/proxy_settings_service.dart';
+import 'package:fluxdo/services/windows_webview_environment_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/edge_select_preferences.dart';
+import 'network_diagnostics_fixture.dart';
+
 class _SettingsBindings extends Fake implements NetCoreBindings {
+  final policies = <String>[];
+
   @override
-  int setEchDnsPolicy(String policyJson) => 0;
+  int setEchDnsPolicy(String policyJson) {
+    policies.add(policyJson);
+    return 0;
+  }
 }
 
 class _ControlledExecutor implements NetCoreControlExecutor {
@@ -29,9 +43,11 @@ class _ControlledExecutor implements NetCoreControlExecutor {
   int readHostGenCalls = 0;
   int startCalls = 0;
   int shutdownCalls = 0;
-  int statusJsonCalls = 0;
+  int statusCalls = 0;
+  int diagnosticCalls = 0;
   int generateCaCalls = 0;
   int dnsCacheCalls = 0;
+  final dnsCacheDetails = <bool>[];
   int disposeCalls = 0;
 
   Future<int> Function()? onReadHostGeneration;
@@ -43,9 +59,10 @@ class _ControlledExecutor implements NetCoreControlExecutor {
   onStart;
   Future<NetCoreShutdownResult> Function(int? expectedHostGeneration)?
   onShutdown;
-  Future<String?> Function()? onStatusJson;
+  Future<NetCoreStatus> Function()? onStatus;
+  Future<NetCoreDiagnosticSnapshot> Function()? onDiagnostics;
   Future<String?> Function()? onGenerateCa;
-  Future<String?> Function()? onDnsCacheJson;
+  Future<NetCoreDnsCache> Function()? onDnsCache;
 
   @override
   Future<int> readHostGeneration() async {
@@ -72,9 +89,9 @@ class _ControlledExecutor implements NetCoreControlExecutor {
     }
     final requestedPort = decoded['bind_port'] as int? ?? 0;
     final port = requestedPort > 0 ? requestedPort : (18000 + index);
-    return (
+    return NetCoreStartResult(
       port: port,
-      statusJson: jsonEncode({'running': true, 'port': port}),
+      status: NetCoreStatus(running: true, port: port),
     );
   }
 
@@ -94,13 +111,17 @@ class _ControlledExecutor implements NetCoreControlExecutor {
   }
 
   @override
-  Future<String?> statusJson() async {
-    statusJsonCalls++;
-    events.add('statusJson#$statusJsonCalls');
-    if (onStatusJson != null) {
-      return onStatusJson!();
-    }
-    return jsonEncode({'running': true, 'port': 18001});
+  Future<NetCoreStatus> readStatus() async {
+    statusCalls++;
+    events.add('status#$statusCalls');
+    if (onStatus != null) return onStatus!();
+    return const NetCoreStatus(running: true, port: 18001);
+  }
+
+  @override
+  Future<NetCoreDiagnosticSnapshot> readDiagnostics() {
+    diagnosticCalls++;
+    return onDiagnostics!();
   }
 
   @override
@@ -118,21 +139,18 @@ class _ControlledExecutor implements NetCoreControlExecutor {
   }
 
   @override
-  Future<String?> dnsCacheJson() async {
+  Future<int?> readRouteKey() async => null;
+
+  @override
+  Future<EdgeSelectStatus?> readEdgeSelectStatus() async => null;
+
+  @override
+  Future<NetCoreDnsCache> readDnsCache({required bool includeRecords}) async {
     dnsCacheCalls++;
+    dnsCacheDetails.add(includeRecords);
     events.add('dnsCache#$dnsCacheCalls');
-    if (onDnsCacheJson != null) {
-      return onDnsCacheJson!();
-    }
-    return jsonEncode({
-      'stats': {
-        'host_count': 0,
-        'ip_count': 0,
-        'ech_count': 0,
-        'preferred_ip_count': 0,
-      },
-      'records': const <Object>[],
-    });
+    if (onDnsCache != null) return onDnsCache!();
+    return const NetCoreDnsCache.empty();
   }
 
   @override
@@ -168,20 +186,26 @@ void _slowHealthyWorkerEntry(SendPort initPort) {
           'ok': true,
           'value': <String, Object?>{
             'port': 23456,
-            'statusJson': jsonEncode({'running': true, 'port': 23456}),
+            'status': const NetCoreStatus(running: true, port: 23456),
           },
         });
       case 'shutdown':
         replyPort.send({'id': id, 'ok': true, 'value': 'stopped'});
-      case 'statusJson':
+      case 'status':
         replyPort.send({
           'id': id,
           'ok': true,
-          'value': jsonEncode({
-            'running': true,
-            'port': 23456,
-            'template_ready': true,
-          }),
+          'value': const NetCoreStatus(
+            running: true,
+            port: 23456,
+            templateReady: true,
+          ),
+        });
+      case 'diagnostics':
+        replyPort.send({
+          'id': id,
+          'ok': true,
+          'value': NetCoreDiagnosticSnapshot.fromNative(activeDiagnostics()),
         });
       case 'generateCa':
         replyPort.send({
@@ -189,23 +213,17 @@ void _slowHealthyWorkerEntry(SendPort initPort) {
           'ok': true,
           'value': jsonEncode({
             'ok': true,
-            'cert': '-----BEGIN CERTIFICATE-----\nISO\n-----END CERTIFICATE-----',
-            'key': '-----BEGIN PRIVATE KEY-----\nISO\n-----END PRIVATE KEY-----',
+            'cert':
+                '-----BEGIN CERTIFICATE-----\nISO\n-----END CERTIFICATE-----',
+            'key':
+                '-----BEGIN PRIVATE KEY-----\nISO\n-----END PRIVATE KEY-----',
           }),
         });
-      case 'dnsCacheJson':
+      case 'dnsCache':
         replyPort.send({
           'id': id,
           'ok': true,
-          'value': jsonEncode({
-            'stats': {
-              'host_count': 1,
-              'ip_count': 2,
-              'ech_count': 0,
-              'preferred_ip_count': 0,
-            },
-            'records': const <Object>[],
-          }),
+          'value': const NetCoreDnsCache(entryCount: 3, records: []),
         });
       default:
         replyPort.send({'id': id, 'ok': false, 'error': 'unknown op'});
@@ -265,7 +283,7 @@ void _shutdownFailureWorkerEntry(SendPort initPort) {
           'ok': true,
           'value': <String, Object?>{
             'port': 24567,
-            'statusJson': jsonEncode({'running': true, 'port': 24567}),
+            'status': const NetCoreStatus(running: true, port: 24567),
           },
         });
       case 'shutdown':
@@ -429,7 +447,593 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
+  group('网络设置只在核心确认后持久化', () {
+    const preset = NetworkSettingsService.fingerprintPresetKey;
+    const forceH3 = NetworkSettingsService.allowUncalibratedHttp3Key;
+    const tunnel = NetworkSettingsService.webViewSiteTunnelKey;
+    const running = NetCoreStatus(running: true, port: 18765);
+    const rejected = NetCoreStartResult(port: -8, status: running);
+
+    Future<NetworkSettingsService> open(
+      SharedPreferences prefs,
+      _ControlledExecutor executor, {
+      ProxySettingsService? proxy,
+      _SettingsBindings? bindings,
+    }) async {
+      final service = NetworkSettingsService.forTesting(
+        coreService: NetCoreService.forTesting(
+          controlExecutor: executor,
+          bindings: bindings ?? _SettingsBindings(),
+        ),
+        proxyService: proxy ?? ProxySettingsService.forTesting(),
+        ensureCaReady: () async => true,
+        attachListeners: proxy != null,
+      );
+      addTearDown(service.disposeForTesting);
+      await service.initialize(prefs, deferWebViewEnvironmentStart: true);
+      return service;
+    }
+
+    Future<void> flush(NetworkSettingsService service) =>
+        service.flushPendingProxySync(deferWebViewEnvironment: true);
+
+    test('拒绝组合修改后冷启动仍使用上次生效的地址、代理与 ECH 策略', () async {
+      const old = DohServer(name: '旧地址', url: 'https://old.test/dns-query');
+      const next = DohServer(name: '新地址', url: 'https://new.test/dns-query');
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        'doh_enabled': true,
+        'doh_proxy_port': 18765,
+        'doh_selected': old.url,
+        'doh_custom': jsonEncode([old]),
+        'doh_ech_server': old.url,
+        'doh_server_ip': '192.0.2.1',
+        'http_proxy_enabled': true,
+        'http_proxy_host': 'old.test',
+        'http_proxy_port': 8080,
+        'http_proxy_username': 'test-user',
+        'http_proxy_password': 'test-secret',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final executor = _ControlledExecutor();
+      final proxy = ProxySettingsService.forTesting();
+      final bindings = _SettingsBindings();
+      final service = await open(
+        prefs,
+        executor,
+        proxy: proxy,
+        bindings: bindings,
+      );
+      final saved = {for (final key in prefs.getKeys()) key: prefs.get(key)};
+      executor.onStart = (_, _, _) async => rejected;
+      await service.updateCustomServer(old, next);
+      expect(service.current.echServerUrl, next.url);
+      await service.setServerIp(null);
+      await service.setEchServer(null);
+      await service.setEchDnsPolicy(const EchDnsPolicy(enabled: false));
+      await proxy.setServer(
+        protocol: UpstreamProxyProtocol.socks5,
+        host: 'new.test',
+        port: 1080,
+      );
+      await flush(service);
+      expect(service.lastStartFailed, isTrue);
+      expect(service.current.selectedServerUrl, next.url);
+      expect(proxy.current.host, 'new.test');
+      expect(bindings.policies, hasLength(1));
+      await service.coreService.refreshSystemProxy(
+        readProxy: () => fail('生效中的应用代理优先于系统代理'),
+      );
+      await prefs.reload();
+      expect({for (final key in prefs.getKeys()) key: prefs.get(key)}, saved);
+
+      final cold = _ControlledExecutor();
+      await open(prefs, cold);
+      final config = cold.startedConfigs.single;
+      expect(config['doh_server'], old.url);
+      expect(config['doh_server_ech'], old.url);
+      expect(config['server_ip'], '192.0.2.1');
+      expect(config['upstream_proxy']['host'], 'old.test');
+      expect(config['ech_dns_policy']['enabled'], isTrue);
+
+      executor.onStart = null;
+      await flush(service);
+      await prefs.reload();
+      expect(bindings.policies, hasLength(2));
+      expect(prefs.getString('doh_selected'), next.url);
+      expect(prefs.getString('doh_custom'), jsonEncode([next]));
+      expect(prefs.getString('doh_server_ip'), isNull);
+      expect(prefs.getString('doh_ech_server'), isNull);
+      expect(
+        jsonDecode(prefs.getString('doh_ech_dns_policy')!)['enabled'],
+        isFalse,
+      );
+      expect(prefs.getString('http_proxy_host'), 'new.test');
+      expect(prefs.getInt('http_proxy_port'), 1080);
+      expect(prefs.getString('upstream_proxy_protocol'), 'socks5');
+      expect(prefs.getString('http_proxy_username'), isNull);
+      expect(prefs.getString('http_proxy_password'), isNull);
+
+      executor.onStart = (_, _, _) async => rejected;
+      await service.removeCustomServer(next);
+      expect(service.pendingStart, isTrue);
+      await flush(service);
+      expect(prefs.getString('doh_selected'), next.url);
+      expect(prefs.getString('doh_custom'), jsonEncode([next]));
+      executor.onStart = null;
+      await flush(service);
+      expect(
+        prefs.getString('doh_selected'),
+        service.current.selectedServerUrl,
+      );
+      expect(prefs.getString('doh_custom'), '[]');
+    });
+
+    test('上次启动仍在等待时继续编辑，保存与核心收到的快照一一对应', () async {
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        'doh_proxy_port': 18765,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final executor = _ControlledExecutor();
+      final proxy = ProxySettingsService.forTesting();
+      final service = await open(prefs, executor, proxy: proxy);
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      executor.onStart = (_, _, index) async {
+        if (index == 2) {
+          entered.complete();
+          await release.future;
+          return const NetCoreStartResult(port: 18765, status: running);
+        }
+        return rejected;
+      };
+      await service.setServerIp('192.0.2.2');
+      final first = flush(service);
+      await entered.future;
+      await service.setServerIp('192.0.2.3');
+      await proxy.setServer(
+        protocol: UpstreamProxyProtocol.http,
+        host: 'later.test',
+        port: 8080,
+      );
+      await proxy.setEnabled(true);
+      final second = flush(service);
+      release.complete();
+      await Future.wait([first, second]);
+      expect(service.lastStartFailed, isTrue);
+      expect(service.current.serverIp, '192.0.2.3');
+      expect(
+        executor.startedConfigs.last['upstream_proxy']['host'],
+        'later.test',
+      );
+      await prefs.reload();
+      expect(prefs.getString('doh_server_ip'), '192.0.2.2');
+      expect(prefs.getBool('http_proxy_enabled'), isNull);
+      expect(prefs.getString('http_proxy_host'), isNull);
+      executor.onStart = null;
+      await flush(service);
+      expect(prefs.getString('doh_server_ip'), '192.0.2.3');
+      expect(prefs.getBool('http_proxy_enabled'), isTrue);
+    });
+
+    test('立即应用的模板、DoH 和互斥开关被拒绝后均可重试', () async {
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        tunnel: true,
+        forceH3: false,
+        'doh_enabled': false,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final executor = _ControlledExecutor();
+      final service = await open(prefs, executor);
+      executor.onStart = (_, _, _) async => rejected;
+      await service.setFingerprintPreset('ios-safari18');
+      await service.setDohEnabled(true, deferWebViewEnvironment: true);
+      await service.setAllowUncalibratedHttp3(true);
+      await service.addCustomServer(
+        const DohServer(name: '备用', url: 'https://spare.test/dns-query'),
+      );
+      await prefs.reload();
+      expect(prefs.getString('doh_custom'), contains('spare.test'));
+      expect(prefs.getString(preset), 'android-chrome149');
+      expect(prefs.getBool('doh_enabled'), isFalse);
+      expect(prefs.getBool(forceH3), isFalse);
+      expect(prefs.getBool(tunnel), isTrue);
+      executor.onStart = null;
+      await flush(service);
+      expect(prefs.getString(preset), 'ios-safari18');
+      expect(prefs.getBool('doh_enabled'), isTrue);
+      expect(prefs.getBool(forceH3), isTrue);
+      expect(prefs.getBool(tunnel), isFalse);
+    });
+
+    test('启动失败时不改写历史互斥开关，也不丢失启动前编辑的代理', () async {
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        tunnel: true,
+        forceH3: true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final proxy = ProxySettingsService.forTesting();
+      await proxy.initialize(prefs);
+      await proxy.setServer(
+        protocol: UpstreamProxyProtocol.http,
+        host: 'pending.test',
+        port: 8080,
+      );
+      await proxy.setEnabled(true);
+      final executor = _ControlledExecutor()
+        ..onStart = (_, _, _) async => const NetCoreStartResult(
+          port: -8,
+          status: NetCoreStatus(running: false),
+        );
+      final service = await open(prefs, executor, proxy: proxy);
+      expect(service.lastStartFailed, isTrue);
+      expect(service.current.allowUncalibratedHttp3, isFalse);
+      await service.addCustomServer(
+        const DohServer(name: '备用', url: 'https://spare.test/dns-query'),
+      );
+      expect(prefs.getBool(forceH3), isTrue);
+      expect(prefs.getString('http_proxy_host'), isNull);
+      executor.onStart = null;
+      await flush(service);
+      expect(prefs.getBool(forceH3), isFalse);
+      expect(prefs.getString('http_proxy_host'), 'pending.test');
+      expect(prefs.getBool('http_proxy_enabled'), isTrue);
+    });
+
+    test('模板已经生效但保存失败时保留原提示，重选同一项可补写', () async {
+      SharedPreferences.setMockInitialValues({preset: 'android-chrome149'});
+      final prefs = await SharedPreferences.getInstance();
+      var fail = true;
+      final storage = EdgeSelectTestPreferences(
+        prefs,
+        onWrite: (key) {
+          if (!fail || key != preset) return true;
+          fail = false;
+          return false;
+        },
+      );
+      final executor = _ControlledExecutor();
+      final service = await open(storage, executor);
+      await expectLater(
+        service.setFingerprintPreset('ios-safari18'),
+        throwsStateError,
+      );
+      expect(service.lastStartFailed, isFalse);
+      expect(prefs.getString(preset), 'android-chrome149');
+      await service.setFingerprintPreset('ios-safari18');
+      expect(prefs.getString(preset), 'ios-safari18');
+      expect(executor.startCalls, 2);
+    });
+
+    test('存储在更新缓存后报错，恢复整批变更，下次同步可以重新保存', () async {
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        'doh_server_ip': '192.0.2.1',
+        'network_ip_preference': 'prefer_ipv6',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      var fail = true;
+      final storage = EdgeSelectTestPreferences(
+        prefs,
+        onWrite: (key) {
+          if (!fail || key != 'network_ip_preference') return true;
+          fail = false;
+          return false;
+        },
+      );
+      final executor = _ControlledExecutor();
+      final service = await open(storage, executor);
+      await service.setServerIp(null);
+      await service.setIpPreference(IpPreference.preferIpv4);
+      await flush(service);
+      expect(service.lastStartFailed, isFalse);
+      expect(fail, isFalse);
+      await prefs.reload();
+      expect(prefs.getString('doh_server_ip'), '192.0.2.1');
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv6');
+      await flush(service);
+      expect(executor.startCalls, 2);
+      expect(prefs.getString('doh_server_ip'), isNull);
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv4');
+    });
+  });
+
   group('Batch 7 NetCore 控制面与完成语义回归测试', () {
+    test('重配置被拒绝时保留 WebView 代理，重试成功后清除失败状态', () async {
+      final environment = WindowsWebViewEnvironmentService.instance;
+      environment.resetForTesting();
+      environment.debugForceSupportedForTesting = true;
+      addTearDown(environment.resetForTesting);
+      SharedPreferences.setMockInitialValues({
+        'doh_enabled': true,
+        'network_fingerprint_preset': 'android-chrome149',
+        'network_ip_preference': 'prefer_ipv6',
+      });
+      const active = NetCoreStatus(
+        running: true,
+        port: 18765,
+        webViewMitm: true,
+      );
+      final executor = _ControlledExecutor();
+      const failure = NetCoreStartFailure(
+        code: -8,
+        kind: NetCoreStartFailureKind.portInUse,
+        stage: NetCoreStartStage.listener,
+        retryable: true,
+      );
+      executor.onStart = (_, _, index) async => NetCoreStartResult(
+        port: index == 2 ? failure.code : active.port!,
+        status: active,
+        failure: index == 2 ? failure : null,
+      );
+      final core = NetCoreService.forTesting(
+        controlExecutor: executor,
+        bindings: _SettingsBindings(),
+      );
+      final settings = NetworkSettingsService.forTesting(
+        coreService: core,
+        ensureCaReady: () async => true,
+      );
+      addTearDown(settings.disposeForTesting);
+      final prefs = await SharedPreferences.getInstance();
+      await settings.initialize(prefs, deferWebViewEnvironmentStart: true);
+      expect(environment.desiredProxyUrl, 'http://127.0.0.1:18765');
+      await settings.setIpPreference(IpPreference.preferIpv4);
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv6');
+      await settings.flushPendingProxySync(deferWebViewEnvironment: true);
+      await prefs.reload();
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv6');
+      expect(settings.current.ipPreference, IpPreference.preferIpv4);
+      expect(settings.lastStartFailed, isTrue);
+      expect(settings.lastStartFailure, failure);
+      expect(core.lastStartFailure, failure);
+      expect(settings.webViewUsesCoreMitm, isTrue);
+      expect(settings.webViewProxyOverrideRegistered, isTrue);
+      expect(environment.desiredProxyUrl, 'http://127.0.0.1:18765');
+      expect(core.lastConfig!.ipPreference, IpPreference.preferIpv6);
+      // 后台代理检查成功不能把用户尚未解决的设置错误清掉。
+      await core.refreshSystemProxy(
+        readProxy: () => const NetCoreProxy(host: 'proxy.test', port: 8080),
+      );
+      expect(core.lastConfig!.systemProxy!.host, 'proxy.test');
+      expect(core.lastConfig!.bindPort, 18765);
+      expect(core.lastConfig!.ipPreference, IpPreference.preferIpv6);
+      await core.refreshSystemProxy(readProxy: () => null);
+      expect(executor.startedConfigs.last, isNot(contains('system_proxy')));
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv6');
+      expect(core.lastStartFailure, isNull);
+      expect(settings.lastStartFailure, failure);
+      await settings.flushPendingProxySync(deferWebViewEnvironment: true);
+      expect(executor.startCalls, 5);
+      expect(settings.lastStartFailed, isFalse);
+      expect(settings.lastStartFailure, isNull);
+      expect(core.lastConfig!.ipPreference, IpPreference.preferIpv4);
+      await prefs.reload();
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv4');
+
+      executor.onStart = (_, _, _) async => throw StateError('控制中断');
+      await settings.setIpPreference(IpPreference.preferIpv6);
+      await expectLater(settings.restartProxy(), throwsStateError);
+      await prefs.reload();
+      expect(prefs.getString('network_ip_preference'), 'prefer_ipv4');
+      expect(settings.pendingStart, isFalse);
+      expect(settings.isApplying.value, isFalse);
+      expect(settings.lastStartFailed, isTrue);
+      expect(settings.lastStartFailure, isNull);
+      expect(core.lastError, isNot(contains('控制中断')));
+      expect(settings.webViewUsesCoreMitm, isTrue);
+      expect(environment.desiredProxyUrl, 'http://127.0.0.1:18765');
+      expect(core.lastConfig!.ipPreference, IpPreference.preferIpv4);
+    });
+
+    test('失败、查询不可用与控制异常均不覆盖已生效的配置或清空观测', () async {
+      final executor = _ControlledExecutor();
+      final resets = <String>[];
+      final core = NetCoreService.forTesting(
+        controlExecutor: executor,
+        onHealthMonitorReset: resets.add,
+      );
+      const current = NetCoreConfig(bindPort: 18888, fingerprintUserAgent: 'A');
+      const rejected = NetCoreConfig(
+        bindPort: 18889,
+        enableDoh: true,
+        fingerprintPreset: 'missing',
+      );
+      expect(await core.start(current), isTrue);
+      executor.onStart = (_, _, _) async => const NetCoreStartResult(port: -1);
+      expect(await core.start(rejected), isFalse);
+      expect(core.lastConfig, same(current));
+      expect(core.port, current.bindPort);
+      expect(core.lastError, isNotNull);
+      expect(await core.start(current), isTrue);
+      expect(executor.startCalls, 2);
+      expect(core.lastError, isNull);
+
+      executor.onStart = (_, _, _) async => throw StateError('控制异常');
+      await expectLater(core.start(rejected), throwsStateError);
+      expect(core.lastConfig, same(current));
+      expect(core.isRunning, isTrue);
+      expect(resets, ['core_start']);
+      expect(core.coreStartedRevision.value, 1);
+
+      executor.onStart = (_, _, index) async =>
+          NetCoreStartResult(port: index == 4 ? -1 : current.bindPort);
+      final attempt = core.start(rejected);
+      final refresh = core.refreshFingerprintUserAgent('B');
+      expect(await attempt, isFalse);
+      expect(await refresh, isTrue);
+      expect(executor.startedConfigs.last['enable_doh'], isFalse);
+      expect(executor.startedConfigs.last['bind_port'], current.bindPort);
+      expect(executor.startedConfigs.last['fingerprint_user_agent'], 'B');
+      expect(
+        executor.startedConfigs.last,
+        isNot(contains('fingerprint_preset')),
+      );
+      expect(resets, ['core_start', 'core_start']);
+
+      executor.onStart = (_, _, _) async =>
+          const NetCoreStartResult(port: -1, status: NetCoreStatus.stopped());
+      expect(await core.start(rejected), isFalse);
+      expect(core.isRunning, isFalse);
+      expect(core.lastConfig, isNull);
+      expect(await core.refreshFingerprintUserAgent('C'), isFalse);
+    });
+
+    test('真实核心复用同一 UA，更新后保留监听端口并更换探针证书', () async {
+      final executor = IsolateNetCoreControlExecutor();
+      final core = NetCoreService.forTesting(
+        controlExecutor: executor,
+        onHealthMonitorReset: (_) {},
+      );
+      try {
+        expect(
+          await core.start(
+            const NetCoreConfig(enableDoh: false, fingerprintUserAgent: 'UA-A'),
+          ),
+          isTrue,
+        );
+        final port = core.port;
+        final host = core.status.hostGeneration;
+        Set<String> probeKeys(NetCoreStatus status) {
+          final pins = status.templateDiagnostics['h3']['probe_spki'] as Map;
+          return pins.values.cast<String>().toSet();
+        }
+
+        final before = probeKeys(core.status);
+        expect(before, hasLength(2));
+        expect(await core.refreshFingerprintUserAgent('UA-A'), isFalse);
+        expect(probeKeys(await executor.readStatus()), before);
+        expect(await core.refreshFingerprintUserAgent('UA-B'), isTrue);
+        final next = await executor.readStatus();
+        expect(next.port, port);
+        expect(next.hostGeneration, host);
+        expect(next.templateReady, isFalse);
+        expect(next.templateDiagnostics['h3']['observations'], 0);
+        expect(probeKeys(next), hasLength(2));
+        expect(probeKeys(next).intersection(before), isEmpty);
+      } finally {
+        await core.stop();
+        await executor.dispose();
+      }
+    }, skip: (Platform.environment['FLUXDO_TEST_CORE'] ?? '').isEmpty);
+
+    test('后台确认新 UA 时同端口更新自动模板，旧探针完成不能覆盖新状态', () async {
+      AppConstants.resetUserAgentForTesting();
+      final environment = WindowsWebViewEnvironmentService.instance;
+      environment.beginStartupProxyDecision();
+      addTearDown(environment.resetForTesting);
+      const cached = 'Mozilla/5.0 Runtime/120.0';
+      const fresh = 'Mozilla/5.0 Runtime/121.0';
+      AppConstants.debugEnvKeyProvider = () => 'test-runtime';
+      AppConstants.debugRuntimeUaFetcher = () async => fresh;
+      SharedPreferences.setMockInitialValues({
+        'doh_enabled': false,
+        AppConstants.cachedUserAgentPrefKey: cached,
+        AppConstants.cachedUserAgentEnvKey: 'test-runtime',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      expect(AppConstants.initUserAgentFromCache(prefs), isTrue);
+      final executor = _ControlledExecutor();
+      final core = NetCoreService.forTesting(
+        controlExecutor: executor,
+        bindings: _SettingsBindings(),
+      );
+      final settings = NetworkSettingsService.forTesting(
+        coreService: core,
+        attachListeners: true,
+      );
+      final templates = FingerprintTemplateService.instance;
+      templates.reset();
+      final oldStatus = Completer<Map<String, dynamic>?>();
+      final reads = <int>[];
+      templates.debugStatusOverride = (port) async {
+        reads.add(port);
+        if (reads.length == 1) return oldStatus.future;
+        return {'ready': true, 'user_agent': AppConstants.userAgent};
+      };
+      final refreshed = Completer<void>();
+      void onStarted() {
+        if (executor.startCalls == 2 && !refreshed.isCompleted) {
+          refreshed.complete();
+        }
+      }
+
+      core.coreStartedRevision.addListener(onStarted);
+      addTearDown(() {
+        if (!oldStatus.isCompleted) oldStatus.complete(null);
+        core.coreStartedRevision.removeListener(onStarted);
+        settings.disposeForTesting();
+        templates.debugStatusOverride = null;
+        templates.reset();
+        AppConstants.resetUserAgentForTesting();
+      });
+      await settings.initialize(prefs, deferWebViewEnvironmentStart: true);
+      final port = core.port!;
+      final revision = templates.calibrationRevision.value;
+      expect(core.lastConfig!.fingerprintUserAgent, cached);
+      await AppConstants.refreshUserAgentInBackground(prefs: prefs);
+      await refreshed.future.timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(Duration.zero);
+      expect(core.port, port);
+      expect(core.lastConfig!.fingerprintUserAgent, AppConstants.userAgent);
+      expect(reads, [port]);
+      oldStatus.complete({'ready': false, 'user_agent': cached});
+      await templates.ensure(port);
+      expect(reads, [port, port]);
+      expect(templates.templateReady.value, isTrue);
+      expect(templates.calibrationRevision.value, revision + 1);
+      await AppConstants.refreshUserAgentInBackground(prefs: prefs);
+      expect(executor.startCalls, 2);
+    });
+
+    test('UA 更新与代理刷新按最新配置串行执行，停止与固定预设不受影响', () async {
+      final executor = _ControlledExecutor();
+      final core = NetCoreService.forTesting(controlExecutor: executor);
+      expect(await core.refreshFingerprintUserAgent('A'), isFalse);
+      expect(executor.startCalls, 0);
+      expect(await core.start(const NetCoreConfig()), isTrue);
+      final port = core.port!;
+      final update = core.refreshFingerprintUserAgent('A');
+      final detectProxy = core.refreshSystemProxy();
+      expect(await update, isTrue);
+      await detectProxy;
+      expect(executor.startCalls, 2);
+      expect(executor.startedConfigs.last['fingerprint_user_agent'], 'A');
+      expect(executor.startedConfigs.last['bind_port'], port);
+      expect(await core.refreshFingerprintUserAgent('A'), isFalse);
+      expect(await core.refreshFingerprintUserAgent(''), isFalse);
+      final reconfigure = core.start(
+        NetCoreConfig(
+          bindPort: port,
+          enableDoh: true,
+          dohServer: 'https://dns.example',
+        ),
+      );
+      final next = core.refreshFingerprintUserAgent('B');
+      expect(await reconfigure, isTrue);
+      expect(await next, isTrue);
+      expect(core.lastConfig!.dohServer, 'https://dns.example');
+      expect(core.lastConfig!.fingerprintUserAgent, 'B');
+      final stop = core.stop();
+      final late = core.refreshFingerprintUserAgent('C');
+      final lateProxy = core.refreshSystemProxy();
+      await stop;
+      expect(await late, isFalse);
+      await lateProxy;
+      expect(core.isRunning, isFalse);
+      expect(
+        await core.start(
+          const NetCoreConfig(fingerprintPreset: 'windows-edge154'),
+        ),
+        isTrue,
+      );
+      expect(await core.refreshFingerprintUserAgent('D'), isFalse);
+      expect(executor.startCalls, 5);
+    });
+
     test('控制命令串行保序、等待完成后再发布状态、等价配置复用与同端口强制重绑', () async {
       final executor = _ControlledExecutor();
       final firstStartEntered = Completer<void>();
@@ -450,9 +1054,9 @@ void main() {
           final decoded = jsonDecode(configJson) as Map<String, dynamic>;
           final bindPort = decoded['bind_port'] as int? ?? 0;
           final port = bindPort > 0 ? bindPort : 19000 + index;
-          return (
+          return NetCoreStartResult(
             port: port,
-            statusJson: jsonEncode({'running': true, 'port': port}),
+            status: NetCoreStatus(running: true, port: port),
           );
         } finally {
           activeControlOps--;
@@ -526,16 +1130,16 @@ void main() {
         }
         // 模拟 Rust ffi.rs 在 LIFECYCLE_LOCK 内外核对 _host_generation。
         if (expectedGen != null && expectedGen != nativeHostGen) {
-          return (port: -1, statusJson: null);
+          return const NetCoreStartResult(port: -1);
         }
         final port = 20000 + index;
-        return (
+        return NetCoreStartResult(
           port: port,
-          statusJson: jsonEncode({
-            'running': true,
-            'port': port,
-            'host_generation': nativeHostGen,
-          }),
+          status: NetCoreStatus(
+            running: true,
+            port: port,
+            hostGeneration: nativeHostGen,
+          ),
         );
       };
 
@@ -843,6 +1447,45 @@ void main() {
       expect(finalDisk['keyPem'], resetCertService.keyPem);
     });
 
+    test('普通重置、重置失败、固定预设和旧宿主均不通知自动采样', () async {
+      final ports = <int>[];
+      final gate = Completer<void>();
+      var reject = false;
+      var delay = false;
+      final service = NetCoreService.forTesting(
+        controlExecutor: _ControlledExecutor(),
+        onHealthMonitorReset: (_) {},
+        onNetworkReset: ports.add,
+        resetConnectionsHandler: ({required bool clearRouteHistory}) async {
+          if (reject) throw StateError('重置失败');
+          if (delay) await gate.future;
+        },
+      );
+      await service.resetConnections(clearRouteHistory: true);
+      expect(await service.start(const NetCoreConfig()), isTrue);
+      await service.resetConnections();
+      reject = true;
+      await expectLater(
+        service.resetConnections(clearRouteHistory: true),
+        throwsStateError,
+      );
+      reject = false;
+      expect(
+        await service.start(
+          const NetCoreConfig(fingerprintPreset: 'windows-edge154'),
+        ),
+        isTrue,
+      );
+      await service.resetConnections(clearRouteHistory: true);
+      expect(await service.start(const NetCoreConfig()), isTrue);
+      delay = true;
+      final pending = service.resetConnections(clearRouteHistory: true);
+      await service.detachControlHost();
+      gate.complete();
+      await pending;
+      expect(ports, isEmpty);
+    });
+
     test('切网时 ConnectivityService 严格等待连接与路由重置完成后再 ping', () async {
       final executor = _ControlledExecutor();
       final timeline = <String>[];
@@ -853,6 +1496,7 @@ void main() {
       final coreService = NetCoreService.forTesting(
         controlExecutor: executor,
         onHealthMonitorReset: (_) {},
+        onNetworkReset: (port) => timeline.add('recheck_$port'),
         resetConnectionsHandler: ({required bool clearRouteHistory}) async {
           capturedClearRouteHistory = clearRouteHistory;
           timeline.add('reset_start');
@@ -892,7 +1536,12 @@ void main() {
       await switchFuture;
 
       expect(capturedClearRouteHistory, isTrue);
-      expect(timeline, ['reset_start', 'reset_done', 'ping_start']);
+      expect(timeline, [
+        'reset_start',
+        'reset_done',
+        'recheck_${coreService.port}',
+        'ping_start',
+      ]);
     });
 
     test('NetworkSettingsService 清空/强制刷新 DNS 缓存后等待完成点再刷新统计', () async {
@@ -902,17 +1551,9 @@ void main() {
       final clearEntered = Completer<void>();
       final releaseClear = Completer<void>();
 
-      executor.onDnsCacheJson = () async {
+      executor.onDnsCache = () async {
         timeline.add('read_stats($cachedEntries)');
-        return jsonEncode({
-          'stats': {
-            'host_count': cachedEntries,
-            'ip_count': 0,
-            'ech_count': 0,
-            'preferred_ip_count': 0,
-          },
-          'records': const <Object>[],
-        });
+        return NetCoreDnsCache(entryCount: cachedEntries, records: const []);
       };
 
       final coreService = NetCoreService.forTesting(
@@ -966,6 +1607,33 @@ void main() {
         'reset_connections(route=true)',
         'read_stats(0)',
       ]);
+      expect(executor.dnsCacheDetails, everyElement(isFalse));
+
+      executor.onDnsCache = () async => NetCoreDnsCache(
+        entryCount: 5,
+        records: [
+          for (final (host, kind) in [
+            ('b.test', 'ip'),
+            ('a.test', 'ip'),
+            ('a.test', 'preferred_ip'),
+          ])
+            NetCoreDnsRecord(
+              host: host,
+              kind: kind,
+              values: const [],
+              ttl: Duration.zero,
+            ),
+        ],
+      );
+      final records = await settings.dnsCacheRecords();
+      expect(executor.dnsCacheDetails.last, isTrue);
+      expect(records.map((r) => '${r.host}/${r.kind}'), [
+        'a.test/preferred_ip',
+        'a.test/ip',
+        'b.test/ip',
+      ]);
+      executor.onDnsCache = () async => throw StateError('DNS 查询失败');
+      expect(await settings.dnsCacheRecords(), isEmpty);
     });
 
     test('ensurePerDeviceCaReady 禁止绕队快路径：挂起 reset 后再调必等 reset 完成并重新生成有效 CA', () async {
@@ -1107,22 +1775,8 @@ void main() {
       );
     });
 
-    test('异步状态刷新不阻塞主 isolate、控制 JSON 携带旧库哨兵、停机态切网仍透传路由重置', () async {
-      // 1. 校验控制 JSON 哨兵字段（旧原生库解析 NetConfig.bind_port: u16 时必失败返 -1）。
-      final hostGenMap =
-          jsonDecode(NetCoreService.hostGenerationControlPayload)
-              as Map<String, dynamic>;
-      expect(hostGenMap['_control_op'], 'host_generation');
-      expect(hostGenMap['bind_port'], isA<String>());
-
-      final condShutdownMap =
-          jsonDecode(NetCoreService.conditionalShutdownControlPayload(9))
-              as Map<String, dynamic>;
-      expect(condShutdownMap['_control_op'], 'shutdown_if_generation');
-      expect(condShutdownMap['_host_generation'], 9);
-      expect(condShutdownMap['bind_port'], isA<String>());
-
-      // 2. 启动返回 statusJson == null 时与 refreshStatusAsync() 均走后台 worker 异步读取，
+    test('异步状态刷新不阻塞主 isolate、停机态切网仍透传路由重置', () async {
+      // 启动返回 status == null 时与 refreshStatusAsync() 均走后台 worker 异步读取，
       //    期间主 isolate UI Timer 持续推进不被阻塞。
       final isolateExecutor = IsolateNetCoreControlExecutor(
         workerEntryPoint: _slowHealthyWorkerEntry,
@@ -1147,15 +1801,9 @@ void main() {
       expect(slowService.isRunning, isTrue);
       expect(slowService.status.templateReady, isTrue);
 
-      // 同时验证 start() 返回 statusJson == null 时经 _controlExecutor.statusJson() 异步补读。
       final fakeExecutor = _ControlledExecutor();
       fakeExecutor.onStart = (cfg, force, idx) async =>
-          (port: 29001, statusJson: null);
-      fakeExecutor.onStatusJson = () async => jsonEncode({
-        'running': true,
-        'port': 29001,
-        'template_ready': true,
-      });
+          const NetCoreStartResult(port: 29001);
       final resetCalls = <bool>[];
       final stoppedService = NetCoreService.forTesting(
         controlExecutor: fakeExecutor,
@@ -1165,7 +1813,7 @@ void main() {
         },
       );
 
-      // 3. Core 停止态（!isRunning）：clearRouteHistory=false 早退跳过，
+      // Core 停止态（!isRunning）：clearRouteHistory=false 早退跳过，
       //    clearRouteHistory=true（切网）必须依然透传以清理共享 LRU 解析器传输与路由！
       expect(stoppedService.isRunning, isFalse);
       await stoppedService.resetConnections(
@@ -1180,12 +1828,25 @@ void main() {
       );
       expect(resetCalls, [true]);
 
-      // 启动时 statusJson == null：自动经后台 controlExecutor.statusJson() 异步补读并发布。
+      // 已确认启动但状态读取失败时，保留端口，不重复启动或补读。
       expect(await stoppedService.start(const NetCoreConfig()), isTrue);
-      expect(fakeExecutor.statusJsonCalls, 1);
+      expect(fakeExecutor.startCalls, 1);
+      expect(fakeExecutor.statusCalls, 0);
       expect(stoppedService.isRunning, isTrue);
       expect(stoppedService.port, 29001);
+      fakeExecutor.onStatus = () async =>
+          const NetCoreStatus(running: true, port: 29001, templateReady: true);
+      await stoppedService.refreshStatusAsync();
       expect(stoppedService.status.templateReady, isTrue);
+
+      // 查询异常保持已有快照，只有明确的 stopped 才关闭运行状态。
+      final running = stoppedService.status;
+      fakeExecutor.onStatus = () async => throw StateError('查询失败');
+      await stoppedService.refreshStatusAsync();
+      expect(stoppedService.status, same(running));
+      fakeExecutor.onStatus = () async => const NetCoreStatus.stopped();
+      await stoppedService.refreshStatusAsync();
+      expect(stoppedService.isRunning, isFalse);
     });
 
     test('双独立实例单方重置失效缓存，且三层正交锁验证内核独占文件锁、IsolateNameServer 互斥与零句柄残留', () async {
@@ -1597,15 +2258,36 @@ void main() {
         controlExecutor: controlled,
         onHealthMonitorReset: (_) {},
       );
-      controlled.onStatusJson = () async => null;
-      expect((await diagService.readDiagnosticsAsync()).readStatus, 'status_unavailable');
+      controlled.onDiagnostics = () async =>
+          const NetCoreDiagnosticSnapshot.unavailable();
+      expect(
+        (await diagService.readDiagnosticsAsync()).readStatus,
+        'status_unavailable',
+      );
 
-      controlled.onStatusJson = () async => '{not-json';
-      expect((await diagService.readDiagnosticsAsync()).readStatus, 'status_invalid');
+      controlled.onDiagnostics = () async =>
+          const NetCoreDiagnosticSnapshot.invalid();
+      expect(
+        (await diagService.readDiagnosticsAsync()).readStatus,
+        'status_invalid',
+      );
 
-      controlled.onStatusJson = () async => throw StateError('worker failed');
-      expect((await diagService.readDiagnosticsAsync()).readStatus, 'status_read_failed');
-      expect(controlled.statusJsonCalls, 3);
+      controlled.onDiagnostics = () async => throw StateError('worker failed');
+      expect(
+        (await diagService.readDiagnosticsAsync()).readStatus,
+        'status_read_failed',
+      );
+      expect(controlled.diagnosticCalls, 3);
+      expect(controlled.statusCalls, 0);
+
+      final pending = Completer<NetCoreDiagnosticSnapshot>();
+      controlled.onDiagnostics = () => pending.future;
+      final stale = diagService.readDiagnosticsAsync();
+      await diagService.detachControlHost();
+      pending.complete(
+        NetCoreDiagnosticSnapshot.fromNative(activeDiagnostics()),
+      );
+      expect((await stale).readStatus, 'status_unavailable');
     });
   });
 }
