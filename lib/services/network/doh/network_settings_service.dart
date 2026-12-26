@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart' as webview;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:synchronized/synchronized.dart';
 
 import '../../../constants.dart';
 import '../../network_logger.dart';
@@ -30,6 +31,8 @@ import 'ip_preference.dart';
 export 'ip_preference.dart' show IpPreference;
 
 enum _WebViewProxyMode { none, mitm, siteTunnel }
+
+typedef _VpnRestore = ({bool doh, bool proxy});
 
 class NetworkSettings {
   const NetworkSettings({
@@ -141,10 +144,12 @@ class DohServer {
 class NetworkSettingsService {
   NetworkSettingsService._internal()
     : _coreService = NetCoreService.instance,
+      _proxyService = ProxySettingsService.instance,
       _edgeSelectService = EdgeSelectService.instance,
       _testEnsureCaReady = null {
     _proxyService.notifier.addListener(_handleProxySettingsChanged);
     SystemProxyService.instance.version.addListener(_handleSystemProxyChanged);
+    AppConstants.userAgentNotifier.addListener(_handleUserAgentChanged);
     FingerprintTemplateService.instance.templateReady.addListener(
       _refreshTemplateStatus,
     );
@@ -160,11 +165,14 @@ class NetworkSettingsService {
   NetworkSettingsService.forTesting({
     required this._coreService,
     this._edgeSelectService,
+    ProxySettingsService? proxyService,
     Future<bool> Function()? ensureCaReady,
     bool attachListeners = false,
-  }) : _testEnsureCaReady = ensureCaReady {
+  }) : _proxyService = proxyService ?? ProxySettingsService.instance,
+       _testEnsureCaReady = ensureCaReady {
     if (attachListeners) {
       _attachedTestListeners = true;
+      AppConstants.userAgentNotifier.addListener(_handleUserAgentChanged);
       _proxyService.notifier.addListener(_handleProxySettingsChanged);
       FingerprintTemplateService.instance.templateReady.addListener(
         _refreshTemplateStatus,
@@ -189,12 +197,46 @@ class NetworkSettingsService {
     _applyDebounce = null;
     if (_attachedTestListeners) {
       _attachedTestListeners = false;
+      AppConstants.userAgentNotifier.removeListener(_handleUserAgentChanged);
       _proxyService.notifier.removeListener(_handleProxySettingsChanged);
       FingerprintTemplateService.instance.templateReady.removeListener(
         _refreshTemplateStatus,
       );
       FingerprintTemplateService.instance.calibrationRevision.removeListener(
         _refreshTemplateStatus,
+      );
+    }
+  }
+
+  void _handleUserAgentChanged() {
+    final ua = AppConstants.initializedUserAgent;
+    if (_prefs == null ||
+        ua == null ||
+        _applied.fingerprintPreset != FingerprintPreset.automatic) {
+      return;
+    }
+    unawaited(_refreshFingerprintUserAgent(ua));
+  }
+
+  Future<void> _refreshFingerprintUserAgent(String ua) async {
+    try {
+      final changed = await _coreService.refreshFingerprintUserAgent(ua);
+      final port = _coreService.port;
+      if (!changed ||
+          port == null ||
+          !_coreService.isRunning ||
+          AppConstants.initializedUserAgent != ua ||
+          _applied.fingerprintPreset != FingerprintPreset.automatic) {
+        return;
+      }
+      // 端口相同时普通 ensure 会合并到旧任务，先撤销旧页面再校准新核心。
+      final templates = FingerprintTemplateService.instance;
+      templates.reset();
+      await templates.ensure(port);
+    } catch (error) {
+      NetworkLogger.log(
+        '[Network] WebView 身份更新后重新校准失败: $error',
+        level: 'warning',
       );
     }
   }
@@ -232,6 +274,8 @@ class NetworkSettingsService {
       NetworkSettingsService._internal();
 
   static const _dohEnabledKey = 'doh_enabled';
+  static const vpnRestoreDohKey = 'vpn_suppressed_doh';
+  static const vpnRestoreProxyKey = 'vpn_suppressed_proxy';
   static const _dohSelectedKey = 'doh_selected';
   static const _dohCustomKey = 'doh_custom';
   static const _proxyPortKey = 'doh_proxy_port';
@@ -291,17 +335,26 @@ class NetworkSettingsService {
   /// 网络核心：dio 的网络栈，同时为 WebView 提供本地监听与指纹采样
   final NetCoreService _coreService;
   final EdgeSelectService? _edgeSelectService;
-  final ProxySettingsService _proxyService = ProxySettingsService.instance;
+  final ProxySettingsService _proxyService;
 
   /// DNS 缓存条目数（设置页展示）
   final ValueNotifier<int> dnsCacheStatsNotifier = ValueNotifier(0);
 
   late DohResolver _resolver;
   SharedPreferences? _prefs;
+  // current 供界面编辑。解析、WebView 和后台刷新只使用已生效的配置。
+  late NetworkSettings _applied = current;
+  late ProxySettings _appliedProxy = _proxyService.current;
+  _VpnRestore _vpnRestore = (doh: false, proxy: false);
+  bool _publishingVpnProxy = false;
+  late Map<String, Object?> _saved;
+  final _applyLock = Lock();
   int _version = 0;
   int _applyDepth = 0;
   Timer? _applyDebounce;
   bool _lastStartFailed = false;
+  bool _lastFailureFromVpn = false;
+  NetCoreStartFailure? _lastStartFailure;
   bool _wasRunningBeforeApply = false;
   bool _pendingStart = false;
 
@@ -310,6 +363,10 @@ class NetworkSettingsService {
   int get version => _version;
   DohResolver get resolver => _resolver;
   bool get lastStartFailed => _lastStartFailed;
+  bool get lastFailureFromVpn => _lastFailureFromVpn;
+
+  /// 保留本次应用设置的失败原因，后台刷新 UA 或系统代理时不会覆盖。
+  NetCoreStartFailure? get lastStartFailure => _lastStartFailure;
   bool get wasRunningBeforeApply => _wasRunningBeforeApply;
   bool get pendingStart => _pendingStart;
   int get dnsCacheEntryCount => dnsCacheStatsNotifier.value;
@@ -328,8 +385,7 @@ class NetworkSettingsService {
 
   /// 配置上是否需要让 WebView 走核心：开了 DoH（要加密 DNS 与 ECH），
   /// 或配了应用内代理（WebView 自己不会走我们的代理）。
-  bool get _needsWebViewMitm =>
-      current.dohEnabled || _proxyService.current.isValid;
+  bool get _needsWebViewMitm => _applied.dohEnabled || _appliedProxy.isValid;
 
   List<DohServer> get servers => [
     ..._defaultServers,
@@ -342,6 +398,7 @@ class NetworkSettingsService {
     SharedPreferences prefs, {
     bool deferWebViewEnvironmentStart = false,
   }) async {
+    await _proxyService.initialize(prefs);
     if (_prefs != null) return;
     _prefs = prefs;
     final dohEnabled = prefs.getBool(_dohEnabledKey) ?? false;
@@ -372,12 +429,6 @@ class NetworkSettingsService {
       currentSiteTunnel: rawSiteTunnel,
       currentAllowUncalibratedHttp3: rawForceH3,
     );
-    if (resolvedProtocol.allowUncalibratedHttp3 != rawForceH3) {
-      await prefs.setBool(
-        allowUncalibratedHttp3Key,
-        resolvedProtocol.allowUncalibratedHttp3,
-      );
-    }
     notifier.value = NetworkSettings(
       dohEnabled: dohEnabled,
       fingerprintPreset: FingerprintPreset.normalize(
@@ -393,9 +444,17 @@ class NetworkSettingsService {
       webViewSiteTunnelEnabled: resolvedProtocol.siteTunnel,
       allowUncalibratedHttp3: resolvedProtocol.allowUncalibratedHttp3,
     );
+    // 未启动时保留本地记录作为基准。历史互斥开关等核心接受修正后再写。
+    _applied = current.copyWith(allowUncalibratedHttp3: rawForceH3);
+    _appliedProxy = ProxySettingsService.readPreferences(prefs);
+    _vpnRestore = (
+      doh: prefs.getBool(vpnRestoreDohKey) ?? false,
+      proxy: prefs.getBool(vpnRestoreProxyKey) ?? false,
+    );
+    _saved = _preferenceValues();
     _resolver = DohResolver(
-      serverUrl: notifier.value.selectedServerUrl,
-      bootstrapIps: _getBootstrapIps(notifier.value.selectedServerUrl),
+      serverUrl: _applied.selectedServerUrl,
+      bootstrapIps: _getBootstrapIps(_applied.selectedServerUrl),
       ipPreference: ipPreference,
       echDnsPolicy: echDnsPolicy,
     );
@@ -416,24 +475,19 @@ class NetworkSettingsService {
 
   Future<void> setFingerprintPreset(String value) async {
     final selected = FingerprintPreset.normalize(value);
-    final prefs = _prefs;
-    if (prefs == null || selected == current.fingerprintPreset) return;
-    if (!await prefs.setString(fingerprintPresetKey, selected)) {
-      throw StateError('保存网络模板失败');
+    if (_prefs == null) return;
+    if (selected == current.fingerprintPreset &&
+        selected == _saved[fingerprintPresetKey]) {
+      return;
     }
-    final previous = current.fingerprintPreset;
-    FingerprintTemplateService.instance.reset();
     notifier.value = current.copyWith(fingerprintPreset: selected);
-    LogWriter.instance.write({
-      'type': 'settings',
-      'event': 'network_setting_changed',
-      'setting': fingerprintPresetKey,
-      'previousValue': previous,
-      'value': selected,
-      'persistent': true,
-    });
     await _applyProxyState();
     _touch();
+    // 已生效但未保存时沿用设置页的写入失败提示。启动被拒由核心状态卡说明。
+    if (_applied.fingerprintPreset == selected &&
+        _saved[fingerprintPresetKey] != selected) {
+      throw StateError('保存网络模板失败');
+    }
   }
 
   Future<void> setDohEnabled(
@@ -441,16 +495,11 @@ class NetworkSettingsService {
     bool deferWebViewEnvironment = false,
     bool autoStartWebViewEnvironment = true,
   }) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
+    if (_prefs == null) return;
     if (!deferWebViewEnvironment) {
       _beginApply();
     }
     notifier.value = notifier.value.copyWith(dohEnabled: enabled);
-    if (!enabled && _lastStartFailed) {
-      _setStartFailed(false);
-    }
-    await prefs.setBool(_dohEnabledKey, enabled);
     await _applyProxyState(
       deferWebViewEnvironment: deferWebViewEnvironment,
       autoStartWebViewEnvironment: autoStartWebViewEnvironment,
@@ -463,8 +512,7 @@ class NetworkSettingsService {
   /// 与 [setAllowUncalibratedHttp3] 自动互斥：开启时若已启用强制 HTTP/3，会自动将其关闭。
   /// 返回 false 表示当前设备 WebView/系统版本不支持按域名代理覆盖，未开启。
   Future<bool> setWebViewSiteTunnelEnabled(bool enabled) async {
-    final prefs = _prefs;
-    if (prefs == null) return false;
+    if (_prefs == null) return false;
     if (enabled && !await _isSiteTunnelPlatformSupported()) {
       NetworkLogger.log(
         '[WebView] 当前平台/WebView 不支持按域名协议对齐隧道，忽略开启',
@@ -484,41 +532,23 @@ class NetworkSettingsService {
       await _syncWebViewProxyState();
       return true;
     }
-    final forceH3Changed = previousForceH3 != next.allowUncalibratedHttp3;
-    await prefs.setBool(webViewSiteTunnelKey, next.siteTunnel);
-    if (forceH3Changed) {
-      await prefs.setBool(
-        allowUncalibratedHttp3Key,
-        next.allowUncalibratedHttp3,
-      );
-    }
     notifier.value = current.copyWith(
       webViewSiteTunnelEnabled: next.siteTunnel,
       allowUncalibratedHttp3: next.allowUncalibratedHttp3,
     );
-    if (previousSiteTunnel != next.siteTunnel) {
-      LogWriter.instance.write({
-        'type': 'settings',
-        'event': 'network_setting_changed',
-        'setting': webViewSiteTunnelKey,
-        'previousValue': previousSiteTunnel,
-        'value': next.siteTunnel,
-        'persistent': true,
-      });
-    }
-    if (forceH3Changed) {
-      LogWriter.instance.write({
-        'type': 'settings',
-        'event': 'network_setting_changed',
-        'setting': allowUncalibratedHttp3Key,
-        'previousValue': previousForceH3,
-        'value': next.allowUncalibratedHttp3,
-        'persistent': true,
-      });
+    if (previousForceH3 != next.allowUncalibratedHttp3 ||
+        _applied.allowUncalibratedHttp3 != next.allowUncalibratedHttp3 ||
+        _applyDepth > 0) {
       _beginApply();
       await _applyProxyState();
+      if (_lastStartFailed) return true;
     } else {
-      await _syncWebViewProxyState();
+      // 仅切换 WebView 隧道时，无须重启核心，也不能顺带保存其他草稿。
+      await _applyLock.synchronized(() async {
+        _applied = _applied.copyWith(webViewSiteTunnelEnabled: next.siteTunnel);
+        await _saveApplied();
+        await _syncWebViewProxyState();
+      });
     }
     if (_coreService.isRunning) {
       final baseHost = Uri.parse(AppConstants.baseUrl).host;
@@ -540,8 +570,7 @@ class NetworkSettingsService {
   ///
   /// 与 [setWebViewSiteTunnelEnabled] 自动互斥：开启时自动关闭主站协议对齐。
   Future<void> setAllowUncalibratedHttp3(bool enabled) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
+    if (_prefs == null) return;
     final previousForceH3 = current.allowUncalibratedHttp3;
     final previousSiteTunnel = current.webViewSiteTunnelEnabled;
     final next = resolveMutualExclusiveProtocol(
@@ -553,216 +582,351 @@ class NetworkSettingsService {
         previousSiteTunnel == next.siteTunnel) {
       return;
     }
-    final siteTunnelChanged = previousSiteTunnel != next.siteTunnel;
-    await prefs.setBool(allowUncalibratedHttp3Key, next.allowUncalibratedHttp3);
-    if (siteTunnelChanged) {
-      await prefs.setBool(webViewSiteTunnelKey, next.siteTunnel);
-    }
     _beginApply();
     notifier.value = current.copyWith(
       webViewSiteTunnelEnabled: next.siteTunnel,
       allowUncalibratedHttp3: next.allowUncalibratedHttp3,
     );
-    if (previousForceH3 != next.allowUncalibratedHttp3) {
-      LogWriter.instance.write({
-        'type': 'settings',
-        'event': 'network_setting_changed',
-        'setting': allowUncalibratedHttp3Key,
-        'previousValue': previousForceH3,
-        'value': next.allowUncalibratedHttp3,
-        'persistent': true,
-      });
-    }
-    if (siteTunnelChanged) {
-      LogWriter.instance.write({
-        'type': 'settings',
-        'event': 'network_setting_changed',
-        'setting': webViewSiteTunnelKey,
-        'previousValue': previousSiteTunnel,
-        'value': next.siteTunnel,
-        'persistent': true,
-      });
-    }
     await _applyProxyState();
     _touch();
   }
 
   Future<void> setSelectedServer(String url) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    notifier.value = notifier.value.copyWith(selectedServerUrl: url);
-    _resolver.updateServer(url, bootstrapIps: _getBootstrapIps(url));
-    if (current.dohEnabled) {}
-    await prefs.setString(_dohSelectedKey, url);
+    if (_prefs == null) return;
+    notifier.value = current.copyWith(selectedServerUrl: url);
     _scheduleApplyProxyState();
-    _touch(); // 在代理状态更新完成后触发
-  }
-
-  Future<void> addCustomServer(DohServer server) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    final updated = [...notifier.value.customServers, server];
-    notifier.value = notifier.value.copyWith(customServers: updated);
-    await prefs.setString(
-      _dohCustomKey,
-      jsonEncode(updated.map((e) => e.toJson()).toList()),
-    );
     _touch();
   }
 
-  Future<void> updateCustomServer(
-    DohServer oldServer,
-    DohServer newServer,
-  ) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    final updated = notifier.value.customServers
-        .map((s) => s.url == oldServer.url ? newServer : s)
-        .toList();
-    final selectedUrl = notifier.value.selectedServerUrl;
-    final newSelected = selectedUrl == oldServer.url
-        ? newServer.url
-        : selectedUrl;
-    notifier.value = notifier.value.copyWith(
-      customServers: updated,
-      selectedServerUrl: newSelected,
-    );
-    if (newSelected != selectedUrl) {
-      _resolver.updateServer(
-        newSelected,
-        bootstrapIps: _getBootstrapIps(newSelected),
+  Future<void> addCustomServer(DohServer server) =>
+      _setCustomServers([...current.customServers, server]);
+
+  Future<void> updateCustomServer(DohServer oldServer, DohServer newServer) =>
+      _setCustomServers(
+        [
+          for (final server in current.customServers)
+            server.url == oldServer.url ? newServer : server,
+        ],
+        renamed: (from: oldServer.url, to: newServer.url),
       );
+
+  Future<void> removeCustomServer(DohServer server) => _setCustomServers(
+    current.customServers.where((s) => s.url != server.url).toList(),
+  );
+
+  Future<void> resetDefaultServers() => _setCustomServers(const []);
+
+  Future<void> _setCustomServers(
+    List<DohServer> servers, {
+    ({String from, String to})? renamed,
+  }) async {
+    if (_prefs == null) return;
+    final previous = current;
+    String? resolve(String? url) {
+      if (url == null) return null;
+      if (renamed != null && url == renamed.from) return renamed.to;
+      if (previous.customServers.any((s) => s.url == url) &&
+          !servers.any((s) => s.url == url)) {
+        return null;
+      }
+      return url;
+    }
+
+    final url =
+        resolve(previous.selectedServerUrl) ?? _defaultServers.first.url;
+    final ech = resolve(previous.echServerUrl);
+    notifier.value = previous.copyWith(
+      customServers: servers,
+      selectedServerUrl: url,
+      echServerUrl: () => ech,
+    );
+    // DNS、ECH 选中项和列表共同决定下次启动使用的地址，切换失败时一起保留。
+    if (url != previous.selectedServerUrl ||
+        ech != previous.echServerUrl ||
+        url != _applied.selectedServerUrl ||
+        ech != _applied.echServerUrl ||
+        _applyDepth > 0) {
       _scheduleApplyProxyState();
+    } else {
+      await _applyLock.synchronized(() async {
+        _applied = _applied.copyWith(customServers: servers);
+        _updateResolverServer();
+        await _saveApplied();
+      });
     }
-    await prefs.setString(
-      _dohCustomKey,
-      jsonEncode(updated.map((e) => e.toJson()).toList()),
-    );
-    if (newSelected != selectedUrl) {
-      await prefs.setString(_dohSelectedKey, newSelected);
-    }
-    _touch();
-  }
-
-  Future<void> removeCustomServer(DohServer server) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    final updated = notifier.value.customServers
-        .where((s) => s.url != server.url)
-        .toList();
-    final resolvedSelected = _resolveSelected(
-      notifier.value.selectedServerUrl,
-      updated,
-    );
-    notifier.value = notifier.value.copyWith(
-      customServers: updated,
-      selectedServerUrl: resolvedSelected,
-    );
-    _resolver.updateServer(
-      resolvedSelected,
-      bootstrapIps: _getBootstrapIps(resolvedSelected),
-    );
-    await prefs.setString(
-      _dohCustomKey,
-      jsonEncode(updated.map((e) => e.toJson()).toList()),
-    );
-    _touch();
-  }
-
-  Future<void> resetDefaultServers() async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    final resolvedSelected = _resolveSelected(
-      notifier.value.selectedServerUrl,
-      const [],
-    );
-    notifier.value = notifier.value.copyWith(
-      customServers: const [],
-      selectedServerUrl: resolvedSelected,
-    );
-    _resolver.updateServer(
-      resolvedSelected,
-      bootstrapIps: _getBootstrapIps(resolvedSelected),
-    );
-    await prefs.setString(_dohCustomKey, jsonEncode([]));
     _touch();
   }
 
   Future<void> setIpPreference(IpPreference preference) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    notifier.value = notifier.value.copyWith(ipPreference: preference);
-    _resolver.ipPreference = preference;
-    await prefs.setString(_ipPreferenceKey, preference.storageValue);
+    if (_prefs == null) return;
+    notifier.value = current.copyWith(ipPreference: preference);
     _scheduleApplyProxyState();
     _touch();
   }
 
   Future<void> setServerIp(String? ip) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
+    if (_prefs == null) return;
     final trimmed = ip?.trim();
     final value = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
-    notifier.value = notifier.value.copyWith(serverIp: () => value);
-    if (value != null) {
-      await prefs.setString(_serverIpKey, value);
-    } else {
-      await prefs.remove(_serverIpKey);
-    }
+    notifier.value = current.copyWith(serverIp: () => value);
     _scheduleApplyProxyState();
     _touch();
   }
 
   Future<void> setEchServer(String? url) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    notifier.value = notifier.value.copyWith(echServerUrl: () => url);
-    if (url != null) {
-      await prefs.setString(_echServerKey, url);
-    } else {
-      await prefs.remove(_echServerKey);
-    }
+    if (_prefs == null) return;
+    notifier.value = current.copyWith(echServerUrl: () => url);
     _scheduleApplyProxyState();
     _touch();
   }
 
   Future<void> setEchDnsPolicy(EchDnsPolicy policy) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    // 持久化、Rust 查询和 Dart 后备解析共用同一份规范化配置。
+    if (_prefs == null) return;
     final normalized = EchDnsPolicy.fromJson(policy.toJson());
     notifier.value = current.copyWith(echDnsPolicy: normalized);
-    _resolver.echDnsPolicy = normalized;
-    _coreService.configureEchDnsPolicy(normalized);
-    await prefs.setString(_echDnsPolicyKey, jsonEncode(normalized.toJson()));
     _scheduleApplyProxyState();
     _touch();
+  }
+
+  Map<String, Object?> _preferenceValues() => {
+    // 自动关闭前先留下恢复依据，恢复时先写回开关，再清除依据。
+    if (_vpnRestore.doh) vpnRestoreDohKey: true,
+    if (_vpnRestore.proxy) vpnRestoreProxyKey: true,
+    _dohCustomKey: jsonEncode(_applied.customServers),
+    _dohSelectedKey: _applied.selectedServerUrl,
+    _echServerKey: _applied.echServerUrl,
+    _echDnsPolicyKey: jsonEncode(_applied.echDnsPolicy),
+    _serverIpKey: _applied.serverIp,
+    _ipPreferenceKey: _applied.ipPreference.storageValue,
+    _proxyPortKey: _applied.proxyPort,
+    _dohEnabledKey: _applied.dohEnabled,
+    fingerprintPresetKey: _applied.fingerprintPreset,
+    webViewSiteTunnelKey: _applied.webViewSiteTunnelEnabled,
+    allowUncalibratedHttp3Key: _applied.allowUncalibratedHttp3,
+    ...ProxySettingsService.preferenceValues(_appliedProxy),
+    if (!_vpnRestore.doh) vpnRestoreDohKey: null,
+    if (!_vpnRestore.proxy) vpnRestoreProxyKey: null,
+  };
+
+  Future<bool> _writePreference(String key, Object? value) async {
+    final prefs = _prefs!;
+    try {
+      return await switch (value) {
+        null => prefs.remove(key),
+        bool flag => prefs.setBool(key, flag),
+        int number => prefs.setInt(key, number),
+        String text => prefs.setString(key, text),
+        _ => throw StateError('网络设置类型错误'),
+      };
+    } catch (_) {
+      // 存储异常可能包含代理凭据，不输出原始异常。
+      return false;
+    }
+  }
+
+  /// 在应用锁内只提交已生效的差异，避免后台刷新覆盖刚导入、待重启的偏好。
+  Future<bool> _saveApplied() async {
+    final next = _preferenceValues();
+    final previous = <String, Object?>{};
+    for (final MapEntry(:key, :value) in next.entries) {
+      if (_saved[key] == value) continue;
+      previous[key] = _prefs!.get(key);
+      if (await _writePreference(key, value)) continue;
+      // SharedPreferences 在底层写入前就更改内存缓存，失败的键也需要恢复。
+      var restored = true;
+      for (final key in previous.keys.toList().reversed) {
+        if (!await _writePreference(key, previous[key])) restored = false;
+      }
+      NetworkLogger.log(
+        restored ? '[Network] 保存设置失败，已恢复原设置' : '[Network] 保存设置失败，原设置恢复不完整',
+        level: 'error',
+      );
+      return false;
+    }
+    // 保持设置审计原有范围，绝不把整份代理设置交给日志。
+    void logChange(String key) {
+      if (!previous.containsKey(key)) return;
+      LogWriter.instance.write({
+        'type': 'settings',
+        'event': 'network_setting_changed',
+        'setting': key,
+        'previousValue': _saved[key],
+        'value': next[key],
+        'persistent': true,
+      });
+    }
+
+    logChange(fingerprintPresetKey);
+    logChange(webViewSiteTunnelKey);
+    logChange(allowUncalibratedHttp3Key);
+    _saved = next;
+    return true;
+  }
+
+  /// VPN 接管期间的手动选择只改变恢复意图，和正在进行的切换按顺序写入。
+  Future<void> setVpnRestoreIntent({bool? doh, bool? proxy}) async {
+    if (_prefs == null) return;
+    await _applyLock.synchronized(() async {
+      final previous = _vpnRestore;
+      _vpnRestore = (doh: doh ?? previous.doh, proxy: proxy ?? previous.proxy);
+      if (!await _saveApplied()) _vpnRestore = previous;
+    });
+  }
+
+  /// 只在需要切换时请求核心。若上次核心已接受但写入失败，则只需补写偏好。
+  Future<bool> syncVpnSettings({
+    required bool suppress,
+    required bool deferWebViewEnvironment,
+  }) async {
+    if (_prefs == null) return false;
+    final needsSwitch = suppress
+        ? _applied.dohEnabled ||
+              _appliedProxy.enabled ||
+              _pendingProxyToggle != null
+        : _vpnRestore.doh || _vpnRestore.proxy;
+    if (!needsSwitch && !_applyLock.locked) {
+      // 例如接管失败后 VPN 已断开，当前出口已符合目标，无需再报切换失败。
+      if (_lastFailureFromVpn && _coreService.isRunning) _setStartFailed(false);
+      if (_vpnRestore.doh == (_saved[vpnRestoreDohKey] == true) &&
+          _vpnRestore.proxy == (_saved[vpnRestoreProxyKey] == true)) {
+        return true;
+      }
+      return _applyLock.synchronized(_saveApplied);
+    }
+    final defer = deferWebViewEnvironment || _isDeferringWebViewEnvironment;
+    return _applyProxyState(
+      suppressForVpn: suppress,
+      deferWebViewEnvironment: defer,
+      autoStartWebViewEnvironment: !defer,
+    );
+  }
+
+  bool? get _pendingProxyToggle =>
+      _applyDebounce != null &&
+          _proxyService.current.enabled != _appliedProxy.enabled
+      ? _proxyService.current.enabled
+      : null;
+
+  /// 在应用锁内按最新的生效状态计算开关，避免上一次切换完成后使用过期的状态。
+  Future<bool> _applyVpnSwitch({
+    required bool suppress,
+    required bool? pendingProxy,
+    required bool deferWebViewEnvironment,
+  }) {
+    final doh = _applied.dohEnabled || _vpnRestore.doh;
+    // 还在防抖中的开关表示用户的恢复意图，接管期间不能短暂开启代理。
+    final proxy = pendingProxy ?? (_appliedProxy.enabled || _vpnRestore.proxy);
+    final restore = (doh: suppress && doh, proxy: suppress && proxy);
+    final enableDoh = !suppress && doh;
+    final enableProxy = !suppress && proxy;
+    if (pendingProxy == null &&
+        _coreService.isRunning &&
+        _applied.dohEnabled == enableDoh &&
+        _appliedProxy.enabled == enableProxy) {
+      _vpnRestore = restore;
+      return _saveApplied();
+    }
+    return _applySnapshot(
+      _applied.copyWith(dohEnabled: enableDoh),
+      _appliedProxy.copyWith(enabled: enableProxy),
+      vpnRestore: restore,
+      forceRestart: false,
+      deferWebViewEnvironment: deferWebViewEnvironment,
+      autoStartWebViewEnvironment: !deferWebViewEnvironment,
+    );
   }
 
   /// 按当前设置启动（或重启）网络核心。
   ///
   /// 核心在所有模式下都运行：它是 dio 的网络栈，同时为 WebView 提供
   /// 本地监听与指纹采样。DoH / 应用内代理开启时，WebView 额外经核心做 MITM。
-  Future<void> _applyProxyState({
+  Future<bool> _applyProxyState({
+    bool? suppressForVpn,
     bool forceRestart = false,
     bool deferWebViewEnvironment = false,
     bool autoStartWebViewEnvironment = true,
   }) async {
+    if (suppressForVpn == null) {
+      _applyDebounce?.cancel();
+      _applyDebounce = null;
+    }
+    // 在第一次 await 前固定输入。排队期间的修改属于下一次应用。
+    final settings = current;
+    final proxy = _proxyService.current;
+    final restoreAtRequest = _vpnRestore;
+    final pendingProxy = suppressForVpn == true ? _pendingProxyToggle : null;
     final startedAt = DateTime.now();
-    _applyDepth++;
-    if (_applyDepth == 1) {
-      if (!isApplying.value) {
-        _wasRunningBeforeApply = _coreService.isRunning;
-        isApplying.value = true;
-      }
-      if (!deferWebViewEnvironment) {
-        // 给 UI 一帧时间渲染 Loading
-        await Future<void>.delayed(const Duration(milliseconds: 16));
+    final first = ++_applyDepth == 1;
+    if (first && !isApplying.value) {
+      _wasRunningBeforeApply = _coreService.isRunning;
+      isApplying.value = true;
+    }
+    try {
+      return await _applyLock.synchronized(() async {
+        if (first && !deferWebViewEnvironment) {
+          // 给 UI 一帧时间渲染 Loading。
+          await Future<void>.delayed(const Duration(milliseconds: 16));
+        }
+        if (suppressForVpn != null) {
+          return _applyVpnSwitch(
+            suppress: suppressForVpn,
+            pendingProxy: pendingProxy,
+            deferWebViewEnvironment: deferWebViewEnvironment,
+          );
+        }
+        // 用户编辑排队时若 VPN 接管或释放了某个开关，该开关沿用最新状态。
+        return _applySnapshot(
+          restoreAtRequest.doh == _vpnRestore.doh
+              ? settings
+              : settings.copyWith(dohEnabled: _applied.dohEnabled),
+          restoreAtRequest.proxy == _vpnRestore.proxy
+              ? proxy
+              : proxy.copyWith(enabled: _appliedProxy.enabled),
+          forceRestart: forceRestart,
+          deferWebViewEnvironment: deferWebViewEnvironment,
+          autoStartWebViewEnvironment: autoStartWebViewEnvironment,
+        );
+      });
+    } finally {
+      _applyDepth--;
+      if (_applyIdle) {
+        _setPendingStart(false);
+        if (!deferWebViewEnvironment) {
+          final elapsed = DateTime.now().difference(startedAt);
+          const minDuration = Duration(milliseconds: 400);
+          if (elapsed < minDuration) {
+            await Future<void>.delayed(minDuration - elapsed);
+          }
+        }
+        if (_applyIdle) {
+          isApplying.value = false;
+          await refreshDnsCacheStats();
+          _touch();
+        }
       }
     }
+  }
 
+  bool get _applyIdle => _applyDepth == 0 && _applyDebounce == null;
+
+  Future<bool> _applySnapshot(
+    NetworkSettings settings,
+    ProxySettings proxy, {
+    _VpnRestore? vpnRestore,
+    required bool forceRestart,
+    required bool deferWebViewEnvironment,
+    required bool autoStartWebViewEnvironment,
+  }) async {
+    // VPN 使用生效配置切换出口，不能据此认定上次被拒绝的用户编辑已修正。
+    final keepEditFailure =
+        vpnRestore != null &&
+        _lastStartFailed &&
+        !_lastFailureFromVpn &&
+        _coreService.isRunning;
+    var started = false;
+    NetCoreStartFailure? failure;
     try {
-      var webViewMitm = _needsWebViewMitm;
+      var webViewMitm = settings.dohEnabled || proxy.isValid;
       if (webViewMitm && !await _webViewMitmCaReady()) {
         // CA 没装好就做 MITM 只会换来证书失败重试风暴：WebView 不拦，
         // 核心照常启动——它是 dio 的网络栈，不能跟着 WebView 的条件一起停
@@ -795,35 +959,35 @@ class NetworkSettingsService {
       final fingerprintUserAgent = Platform.isWindows
           ? AppConstants.initializedUserAgent
           : await AppConstants.getUserAgent();
-      final started = await _coreService.start(
+      started = await _coreService.start(
         NetCoreConfig(
           bindPort:
               WindowsWebViewEnvironmentService.instance.activeLocalProxyPort ??
               _coreService.port ??
-              current.proxyPort ??
+              settings.proxyPort ??
               0,
-          enableDoh: current.dohEnabled,
-          dohServer: current.dohEnabled ? current.selectedServerUrl : null,
-          dohServerEch: current.dohEnabled ? current.echServerUrl : null,
-          echDnsPolicy: current.echDnsPolicy,
-          ipPreference: current.ipPreference,
-          upstreamProxy: _proxyService.current,
+          enableDoh: settings.dohEnabled,
+          dohServer: settings.dohEnabled ? settings.selectedServerUrl : null,
+          dohServerEch: settings.dohEnabled ? settings.echServerUrl : null,
+          echDnsPolicy: settings.echDnsPolicy,
+          ipPreference: settings.ipPreference,
+          upstreamProxy: proxy,
           // Windows 的系统代理由宿主读注册表；苹果与 Linux 由核心自行读取
           systemProxy: Platform.isWindows ? _windowsSystemProxy() : null,
-          serverIp: current.serverIp,
+          serverIp: settings.serverIp,
           webViewMitm: webViewMitm,
           fingerprintCachePath: fingerprintCachePath,
           http3CachePath: fingerprintCachePath == null
               ? null
               : '${File(fingerprintCachePath).parent.path}/http3_services.json',
-          allowUncalibratedHttp3: current.allowUncalibratedHttp3,
+          allowUncalibratedHttp3: settings.allowUncalibratedHttp3,
           // Windows 的 UA 读取需要本次代理对应的 Environment。
           // 核心先启动并确定代理地址，随后由现有采样流程核对真实 UA。
           fingerprintUserAgent: fingerprintUserAgent,
           fingerprintPreset:
-              current.fingerprintPreset == FingerprintPreset.automatic
+              settings.fingerprintPreset == FingerprintPreset.automatic
               ? null
-              : current.fingerprintPreset,
+              : settings.fingerprintPreset,
           caCertPem: caCertPem,
           caKeyPem: caKeyPem,
         ),
@@ -831,23 +995,50 @@ class NetworkSettingsService {
       );
 
       if (!started) {
-        _setStartFailed(true);
-        _setPendingStart(false);
+        failure = _coreService.lastStartFailure;
+        // 重配置被拒绝时，已生效的 WebView 出口仍由原核心提供。
+        if (_coreService.isRunning) return false;
         await _clearWebViewProxy(
           waitForEnvironment: !deferWebViewEnvironment,
           autoStartEnvironment: autoStartWebViewEnvironment,
         );
-        return;
+        return false;
       }
-      _setStartFailed(false);
-      _setPendingStart(false);
-
       final port = _coreService.port;
+      final previous = _applied;
+      final previousProxy = _appliedProxy;
+      _applied = settings.copyWith(proxyPort: port);
+      _appliedProxy = proxy;
+      if (vpnRestore != null) {
+        _vpnRestore = vpnRestore;
+        if (previous.dohEnabled != settings.dohEnabled) {
+          notifier.value = current.copyWith(dohEnabled: settings.dohEnabled);
+        }
+        if ((previousProxy.enabled != proxy.enabled || vpnRestore.proxy) &&
+            _proxyService.current.enabled != proxy.enabled) {
+          _publishingVpnProxy = true;
+          try {
+            await _proxyService.setEnabled(proxy.enabled);
+          } finally {
+            _publishingVpnProxy = false;
+          }
+        }
+      }
+      _updateResolverServer();
+      _resolver.ipPreference = settings.ipPreference;
+      if (previous.echDnsPolicy != settings.echDnsPolicy) {
+        _resolver.echDnsPolicy = settings.echDnsPolicy;
+        _coreService.configureEchDnsPolicy(settings.echDnsPolicy);
+      }
+      if (previous.fingerprintPreset != settings.fingerprintPreset) {
+        FingerprintTemplateService.instance.reset();
+      }
+      if (!keepEditFailure) _setStartFailed(false);
       if (port != null && current.proxyPort != port) {
-        await _prefs?.setInt(_proxyPortKey, port);
-        notifier.value = notifier.value.copyWith(proxyPort: port);
+        notifier.value = current.copyWith(proxyPort: port);
         _touch();
       }
+      final saved = await _saveApplied();
 
       // WebView：需要 MITM 时全量指向核心；直连模式下若开启主站协议对齐则仅对主站挂零 MITM 隧道
       await _syncWebViewProxyState(
@@ -857,7 +1048,7 @@ class NetworkSettingsService {
       );
       // 直连模式下 WebView 不经过核心，指纹只能靠探针采样
       if (port != null &&
-          current.fingerprintPreset == FingerprintPreset.automatic) {
+          settings.fingerprintPreset == FingerprintPreset.automatic) {
         final validation = FingerprintTemplateService.instance.ensure(
           port,
           waitForH3: false,
@@ -872,19 +1063,11 @@ class NetworkSettingsService {
           unawaited(validation);
         }
       }
+      return saved;
     } finally {
-      _applyDepth--;
-      if (_applyDepth == 0) {
-        if (!deferWebViewEnvironment) {
-          final elapsed = DateTime.now().difference(startedAt);
-          const minDuration = Duration(milliseconds: 400);
-          if (elapsed < minDuration) {
-            await Future<void>.delayed(minDuration - elapsed);
-          }
-        }
-        isApplying.value = false;
-        await refreshDnsCacheStats();
-        _touch();
+      // 准备配置或调用控制端抛异常时，也要结束等待并允许重试。
+      if (!started && !keepEditFailure) {
+        _setStartFailed(true, failure: failure, fromVpn: vpnRestore != null);
       }
     }
   }
@@ -952,9 +1135,15 @@ class NetworkSettingsService {
     }
   }
 
-  void _setStartFailed(bool value) {
-    if (_lastStartFailed == value) return;
+  void _setStartFailed(
+    bool value, {
+    NetCoreStartFailure? failure,
+    bool fromVpn = false,
+  }) {
+    _lastFailureFromVpn = fromVpn;
+    if (_lastStartFailed == value && _lastStartFailure == failure) return;
     _lastStartFailed = value;
+    _lastStartFailure = failure;
     _touch();
   }
 
@@ -965,7 +1154,7 @@ class NetworkSettingsService {
   }
 
   Future<void> restartProxy() async {
-    _applyDebounce?.cancel();
+    if (_prefs == null) return;
     _beginApply();
     await _applyProxyState(forceRestart: true);
     _touch();
@@ -973,14 +1162,12 @@ class NetworkSettingsService {
 
   /// 检查核心是否仍然存活，若已意外停止则自动重启。
   ///
-  /// 用于 App 从后台恢复时调用：iOS 挂起进程后 TCP listener 可能失效。
-  /// 同时清空连接池——挂起期间网络可能已切换，旧连接绑在旧源地址上。
+  /// 前台恢复已由连通性服务核对出口并按需重置连接，这里只处理核心与系统代理。
   Future<void> ensureProxyAlive() async {
     if (!_coreService.isRunning) {
       await restartProxy();
       return;
     }
-    await _coreService.resetConnections(reason: '从后台恢复');
     // 挂起期间系统代理可能变了（安卓的变化不会通知过来），有变化会触发重启
     await _coreService.refreshSystemProxy();
   }
@@ -991,8 +1178,6 @@ class NetworkSettingsService {
     bool deferWebViewEnvironment = false,
   }) async {
     if (_prefs == null) return;
-    _applyDebounce?.cancel();
-    _applyDebounce = null;
     final defer = deferWebViewEnvironment || _isDeferringWebViewEnvironment;
     await _applyProxyState(
       deferWebViewEnvironment: defer,
@@ -1037,7 +1222,7 @@ class NetworkSettingsService {
 
   bool get _shouldUseWebViewSiteTunnel =>
       supportsWebViewSiteTunnel &&
-      current.webViewSiteTunnelEnabled &&
+      _applied.webViewSiteTunnelEnabled &&
       !_needsWebViewMitm &&
       !WebViewAdapterSettingsService.instance.effectiveEnabled;
 
@@ -1265,20 +1450,34 @@ class NetworkSettingsService {
 
   void _handleProxySettingsChanged() {
     if (_prefs == null) return;
+    if (_publishingVpnProxy) {
+      // 只跳过本次同步发出的通知，期间用户继续编辑仍要进入防抖队列。
+      _publishingVpnProxy = false;
+      return;
+    }
     _scheduleApplyProxyState();
     _touch();
   }
 
-  void _handleSystemProxyChanged() {
-    if (_prefs == null || !Platform.isWindows) return;
-    // Windows 的系统代理随配置下发给核心；应用内代理优先级更高，配了就不受影响
-    if (_proxyService.current.isValid) return;
-    _scheduleApplyProxyState();
+  Future<void> _handleSystemProxyChanged() async {
+    if (_prefs == null || !Platform.isWindows || !_coreService.isRunning) {
+      return;
+    }
+    // 注册表变化不应重试被拒绝的草稿，也不能取消正在防抖的用户编辑。
+    try {
+      await _coreService.refreshSystemProxy(readProxy: _windowsSystemProxy);
+      _touch();
+    } catch (error) {
+      NetworkLogger.log(
+        '[Network] 更新系统代理失败（${error.runtimeType}）',
+        level: 'warning',
+      );
+    }
   }
 
   /// 刷新 DNS 缓存条目数（设置页展示）。
   Future<void> refreshDnsCacheStats() async {
-    final cache = await _coreService.dnsCache();
+    final cache = await _coreService.dnsCache(includeRecords: false);
     dnsCacheStatsNotifier.value = cache.entryCount;
   }
 
@@ -1331,18 +1530,17 @@ class NetworkSettingsService {
     return found ? selected : _defaultServers.first.url;
   }
 
-  /// 根据 URL 查找服务器配置
-  DohServer? _findServer(String url) {
-    final allServers = [..._defaultServers, ...notifier.value.customServers];
-    for (final server in allServers) {
-      if (server.url == url) return server;
-    }
-    return null;
+  void _updateResolverServer() {
+    final url = _applied.selectedServerUrl;
+    _resolver.updateServer(url, bootstrapIps: _getBootstrapIps(url));
   }
 
   /// 获取选中服务器的 Bootstrap IP
   List<String> _getBootstrapIps(String url) {
-    return _findServer(url)?.bootstrapIps ?? [];
+    for (final server in _defaultServers.followedBy(_applied.customServers)) {
+      if (server.url == url) return server.bootstrapIps;
+    }
+    return const [];
   }
 
   List<DohServer> _decodeServers(String? raw) {

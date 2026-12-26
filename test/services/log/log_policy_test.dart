@@ -4,6 +4,77 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/log/log_policy.dart';
 
 void main() {
+  test('分隔符预筛覆盖 Unicode 空白、路径和大小写，普通文本仍有长度上限', () {
+    for (final text in [
+      'bEARER\u00a0private',
+      'authorization:\tprivate',
+      '系统代理\u3000private:7890',
+      'DoH\thttps://resolver.test/private',
+      'Request\tGET\t/private',
+      'MISSING URL SCHEME private',
+      '/U/private.json',
+      'verifier = private',
+    ]) {
+      expect(
+        LogPolicy.cleanText(text),
+        isNot(contains('private')),
+        reason: text,
+      );
+    }
+    final plain = '汉' * 4096;
+    expect(LogPolicy.cleanText(plain), plain);
+    expect(LogPolicy.cleanText('$plain!'), '$plain…[truncated]');
+  });
+
+  test('补齐公共字段不会把原始敏感信息写回日志', () {
+    final prepared = LogPolicy.prepare({
+      'type': 'token=private',
+      'event': 'Bearer private',
+      'level': 'warn',
+      'message': '第一行\n"第二行" 🚀',
+    });
+    expect(prepared.entry['level'], 'warning');
+    expect(prepared.entry['event'], 'Bearer [redacted]');
+    expect(prepared.entry['type'], 'token=[redacted]');
+    final line = utf8.decode(prepared.line);
+    expect(line, isNot(contains('private')));
+    expect(line, '${jsonEncode(prepared.entry)}\n');
+    expect(jsonDecode(line), prepared.entry);
+
+    final row = LogPolicy.normalize({
+      for (var i = 0; i < 64; i++) 'k$i': i,
+      'event': 'Bearer private',
+      'timestamp': '2026-06-13T00:00:00.000',
+      'level': 'warn',
+    });
+    expect(row['event'], 'Bearer [redacted]');
+    expect(row['timestamp'], '2026-06-13T00:00:00.000');
+    expect(row['level'], 'warning');
+  });
+
+  test('16 KiB 以 JSON 的 UTF-8 字节计量，换行只算入文件', () {
+    const limit = 16 * 1024;
+    final source = {
+      'timestamp': '2026-06-13T00:00:00.000',
+      for (var i = 0; i < 5; i++) 'k$i': '汉' * 1000,
+      'padding': '',
+    };
+    final probe = LogPolicy.normalize(source);
+    probe['seq'] = LogPolicy.sequence + 1;
+    source['padding'] = 'x' * (limit - utf8.encode(jsonEncode(probe)).length);
+    final exact = LogPolicy.prepare(source);
+    expect(exact.line, hasLength(limit + 1));
+    expect(exact.line.last, 10);
+    expect(exact.entry, isNot(contains('truncated')));
+    final large = LogPolicy.prepare({
+      ...source,
+      'padding': "${source['padding']}x",
+    });
+    expect(large.entry['truncated'], isTrue);
+    expect(large.entry, isNot(contains('padding')));
+    expect(jsonDecode(utf8.decode(large.line)), large.entry);
+  });
+
   test('OAuth 校验参数脱敏，平台证书校验诊断保留', () {
     const diagnostic = 'platform verifier: certificate issuer is not trusted';
     expect(LogPolicy.cleanText(diagnostic), diagnostic);

@@ -11,10 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{
-        Arc, OnceLock, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -37,8 +34,7 @@ pub struct TicketStore {
     path: PathBuf,
     key: [u8; 32],
     state: Mutex<TicketStoreState>,
-    dirty: AtomicBool,
-    saving: AtomicBool,
+    writer: Arc<crate::cache_writer::CacheWriter>,
     file_lock: Mutex<()>,
 }
 fn now() -> u64 {
@@ -81,8 +77,7 @@ impl TicketStore {
                 tickets,
                 generation: 0,
             }),
-            dirty: AtomicBool::new(false),
-            saving: AtomicBool::new(false),
+            writer: Arc::default(),
             file_lock: Mutex::new(()),
         });
         stores.push(Arc::downgrade(&store));
@@ -177,29 +172,9 @@ impl TicketStore {
         }
     }
     fn schedule(self: &Arc<Self>) {
-        self.dirty.store(true, Ordering::Release);
-        if self.saving.swap(true, Ordering::AcqRel) {
-            return;
-        }
         let store = self.clone();
-        let handle = tokio::runtime::Handle::try_current()
-            .unwrap_or_else(|_| crate::ffi::runtime().handle().clone());
-        handle.spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                store.dirty.store(false, Ordering::Release);
-                let writer = store.clone();
-                let result = tokio::task::spawn_blocking(move || writer.flush()).await;
-                if !matches!(result, Ok(Ok(()))) {
-                    tracing::warn!("TLS session cache write failed; continuing with memory cache");
-                }
-                store.saving.store(false, Ordering::Release);
-                if !store.dirty.load(Ordering::Acquire) || store.saving.swap(true, Ordering::AcqRel)
-                {
-                    break;
-                }
-            }
-        });
+        self.writer
+            .schedule(Duration::from_secs(1), "TLS session", move || store.flush());
     }
     pub(crate) fn flush(&self) -> Result<(), BoxError> {
         use std::io::Write;
@@ -259,6 +234,26 @@ pub fn scope(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpolled_cache_writer_can_be_scheduled_again() {
+        let path =
+            std::env::temp_dir().join(format!("fluxdo-tickets-unpolled-{}", std::process::id()));
+        let store = TicketStore::open(path, &STANDARD.encode([22u8; 32])).unwrap();
+        for _ in 0..2 {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            {
+                let _entered = runtime.enter();
+                store.schedule();
+                assert!(store.writer.is_active());
+            }
+            drop(runtime);
+            assert!(!store.writer.is_active());
+        }
+    }
+
     #[test]
     fn authenticated_cache_rejects_tampering_and_wrong_key() {
         let key = [7; 32];

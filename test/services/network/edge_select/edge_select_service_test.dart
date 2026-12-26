@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/log/log_policy.dart';
 import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo/services/network/core/net_core_bindings.dart';
+import 'package:fluxdo/services/network/core/net_core_diagnostics.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
 import 'package:fluxdo/services/network/edge_select/edge_select_service.dart';
@@ -25,9 +27,9 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
     required bool forceRestart,
   }) async {
     startCount++;
-    return (
+    return NetCoreStartResult(
       port: 18080 + startCount,
-      statusJson: jsonEncode({'running': true, 'port': 18080 + startCount}),
+      status: NetCoreStatus(running: true, port: 18080 + startCount),
     );
   }
 
@@ -36,14 +38,25 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
       NetCoreShutdownResult.stopped;
 
   @override
-  Future<String?> statusJson() async =>
-      jsonEncode({'running': true, 'port': 18080 + startCount});
+  Future<NetCoreStatus> readStatus() async =>
+      NetCoreStatus(running: true, port: 18080 + startCount);
+
+  @override
+  Future<NetCoreDiagnosticSnapshot> readDiagnostics() async =>
+      const NetCoreDiagnosticSnapshot.unavailable();
 
   @override
   Future<String?> generateCa() async => null;
 
   @override
-  Future<String?> dnsCacheJson() async => null;
+  Future<int?> readRouteKey() async => null;
+
+  @override
+  Future<EdgeSelectStatus?> readEdgeSelectStatus() async => null;
+
+  @override
+  Future<NetCoreDnsCache> readDnsCache({required bool includeRecords}) async =>
+      const NetCoreDnsCache.empty();
 
   @override
   Future<void> dispose() async {}
@@ -51,114 +64,6 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
-  group('EdgeSelectStatus JSON 解析', () {
-    test('完整 JSON 正确解析 winner、计数、UTC 时间与不透明 state', () {
-      const raw = '''
-      {
-        "enabled": true,
-        "phase": "ready",
-        "winner": {
-          "ip": "104.16.1.2",
-          "family": "v4",
-          "rttMs": 123,
-          "selectedAt": "2026-12-18T09:00:00Z"
-        },
-        "tested": 24,
-        "passed": 5,
-        "lastError": null,
-        "lastRaceAt": "2026-12-18T09:00:00Z",
-        "state": {
-          "version": 1,
-          "cachedIps": ["104.16.1.2", "104.16.1.3"]
-        }
-      }
-      ''';
-
-      final status = EdgeSelectStatus.tryParseJson(raw);
-      expect(status, isNotNull);
-      expect(status!.enabled, isTrue);
-      expect(status.phase, EdgeSelectPhase.ready);
-      expect(status.tested, 24);
-      expect(status.passed, 5);
-      expect(status.lastError, isNull);
-      expect(status.lastRaceAt, TimeUtils.parseUtcTime('2026-12-18T09:00:00Z'));
-
-      final winner = status.winner;
-      expect(winner, isNotNull);
-      expect(winner!.ip, '104.16.1.2');
-      expect(winner.family, 'v4');
-      expect(winner.rttMs, 123);
-      expect(winner.selectedAt, TimeUtils.parseUtcTime('2026-12-18T09:00:00Z'));
-      expect(status.state, {
-        'version': 1,
-        'cachedIps': ['104.16.1.2', '104.16.1.3'],
-      });
-    });
-
-    test('winner 为 null 或缺少 ip 时容错处理', () {
-      final nullWinner = EdgeSelectStatus.tryParseJson(
-        jsonEncode({
-          'enabled': true,
-          'phase': 'racing',
-          'winner': null,
-          'tested': 10,
-          'passed': 0,
-          'lastError': 'timeout',
-        }),
-      );
-      expect(nullWinner, isNotNull);
-      expect(nullWinner!.phase, EdgeSelectPhase.racing);
-      expect(nullWinner.winner, isNull);
-      expect(nullWinner.lastError, 'timeout');
-
-      final emptyIpWinner = EdgeSelectStatus.tryParseJson(
-        jsonEncode({
-          'enabled': true,
-          'phase': 'failed',
-          'winner': {'ip': '   ', 'rttMs': 50},
-        }),
-      );
-      expect(emptyIpWinner, isNotNull);
-      expect(emptyIpWinner!.phase, EdgeSelectPhase.failed);
-      expect(emptyIpWinner.winner, isNull);
-    });
-
-    test('字段缺失或含未知字段时安全容错，不抛异常', () {
-      final minimal = EdgeSelectStatus.tryParseJson('{}');
-      expect(minimal, isNotNull);
-      expect(minimal!.enabled, isFalse);
-      expect(minimal.phase, EdgeSelectPhase.unknown);
-      expect(minimal.winner, isNull);
-      expect(minimal.tested, 0);
-      expect(minimal.passed, 0);
-      expect(minimal.lastError, isNull);
-      expect(minimal.lastRaceAt, isNull);
-      expect(minimal.state, isNull);
-
-      final withUnknown = EdgeSelectStatus.tryParseJson(
-        jsonEncode({
-          'enabled': true,
-          'phase': 'ready',
-          'tested': 8,
-          'passed': 4,
-          'unknownField': 'future-value',
-          'nestedExtra': {'a': 1, 'b': [2, 3]},
-        }),
-      );
-      expect(withUnknown, isNotNull);
-      expect(withUnknown!.enabled, isTrue);
-      expect(withUnknown.phase, EdgeSelectPhase.ready);
-      expect(withUnknown.tested, 8);
-      expect(withUnknown.passed, 4);
-    });
-
-    test('非法 JSON 或非对象载荷返回 null', () {
-      for (final invalid in [null, '', '   ', '{broken', '[]', '"text"', '42']) {
-        expect(EdgeSelectStatus.tryParseJson(invalid), isNull, reason: '$invalid');
-      }
-    });
-  });
 
   group('EdgeSelectConstants.parseValidAtlasUrl 两端一致表驱动校验', () {
     const cases = <(String input, bool expectedValid, String reason)>[
@@ -205,9 +110,8 @@ void main() {
       final executor = _FakeControlExecutor();
       final core = NetCoreService.forTesting(
         controlExecutor: executor,
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (_) => 0,
-        edgeSelectStatusJsonHandler: () => null,
+        edgeSelectStatusHandler: () => null,
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
@@ -230,32 +134,30 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final executor = _FakeControlExecutor();
       final pushedConfigs = <Map<String, dynamic>>[];
-      var currentStatusJson = jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-        'winner': {
-          'ip': '104.16.1.2',
-          'family': 'v4',
-          'rttMs': 88,
-          'selectedAt': '2026-12-18T09:00:00Z',
-        },
-        'tested': 16,
-        'passed': 4,
-        'lastError': null,
-        'lastRaceAt': '2026-12-18T09:00:00Z',
-        'state': {'epoch': 1, 'best': '104.16.1.2'},
-      });
+      var currentStatus = EdgeSelectStatus(
+        enabled: true,
+        phase: EdgeSelectPhase.ready,
+        winner: EdgeSelectWinner(
+          ip: '104.16.1.2',
+          family: 'v4',
+          rttMs: 88,
+          selectedAt: TimeUtils.parseUtcTime('2026-12-18T09:00:00Z'),
+        ),
+        tested: 16,
+        passed: 4,
+        lastRaceAt: TimeUtils.parseUtcTime('2026-12-18T09:00:00Z'),
+        state: {'epoch': 1, 'best': '104.16.1.2'},
+      );
 
       final core = NetCoreService.forTesting(
         controlExecutor: executor,
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           pushedConfigs.add(
             (jsonDecode(configJson) as Map).cast<String, dynamic>(),
           );
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => currentStatusJson,
+        edgeSelectStatusHandler: () => currentStatus,
         edgeSelectReselectHandler: (_) => 0,
       );
 
@@ -305,13 +207,13 @@ void main() {
       expect(pushedConfigs.last['communityDomains'], isFalse);
 
       // 核心重建（forceRestart）后自动再次下发并带上最新持久化 state
-      currentStatusJson = jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-        'tested': 20,
-        'passed': 6,
-        'state': {'epoch': 2, 'best': '104.17.2.3'},
-      });
+      currentStatus = const EdgeSelectStatus(
+        enabled: true,
+        phase: EdgeSelectPhase.ready,
+        tested: 20,
+        passed: 6,
+        state: {'epoch': 2, 'best': '104.17.2.3'},
+      );
       await service.refreshStatus();
       expect(
         jsonDecode(prefs.getString(EdgeSelectConstants.stateKey)!),
@@ -328,14 +230,13 @@ void main() {
       final pushedAfterReboot = <Map<String, dynamic>>[];
       final core2 = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           pushedAfterReboot.add(
             (jsonDecode(configJson) as Map).cast<String, dynamic>(),
           );
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => currentStatusJson,
+        edgeSelectStatusHandler: () => currentStatus,
         edgeSelectReselectHandler: (_) => 0,
       );
       final restored = EdgeSelectService.forTesting(coreService: core2);
@@ -371,16 +272,15 @@ void main() {
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (_) => 0,
-        edgeSelectStatusJsonHandler: () {
+        edgeSelectStatusHandler: () {
           pollCount++;
-          return jsonEncode({
-            'enabled': true,
-            'phase': 'ready',
-            'tested': pollCount,
-            'passed': 1,
-          });
+          return EdgeSelectStatus(
+            enabled: true,
+            phase: EdgeSelectPhase.ready,
+            tested: pollCount,
+            passed: 1,
+          );
         },
         edgeSelectReselectHandler: (_) => 0,
       );
@@ -419,12 +319,11 @@ void main() {
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (_) => 0,
-        edgeSelectStatusJsonHandler: () => jsonEncode({
-          'enabled': true,
-          'phase': 'racing',
-        }),
+        edgeSelectStatusHandler: () => const EdgeSelectStatus(
+          enabled: true,
+          phase: EdgeSelectPhase.racing,
+        ),
         edgeSelectReselectHandler: (reason) {
           lastReason = reason;
           return nextCode;
@@ -453,17 +352,14 @@ void main() {
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           pushedConfigs.add(
             (jsonDecode(configJson) as Map).cast<String, dynamic>(),
           );
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => jsonEncode({
-          'enabled': true,
-          'phase': 'ready',
-        }),
+        edgeSelectStatusHandler: () =>
+            const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
@@ -531,17 +427,14 @@ void main() {
       final restoredPushes = <Map<String, dynamic>>[];
       final core2 = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           restoredPushes.add(
             (jsonDecode(configJson) as Map).cast<String, dynamic>(),
           );
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => jsonEncode({
-          'enabled': true,
-          'phase': 'ready',
-        }),
+        edgeSelectStatusHandler: () =>
+            const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
         edgeSelectReselectHandler: (_) => 0,
       );
       final restored = EdgeSelectService.forTesting(coreService: core2);
@@ -573,12 +466,11 @@ void main() {
       final received = <String?>[];
       final core3 = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (config) {
           received.add(jsonDecode(config)['atlasRoutesUrl'] as String?);
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => null,
+        edgeSelectStatusHandler: () => null,
         edgeSelectReselectHandler: (_) => 0,
       );
       final fallbackService = EdgeSelectService.forTesting(coreService: core3);
@@ -601,21 +493,20 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       const steadyInterval = Duration(milliseconds: 240);
       const fastInterval = Duration(milliseconds: 30);
-      var phase = 'ready';
+      var phase = EdgeSelectPhase.ready;
       var pollCount = 0;
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (_) => 0,
-        edgeSelectStatusJsonHandler: () {
+        edgeSelectStatusHandler: () {
           pollCount++;
-          return jsonEncode({
-            'enabled': true,
-            'phase': phase,
-            'tested': pollCount,
-            'passed': phase == 'ready' ? 2 : 0,
-          });
+          return EdgeSelectStatus(
+            enabled: true,
+            phase: phase,
+            tested: pollCount,
+            passed: phase == EdgeSelectPhase.ready ? 2 : 0,
+          );
         },
         edgeSelectReselectHandler: (_) => 0,
       );
@@ -632,7 +523,7 @@ void main() {
       expect(service.currentPollInterval, steadyInterval);
 
       // 进入 racing 后自动切到短间隔并快速刷新
-      phase = 'racing';
+      phase = EdgeSelectPhase.racing;
       await service.refreshStatus();
       expect(service.currentPollInterval, fastInterval);
       final countAtRaceStart = pollCount;
@@ -640,21 +531,21 @@ void main() {
       expect(pollCount, greaterThanOrEqualTo(countAtRaceStart + 2));
 
       // 稳定到 ready 后自动恢复常规间隔
-      phase = 'ready';
+      phase = EdgeSelectPhase.ready;
       await Future<void>.delayed(const Duration(milliseconds: 55));
       expect(service.currentPollInterval, steadyInterval);
 
       // 触发重新优选后进入短间隔，稳定到 failed 后恢复常规间隔
       expect(await service.reselect(), EdgeSelectReselectResult.started);
       expect(service.currentPollInterval, fastInterval);
-      phase = 'failed';
+      phase = EdgeSelectPhase.failed;
       await Future<void>.delayed(const Duration(milliseconds: 55));
       expect(service.currentPollInterval, steadyInterval);
 
       // 修改来源或地址后进入短间隔，稳定到 idle 后恢复常规间隔
       await service.setAtlasRoutesUrl('https://custom.example.com/v1/routes');
       expect(service.currentPollInterval, fastInterval);
-      phase = 'idle';
+      phase = EdgeSelectPhase.idle;
       await Future<void>.delayed(const Duration(milliseconds: 55));
       expect(service.currentPollInterval, steadyInterval);
 
@@ -664,7 +555,7 @@ void main() {
       expect(service.currentPollInterval, steadyInterval);
 
       // 测速中退后台立即停表，回前台恢复短间隔
-      phase = 'racing';
+      phase = EdgeSelectPhase.racing;
       await service.refreshStatus();
       expect(service.currentPollInterval, fastInterval);
       service.setForeground(false);
@@ -687,7 +578,6 @@ void main() {
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           final decoded = (jsonDecode(configJson) as Map)
               .cast<String, dynamic>();
@@ -697,10 +587,8 @@ void main() {
           }
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => jsonEncode({
-          'enabled': true,
-          'phase': 'ready',
-        }),
+        edgeSelectStatusHandler: () =>
+            const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
@@ -777,7 +665,6 @@ void main() {
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           final decoded = (jsonDecode(configJson) as Map)
               .cast<String, dynamic>();
@@ -786,10 +673,8 @@ void main() {
           }
           return 0;
         },
-        edgeSelectStatusJsonHandler: () => jsonEncode({
-          'enabled': true,
-          'phase': 'ready',
-        }),
+        edgeSelectStatusHandler: () =>
+            const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
@@ -823,9 +708,8 @@ void main() {
       // 模拟核心未运行时已保存 enabled=true，核心启动后拒绝 -> 标记 configSyncFailed 且不轮询
       final core2 = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (_) => -1,
-        edgeSelectStatusJsonHandler: () => null,
+        edgeSelectStatusHandler: () => null,
         edgeSelectReselectHandler: (_) => 0,
       );
       final startupService = EdgeSelectService.forTesting(coreService: core2);
@@ -857,12 +741,9 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (_) => 0,
-        edgeSelectStatusJsonHandler: () => jsonEncode({
-          'enabled': true,
-          'phase': 'ready',
-        }),
+        edgeSelectStatusHandler: () =>
+            const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
@@ -927,14 +808,13 @@ void main() {
       },
       int Function(Map<String, dynamic> decoded)? onPush,
       bool Function(String key)? onWrite,
-      String? Function()? readStatus,
+      EdgeSelectStatus? Function()? readStatus,
     }) async {
       SharedPreferences.setMockInitialValues(initial);
       final prefs = await SharedPreferences.getInstance();
       final pushed = <Map<String, dynamic>>[];
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: true,
         setEdgeSelectHandler: (configJson) {
           final decoded = (jsonDecode(configJson) as Map)
               .cast<String, dynamic>();
@@ -944,7 +824,7 @@ void main() {
           }
           return code;
         },
-        edgeSelectStatusJsonHandler: readStatus ?? () => null,
+        edgeSelectStatusHandler: readStatus ?? () => null,
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
@@ -1133,7 +1013,7 @@ void main() {
 
     test('运行状态写入失败不影响配置，下次读取相同状态会重试', () async {
       var writes = 0;
-      String? status;
+      EdgeSelectStatus? status;
       final (service, _, _, _) = await setUpService(
         delay: Duration.zero,
         readStatus: () => status,
@@ -1144,7 +1024,11 @@ void main() {
           return true;
         },
       );
-      status = '{"enabled":true,"phase":"ready","state":{"v":1}}';
+      status = const EdgeSelectStatus(
+        enabled: true,
+        phase: EdgeSelectPhase.ready,
+        state: {'v': 1},
+      );
       expect(await service.setCommunityEnabled(false), isTrue);
       expect(service.configSaveFailed, isFalse);
       expect(writes, 1);
@@ -1177,12 +1061,34 @@ void main() {
       expect(prefs.getBool(EdgeSelectConstants.communityKey), isFalse);
     });
 
-    test('保存自定义 Atlas 地址期间核心重启，重启后核心仍收到自定义地址', () async {
-      final (service, core, pushed, prefs) = await setUpService();
+    test('保存自定义 Atlas 地址期间重启，新核心收到新地址和原有缓存', () async {
+      var configured = false;
+      final (service, core, pushed, prefs) = await setUpService(
+        initial: {
+          EdgeSelectConstants.enabledKey: true,
+          EdgeSelectConstants.stateKey: '{"id":1}',
+        },
+        onPush: (_) {
+          configured = true;
+          return 0;
+        },
+        readStatus: () => configured
+            ? const EdgeSelectStatus(
+                enabled: true,
+                phase: EdgeSelectPhase.ready,
+                state: {'id': 1},
+              )
+            : const EdgeSelectStatus(
+                enabled: false,
+                phase: EdgeSelectPhase.idle,
+                state: {},
+              ),
+      );
       const custom = 'https://atlas.test/custom/routes';
 
       final save = service.setAtlasRoutesUrl(custom);
       await Future<void>.delayed(const Duration(milliseconds: 120));
+      configured = false;
       await core.start(const NetCoreConfig(), forceRestart: true);
       expect(await save, EdgeSelectAtlasUrlResult.saved);
       await pumpEventQueue();
@@ -1190,6 +1096,7 @@ void main() {
       expect(service.current.customAtlasUrl, custom);
       expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), custom);
       expect(pushed.last['atlasRoutesUrl'], custom);
+      expect(pushed.last['state'], {'id': 1});
       expect(
         pushed.map((c) => c['atlasRoutesUrl']).toList(),
         [EdgeSelectConstants.atlasRoutesUrl, custom, custom],
@@ -1257,8 +1164,138 @@ void main() {
     });
   });
 
-  group('核心不支持（符号缺失）时的降级', () {
-    test('supportsEdgeSelect 为 false 时所有操作安全降级且不开启轮询', () async {
+  group('异步状态查询的时序', () {
+    const ready = EdgeSelectStatus(
+      enabled: true,
+      phase: EdgeSelectPhase.ready,
+      state: {'id': 1},
+    );
+    const stale = EdgeSelectStatus(
+      enabled: true,
+      phase: EdgeSelectPhase.racing,
+      state: {'id': 0},
+    );
+    late SharedPreferences prefs;
+    late NetCoreService core;
+    late EdgeSelectService service;
+    late FutureOr<EdgeSelectStatus?> Function() read;
+
+    Future<void> initialize({
+      Duration interval = const Duration(minutes: 1),
+    }) async {
+      SharedPreferences.setMockInitialValues({
+        EdgeSelectConstants.enabledKey: true,
+      });
+      prefs = await SharedPreferences.getInstance();
+      read = () => ready;
+      core = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        setEdgeSelectHandler: (_) => 0,
+        edgeSelectStatusHandler: () => read(),
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      await core.start(const NetCoreConfig());
+      service = EdgeSelectService.forTesting(
+        coreService: core,
+        pollInterval: interval,
+      );
+      await service.initialize(prefs);
+    }
+
+    test('停用后迟到的结果不能覆盖清空后的缓存或重启轮询', () async {
+      await initialize();
+      addTearDown(service.disposeForTesting);
+      final pending = Completer<EdgeSelectStatus?>();
+      read = () => pending.future;
+      final query = service.refreshStatus();
+      read = () => const EdgeSelectStatus(
+        enabled: false,
+        phase: EdgeSelectPhase.idle,
+        state: {},
+      );
+      expect(await service.setEnabled(false), isTrue);
+      pending.complete(stale);
+      expect(await query, isNull);
+      expect(service.status!.enabled, isFalse);
+      expect(service.isPolling, isFalse);
+      expect(service.persistedState, isEmpty);
+      expect(prefs.getString(EdgeSelectConstants.stateKey), '{}');
+    });
+
+    test('手动重新优选和核心重启各自废弃之前的快照', () async {
+      await initialize();
+      addTearDown(service.disposeForTesting);
+      final first = Completer<EdgeSelectStatus?>();
+      read = () => first.future;
+      final beforeReselect = service.refreshStatus();
+      read = () => const EdgeSelectStatus(
+        enabled: true,
+        phase: EdgeSelectPhase.racing,
+        state: {'id': 2},
+      );
+      expect(await service.reselect(), EdgeSelectReselectResult.started);
+      first.complete(ready);
+      expect(await beforeReselect, isNull);
+      expect(service.status!.phase, EdgeSelectPhase.racing);
+      expect(service.persistedState, {'id': 2});
+
+      final second = Completer<EdgeSelectStatus?>();
+      read = () => second.future;
+      final beforeRestart = service.refreshStatus();
+      read = () => ready;
+      await core.start(const NetCoreConfig(), forceRestart: true);
+      second.complete(stale);
+      expect(await beforeRestart, isNull);
+      expect(service.status!.phase, EdgeSelectPhase.ready);
+      expect(service.persistedState, {'id': 1});
+    });
+
+    testWidgets('定时器跳过未完成的查询，回到前台立即获取新状态', (tester) async {
+      await initialize(interval: const Duration(seconds: 1));
+      try {
+        final slow = Completer<EdgeSelectStatus?>();
+        var calls = 0;
+        read = () {
+          calls++;
+          return slow.future;
+        };
+        await tester.pump(const Duration(seconds: 5));
+        expect(calls, 1);
+        service.setForeground(false);
+        read = () => ready;
+        service.setForeground(true);
+        await tester.pump();
+        slow.complete(stale);
+        await tester.pump();
+        expect(service.status!.phase, EdgeSelectPhase.ready);
+        expect(service.persistedState, {'id': 1});
+      } finally {
+        service.disposeForTesting();
+      }
+    });
+
+    test('宿主分离或服务销毁后不发布旧结果', () async {
+      await initialize();
+      final first = Completer<EdgeSelectStatus?>();
+      read = () => first.future;
+      final beforeDetach = service.refreshStatus();
+      await core.detachControlHost();
+      first.complete(stale);
+      expect(await beforeDetach, isNull);
+      expect(service.persistedState, {'id': 1});
+
+      final second = Completer<EdgeSelectStatus?>();
+      read = () => second.future;
+      final beforeDispose = service.refreshStatus();
+      service.disposeForTesting();
+      second.complete(stale);
+      expect(await beforeDispose, isNull);
+      expect(prefs.getString(EdgeSelectConstants.stateKey), '{"id":1}');
+    });
+  });
+
+  group('网络核心不可用', () {
+    test('所有操作安全降级且不开启轮询', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       var setCalled = false;
@@ -1267,14 +1304,14 @@ void main() {
 
       final core = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
-        supportsEdgeSelect: false,
+        isAvailable: false,
         setEdgeSelectHandler: (_) {
           setCalled = true;
           return 0;
         },
-        edgeSelectStatusJsonHandler: () {
+        edgeSelectStatusHandler: () {
           statusCalled = true;
-          return '{}';
+          return null;
         },
         edgeSelectReselectHandler: (_) {
           reselectCalled = true;
@@ -1287,6 +1324,9 @@ void main() {
       await service.initialize(prefs);
       await core.start(const NetCoreConfig());
 
+      expect(core.setEdgeSelect('{}'), NetCoreBindings.edgeSelectUnsupported);
+      expect(core.reselectEdge('manual'), NetCoreBindings.edgeSelectUnsupported);
+      expect(await core.readEdgeSelectStatus(), isNull);
       expect(service.isSupported, isFalse);
       expect(await service.setEnabled(true), isFalse);
       expect(service.current.enabled, isFalse);
@@ -1296,21 +1336,6 @@ void main() {
       expect(setCalled, isFalse);
       expect(statusCalled, isFalse);
       expect(reselectCalled, isFalse);
-    });
-
-    test('真实 NetCoreBindings 在缺少节点优选符号时不崩溃且返回不支持', () {
-      final bindings = NetCoreBindings.instance;
-      if (!bindings.supportsEdgeSelect) {
-        expect(
-          bindings.setEdgeSelect('{}'),
-          NetCoreBindings.edgeSelectUnsupported,
-        );
-        expect(bindings.edgeSelectStatusJson(), isNull);
-        expect(
-          bindings.edgeSelectReselect('manual'),
-          NetCoreBindings.edgeSelectUnsupported,
-        );
-      }
     });
   });
 }

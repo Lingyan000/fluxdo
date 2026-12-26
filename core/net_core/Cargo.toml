@@ -59,6 +59,10 @@ tracing-android = "0.2"
 ndk-context = "0.1"
 jni-sys = "0.4"
 
+[dev-dependencies]
+# 用虚拟时间验证下载合并窗口和接收时限，避免依赖系统计时精度。
+tokio = { version = "1", features = ["test-util"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # 在本地 JVM 执行生产 JNI 能力探测，覆盖 Android 提供者不实现可选 API 的路径。
 jni = { version = "0.22", features = ["invocation"] }

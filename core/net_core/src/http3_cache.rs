@@ -6,10 +6,7 @@ use std::{
     collections::VecDeque,
     io::{Read, Write},
     path::PathBuf,
-    sync::{
-        Arc, OnceLock, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -32,8 +29,7 @@ struct Record {
 pub(super) struct Store {
     path: PathBuf,
     entries: Mutex<VecDeque<Record>>,
-    dirty: AtomicBool,
-    saving: AtomicBool,
+    writer: Arc<crate::cache_writer::CacheWriter>,
     file_lock: Mutex<()>,
 }
 pub(super) fn now() -> u64 {
@@ -96,8 +92,7 @@ impl Store {
         let store = Arc::new(Self {
             path,
             entries: Mutex::new(entries),
-            dirty: AtomicBool::new(false),
-            saving: AtomicBool::new(false),
+            writer: Arc::default(),
             file_lock: Mutex::new(()),
         });
         stores.push(Arc::downgrade(&store));
@@ -145,29 +140,9 @@ impl Store {
         self.schedule();
     }
     fn schedule(self: &Arc<Self>) {
-        self.dirty.store(true, Ordering::Release);
-        if self.saving.swap(true, Ordering::AcqRel) {
-            return;
-        }
         let store = self.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(WRITE_DELAY).await;
-                store.dirty.store(false, Ordering::Release);
-                let writer = store.clone();
-                if !matches!(
-                    tokio::task::spawn_blocking(move || writer.flush()).await,
-                    Ok(Ok(()))
-                ) {
-                    tracing::warn!("Alt-Svc cache write failed; continuing with memory cache");
-                }
-                store.saving.store(false, Ordering::Release);
-                if !store.dirty.load(Ordering::Acquire) || store.saving.swap(true, Ordering::AcqRel)
-                {
-                    break;
-                }
-            }
-        });
+        self.writer
+            .schedule(WRITE_DELAY, "Alt-Svc", move || store.flush());
     }
     pub(super) fn flush(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let _lock = self.file_lock.lock();
@@ -198,6 +173,25 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpolled_cache_writer_can_be_scheduled_again() {
+        let store = Store::open(
+            std::env::temp_dir().join(format!("fluxdo-alt-unpolled-{}.json", std::process::id())),
+        );
+        for _ in 0..2 {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            {
+                let _entered = runtime.enter();
+                store.schedule();
+                assert!(store.writer.is_active());
+            }
+            drop(runtime);
+            assert!(!store.writer.is_active());
+        }
+    }
 
     #[tokio::test]
     async fn cache_limits_partition_and_rejects_corrupt_or_stale_records() {

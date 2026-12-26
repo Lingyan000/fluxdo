@@ -565,9 +565,7 @@ void main() {
         .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
         .controller;
     expect(controller.detail, isNull);
-    final native = FluxdoCoreLibrary.open(
-      requiredSymbol: 'fluxdo_image_decode_region',
-    );
+    final native = FluxdoCoreLibrary.open(FluxdoModule.image);
     Future<void> waitDetail({Rect? before}) async {
       // 仅等真实 I/O 和解码，冻结动画时钟，确保不依赖动画结束或松手后的延迟。
       for (var i = 0; i < 80; i++) {

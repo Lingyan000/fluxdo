@@ -11,10 +11,13 @@ pub struct GraphvizTask {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_graphviz_new() -> *mut GraphvizTask {
-    Box::into_raw(Box::new(GraphvizTask {
-        cancel: CancelToken::new(),
-        output: OnceLock::new(),
-    }))
+    catch_unwind(|| {
+        Box::into_raw(Box::new(GraphvizTask {
+            cancel: CancelToken::new(),
+            output: OnceLock::new(),
+        }))
+    })
+    .unwrap_or(ptr::null_mut())
 }
 
 /// # Safety
@@ -22,7 +25,7 @@ pub extern "C" fn fluxdo_graphviz_new() -> *mut GraphvizTask {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fluxdo_graphviz_cancel(task: *const GraphvizTask) {
     if let Some(task) = unsafe { task.as_ref() } {
-        task.cancel.cancel();
+        let _ = catch_unwind(|| task.cancel.cancel());
     }
 }
 
@@ -68,7 +71,9 @@ pub unsafe extern "C" fn fluxdo_graphviz_render(
     if task.output.set(result).is_err() {
         return -1;
     }
-    let result = task.output.get().unwrap();
+    let Some(result) = task.output.get() else {
+        return -2;
+    };
     unsafe {
         *out = result.as_ptr();
         *len = result.len();
@@ -81,6 +86,40 @@ pub unsafe extern "C" fn fluxdo_graphviz_render(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fluxdo_graphviz_free(task: *mut GraphvizTask) {
     if !task.is_null() {
-        drop(unsafe { Box::from_raw(task) });
+        let _ = catch_unwind(|| drop(unsafe { Box::from_raw(task) }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graphviz_task_keeps_first_result_until_free_and_resets_failed_outputs() {
+        let source = b"digraph { a -> b }";
+        let engine = b"dot";
+        let task = fluxdo_graphviz_new();
+        assert!(!task.is_null());
+        let render = |out: &mut *const u8, len: &mut usize| unsafe {
+            fluxdo_graphviz_render(
+                task,
+                source.as_ptr(),
+                source.len(),
+                engine.as_ptr(),
+                engine.len(),
+                out,
+                len,
+            )
+        };
+        let mut out = ptr::null();
+        let mut len = 0;
+        assert_eq!(render(&mut out, &mut len), 0);
+        assert!(!out.is_null() && len > 0);
+        let first = unsafe { slice::from_raw_parts(out, len) };
+        assert_eq!(render(&mut out, &mut len), -1);
+        assert!(out.is_null() && len == 0);
+        unsafe { fluxdo_graphviz_cancel(task) };
+        assert!(str::from_utf8(first).unwrap().contains("<svg"));
+        unsafe { fluxdo_graphviz_free(task) };
     }
 }

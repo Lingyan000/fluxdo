@@ -14,6 +14,7 @@ import '../../../services/network/core/network_health_monitor.dart';
 import '../../../services/network/doh/network_settings_service.dart';
 import '../../../services/network/fingerprint/fingerprint_presets.dart';
 import '../../../services/network/proxy/proxy_settings_service.dart';
+import '../../../services/network/vpn_auto_toggle_service.dart';
 import '../../../services/network/webview/session_compat_activator.dart';
 import '../../../services/network/webview/webview_adapter_settings_service.dart';
 import '../../../services/toast_service.dart';
@@ -92,7 +93,8 @@ class EngineCard extends StatelessWidget {
               const SizedBox(height: 3),
               SegmentedCardGroup(
                 children: [
-                  if (startFailed) const _StartFailedRow(),
+                  if (startFailed)
+                    _StartFailedRow(running: settings.coreService.isRunning),
                   if (autoFellBack && !startFailed) const _FallbackRow(),
                   if (webview.sessionFallbackEnabled) const _SessionCompatRow(),
                   if (showProtocolMismatch)
@@ -290,25 +292,34 @@ Future<void> _selectTemplate(BuildContext context) async {
   }
 }
 
-/// 核心启动失败：原因 + 重试。请求此时已改走应急路径。
+/// 按核心实际运行状态区分首次启动失败和重配置失败。
 class _StartFailedRow extends StatelessWidget {
-  const _StartFailedRow();
+  const _StartFailedRow({required this.running});
+
+  final bool running;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final error = NetCoreService.instance.lastError;
+    final settings = NetworkSettingsService.instance;
+    final failure = settings.lastStartFailure;
+    final error = failure == null
+        ? settings.coreService.lastError
+        : _failureDetails(l10n, failure);
+    final message = running
+        ? l10n.networkStatus_reconfigureFailed
+        : l10n.networkStatus_startFailed;
     return _NoticeRow(
       icon: AppIcons.error,
       isError: true,
-      message: l10n.networkStatus_startFailed,
+      message: message,
       actions: [
         if (error != null)
           TextButton(
             onPressed: () => showAppDialog<void>(
               context: context,
               builder: (dialogContext) => AlertDialog(
-                title: Text(l10n.networkStatus_startFailed),
+                title: Text(message),
                 content: SingleChildScrollView(child: SelectableText(error)),
                 actions: [
                   TextButton(
@@ -325,12 +336,40 @@ class _StartFailedRow extends StatelessWidget {
             child: Text(l10n.common_details),
           ),
         TextButton(
-          onPressed: NetworkSettingsService.instance.restartProxy,
+          onPressed: settings.lastFailureFromVpn
+              ? VpnAutoToggleService.instance.retrySwitch
+              : settings.restartProxy,
           child: Text(l10n.common_retry),
         ),
       ],
     );
   }
+}
+
+String _failureDetails(AppLocalizations l10n, NetCoreStartFailure failure) {
+  final reason = switch (failure.kind) {
+    NetCoreStartFailureKind.invalidConfig =>
+      l10n.networkStatus_startInvalidConfig,
+    NetCoreStartFailureKind.staleHost => l10n.networkStatus_startStaleHost,
+    NetCoreStartFailureKind.unknownPreset =>
+      l10n.networkStatus_startUnknownPreset,
+    NetCoreStartFailureKind.resolver => l10n.networkStatus_startResolver,
+    NetCoreStartFailureKind.incompleteCa =>
+      l10n.networkStatus_startIncompleteCa,
+    NetCoreStartFailureKind.invalidCa => l10n.networkStatus_startInvalidCa,
+    NetCoreStartFailureKind.probe => l10n.networkStatus_startProbe,
+    NetCoreStartFailureKind.portInUse => l10n.networkStatus_startPortInUse,
+    NetCoreStartFailureKind.permissionDenied =>
+      l10n.networkStatus_startPermissionDenied,
+    NetCoreStartFailureKind.listen => l10n.networkStatus_startListen,
+    NetCoreStartFailureKind.internal => l10n.networkStatus_startInternal,
+  };
+  return [
+    reason,
+    if (failure.retryable) l10n.networkStatus_startRetry,
+    '',
+    '${failure.stage.name} / ${failure.kind.name} (${failure.code})',
+  ].join('\n');
 }
 
 /// 运行中自动降级到应急路径：查看原因、重置。

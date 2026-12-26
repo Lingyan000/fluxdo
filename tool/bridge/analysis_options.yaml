@@ -1,0 +1,6 @@
+# 独立工具包仅依赖 Dart SDK，可在未安装 Flutter 的生成环境中分析。
+linter:
+  rules:
+    - avoid_print
+    - cancel_subscriptions
+    - unawaited_futures

@@ -1,0 +1,44 @@
+{
+  "shared": [
+    ".github/workflows/native-bridge.yaml",
+    "tool/ci/bridge_mobile.json",
+    "tool/_native_artifacts.dart",
+    "tool/bridge/mobile_smoke.sh",
+    "tool/bridge/pubspec.yaml",
+    "tool/bridge/smoke.dart",
+    "tool/bridge/check_exports.dart",
+    "lib/services/native/fluxdo_core_library.dart"
+  ],
+  "platforms": [
+    {
+      "platform": "android",
+      "os": "ubuntu-24.04",
+      "targets": "x86_64-linux-android",
+      "inputs": [
+        "android/app/src/main/kotlin/**",
+        "android/app/src/main/java/**",
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/build.gradle.kts",
+        "android/app/proguard-rules.pro",
+        "tool/bridge/android_smoke.sh"
+      ]
+    },
+    {
+      "platform": "ios",
+      "os": "macos-15",
+      "targets": "aarch64-apple-ios,aarch64-apple-ios-sim",
+      "inputs": [
+        "ios/Runner/**/*.swift",
+        "ios/Runner/**/*.h",
+        "ios/Runner/**/*.m",
+        "ios/Runner/**/*.mm",
+        "ios/Runner/Info.plist",
+        "ios/Runner/*.entitlements",
+        "ios/Runner.xcodeproj/project.pbxproj",
+        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+        "ios/Flutter/*.xcconfig",
+        "ios/Podfile"
+      ]
+    }
+  ]
+}

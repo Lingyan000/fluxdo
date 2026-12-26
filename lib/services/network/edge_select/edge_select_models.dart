@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../../utils/time_utils.dart';
+import '../../native/network_status_bridge.dart';
 
 /// Cloudflare 节点优选的常量与持久化键名。
 class EdgeSelectConstants {
@@ -208,34 +209,6 @@ class EdgeSelectWinner {
   final int? rttMs;
   final DateTime? selectedAt;
 
-  static EdgeSelectWinner? tryFromJson(Object? raw) {
-    if (raw is! Map) return null;
-    final ipRaw = raw['ip'];
-    if (ipRaw is! String) return null;
-    final ip = ipRaw.trim();
-    if (ip.isEmpty) return null;
-
-    final familyRaw = raw['family'];
-    final family = familyRaw is String && familyRaw.trim().isNotEmpty
-        ? familyRaw.trim()
-        : null;
-
-    final rttRaw = raw['rttMs'];
-    final rttMs = rttRaw is num && rttRaw.isFinite ? rttRaw.round() : null;
-
-    final selectedAtRaw = raw['selectedAt'];
-    final selectedAt = selectedAtRaw is String
-        ? TimeUtils.parseUtcTime(selectedAtRaw)
-        : null;
-
-    return EdgeSelectWinner(
-      ip: ip,
-      family: family,
-      rttMs: rttMs,
-      selectedAt: selectedAt,
-    );
-  }
-
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
@@ -275,37 +248,28 @@ class EdgeSelectStatus {
   /// 核心返回的不透明状态对象，供 Dart 落盘并在下次配置时原样回传。
   final Object? state;
 
-  /// 容错解析核心返回的状态 JSON；非法 JSON 或非对象载荷返回 null。
-  static EdgeSelectStatus? tryParseJson(String? rawJson) {
-    if (rawJson == null || rawJson.trim().isEmpty) return null;
-    try {
-      final decoded = jsonDecode(rawJson);
-      if (decoded is! Map) return null;
-      return EdgeSelectStatus.fromJson(decoded.cast<String, dynamic>());
-    } catch (_) {
-      return null;
-    }
-  }
-
-  factory EdgeSelectStatus.fromJson(Map<String, dynamic> json) {
-    final testedRaw = json['tested'];
-    final passedRaw = json['passed'];
-    final lastErrorRaw = json['lastError'];
-    final lastRaceAtRaw = json['lastRaceAt'];
-
+  factory EdgeSelectStatus.fromNative(NativeEdgeSelectStatus snapshot) {
+    final winner = snapshot.winner;
+    final lastRaceAt = snapshot.lastRaceAt;
+    final state = snapshot.stateJson;
     return EdgeSelectStatus(
-      enabled: json['enabled'] == true,
-      phase: EdgeSelectPhase.fromJsonValue(json['phase']),
-      winner: EdgeSelectWinner.tryFromJson(json['winner']),
-      tested: testedRaw is num && testedRaw.isFinite ? testedRaw.toInt() : 0,
-      passed: passedRaw is num && passedRaw.isFinite ? passedRaw.toInt() : 0,
-      lastError: lastErrorRaw is String && lastErrorRaw.trim().isNotEmpty
-          ? lastErrorRaw.trim()
-          : null,
-      lastRaceAt: lastRaceAtRaw is String
-          ? TimeUtils.parseUtcTime(lastRaceAtRaw)
-          : null,
-      state: json['state'],
+      enabled: snapshot.enabled,
+      phase: EdgeSelectPhase.fromJsonValue(snapshot.phase),
+      winner: winner == null
+          ? null
+          : EdgeSelectWinner(
+              ip: winner.ip,
+              family: winner.family,
+              rttMs: winner.rttMs,
+              selectedAt: TimeUtils.parseUtcTime(winner.selectedAt),
+            ),
+      tested: snapshot.tested,
+      passed: snapshot.passed,
+      lastError: snapshot.lastError,
+      lastRaceAt: lastRaceAt == null
+          ? null
+          : TimeUtils.parseUtcTime(lastRaceAt),
+      state: state == null ? null : jsonDecode(state),
     );
   }
 }

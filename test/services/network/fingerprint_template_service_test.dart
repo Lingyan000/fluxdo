@@ -7,6 +7,8 @@ import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo/services/network/core/net_core_diagnostics.dart';
 import 'package:fluxdo/services/network/fingerprint/fingerprint_template_service.dart';
 
+import 'core/network_diagnostics_fixture.dart';
+
 void main() {
   test('同端口并发检查合并，已有真实模板不启动探针', () async {
     var reads = 0;
@@ -242,6 +244,79 @@ void main() {
     expect(service.templateReady.value, true);
   });
 
+  test('连续切网只在旧页面销毁后重采最新一轮 H3，TLS 保持就绪', () async {
+    final started = Completer<void>();
+    final closing = Completer<void>();
+    final closed = Completer<void>();
+    final visits = <String>[];
+    var epoch = 1;
+    var sampled = false;
+    final service = FingerprintTemplateService.forTesting(
+      status: (_) async => {
+        'ready': true,
+        'user_agent': 'actual',
+        'h3': {
+          'enabled_for_template': sampled,
+          'probe_ports': [2, 3],
+          'epoch': epoch,
+        },
+      },
+      probe: (port, cancelled) async {
+        visits.add('$epoch/$port');
+        if (!started.isCompleted) {
+          started.complete();
+          await cancelled;
+          closing.complete();
+          await closed.future;
+        } else if (port == 3) {
+          sampled = true;
+        }
+      },
+      userAgent: () async => 'actual',
+    );
+    final original = service.ensure(1);
+    await started.future;
+    service.onNetworkReset(4);
+    expect(service.ensure(1), same(original));
+    epoch++;
+    service.onNetworkReset(1);
+    await closing.future;
+    epoch++;
+    service.onNetworkReset(1);
+    final latest = service.ensure(1);
+    expect(visits, ['1/2']);
+    expect(service.templateReady.value, isTrue);
+    closed.complete();
+    await Future.wait([original, latest]);
+    expect(visits, ['1/2', '3/2', '3/3']);
+    expect(service.calibrationRevision.value, 1);
+    expect(service.templateReady.value, isTrue);
+
+    service.onNetworkReset(1);
+    await service.ensure(1);
+    expect(visits, ['1/2', '3/2', '3/3']);
+    expect(service.calibrationRevision.value, 2);
+  });
+
+  test('切网复查暂时无法读取状态时保留 TLS，停止后迟到的重置不再采样', () async {
+    var reads = 0;
+    final service = FingerprintTemplateService.forTesting(
+      status: (_) async =>
+          ++reads == 1 ? {'ready': true, 'user_agent': 'actual'} : null,
+      probe: (_, _) async => fail('不应发起采样'),
+      userAgent: () async => 'actual',
+    );
+    await service.ensure(1);
+    service.onNetworkReset(1);
+    await service.ensure(1);
+    expect(service.templateReady.value, isTrue);
+    service.reset();
+    service.onNetworkReset(1);
+    await Future<void>.delayed(Duration.zero);
+    expect(reads, 2);
+    expect(service.templateReady.value, isFalse);
+  });
+
   test('同 UA 和端口的 H3 模板失效后按核心采样代次重新校准', () async {
     var epoch = 1;
     final ports = <int>[];
@@ -255,6 +330,7 @@ void main() {
     await service.ensure(1);
     expect(ports, [2, 3]);
     epoch++;
+    service.onNetworkReset(1);
     await service.ensure(1);
     await service.ensure(1);
     expect(ports, [2, 3, 2, 3]);
@@ -338,10 +414,14 @@ void main() {
       service.calibrationRevision.addListener(() {
         notifications++;
         final current = status();
-        exported = NetCoreDiagnosticSnapshot.capture(() => current == null
-            ? null
-            : jsonEncode({'running': true, 'template_diagnostics': current}))
-            .toLogFields(appProxyEnabled: false);
+        final diagnostics = current == null
+            ? const NetCoreDiagnosticSnapshot.unavailable()
+            : NetCoreDiagnosticSnapshot.fromNative(
+                activeDiagnostics(
+                  sampled: current['h3']['enabled_for_template'] == true,
+                ),
+              );
+        exported = diagnostics.toLogFields(appProxyEnabled: false);
       });
       await service.ensure(1, waitForH3: false);
       expect(service.templateReady.value, true);

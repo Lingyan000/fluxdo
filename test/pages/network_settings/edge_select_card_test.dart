@@ -9,6 +9,7 @@ import 'package:fluxdo/pages/network_settings_page/widgets/edge_select_card.dart
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/network/core/net_core_diagnostics.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
@@ -34,9 +35,9 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
     String configJson, {
     required bool forceRestart,
   }) async {
-    return (
+    return const NetCoreStartResult(
       port: 18123,
-      statusJson: jsonEncode({'running': true, 'port': 18123}),
+      status: NetCoreStatus(running: true, port: 18123),
     );
   }
 
@@ -45,14 +46,25 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
       NetCoreShutdownResult.stopped;
 
   @override
-  Future<String?> statusJson() async =>
-      jsonEncode({'running': true, 'port': 18123});
+  Future<NetCoreStatus> readStatus() async =>
+      const NetCoreStatus(running: true, port: 18123);
+
+  @override
+  Future<NetCoreDiagnosticSnapshot> readDiagnostics() async =>
+      const NetCoreDiagnosticSnapshot.unavailable();
 
   @override
   Future<String?> generateCa() async => null;
 
   @override
-  Future<String?> dnsCacheJson() async => null;
+  Future<int?> readRouteKey() async => null;
+
+  @override
+  Future<EdgeSelectStatus?> readEdgeSelectStatus() async => null;
+
+  @override
+  Future<NetCoreDnsCache> readDnsCache({required bool includeRecords}) async =>
+      const NetCoreDnsCache.empty();
 
   @override
   Future<void> dispose() async {}
@@ -120,13 +132,12 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (_) => 0,
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-        'winner': {'ip': '104.16.1.2', 'family': 'v4', 'rttMs': 64},
-      }),
+      edgeSelectStatusHandler: () => const EdgeSelectStatus(
+        enabled: true,
+        phase: EdgeSelectPhase.ready,
+        winner: EdgeSelectWinner(ip: '104.16.1.2', family: 'v4', rttMs: 64),
+      ),
     );
     await core.start(const NetCoreConfig());
     final service = EdgeSelectService.forTesting(coreService: core);
@@ -199,11 +210,10 @@ void main() {
     var reject = true;
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (config) =>
           reject && jsonDecode(config)['atlasRoutesUrl'] == customUrl ? -1 : 0,
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'idle'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.idle),
     );
     await core.start(const NetCoreConfig());
     final service = EdgeSelectService.forTesting(coreService: core);
@@ -313,7 +323,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: false,
+      isAvailable: false,
     );
     final service = EdgeSelectService.forTesting(coreService: core);
     addTearDown(service.disposeForTesting);
@@ -364,22 +374,20 @@ void main() {
 
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (_) => 0,
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-        'winner': {
-          'ip': '104.16.1.2',
-          'family': 'v4',
-          'rttMs': 64,
-          'selectedAt': raceIso,
-        },
-        'tested': 20,
-        'passed': 5,
-        'lastError': null,
-        'lastRaceAt': raceIso,
-      }),
+      edgeSelectStatusHandler: () => EdgeSelectStatus(
+        enabled: true,
+        phase: EdgeSelectPhase.ready,
+        winner: EdgeSelectWinner(
+          ip: '104.16.1.2',
+          family: 'v4',
+          rttMs: 64,
+          selectedAt: TimeUtils.parseUtcTime(raceIso),
+        ),
+        tested: 20,
+        passed: 5,
+        lastRaceAt: TimeUtils.parseUtcTime(raceIso),
+      ),
       edgeSelectReselectHandler: (_) => reselectCode,
     );
     await core.start(const NetCoreConfig());
@@ -462,10 +470,9 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (_) => 0,
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'idle'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.idle),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -560,15 +567,14 @@ void main() {
 
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
         pushedConfigs.add(
           (jsonDecode(configJson) as Map).cast<String, dynamic>(),
         );
         return 0;
       },
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'ready'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -660,10 +666,9 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (_) => 0,
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'idle'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.idle),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -721,14 +726,13 @@ void main() {
 
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
         final decoded = (jsonDecode(configJson) as Map).cast<String, dynamic>();
         if (decoded['atlasRoutesUrl'] == rejectedUrl) return -1;
         return 0;
       },
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'ready'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -803,12 +807,11 @@ void main() {
     final received = <String?>[];
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (config) {
         received.add(jsonDecode(config)['atlasRoutesUrl'] as String?);
         return 0;
       },
-      edgeSelectStatusJsonHandler: () => null,
+      edgeSelectStatusHandler: () => null,
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -879,14 +882,13 @@ void main() {
 
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
         final decoded = (jsonDecode(configJson) as Map).cast<String, dynamic>();
         if (rejectNext && decoded['enabled'] == true) return -1;
         return 0;
       },
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'idle'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.idle),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -951,7 +953,7 @@ void main() {
       find.text(context.l10n.edgeSelect_configRejectedToast),
       findsOneWidget,
     );
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
 
@@ -962,7 +964,6 @@ void main() {
 
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
         final decoded = (jsonDecode(configJson) as Map).cast<String, dynamic>();
         if (decoded['enabled'] == true) {
@@ -970,8 +971,8 @@ void main() {
         }
         return 0;
       },
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'idle'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.idle),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -1087,15 +1088,14 @@ void main() {
 
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
-      supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
         pushedConfigs.add(
           (jsonDecode(configJson) as Map).cast<String, dynamic>(),
         );
         return 0;
       },
-      edgeSelectStatusJsonHandler: () =>
-          jsonEncode({'enabled': true, 'phase': 'ready'}),
+      edgeSelectStatusHandler: () =>
+          const EdgeSelectStatus(enabled: true, phase: EdgeSelectPhase.ready),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());

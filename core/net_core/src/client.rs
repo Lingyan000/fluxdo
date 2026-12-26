@@ -589,7 +589,22 @@ pub struct HttpEgressClient {
     test_h2_keep_alive: parking_lot::Mutex<Option<(Duration, Duration)>>,
 }
 
+impl Drop for HttpEgressClient {
+    fn drop(&mut self) {
+        // 后台升级持有 H3 状态本身，不能等到最后一个 H3 引用释放才取消。
+        self.stop_background();
+    }
+}
+
 impl HttpEgressClient {
+    pub(crate) fn stop_background(&self) {
+        self.h3.background.stop();
+    }
+
+    pub(crate) async fn wait_background(&self) {
+        self.h3.background.wait("HTTP/3 upgrade").await;
+    }
+
     pub fn new(egress: Arc<EgressConnector>, templates: Option<Arc<FingerprintTemplates>>) -> Self {
         let pool = Arc::new(PoolState::new(templates.clone()));
         Self {
@@ -661,6 +676,10 @@ impl HttpEgressClient {
     /// 同步推进代际并摘下旧连接池、H3 endpoint 槽与建连合流表，返回待关闭/释放的旧对象。
     fn detach_for_reset(&self, clear_route_history: bool) -> (h3::DetachedH3Endpoints, HashMap<String, HostPool>) {
         if clear_route_history {
+            // 同步控制和异步重置共享切网边界，先阻止旧探针发布未完成的校准。
+            if let Some(templates) = &self.templates {
+                templates.h3.reset_pending_on_network_change();
+            }
             self.egress.clear_route_history();
         }
         let detached_h3 = self.h3.detach_for_reset();
@@ -701,6 +720,10 @@ impl HttpEgressClient {
         if !detached_h3.is_empty() || !dropped.is_empty() {
             let handle = tokio::runtime::Handle::try_current()
                 .unwrap_or_else(|_| crate::ffi::runtime().handle().clone());
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "已摘除的连接必须在锁外关闭，不能随新旧客户端切换取消"
+            )]
             handle.spawn(async move {
                 detached_h3.close_all();
                 drop(dropped);
@@ -1359,19 +1382,33 @@ impl HttpEgressClient {
                     if version == Version::HTTP_2 {
                         input.extensions().insert(h2_params);
                     }
-                    let established = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
-                        http_connect(stream, input, exec)))
-                        .await.map_err(|e| HandshakeFailure::abort(NetError::Proxy(format!("Handshake task: {e}"))))?
-                        .map_err(|e| HandshakeFailure::retry(NetError::Proxy(format!("HTTP handshake: {e}"))))?;
-                    return Ok((Conn {
-                        _h3_endpoint: None,
-                        id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
-                        retired: AtomicBool::new(false),
-                        consecutive_head_timeouts: AtomicU32::new(0),
-                        service: established.conn, version, resumed, ech_applied: false,
-                        ech_accepted: false, tls_backend: "GnuTLS", peer: PeerEndpoint::default(),
-                        _capacity: None,
-                    }, version, false, resumed));
+                    let established = crate::tasks::spawn_child(http_connect(stream, input, exec))
+                        .await
+                        .map_err(|e| {
+                            HandshakeFailure::abort(NetError::Proxy(format!("Handshake task: {e}")))
+                        })?
+                        .map_err(|e| {
+                            HandshakeFailure::retry(NetError::Proxy(format!("HTTP handshake: {e}")))
+                        })?;
+                    return Ok((
+                        Conn {
+                            _h3_endpoint: None,
+                            id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+                            retired: AtomicBool::new(false),
+                            consecutive_head_timeouts: AtomicU32::new(0),
+                            service: established.conn,
+                            version,
+                            resumed,
+                            ech_applied: false,
+                            ech_accepted: false,
+                            tls_backend: "GnuTLS",
+                            peer: PeerEndpoint::default(),
+                            _capacity: None,
+                        },
+                        version,
+                        false,
+                        resumed,
+                    ));
                 }
                 let sessions = sessions.for_peer(
                     &server_host.to_string(),
@@ -1435,16 +1472,14 @@ impl HttpEgressClient {
                 }
                 // 普通 JoinHandle 在丢弃时会脱离外层继续运行；取消请求或
                 // 备用路径胜出时必须终止这个握手，避免遗留 socket/任务。
-                let established = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
-                    http_connect(tls, input, exec),
-                ))
-                .await
-                .map_err(|e| {
-                    HandshakeFailure::abort(NetError::Proxy(format!("Handshake task: {e}")))
-                })?
-                .map_err(|e| {
-                    HandshakeFailure::retry(NetError::Proxy(format!("HTTP handshake: {e}")))
-                })?;
+                let established = crate::tasks::spawn_child(http_connect(tls, input, exec))
+                    .await
+                    .map_err(|e| {
+                        HandshakeFailure::abort(NetError::Proxy(format!("Handshake task: {e}")))
+                    })?
+                    .map_err(|e| {
+                        HandshakeFailure::retry(NetError::Proxy(format!("HTTP handshake: {e}")))
+                    })?;
                 let conn = Conn {
                     _h3_endpoint: None,
                     id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),

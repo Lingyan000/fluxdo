@@ -56,9 +56,11 @@ class EdgeSelectService {
   Timer? _pollTimer;
   Duration? _activePollInterval;
   bool _fastPollPending = false;
-  int _fastPollGeneration = 0;
+  int _statusRevision = 0;
+  bool _readingStatus = false;
   bool _isForeground = true;
   bool _listeningCore = false;
+  bool _coreSyncPending = false;
   bool _disposed = false;
 
   EdgeSelectSettings get current => settingsNotifier.value;
@@ -70,8 +72,8 @@ class EdgeSelectService {
 
   bool get configSaveFailed => configSaveFailedNotifier.value;
 
-  /// 当前原生网络核心是否支持节点优选。
-  bool get isSupported => _coreService.supportsEdgeSelect;
+  /// 节点优选入口随网络核心一起加载。
+  bool get isSupported => _coreService.isAvailable;
 
   bool get _canPushToCore => !_disposed && isSupported && _coreService.isRunning;
 
@@ -235,7 +237,12 @@ class EdgeSelectService {
     } else if (!next.enabled) {
       _fastPollPending = false;
       _stopPolling();
-      if (!push || await refreshStatus() == null) statusNotifier.value = null;
+      if (!push) {
+        _invalidateStatusReads();
+        statusNotifier.value = null;
+      } else {
+        await _readStatus(clearIfMissing: true);
+      }
     } else if (push) {
       await refreshStatus();
       _armFastPolling();
@@ -309,6 +316,7 @@ class EdgeSelectService {
     }
     final code = _coreService.reselectEdge(reason);
     if (code == 0) {
+      _invalidateStatusReads();
       await refreshStatus();
       _armFastPolling();
       return EdgeSelectReselectResult.started;
@@ -324,25 +332,40 @@ class EdgeSelectService {
   }
 
   /// 拉取一次核心节点优选状态，并在 `state` 变化时持久化到 SharedPreferences。
-  Future<EdgeSelectStatus?> refreshStatus() async {
+  Future<EdgeSelectStatus?> refreshStatus() => _readStatus();
+
+  // 配置变化或发起新查询后，旧快照不能发布或覆盖缓存。
+  void _invalidateStatusReads() {
+    _statusRevision++;
+    _readingStatus = false;
+  }
+
+  Future<EdgeSelectStatus?> _readStatus({bool clearIfMissing = false}) async {
     if (_disposed || !isSupported || configSyncFailed) return null;
-    final rawJson = _coreService.readEdgeSelectStatusJson();
-    if (rawJson == null || rawJson.trim().isEmpty) return null;
+    // 重启后的配置下发可能排在慢写入之后。此时新核心默认停用，
+    // 不能让临时的空状态覆盖稍后要回传的优选缓存。
+    if (_coreSyncPending && current.enabled) return null;
+    final revision = ++_statusRevision;
+    _readingStatus = true;
+    try {
+      final parsed = await _coreService.readEdgeSelectStatus();
+      if (_disposed || revision != _statusRevision) return null;
+      if (parsed == null) {
+        if (clearIfMissing) statusNotifier.value = null;
+        return null;
+      }
 
-    final parsed = EdgeSelectStatus.tryParseJson(rawJson);
-    if (parsed == null) {
-      NetworkLogger.log('[EdgeSelect] 解析状态 JSON 失败，已忽略本次快照', level: 'warning');
-      return null;
+      statusNotifier.value = parsed;
+      if (parsed.phase != EdgeSelectPhase.unknown) {
+        // racing 由阶段本身维持短间隔，稳定态则恢复常规间隔。
+        _fastPollPending = false;
+      }
+      _syncPolling();
+      await _persistStateIfChanged(parsed.state);
+      return parsed;
+    } finally {
+      if (revision == _statusRevision) _readingStatus = false;
     }
-
-    statusNotifier.value = parsed;
-    if (parsed.phase != EdgeSelectPhase.unknown) {
-      // 已观测到明确阶段：racing 由 phase 本身维持短间隔，稳定态则恢复常规间隔。
-      _fastPollPending = false;
-    }
-    _syncPolling();
-    await _persistStateIfChanged(parsed.state);
-    return parsed;
   }
 
   /// 同步应用前后台状态：退到后台时停止轮询，回到前台时恢复轮询并立即刷新一次。
@@ -350,6 +373,7 @@ class EdgeSelectService {
     if (_disposed || _isForeground == foreground) return;
     _isForeground = foreground;
     if (!foreground) {
+      if (current.enabled) _invalidateStatusReads();
       _stopPolling();
       return;
     }
@@ -363,9 +387,14 @@ class EdgeSelectService {
   Future<T> _serialized<T>(Future<T> Function() action) =>
       _prefs?.serialized(action) ?? action();
 
-  void _handleCoreStarted() => unawaited(_serialized(_syncAfterCoreStarted));
+  void _handleCoreStarted() {
+    _invalidateStatusReads();
+    _coreSyncPending = true;
+    unawaited(_serialized(_syncAfterCoreStarted));
+  }
 
   Future<void> _syncAfterCoreStarted() async {
+    _coreSyncPending = false;
     if (_disposed || _prefs == null || !_canPushToCore) return;
     final pushed = _pushSettingsToCore(current);
     if (pushed) {
@@ -385,6 +414,7 @@ class EdgeSelectService {
   bool _pushSettingsToCore(EdgeSelectSettings settings) {
     if (!_canPushToCore) return false;
     final payload = jsonEncode(settings.toCoreConfig(state: _persistedState));
+    _invalidateStatusReads();
     final code = _coreService.setEdgeSelect(payload);
     if (code != 0) {
       NetworkLogger.log(
@@ -404,7 +434,6 @@ class EdgeSelectService {
   void _armFastPolling() {
     if (_disposed || !current.enabled || !isSupported) return;
     _fastPollPending = true;
-    _fastPollGeneration++;
     _syncPolling();
   }
 
@@ -436,11 +465,13 @@ class EdgeSelectService {
       _stopPolling();
       return;
     }
-    final generation = _fastPollGeneration;
-    final latest = await refreshStatus();
-    if (_disposed) return;
+    // 控制队列繁忙时不积压定时任务，用户主动刷新仍可获取最新状态。
+    if (_readingStatus) return;
+    final query = refreshStatus();
+    final revision = _statusRevision;
+    final latest = await query;
+    if (_disposed || revision != _statusRevision) return;
     if (_fastPollPending &&
-        _fastPollGeneration == generation &&
         (latest == null || latest.phase != EdgeSelectPhase.racing)) {
       _fastPollPending = false;
       _syncPolling();
@@ -520,6 +551,7 @@ class EdgeSelectService {
   @visibleForTesting
   void disposeForTesting() {
     _disposed = true;
+    _invalidateStatusReads();
     _stopPolling();
     if (_listeningCore) {
       _listeningCore = false;

@@ -214,11 +214,19 @@ mod tests {
         let (ca, key) = generate_ca_pem().unwrap();
         for (cert, key) in [(Some(ca), None), (None, Some(key))] {
             let result = crate::core::Core::start(crate::NetConfig {
-                webview_mitm: true, ca_cert_pem: cert, ca_key_pem: key,
+                webview_mitm: true,
+                ca_cert_pem: cert,
+                ca_key_pem: key,
                 ..Default::default()
-            }).await;
-            if let Ok(core) = &result { core.stop_listener().await; }
-            assert!(matches!(result, Err(NetError::Certificate(_))));
+            })
+            .await;
+            if let Ok(core) = &result {
+                core.stop_listener().await;
+            }
+            assert!(matches!(
+                result,
+                Err(crate::core::StartFailure::IncompleteCa)
+            ));
         }
     }
 

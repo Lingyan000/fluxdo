@@ -1,4 +1,5 @@
 //! 可重复回环诊断：真实浏览器探针采样 → 原生产 Core 客户端 → 本地 TLS/H2 采集。
+use bytes::Bytes;
 use fluxdo_net::{
     browser_tls,
     client::{ExchangeInfo, HttpEgressClient},
@@ -9,20 +10,83 @@ use fluxdo_net::{
 use rama::{
     Layer, Service, ServiceInput,
     extensions::ExtensionsRef,
-    http::{Body, Request, Response, body::util::BodyExt, server::HttpServer},
+    futures::future::try_join_all,
+    http::{
+        Body, Request, Response, body::util::BodyExt, proto::h2::frame::ReceivedStreamDependency,
+    },
     net::address::{Domain, Host},
-    rt::Executor,
     service::service_fn,
     tls::{
         boring::{core::x509::X509, server::TlsAcceptorLayer},
         server::{ServerAuthData, TlsServerConfig, peek_client_hello_from_input},
     },
 };
+use rama_http_core::h2;
 use serde_json::{Value, json};
-use std::{convert::Infallible, path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+const PARALLEL_FETCHES: usize = 4;
 
 fn write_json(path: PathBuf, value: &impl serde::Serialize) {
     std::fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
+}
+
+fn reply_ok(mut reply: h2::server::SendResponse<Bytes>) -> Result<(), h2::Error> {
+    reply
+        .send_response(Response::new(()), false)?
+        .send_data(Bytes::from_static(b"ok"), true)
+}
+
+/// 在分发前记录真实流号。并发组收齐才响应，保证同档前序流在后续流创建时仍在途。
+async fn collect_h2(
+    io: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + ExtensionsRef,
+    collector: Arc<FingerprintTemplates>,
+    headers_sink: Arc<parking_lot::Mutex<Vec<Value>>>,
+) -> Result<(), h2::Error> {
+    let mut builder = h2::server::Builder::new();
+    builder.set_observe_early_frames(true);
+    let mut connection = builder.handshake::<_, Bytes>(io).await?;
+    let mut pending = Vec::new();
+    while let Some(incoming) = connection.accept().await {
+        let (request, reply) = incoming?;
+        collector.observe_probe_fetch(&request);
+        let headers: Vec<_> = request
+            .headers()
+            .iter()
+            .map(|(k, v)| json!([k.as_str(), v.to_str().unwrap_or("?")]))
+            .collect();
+        let hpack_indexing: std::collections::BTreeMap<_, _> = request
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| value.hpack_indexing().map(|index| (name.as_str(), index)))
+            .collect();
+        let dependency = request.extensions().get_ref::<ReceivedStreamDependency>();
+        headers_sink.lock().push(json!({
+            "uri":request.uri().to_string(), "headers":headers, "hpack_indexing":hpack_indexing,
+            "stream_id":reply.stream_id(), "dependency":dependency.as_ref().map(|d| &d.0),
+        }));
+        let path = request
+            .uri()
+            .path()
+            .map(|p| p.to_string())
+            .unwrap_or_default();
+        if path.starts_with("/parallel/") {
+            pending.push(reply);
+            if pending.len() == PARALLEL_FETCHES {
+                for reply in pending.drain(..) {
+                    reply_ok(reply)?;
+                }
+            }
+        } else if path == "/slow-response" {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let _ = reply_ok(reply);
+            });
+        } else {
+            reply_ok(reply)?;
+        }
+    }
+    Ok(())
 }
 
 /// 真实传输场景复用生产客户端；记录连接身份，不能只用 HTTP 200 判断复用成功。
@@ -241,31 +305,8 @@ async fn main() -> Result<(), rama::error::BoxError> {
                 if let Some(hello) = hello {
                     collector.record_hello(&hello);
                 }
-                let mut server = HttpServer::auto(Executor::new());
-                server.h2_mut().set_observe_early_frames(true);
-                let service = server.service(service_fn(move |request: Request| {
-                    // 该回环服务只接收本实验主动发起的 API 请求，不能依赖
-                    // Sec-Fetch-Mode 识别它们，否则修复旧 WebKit 后反而漏采。
-                    collector.observe_probe_fetch(&request);
-                    let headers: Vec<_> = request
-                        .headers()
-                        .iter()
-                        .map(|(k, v)| json!([k.as_str(), v.to_str().unwrap_or("?")]))
-                        .collect();
-                    let hpack_indexing: std::collections::BTreeMap<_, _> = request.headers().iter()
-                        .filter_map(|(name, value)| value.hpack_indexing().map(|index| (name.as_str(), index)))
-                        .collect();
-                    headers_sink
-                        .lock()
-                        .push(json!({"uri":request.uri().to_string(),"headers":headers,"hpack_indexing":hpack_indexing}));
-                    let delayed = request.uri().to_string().contains("slow-response");
-                    async move {
-                        if delayed {
-                            tokio::time::sleep(Duration::from_millis(200)).await;
-                        }
-                        Ok::<_, Infallible>(Response::new(Body::from("ok")))
-                    }
-                }));
+                let service =
+                    service_fn(move |io| collect_h2(io, collector.clone(), headers_sink.clone()));
                 if let Err(e) = TlsAcceptorLayer::new(tls)
                     .into_layer(service)
                     .serve(input)
@@ -372,20 +413,28 @@ async fn main() -> Result<(), rama::error::BoxError> {
     scenarios
         .push(json!({"scenario":"connection_pool_reset", "requests":[reconnected],"passed":true}));
     client.reset_connections().await;
-    let (a, b, c, d) = tokio::try_join!(
-        exchange(&client, &template, sink_port, "parallel/0"),
-        exchange(&client, &template, sink_port, "parallel/1"),
-        exchange(&client, &template, sink_port, "parallel/2"),
-        exchange(&client, &template, sink_port, "parallel/3"),
-    )?;
-    for item in [&b, &c, &d] {
-        assert_eq!(a["connection_id"], item["connection_id"]);
+    let start = observed_headers.lock().len();
+    let paths: [String; PARALLEL_FETCHES] = std::array::from_fn(|i| format!("parallel/{i}"));
+    let parallel = try_join_all(
+        paths
+            .iter()
+            .map(|path| exchange(&client, &template, sink_port, path)),
+    )
+    .await?;
+    for item in &parallel {
+        assert_eq!(parallel[0]["connection_id"], item["connection_id"]);
     }
+    let streams: Vec<_> = observed_headers.lock()[start..]
+        .iter()
+        .map(|row| json!({"stream_id":row["stream_id"], "dependency":row["dependency"]}))
+        .collect();
+    assert_eq!(streams.len(), parallel.len());
     write_json(
         out.join("scenario-parallel-core.json"),
         &collected.captured_snapshot().unwrap(),
     );
-    scenarios.push(json!({"scenario":"cold_parallel_h2", "requests":[a,b,c,d],"passed":true}));
+    scenarios.push(json!({"scenario":"cold_parallel_h2", "requests":parallel,
+        "streams":streams, "passed":true}));
     let restored = HttpEgressClient::new(
         Arc::new(EgressConnector::new(
             None,

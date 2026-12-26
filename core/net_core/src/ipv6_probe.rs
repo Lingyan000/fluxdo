@@ -80,7 +80,7 @@ impl Ipv6Route {
         #[cfg(test)]
         let result = self.test_result.lock().unwrap_or(true);
         #[cfg(not(test))]
-        let result = probe().unwrap_or(false);
+        let result = source_address().is_ok_and(|ip| ip.is_some());
         state.probe = Some((Instant::now(), result));
         result
     }
@@ -132,11 +132,13 @@ pub(crate) fn check_quic_route(addr: SocketAddr) -> io::Result<()> {
 }
 
 // UDP connect 仅选择路由与源地址；不发送数据。
-#[cfg_attr(test, allow(dead_code))]
-fn probe() -> io::Result<bool> {
+pub(crate) fn source_address() -> io::Result<Option<Ipv6Addr>> {
     let socket = UdpSocket::bind("[::]:0")?;
     socket.connect("[2001:4860:4860::8888]:53")?;
-    Ok(matches!(socket.local_addr()?.ip(), IpAddr::V6(ip) if usable_source(ip)))
+    Ok(match socket.local_addr()?.ip() {
+        IpAddr::V6(ip) if usable_source(ip) => Some(ip),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

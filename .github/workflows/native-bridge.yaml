@@ -1,0 +1,289 @@
+name: Native bridge
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths: &bridge-paths
+      - 'core/**'
+      - 'lib/services/native/**'
+      - 'lib/services/network/**'
+      - 'lib/pages/network_settings_page/**'
+      - 'test/services/network/**'
+      - 'test/pages/network_settings/**'
+      - 'test/support/**'
+      - 'test/architecture/core_workspace_boundary_test.dart'
+      - 'test/architecture/*bridge*_test.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'android/app/src/main/kotlin/**'
+      - 'android/app/src/main/java/**'
+      - 'android/app/src/main/AndroidManifest.xml'
+      - 'android/app/build.gradle.kts'
+      - 'android/app/proguard-rules.pro'
+      - 'ios/Runner/**/*.swift'
+      - 'ios/Runner/**/*.h'
+      - 'ios/Runner/**/*.m'
+      - 'ios/Runner/**/*.mm'
+      - 'ios/Runner/Info.plist'
+      - 'ios/Runner/*.entitlements'
+      - 'ios/Runner.xcodeproj/project.pbxproj'
+      - 'ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme'
+      - 'ios/Flutter/*.xcconfig'
+      - 'ios/Podfile'
+      - 'macos/Runner/NetCoreLibraryHost.swift'
+      - 'scripts/ci/flatpak/build_app.sh'
+      - 'test/architecture/native_exports_test.dart'
+      - 'tool/bridge/**'
+      - 'tool/ci/bridge_mobile.json'
+      - 'tool/ci/bridge_mobile.mjs'
+      - 'tool/ci/bridge_mobile.test.mjs'
+      - 'tool/ci/changed_paths.mjs'
+      - 'tool/flutterw.dart'
+      - 'tool/_native_artifacts.dart'
+      - 'tool/_workspace_cli.dart'
+      - 'tool/project_tasks.dart'
+      - 'tool/project_prep.dart'
+      - 'mise.toml'
+      - '.github/workflows/build.yaml'
+      - '.github/workflows/native-bridge.yaml'
+  push:
+    branches: [dev, main]
+    paths: *bridge-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ffi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.3'
+      - name: 检查 Android 正式应用的 JNI 初始化和 iOS Runner 链接设置
+        run: dart tool/bridge/check_hosts.dart
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - name: 安装生成工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          dart tool/bridge/setup.dart --ffi-only
+      - name: 校验原生绑定与发布符号
+        run: |
+          (cd tool/bridge && dart analyze)
+          dart tool/bridge/generate.dart --check --ffi-only
+      - name: 对照目标分支检查已发布签名
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          baseline=tool/bridge/abi.json
+          previous="$(git ls-tree --name-only "$BASE_SHA" -- "$baseline")"
+          if [ -n "$previous" ]; then
+            git show "$BASE_SHA:$baseline" > "$RUNNER_TEMP/base-abi.json"
+            dart tool/bridge/abi.dart "$RUNNER_TEMP/base-abi.json"
+          fi
+
+  # 桌面回归默认在 Linux 执行，手动触发时覆盖桌面三端。
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","windows-2022","macos-15"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.3'
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: bridge-release-${{ runner.os }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang llvm libclang-dev pkg-config libgnutls28-dev libgtk-3-dev libx11-dev libxi-dev
+      - uses: ilammy/setup-nasm@v1
+        if: runner.os == 'Windows'
+      - if: runner.os == 'Windows'
+        run: |
+          "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+          "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
+      - if: runner.os == 'macOS'
+        run: |
+          command -v cmake || brew install cmake
+          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
+      - run: dart pub get --directory=tool/bridge --enforce-lockfile
+      - name: 构建默认发布库
+        working-directory: core
+        run: cargo build --locked --release -p fluxdo_core --lib
+      - name: 校验发布库导出、生成绑定和 AOT 下的跨 isolate 资源回收
+        id: release_library
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) library=libfluxdo_core.so ;;
+            macOS) library=libfluxdo_core.dylib ;;
+            Windows) library=fluxdo_core.dll ;;
+          esac
+          library_path="core/target/release/$library"
+          echo "path=$library_path" >> "$GITHUB_OUTPUT"
+          dart tool/bridge/smoke.dart "$library_path"
+          dart compile aot-snapshot tool/bridge/probe.dart -o "$RUNNER_TEMP/bridge-probe.aot"
+          FLUTTER_TEST=true FLUXDO_TEST_CORE="$library_path" dartaotruntime "$RUNNER_TEMP/bridge-probe.aot"
+      - name: 验证持锁异常、请求回收及宿主生命周期
+        if: runner.os == 'Linux'
+        working-directory: core
+        shell: bash
+        run: |
+          cargo test --locked --release -p fluxdo_net --lib -- \
+            ffi:: host_callback:: log:: tasks:: core::tests:: | tee "$RUNNER_TEMP/ffi-tests.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/ffi-tests.log"
+      - &flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - name: 用已验证的 Release 核心运行 Flutter 回归
+        timeout-minutes: 15
+        run: dart tool/bridge/test_core.dart "${{ steps.release_library.outputs.path }}"
+
+  mobile_changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_mobile: ${{ steps.plan.outputs.has_mobile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tool/ci/bridge_mobile.test.mjs
+      - name: 选择受影响的移动端宿主
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node tool/ci/bridge_mobile.mjs
+
+  mobile:
+    needs: [mobile_changes, ffi]
+    if: needs.mobile_changes.outputs.has_mobile == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mobile_changes.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    concurrency:
+      group: bridge-mobile-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.platform }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: '3'
+      ANDROID_NDK_VERSION: '27.3.13750724'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: bridge-release-${{ matrix.platform }}
+      - *flutter
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        if: matrix.platform == 'android'
+        with:
+          packages: 'ndk;${{ env.ANDROID_NDK_VERSION }}'
+      - name: 构建 Android Release 核心与独立宿主
+        if: matrix.platform == 'android'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake libclang-dev
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          (cd core && cargo ndk -t x86_64 --platform 28 build --release --locked -p fluxdo_core --lib)
+          PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH" bash tool/bridge/mobile_smoke.sh android
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: matrix.platform == 'android'
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash tool/bridge/android_smoke.sh
+      - name: 构建 iOS 设备和模拟器 Release 核心，校验 Runner 并运行模拟器测试
+        if: matrix.platform == 'ios'
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          command -v cmake || brew install cmake
+          # 两个目标的构建脚本共用源码树里的证书，依次构建以免首次生成时竞争。
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            (cd core && cargo build --release --locked -p fluxdo_core --lib --target "$target")
+          done
+          bash tool/bridge/mobile_smoke.sh ios
+
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.3'
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: bridge-probe-linux
+      - name: 安装网络状态桥接工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang libclang-dev pkg-config libgnutls28-dev libgtk-3-dev libx11-dev libxi-dev
+          dart tool/bridge/setup.dart --frb-only
+      - name: 校验 FRB 两端代码和运行时符号
+        run: dart tool/bridge/generate.dart --check --frb-only
+      - name: 验证 C ABI 启停与 FRB 查询共享同一核心
+        run: dart tool/bridge/run_probe.dart
+      - *flutter
+      - name: 用探针构建的 Debug 核心运行 Flutter 回归
+        timeout-minutes: 15
+        run: dart tool/bridge/test_core.dart core/target/debug/libfluxdo_core.so

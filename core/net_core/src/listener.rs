@@ -15,7 +15,7 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
     task::{Context, Poll},
@@ -37,6 +37,7 @@ use crate::egress::EgressConnector;
 use crate::error::{NetError, Result};
 use crate::mirror::{FingerprintTemplates, MirrorRelay};
 use crate::probe::{ProbeEndpoint, TLS_HANDSHAKE_RECORD};
+use crate::tasks::TaskGroup;
 
 /// 宿主查询模板状态的路径。
 const TEMPLATE_STATUS_PATH: &str = "/__fluxdo/template";
@@ -62,7 +63,8 @@ type ActiveTunnels = Arc<Mutex<HashMap<String, HashMap<u64, ActiveTunnel>>>>;
 
 struct ActiveTunnel {
     cancel: CancellationToken,
-    edge_revision: Option<u64>,
+    // 不同出口的优选版本各自从零开始，不能只凭版本号驱逐跨 UA 刷新的连接。
+    edge: Option<(Weak<EgressConnector>, u64)>,
 }
 
 /// 离开作用域时自动注销活跃隧道，避免连接异常结束留下悬挂条目。
@@ -75,7 +77,7 @@ struct ActiveTunnelGuard {
 impl ActiveTunnelGuard {
     fn set_edge(
         &self,
-        connector: &EgressConnector,
+        connector: &Arc<EgressConnector>,
         edge: SelectedEdge,
         cancel: &CancellationToken,
     ) {
@@ -86,7 +88,7 @@ impl ActiveTunnelGuard {
                 .get_mut(&self.host)
                 .and_then(|entries| entries.get_mut(&self.id))
             {
-                entry.edge_revision = Some(edge.revision);
+                entry.edge = Some((Arc::downgrade(connector), edge.revision));
             }
         }) {
             cancel.cancel();
@@ -110,21 +112,66 @@ impl Drop for ActiveTunnelGuard {
 #[cfg(test)]
 pub(crate) static TEST_DELAY_BEFORE_DROP_LISTENER: Mutex<Option<Duration>> = Mutex::new(None);
 
-/// 本地监听器。
-pub struct Listener {
+/// 字段按声明顺序析构。先交出 socket，再通知等待方可接管或重新绑定。
+struct ServingSocket {
+    socket: Arc<TcpListener>,
+    _release: SocketRelease,
+}
+
+struct SocketRelease(Arc<Listener>);
+
+impl Drop for SocketRelease {
+    fn drop(&mut self) {
+        self.0.socket_released.send_replace(true);
+        // 异常退出也要结束与本次监听共用令牌的后台采样任务。
+        self.0.stop();
+    }
+}
+
+/// 新连接按同一份配置选择出口和采样端点。已建立的 CONNECT 独立完成转发。
+struct ListenerRoutes {
     connector: Arc<EgressConnector>,
     /// WebView MITM 的镜像出口；None 表示本次不做 MITM（直连模式）
     mirror: Option<Arc<MirrorRelay>>,
-    probe: Arc<ProbeEndpoint>,
-    templates: Arc<FingerprintTemplates>,
+    probe: ProbeEndpoint,
+    probes: TaskGroup,
+}
+
+impl ListenerRoutes {
+    fn new(
+        connector: Arc<EgressConnector>,
+        mirror: Option<Arc<MirrorRelay>>,
+        probe: ProbeEndpoint,
+    ) -> Self {
+        Self {
+            connector,
+            mirror,
+            probe,
+            probes: TaskGroup::default(),
+        }
+    }
+
+    fn belongs_to(&self, templates: &Arc<FingerprintTemplates>) -> bool {
+        Arc::ptr_eq(self.probe.templates(), templates)
+    }
+
+    async fn start_probes(&self) {
+        crate::h3_probe::start(self.probe.templates().clone(), &self.probes).await;
+    }
+}
+
+/// 本地监听器。
+pub struct Listener {
+    routes: RwLock<Arc<ListenerRoutes>>,
     local_addr: Arc<RwLock<Option<SocketAddr>>>,
+    /// 仅在同地址重配置时提前取得强引用。普通关停不受旧核心引用寿命影响。
+    serving_socket: OnceLock<Weak<TcpListener>>,
     /// 活跃的 WebView CONNECT 隧道/镜像连接：按 host 索引，供验证完成或切网时
     /// 主动断开旧连接，迫使 WebView 重建到当前出口节点。
     active_tunnels: ActiveTunnels,
     next_tunnel_id: AtomicU64,
-    /// 关停信号。用电平触发的令牌而非广播：广播在订阅前发出就丢了，
-    /// 刚启动就重启时监听会永远不退出、端口永远不释放。
-    shutdown: CancellationToken,
+    /// 主循环和 CONNECT 共用关停信号，采样任务跟随浏览器身份单独轮换。
+    tasks: TaskGroup,
     /// 监听 socket 已 `drop(listener)` 释放的信号，供同端口重绑等待端口就绪。
     socket_released: tokio::sync::watch::Sender<bool>,
     /// 活动连接硬上限信号量。
@@ -145,15 +192,14 @@ impl Listener {
         mirror: Option<Arc<MirrorRelay>>,
         templates: Arc<FingerprintTemplates>,
     ) -> Result<Self> {
+        let probe = ProbeEndpoint::new(templates)?;
         Ok(Self {
-            connector,
-            mirror,
-            probe: Arc::new(ProbeEndpoint::new(templates.clone())?),
-            templates,
+            routes: RwLock::new(Arc::new(ListenerRoutes::new(connector, mirror, probe))),
             local_addr: Arc::new(RwLock::new(None)),
+            serving_socket: OnceLock::new(),
             active_tunnels: Arc::new(Mutex::new(HashMap::new())),
             next_tunnel_id: AtomicU64::new(1),
-            shutdown: CancellationToken::new(),
+            tasks: TaskGroup::default(),
             socket_released: tokio::sync::watch::channel(false).0,
             connection_permits: Arc::new(Semaphore::new(MAX_ACTIVE_CONNECTIONS)),
             handshake_header_timeout: HANDSHAKE_HEADER_TIMEOUT,
@@ -183,7 +229,7 @@ impl Listener {
     fn register_active_tunnel(&self, host: &str) -> (CancellationToken, ActiveTunnelGuard) {
         let normalized = normalize_tunnel_host(host);
         let id = self.next_tunnel_id.fetch_add(1, Ordering::Relaxed);
-        let token = self.shutdown.child_token();
+        let token = self.tasks.token().child_token();
         self.active_tunnels
             .lock()
             .entry(normalized.clone())
@@ -192,7 +238,7 @@ impl Listener {
                 id,
                 ActiveTunnel {
                     cancel: token.clone(),
-                    edge_revision: None,
+                    edge: None,
                 },
             );
         let guard = ActiveTunnelGuard {
@@ -223,11 +269,19 @@ impl Listener {
         count
     }
 
-    pub(crate) fn close_retired_edge_tunnels(&self, revision: u64) {
+    pub(crate) fn close_retired_edge_tunnels(
+        &self,
+        connector: &Weak<EgressConnector>,
+        revision: u64,
+    ) {
         let mut tunnels = self.active_tunnels.lock();
         tunnels.retain(|_, entries| {
             entries.retain(|_, entry| {
-                if entry.edge_revision == Some(revision) {
+                if entry
+                    .edge
+                    .as_ref()
+                    .is_some_and(|(owner, id)| owner.ptr_eq(connector) && *id == revision)
+                {
                     entry.cancel.cancel();
                     return false;
                 }
@@ -273,11 +327,34 @@ impl Listener {
     /// 绑定端口。返回后 [`Self::port`] 即可用，调用方再 spawn [`Self::serve`]。
     pub async fn bind(&self, bind_addr: &str, bind_port: u16) -> Result<TcpListener> {
         let listener = TcpListener::bind((bind_addr, bind_port)).await?;
+        self.prepare_socket(&listener).await?;
+        Ok(listener)
+    }
+
+    async fn prepare_socket(&self, listener: &TcpListener) -> Result<()> {
         let local_addr = listener.local_addr()?;
         *self.local_addr.write() = Some(local_addr);
-        crate::h3_probe::start(self.templates.clone(), self.shutdown.clone()).await;
+        let routes = self.routes.read().clone();
+        routes.start_probes().await;
         info!("Local listener on {local_addr}");
-        Ok(listener)
+        Ok(())
+    }
+
+    /// 只准备端口和探针。旧监听退出前不启动第二个 accept 循环。
+    pub(crate) async fn prepare_start(
+        &self,
+        bind_addr: &str,
+        bind_port: u16,
+        previous: Option<&Self>,
+    ) -> Result<Arc<TcpListener>> {
+        if let Some(previous) = previous
+            && previous.port() == Some(bind_port)
+            && let Some(socket) = previous.serving_socket.get().and_then(Weak::upgrade)
+        {
+            self.prepare_socket(&socket).await?;
+            return Ok(socket);
+        }
+        self.bind(bind_addr, bind_port).await.map(Arc::new)
     }
 
     /// 仅诊断宿主替换 H3 采样的证书与地址，TLS/H2 监听仍固定本机。
@@ -289,7 +366,14 @@ impl Listener {
     ) -> std::result::Result<TcpListener, rama::error::BoxError> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         *self.local_addr.write() = Some(listener.local_addr()?);
-        crate::h3_probe::start_with_identity(self.templates.clone(), self.shutdown.clone(), address, identity).await?;
+        let routes = self.routes.read().clone();
+        crate::h3_probe::start_with_identity(
+            routes.probe.templates().clone(),
+            &routes.probes,
+            address,
+            identity,
+        )
+        .await?;
         Ok(listener)
     }
 
@@ -299,19 +383,32 @@ impl Listener {
     /// - 活动连接受信号量硬上限约束，满额直接拒绝新 socket 并在旧连接释放后恢复；
     /// - 收到关停信号后先释放监听 socket（允许立即同端口重绑），再有界等待活跃任务退出，
     ///   超时后 `abort_all` 并 join 至空（全过程绝不持锁等待）。
-    pub async fn serve(self: Arc<Self>, listener: TcpListener) {
+    pub fn serve(self: Arc<Self>, listener: TcpListener) -> impl Future<Output = ()> {
+        self.serve_shared(Arc::new(listener))
+    }
+
+    fn serve_shared(self: Arc<Self>, listener: Arc<TcpListener>) -> impl Future<Output = ()> {
+        // 在构造 Future 时接管 socket，覆盖未轮询就被取消的路径。
+        let bound = ServingSocket {
+            socket: listener,
+            _release: SocketRelease(self.clone()),
+        };
+        self.serve_bound(bound)
+    }
+
+    async fn serve_bound(self: Arc<Self>, listener: ServingSocket) {
         let mut tasks = JoinSet::new();
         loop {
             tokio::select! {
                 biased;
-                () = self.shutdown.cancelled() => {
+                () = self.tasks.token().cancelled() => {
                     info!("Local listener shutting down");
                     break;
                 }
                 Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
                     self.record_reaped(joined);
                 }
-                result = listener.accept() => match result {
+                result = listener.socket.accept() => match result {
                     Ok((stream, peer)) => {
                         // 在 accept() 返回当刻即记录头预算截止时间，把 spawn 调度排队耗时一并计入预算。
                         let head_deadline =
@@ -363,9 +460,8 @@ impl Listener {
                 tokio::time::sleep(delay).await;
             }
         }
-        // 先释放监听 socket，并立刻广播端口已释放信号，使后续重启可安全重绑同一端口。
+        // 先交出本轮的 socket 引用并通知等待方。同端口切换时，新监听已持有同一个 socket。
         drop(listener);
-        self.socket_released.send_replace(true);
 
         // 不持任何锁，有界等待活跃连接响应 shutdown 令牌退出，超时则 abort 并 join 至空。
         let grace = tokio::time::timeout(self.shutdown_grace_timeout, async {
@@ -392,8 +488,62 @@ impl Listener {
         self.reaped_tasks.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(crate) fn start_serving(self: &Arc<Self>, socket: Arc<TcpListener>) {
+        self.serving_socket.get_or_init(|| Arc::downgrade(&socket));
+        self.tasks.spawn_draining(self.clone().serve_shared(socket));
+    }
+
+    /// 只在网络配置完全相同、自动模板的 UA 变化时使用。先准备新探针，再一次切换。
+    pub(crate) async fn replace_routes(
+        &self,
+        connector: Arc<EgressConnector>,
+        mirror: Option<Arc<MirrorRelay>>,
+        templates: Arc<FingerprintTemplates>,
+    ) -> Result<()> {
+        let probe = ProbeEndpoint::new(templates)?;
+        let next = Arc::new(ListenerRoutes::new(connector, mirror, probe));
+        next.start_probes().await;
+        let old = {
+            let mut current = self.routes.write();
+            if self.is_stopping() {
+                return Err(NetError::Cancelled);
+            }
+            next.probe.templates().activate_persistence();
+            std::mem::replace(&mut *current, next)
+        };
+        old.probes.stop();
+        old.probes.wait("retired browser probes").await;
+        Ok(())
+    }
+
+    pub(crate) fn owns_routes(&self, templates: &Arc<FingerprintTemplates>) -> bool {
+        self.routes.read().belongs_to(templates)
+    }
+
     pub fn stop(&self) {
-        self.shutdown.cancel();
+        self.stop_if_current(None);
+    }
+
+    pub(crate) fn stop_if_current(&self, owner: Option<&Arc<FingerprintTemplates>>) {
+        let routes = self.routes.read();
+        if owner.is_none_or(|templates| routes.belongs_to(templates)) {
+            self.tasks.stop();
+            routes.probes.stop();
+        }
+    }
+
+    pub(crate) async fn wait_stopped(&self, owner: &Arc<FingerprintTemplates>) {
+        let routes = self.routes.read().clone();
+        if routes.belongs_to(owner) {
+            tokio::join!(
+                self.tasks.wait("listener"),
+                routes.probes.wait("browser probes"),
+            );
+        }
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.tasks.token().is_cancelled()
     }
 
     pub fn subscribe_socket_released(&self) -> tokio::sync::watch::Receiver<bool> {
@@ -410,7 +560,7 @@ impl Listener {
         let mut first = [0u8; 1];
         let peeked = tokio::select! {
             biased;
-            () = self.shutdown.cancelled() => return Ok(()),
+            () = self.tasks.token().cancelled() => return Ok(()),
             res = tokio::time::timeout_at(head_deadline, stream.peek(&mut first)) => {
                 match res {
                     Ok(Ok(n)) => n,
@@ -426,9 +576,10 @@ impl Listener {
             return Err(NetError::Timeout);
         }
         if first[0] == TLS_HANDSHAKE_RECORD {
-            return self
+            let routes = self.routes.read().clone();
+            return routes
                 .probe
-                .serve_with_cancel(stream, self.shutdown.clone())
+                .serve_with_cancel(stream, routes.probes.token().clone())
                 .await;
         }
 
@@ -438,7 +589,7 @@ impl Listener {
             &mut reader,
             MAX_REQUEST_LINE_BYTES,
             head_deadline,
-            &self.shutdown,
+            self.tasks.token(),
         )
         .await?
         {
@@ -466,24 +617,25 @@ impl Listener {
                 read_headers_until_empty(
                     &mut reader,
                     head_deadline,
-                    &self.shutdown,
+                    self.tasks.token(),
                     total_header_bytes,
                 )
                 .await?;
-                let body = self.templates.status_json();
+                let templates = self.routes.read().probe.templates().clone();
+                let body = templates.status_json();
                 let response = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
                      content-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                write_all_bounded(&mut writer, response.as_bytes(), &self.shutdown).await?;
+                write_all_bounded(&mut writer, response.as_bytes(), self.tasks.token()).await?;
                 Ok(())
             }
             _ => {
                 let _ = write_all_bounded(
                     &mut writer,
                     b"HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n",
-                    &self.shutdown,
+                    self.tasks.token(),
                 )
                 .await;
                 Ok(())
@@ -504,13 +656,13 @@ impl Listener {
             let _ = write_all_bounded(
                 &mut writer,
                 b"HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n",
-                &self.shutdown,
+                self.tasks.token(),
             )
             .await;
             return Err(NetError::Parse("Empty CONNECT target host".to_owned()));
         }
 
-        // 解析到有效 host 后立即登记按 host 子令牌（自动链接根取消 self.shutdown），
+        // 解析到有效 host 后立即登记按 host 子令牌（自动关联监听的关停信号），
         // 使其覆盖剩余请求头读取与后续拨号，半截头期间按 host 重置可立刻终止且零上游拨号。
         let (tunnel_cancel, guard) = self.register_active_tunnel(&host);
 
@@ -528,7 +680,13 @@ impl Listener {
 
         // CF 验证域必须端到端直连：MITM 会被 Turnstile 识破而拒绝人机验证
         let tunnel = is_cf_challenge_host(&host);
-        let mirror = self.mirror.clone().filter(|_| !tunnel);
+        let (connector, mirror) = {
+            let routes = self.routes.read();
+            (
+                routes.connector.clone(),
+                routes.mirror.clone().filter(|_| !tunnel),
+            )
+        };
 
         if tunnel || mirror.is_none() {
             info!("CONNECT (tunnel) {host}:{port}");
@@ -538,7 +696,7 @@ impl Listener {
                     info!("CONNECT (tunnel) cancelled before upstream ready: {host}:{port}");
                     return Ok(());
                 }
-                result = self.connector.connect_raw_route(&host, port) => result,
+                result = connector.connect_raw_route(&host, port) => result,
             };
             let established = match upstream {
                 Ok(upstream) => upstream,
@@ -554,7 +712,7 @@ impl Listener {
                 }
             };
             if let Some(edge) = established.edge {
-                guard.set_edge(&self.connector, edge, &tunnel_cancel);
+                guard.set_edge(&connector, edge, &tunnel_cancel);
             }
             let mut upstream = established.value;
             write_all_bounded(
@@ -591,7 +749,7 @@ impl Listener {
         let guard = Arc::new(guard);
         let on_edge = {
             let guard = guard.clone();
-            let connector = self.connector.clone();
+            let connector = connector.clone();
             let cancel = tunnel_cancel.clone();
             move |edge| guard.set_edge(&connector, edge, &cancel)
         };
@@ -602,7 +760,7 @@ impl Listener {
                 info!("CONNECT (mirror) closed by reset/shutdown: {host}:{port}");
                 Ok(())
             }
-            res = mirror.serve_tracked(client, self.connector.clone(), host.clone(), port, on_edge) => res,
+            res = mirror.serve_tracked(client, connector, host.clone(), port, on_edge) => res,
         }
     }
 }
@@ -869,17 +1027,33 @@ mod tests {
                 .with_edge_select(selector.clone()),
         );
         let listener = Arc::new(
-            Listener::new(connector, None, Arc::new(FingerprintTemplates::new(None))).unwrap(),
+            Listener::new(
+                connector.clone(),
+                None,
+                Arc::new(FingerprintTemplates::new(None)),
+            )
+            .unwrap(),
         );
         let weak = Arc::downgrade(&listener);
+        let owner = Arc::downgrade(&connector);
         selector.on_change(move |_, retired| {
             if let (Some(revision), Some(listener)) = (retired, weak.upgrade()) {
-                listener.close_retired_edge_tunnels(revision);
+                listener.close_retired_edge_tunnels(&owner, revision);
             }
         });
 
         let (old, old_guard) = listener.register_active_tunnel(host);
-        old_guard.set_edge(&listener.connector, edge, &old);
+        old_guard.set_edge(&connector, edge, &old);
+        // 刷新后的出口可能恰好退役相同版本，不能误关原出口的连接。
+        let other = Arc::new(EgressConnector::new(
+            None,
+            None,
+            None,
+            None,
+            Duration::from_secs(5),
+        ));
+        listener.close_retired_edge_tunnels(&Arc::downgrade(&other), edge.revision);
+        assert!(!old.is_cancelled());
         let (dns, _dns_guard) = listener.register_active_tunnel(host);
         selector.record(edge, false);
         assert!(!old.is_cancelled());
@@ -892,7 +1066,7 @@ mod tests {
         assert!(old.is_cancelled());
         assert!(!dns.is_cancelled());
         assert!(!falling_back.is_cancelled());
-        late_guard.set_edge(&listener.connector, edge, &late);
+        late_guard.set_edge(&connector, edge, &late);
         assert!(late.is_cancelled());
 
         listener.close_connections_for_host(host);
@@ -989,6 +1163,69 @@ mod tests {
 
         listener.stop();
         let _ = serve.await;
+    }
+
+    #[tokio::test]
+    async fn same_port_handoff_accepts_connections_queued_between_loops() {
+        use tokio::io::AsyncReadExt;
+
+        let make_listener = || {
+            let connector = EgressConnector::new(None, None, None, None, Duration::from_secs(5));
+            let templates = Arc::new(FingerprintTemplates::new(None));
+            let listener = Listener::new(Arc::new(connector), None, templates.clone()).unwrap();
+            (Arc::new(listener), templates)
+        };
+        let (old, old_templates) = make_listener();
+        let socket = old.prepare_start("127.0.0.1", 0, None).await.unwrap();
+        let address = socket.local_addr().unwrap();
+        old.start_serving(socket);
+        let (new, new_templates) = make_listener();
+        let socket = new
+            .prepare_start("127.0.0.1", address.port(), Some(&old))
+            .await
+            .unwrap();
+        old.stop();
+        old.wait_stopped(&old_templates).await;
+
+        // 旧循环已退出，新循环还没启动。此时端口仍在监听，连接先由系统排队。
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"GET /__fluxdo/template HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        new.start_serving(socket);
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), client.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        new.stop();
+        new.wait_stopped(&new_templates).await;
+        let _rebound = TcpListener::bind(address).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropped_serve_future_releases_socket_and_notifies_even_before_first_poll() {
+        use rama::futures::FutureExt;
+
+        for poll_once in [false, true] {
+            let connector = EgressConnector::new(None, None, None, None, Duration::from_secs(5));
+            let templates = Arc::new(FingerprintTemplates::new(None));
+            let listener = Arc::new(Listener::new(Arc::new(connector), None, templates).unwrap());
+            let socket = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = socket.local_addr().unwrap();
+            let released = listener.subscribe_socket_released();
+            let serve = listener.clone().serve(socket);
+            if poll_once {
+                assert!(serve.now_or_never().is_none());
+            } else {
+                drop(serve);
+            }
+            assert!(*released.borrow(), "监听任务退出时必须通知等待重绑的宿主");
+            assert!(listener.is_stopping());
+            let _rebound = TcpListener::bind(address).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1390,7 +1627,7 @@ mod tests {
                 .with_test_insecure_egress(),
         );
         let mirror_listener = Arc::new(
-            Listener::new(connector, Some(mirror), templates)
+            Listener::new(connector.clone(), Some(mirror), templates)
                 .unwrap()
                 .with_limits(8, Duration::from_millis(120), Duration::from_millis(300)),
         );
@@ -1427,7 +1664,17 @@ mod tests {
 
         // 故意静默 240ms（超过 120ms 头预算的 2 倍），验证进入镜像流后首包计时器已彻底撤除。
         tokio::time::sleep(Duration::from_millis(240)).await;
-        for _ in 0..2 {
+        for turn in 0..2 {
+            if turn == 1 {
+                // 两次请求之间轮换采样和镜像出口，已握手的 TLS 连接必须继续转发。
+                let next = Arc::new(FingerprintTemplates::new(None));
+                let relay = MirrorRelay::new(&ca_cert, &ca_key, next.clone()).unwrap();
+                mirror_listener
+                    .replace_routes(connector.clone(), Some(Arc::new(relay)), next)
+                    .await
+                    .unwrap();
+                assert_eq!(mirror_listener.active_tunnel_count(), 1);
+            }
             tls_stream
                 .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
                 .await

@@ -1,14 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import 'network/core/net_core_service.dart';
 import 'network/discourse_dio.dart';
 import 'network/vpn_auto_toggle_service.dart';
-import 'network_logger.dart';
 
 /// 网络连通性检测服务
 ///
@@ -39,12 +38,10 @@ class ConnectivityService {
   final bool _serverPingEnabled;
   final Future<bool> Function()? _pingHandler;
   final void Function(List<ConnectivityResult>)? _vpnConnectivityHandler;
-  final Connectivity _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Future<void> _eventQueue = Future<void>.value();
   Timer? _retryTimer;
   Timer? _disconnectDebounce;
-  bool _retryInFlight = false;
   int _retryBackoffSeconds = 1;
   static const int _maxRetryBackoffSeconds = 30;
 
@@ -80,135 +77,130 @@ class ConnectivityService {
   static bool get _canUseConnectivityPlugin =>
       !_isFlatpakSandbox || _hasSystemBusSocket;
 
-  static Future<List<ConnectivityResult>> safeCheckConnectivity() async {
-    if (!_canUseConnectivityPlugin) {
-      debugPrint(
-        '[Connectivity] Flatpak sandbox without system bus, fallback to connected state',
-      );
-      return const [ConnectivityResult.other];
-    }
-
+  static Future<List<ConnectivityResult>?> _readConnectivity() async {
+    if (!_canUseConnectivityPlugin) return null;
     try {
-      return await Connectivity().checkConnectivity();
-    } catch (e) {
-      debugPrint(
-        '[Connectivity] checkConnectivity 失败，fallback to connected state: $e',
+      return await ConnectivityPlatform.instance.checkConnectivity().timeout(
+        const Duration(seconds: 2),
       );
-      return const [ConnectivityResult.other];
+    } catch (error) {
+      debugPrint('[Connectivity] 读取网络状态失败 (${error.runtimeType})');
+      return null;
     }
   }
 
-  /// 初始化服务
+  /// 冷启动调用方优先尝试联网。监听服务本身区分读取失败和真实的 other 类型。
+  static Future<List<ConnectivityResult>> safeCheckConnectivity() async =>
+      await _readConnectivity() ?? const [ConnectivityResult.other];
+
   void init() {
-    if (_initialized) return;
+    if (_initialized || _controller.isClosed) return;
     _initialized = true;
+    if (!_canUseConnectivityPlugin) return;
 
-    if (!_canUseConnectivityPlugin) {
-      debugPrint(
-        '[Connectivity] Flatpak sandbox missing system bus, skip connectivity_plus subscription',
-      );
-      _setConnected(true);
-      return;
-    }
-
-    // 监听网络变化事件
-    _connectivitySub = _connectivity.onConnectivityChanged.listen(
-      (results) => unawaited(_enqueueConnectivityChanged(results)),
-      onError: (Object error, StackTrace stackTrace) {
-        debugPrint(
-          '[Connectivity] 监听网络状态失败，fallback to connected state: $error',
+    // Connectivity.onConnectivityChanged 会按网络类型去重，丢掉同类型换网。
+    // 使用同一个平台插件的原始通知，在拿到出口后再去重。
+    _connectivitySub = ConnectivityPlatform.instance.onConnectivityChanged
+        .listen(
+          (results) => unawaited(_enqueueConnectivityChanged(results)),
+          onError: (Object error, StackTrace stackTrace) {
+            debugPrint('[Connectivity] 监听网络状态失败 (${error.runtimeType})');
+          },
         );
-        _setConnected(true);
-      },
-    );
-
-    // 启动时检查一次
-    _checkInitial();
+    unawaited(check());
   }
 
-  Future<void> _checkInitial() async {
-    try {
-      final result = await safeCheckConnectivity();
-      await _enqueueConnectivityChanged(result);
-    } catch (e) {
-      debugPrint('[Connectivity] 初始检查失败: $e');
-    }
+  int _revision = 0;
+  String? _lastNetworkSignature;
+  int? _lastRouteKey;
+  int _disconnects = 0;
+  int _handledDisconnects = 0;
+  // 如果系统通知取代前台检查，由最终生效的那次采样处理前台恢复。
+  Duration? _pendingResume;
+
+  // 和 Rust 连接池的 HTTP1_IDLE_TIMEOUT 对齐。长时间挂起后即使出口相同，
+  // 原连接也可能已被系统或网关回收，此时仅更新连接，保留路由记忆。
+  static const _idleTimeout = Duration(seconds: 90);
+
+  /// 连续的无网络通知从第一次起算。收到联网信号后立即撤销，不能等出口查询完成。
+  void _scheduleDisconnect() {
+    _disconnectDebounce ??= Timer(const Duration(milliseconds: 500), () {
+      ++_disconnects;
+      _vpnConnectivityHandler?.call(const [ConnectivityResult.none]);
+      _setConnected(false);
+    });
   }
 
-  /// 按事件到达顺序串行处理网络变化，确保切网重置与随后的 ping 严格先后完成。
+  /// 采样、重置和 ping 串行执行。合并排队中的重复通知，避免旧采样覆盖较新的网络。
   Future<void> _enqueueConnectivityChanged(List<ConnectivityResult> results) {
-    final next = _eventQueue.then((_) => _onConnectivityChanged(results));
-    _eventQueue = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return next;
+    if (_controller.isClosed) return Future.value();
+    final revision = ++_revision;
+    final networks = results.toSet()..remove(ConnectivityResult.none);
+    if (networks.isEmpty) {
+      _scheduleDisconnect();
+      return _eventQueue;
+    }
+    _disconnectDebounce?.cancel();
+    _disconnectDebounce = null;
+    final next = _eventQueue.then((_) async {
+      if (revision != _revision) return;
+      final routeKey = await _netCoreService.readRouteKey().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => null,
+      );
+      if (revision != _revision) return;
+      final signature = (networks.map((r) => r.name).toList()..sort()).join(
+        '+',
+      );
+      final previous = _lastNetworkSignature;
+      final resume = _pendingResume;
+      _pendingResume = null;
+      final disconnects = _disconnects;
+      final reconnected = disconnects != _handledDisconnects;
+      final comparable = routeKey != null && _lastRouteKey != null;
+      final routeChanged = comparable && routeKey != _lastRouteKey;
+      final changed =
+          previous != null &&
+          (reconnected || signature != previous || routeChanged);
+      if (previous == null || changed) {
+        _vpnConnectivityHandler?.call(networks.toList());
+      }
+
+      if (changed) {
+        final reason = reconnected
+            ? '网络重连 $previous → $signature'
+            : signature != previous
+            ? '网络切换 $previous → $signature'
+            : '网络出口变化 $signature';
+        await _netCoreService.resetConnections(
+          reason: reason,
+          clearRouteHistory: true,
+        );
+      } else if (resume != null && (!comparable || resume >= _idleTimeout)) {
+        await _netCoreService.resetConnections(
+          reason: comparable ? '长时间后台挂起' : '恢复时网络出口未知',
+        );
+      }
+
+      // 仅在重置成功后提交。同一网络偶发采样失败时沿用上一次有效值。
+      _lastNetworkSignature = signature;
+      if (changed || routeKey != null) _lastRouteKey = routeKey;
+      // 重置期间可能再次断网，本次只消费开始处理时已确认的断开。
+      _handledDisconnects = disconnects;
+      if (revision != _revision) return;
+      final reachable = !_serverPingEnabled || await pingServer();
+      if (revision == _revision) _setConnected(reachable);
+    });
+    _eventQueue = next.catchError((Object error, StackTrace stack) {
+      debugPrint('[Connectivity] 应用网络变化失败 (${error.runtimeType})');
+    });
+    return _eventQueue;
   }
 
   @visibleForTesting
   Future<void> handleConnectivityChangedForTesting(
     List<ConnectivityResult> results,
   ) => _enqueueConnectivityChanged(results);
-
-  Future<void> _onConnectivityChanged(List<ConnectivityResult> results) async {
-    debugPrint('[Connectivity] onConnectivityChanged: $results');
-    _vpnConnectivityHandler?.call(results);
-    final hasNetwork =
-        results.isNotEmpty &&
-        !results.every((r) => r == ConnectivityResult.none);
-    await _resetConnectionsOnNetworkChange(results, hasNetwork);
-
-    if (!hasNetwork) {
-      // connectivity_plus 在启动/恢复时可能先发一个瞬态 [none]，
-      // 防抖 500ms 避免假断开通知。
-      _disconnectDebounce?.cancel();
-      _disconnectDebounce = Timer(const Duration(milliseconds: 500), () {
-        _setConnected(false);
-      });
-      return;
-    }
-
-    // 有网络事件到达，取消待定的断开防抖
-    _disconnectDebounce?.cancel();
-
-    if (_serverPingEnabled) {
-      final reachable = await pingServer();
-      _setConnected(reachable);
-    } else {
-      _setConnected(true);
-    }
-  }
-
-  /// 上一次有网时的网络类型组合；为 null 表示还没收到过有网事件
-  String? _lastNetworkSignature;
-
-  /// 上次有网之后是否断过网
-  bool _lostSinceLastNetwork = false;
-
-  /// 网络切换（Wi-Fi ↔ 蜂窝、断网后重连）时清空网络核心的连接池。
-  ///
-  /// 旧连接绑在旧网络的源地址上，不主动丢弃的话，复用它们的请求要一直等到
-  /// 超时才失败。首个事件只记录不清池：那是启动时的初始状态，不是切换。
-  Future<void> _resetConnectionsOnNetworkChange(
-    List<ConnectivityResult> results,
-    bool hasNetwork,
-  ) async {
-    if (!hasNetwork) {
-      if (_lastNetworkSignature != null) _lostSinceLastNetwork = true;
-      return;
-    }
-    final signature = (results.map((r) => r.name).toList()..sort()).join('+');
-    final previous = _lastNetworkSignature;
-    final lost = _lostSinceLastNetwork;
-    _lastNetworkSignature = signature;
-    _lostSinceLastNetwork = false;
-    if (previous == null || (previous == signature && !lost)) return;
-    final reason = lost
-        ? '网络重连 $previous → $signature'
-        : '网络切换 $previous → $signature';
-    NetworkLogger.log('[Connectivity] $reason');
-    await _netCoreService.resetConnections(
-      reason: reason,
-      clearRouteHistory: true,
-    );
-  }
 
   /// ping 服务器验证可达性
   /// 返回 true 表示服务器可达
@@ -238,8 +230,6 @@ class ConnectivityService {
   }
 
   void _setConnected(bool connected) {
-    // ping 确认已连接时，取消待定的断开防抖（即使状态未变也要取消）
-    if (connected) _disconnectDebounce?.cancel();
     if (_isConnected == connected) return;
     _isConnected = connected;
     _controller.add(connected);
@@ -261,31 +251,12 @@ class ConnectivityService {
 
   void _scheduleNextRetry() {
     _retryTimer = Timer(Duration(seconds: _retryBackoffSeconds), () async {
-      if (_isConnected) return; // 已恢复，无需继续
-      if (_retryInFlight) return; // 上一次检查尚未完成，跳过
-      _retryInFlight = true;
-      try {
-        final result = await safeCheckConnectivity();
-        final hasNetwork =
-            result.isNotEmpty &&
-            !result.every((r) => r == ConnectivityResult.none);
-        if (hasNetwork) {
-          if (_serverPingEnabled) {
-            final reachable = await pingServer();
-            if (reachable) {
-              _setConnected(true); // _setConnected(true) 内部会调用 _stopRetry
-            }
-          } else {
-            _setConnected(true);
-          }
-        } else {
-          debugPrint('[Connectivity] 设备无网络，${_retryBackoffSeconds}s 后重试');
-        }
-      } finally {
-        _retryInFlight = false;
-      }
-      // 仍未恢复，增大退避间隔并继续重试
-      if (!_isConnected) {
+      if (_isConnected) return;
+      final active = _retryTimer;
+      await check();
+      if (identical(_retryTimer, active) &&
+          !_isConnected &&
+          !_controller.isClosed) {
         _retryBackoffSeconds = (_retryBackoffSeconds * 2).clamp(
           1,
           _maxRetryBackoffSeconds,
@@ -298,25 +269,36 @@ class ConnectivityService {
   void _stopRetry() {
     _retryTimer?.cancel();
     _retryTimer = null;
-    _retryInFlight = false;
     _retryBackoffSeconds = 1;
   }
 
-  /// 手动触发一次检查（如 App 回到前台时）
-  Future<void> check() async {
-    if (_serverPingEnabled) {
-      final reachable = await pingServer();
-      _setConnected(reachable);
-    } else {
-      final result = await safeCheckConnectivity();
-      final hasNetwork =
-          result.isNotEmpty &&
-          !result.every((r) => r == ConnectivityResult.none);
-      _setConnected(hasNetwork);
+  /// 初始检查、手动检查、恢复和断线重试均经过同一套切网判定。
+  Future<void> check({Duration? backgroundDuration}) async {
+    if (_controller.isClosed) return;
+    if (backgroundDuration != null) _pendingResume = backgroundDuration;
+    final revision = _revision;
+    final result = await _readConnectivity();
+    // 读取期间到达的系统通知更新，不能用迟到的初始快照覆盖它。
+    if (revision == _revision && result != null) {
+      await _enqueueConnectivityChanged(result);
+    }
+    if (backgroundDuration == null) return;
+
+    // 若排队途中又有更新，必须等待最新一次重置，才能放行消息轮询。
+    Future<void> pending;
+    do {
+      pending = _eventQueue;
+      await pending;
+    } while (!identical(pending, _eventQueue));
+    if (result == null && revision == _revision && _pendingResume != null) {
+      _pendingResume = null;
+      await _netCoreService.resetConnections(reason: '恢复时无法读取网络状态');
     }
   }
 
   void dispose() {
+    if (_controller.isClosed) return;
+    ++_revision;
     _connectivitySub?.cancel();
     _disconnectDebounce?.cancel();
     _stopRetry();

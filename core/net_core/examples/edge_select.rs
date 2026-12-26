@@ -1,12 +1,12 @@
 //! 用生产 FFI 运行一次 Cloudflare 节点优选，参数见 docs/edge-select.md。
 
 use std::{
-    ffi::{CStr, CString},
+    ffi::CString,
     time::{Duration, Instant},
 };
 
 use fluxdo_net::{NetConfig, ffi::*};
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .to_string(),
     )?;
-    // 字符串在调用期间有效，返回的状态字符串在复制后交还核心。
+    // 配置字符串在调用期间保持有效。
     let port = unsafe { fluxdo_net_init(init.as_ptr()) };
     if port <= 0 {
         return Err(format!("核心启动失败，返回值 {port}").into());
@@ -45,23 +45,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("优选配置下发失败，返回值 {code}").into());
         }
         loop {
-            let ptr = fluxdo_net_edge_select_status_json();
-            if ptr.is_null() {
-                return Err("核心未返回优选状态".into());
-            }
-            let json = unsafe {
-                let json = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-                fluxdo_net_free_string(ptr);
-                json
-            };
-            let status: Value = serde_json::from_str(&json)?;
-            if status["phase"] != "racing" || started.elapsed() >= Duration::from_secs(20) {
+            let status = edge_select_status_snapshot();
+            if status.phase != "racing" || started.elapsed() >= Duration::from_secs(20) {
                 println!(
                     "用时 {} ms\n{}",
                     started.elapsed().as_millis(),
                     serde_json::to_string_pretty(&status)?
                 );
-                return if status["phase"] == "ready" {
+                return if status.phase == "ready" {
                     Ok(())
                 } else {
                     Err("优选未选出节点".into())

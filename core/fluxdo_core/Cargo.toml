@@ -10,7 +10,14 @@ description = "FluxDO 统一原生核心：聚合导出各 Rust 子核心（网�
 crate-type = ["cdylib", "staticlib"]
 name = "fluxdo_core"
 
+[lints.rust]
+# FRB 生成器在展开 API 宏时设置该条件。
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
 [dependencies]
+# 复用桥接运行时已锁定的 Dart 原生消息类型。
+dart-sys = "=4.1.5"
+flutter_rust_bridge = "=2.13.0"
 fluxdo_net = { path = "../net_core" }
 fluxdo_highlight = { path = "../highlight_core" }
 fluxdo_image_region = { path = "../image_region_core" }

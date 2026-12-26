@@ -31,6 +31,42 @@ void main() {
         .toList();
   }
 
+  test('队列满时溢出摘要不挤掉额外记录，丢弃数在本批结清', () async {
+    await LogWriter.initForTesting(tempDir);
+    for (var i = 0; i < 503; i++) {
+      LogWriter.instance.write({'coreRequestId': i, 'message': 'row'});
+    }
+    await LogWriter.instance.flushNow();
+    await LogWriter.instance.flushNow();
+    final rows = await readEntries(await LogWriter.getLogFile());
+    expect(rows.where((row) => row['event'] == 'log_overflow'), hasLength(1));
+    expect(rows.last['dropped'], 3);
+    expect(rows.take(500).map((row) => row['coreRequestId']), [
+      for (var i = 3; i < 503; i++) i,
+    ]);
+  });
+
+  test('缓冲区按 UTF-8 实际字节淘汰最旧记录', () async {
+    await LogWriter.initForTesting(tempDir);
+    final text = '汉' * 4000;
+    for (var i = 0; i < 50; i++) {
+      LogWriter.instance.write({'coreRequestId': i, 'message': text});
+    }
+    await LogWriter.instance.flushNow();
+    final rows = await readEntries(await LogWriter.getLogFile());
+    final summary = rows.removeLast();
+    expect(summary['event'], 'log_overflow');
+    expect(summary['dropped'], 50 - rows.length);
+    expect(rows.first['coreRequestId'], summary['dropped']);
+    expect(rows.last['coreRequestId'], 49);
+    final size = rows.fold<int>(
+      0,
+      (total, row) => total + utf8.encode(jsonEncode(row)).length + 1,
+    );
+    expect(size, lessThanOrEqualTo(512 * 1024));
+    expect(size + utf8.encode(text).length, greaterThan(512 * 1024));
+  });
+
   test('重复无关联事件汇总，请求身份不同则保留', () async {
     await LogWriter.initForTesting(tempDir);
     for (var i = 0; i < 100; i++) {

@@ -1,64 +1,75 @@
-import 'dart:convert';
-
+import '../../native/network_status_bridge.dart';
 import '../fingerprint/h3_calibration_status.dart';
 
 /// 日志使用的只读快照；读取失败保留未知，不回退到业务状态缓存。
 class NetCoreDiagnosticSnapshot {
-  const NetCoreDiagnosticSnapshot._(this.readStatus, this._status);
+  const NetCoreDiagnosticSnapshot._(
+    this.readStatus, {
+    this._running,
+    this._systemProxy,
+    this._mode,
+    this._source,
+    this._preset,
+    this._template,
+    this._requests,
+    this._calibration,
+  });
+
+  const NetCoreDiagnosticSnapshot.failed() : this._('status_read_failed');
+  const NetCoreDiagnosticSnapshot.unavailable() : this._('status_unavailable');
+  const NetCoreDiagnosticSnapshot.invalid() : this._('status_invalid');
 
   final String readStatus;
-  final Map<String, dynamic>? _status;
+  final bool? _running;
+  final bool? _systemProxy;
+  final String? _mode;
+  final String? _source;
+  final String? _preset;
+  final Map<String, dynamic>? _template;
+  final NativeRequestMetrics? _requests;
+  final H3CalibrationStatus? _calibration;
 
-  factory NetCoreDiagnosticSnapshot.capture(String? Function() readJson) {
-    final String? raw;
+  factory NetCoreDiagnosticSnapshot.fromNative(
+    NativeActiveNetworkDiagnostics? active,
+  ) {
+    if (active == null) {
+      return const NetCoreDiagnosticSnapshot._('live', running: false);
+    }
+    final h3 = active.template.h3;
+    final Map<String, dynamic> template;
     try {
-      raw = readJson();
-    } catch (_) {
-      return const NetCoreDiagnosticSnapshot._('status_read_failed', null);
+      template = active.template.toFields();
+    } on FormatException {
+      return const NetCoreDiagnosticSnapshot.invalid();
+    } on TypeError {
+      return const NetCoreDiagnosticSnapshot.invalid();
     }
-    return _parseRaw(raw);
-  }
-
-  /// 异步读取诊断快照（经后台控制 Isolate 读取，不阻塞主 isolate）。
-  static Future<NetCoreDiagnosticSnapshot> captureAsync(
-    Future<String?> Function() readJson,
-  ) async {
-    final String? raw;
-    try {
-      raw = await readJson();
-    } catch (_) {
-      return const NetCoreDiagnosticSnapshot._('status_read_failed', null);
-    }
-    return _parseRaw(raw);
-  }
-
-  static NetCoreDiagnosticSnapshot _parseRaw(String? raw) {
-    if (raw == null) {
-      return const NetCoreDiagnosticSnapshot._('status_unavailable', null);
-    }
-    try {
-      final value = jsonDecode(raw);
-      if (value is! Map<String, dynamic> || value['running'] is! bool) {
-        return const NetCoreDiagnosticSnapshot._('status_invalid', null);
-      }
-      return NetCoreDiagnosticSnapshot._('live', value);
-    } catch (_) {
-      return const NetCoreDiagnosticSnapshot._('status_invalid', null);
-    }
+    // 固定字段由桥接传输，仍需防止扩展详情意外带入采样 UA 或调试证书。
+    template.remove('user_agent');
+    (template['h3'] as Map<String, dynamic>).remove('probe_ca_pem');
+    return NetCoreDiagnosticSnapshot._(
+      'live',
+      running: true,
+      systemProxy: active.systemProxy,
+      mode: active.templateMode,
+      source: active.templateSource,
+      preset: active.templatePreset,
+      template: template,
+      requests: active.requestMetrics,
+      calibration: H3CalibrationStatus.fromFields(
+        sampled: h3.enabledForTemplate,
+        reason: h3.error ?? h3.reason,
+      ),
+    );
   }
 
   Map<String, dynamic> toLogFields({required bool appProxyEnabled}) {
-    final status = _status;
-    final systemProxy = status?['system_proxy'] is bool
-        ? status!['system_proxy'] as bool
-        : null;
-    final diagnostics = status?['template_diagnostics'] is Map
-        ? status!['template_diagnostics'] as Map
-        : null;
-    final h3 = H3CalibrationStatus.fromJson(diagnostics?['h3']);
+    final systemProxy = _systemProxy;
+    final h3 = _calibration ?? H3CalibrationStatus.fromJson(null);
     return {
       'coreStatusRead': readStatus,
-      'coreRunning': status?['running'],
+      'coreRunning': _running,
+      'coreRequestMetrics': _requests?.toFields(),
       'proxyEnabled': appProxyEnabled,
       'systemProxyEnabled': systemProxy,
       'effectiveProxyEnabled': appProxyEnabled ? true : systemProxy,
@@ -69,10 +80,10 @@ class NetCoreDiagnosticSnapshot {
               false => 'direct',
               null => 'unknown',
             },
-      'templateMode': status?['template_mode'],
-      'templateSource': status?['template_source'],
-      'templatePreset': status?['template_preset'],
-      'templateDiagnostics': diagnostics,
+      'templateMode': _mode,
+      'templateSource': _source,
+      'templatePreset': _preset,
+      'templateDiagnostics': _template,
       'h3CalibrationState': h3.state.name,
       'h3CalibrationReason': h3.reason,
     };

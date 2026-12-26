@@ -33,7 +33,9 @@ use rama_quic_proto::{
     transport_parameters::{RawParameter, TransportParameterId},
     version::{ClientVersionPolicy, ReservedQuicVersion, ReservedVersionGrease},
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use crate::diagnostics::{SnapshotDetails, SnapshotScope};
 
 /// 仅采样端等待已知的逐请求 PRIORITY 控制帧，不把到达先后误当成策略差异。
 /// 普通业务请求不经过此等待；缺失必需证据时明确失败。
@@ -63,57 +65,134 @@ pub struct Templates(parking_lot::Mutex<State>);
 struct State {
     first: Option<(u16, Sample)>,
     ready: Option<Arc<Profile>>,
-    ports: Vec<u16>,
-    spki: std::collections::BTreeMap<u16, String>,
+    probe: ProbeFields,
+    details: OnceLock<SnapshotDetails>,
     #[cfg(debug_assertions)]
-    probe_ca_pem: std::collections::BTreeMap<u16, String>,
+    debug_details: OnceLock<SnapshotDetails>,
     error: Option<String>,
+    connection_errors: std::collections::BTreeMap<u16, String>,
     revision: u64,
     epoch: u64,
-    activity: std::collections::BTreeMap<u16, std::collections::BTreeMap<&'static str, u64>>,
     #[cfg(debug_assertions)]
     comparison: Option<serde_json::Value>,
 }
+
+#[derive(Default, serde::Serialize)]
+struct ProbeFields {
+    probe_ports: Vec<u16>,
+    probe_spki: std::collections::BTreeMap<u16, String>,
+    activity: std::collections::BTreeMap<u16, std::collections::BTreeMap<&'static str, u64>>,
+    #[cfg(debug_assertions)]
+    #[serde(skip)]
+    probe_ca_pem: std::collections::BTreeMap<u16, String>,
+}
+
+impl State {
+    fn reset_calibration(&mut self) {
+        self.first = None;
+        self.ready = None;
+        self.error = None;
+        self.connection_errors.clear();
+        self.revision += 1;
+        self.epoch += 1;
+        self.probe_mut().activity.clear();
+        #[cfg(debug_assertions)]
+        {
+            self.comparison = None;
+        }
+    }
+
+    // 浏览器可能为同一端口建立多条连接。只要该端口已有有效样本，
+    // 其他连接的失败就不再影响它；绑定错误和双样本校准错误仍优先报告。
+    fn pending_error(&self, sampled_port: Option<u16>) -> Option<&str> {
+        self.error.as_deref().or_else(|| {
+            self.connection_errors
+                .iter()
+                .find_map(|(&port, error)| (Some(port) != sampled_port).then_some(error.as_str()))
+        })
+    }
+
+    // 同一轮校准内端口、证书和事件都可能变化，不能只按 epoch 复用。
+    fn probe_mut(&mut self) -> &mut ProbeFields {
+        self.details.take();
+        #[cfg(debug_assertions)]
+        self.debug_details.take();
+        &mut self.probe
+    }
+
+    fn details(&self, _scope: SnapshotScope) -> SnapshotDetails {
+        #[cfg(debug_assertions)]
+        if _scope == SnapshotScope::Status {
+            return self
+                .debug_details
+                .get_or_init(|| {
+                    let mut fields = serde_json::json!(self.probe);
+                    fields["probe_ca_pem"] = serde_json::json!(self.probe.probe_ca_pem);
+                    SnapshotDetails::new(fields)
+                })
+                .clone();
+        }
+        self.details
+            .get_or_init(|| SnapshotDetails::new(serde_json::json!(self.probe)))
+            .clone()
+    }
+}
+
+/// 校准结论与探测记录在同一把锁下采集，记录的键随端口和事件变化。
+#[derive(serde::Serialize)]
+pub struct CalibrationStatus {
+    pub enabled_for_template: bool,
+    pub epoch: u64,
+    pub observations: u8,
+    pub error: Option<String>,
+    pub reason: &'static str,
+    #[serde(flatten)]
+    pub details: SnapshotDetails,
+}
+
 impl Templates {
     #[cfg(debug_assertions)]
     pub fn calibration_diagnostics(&self) -> Option<serde_json::Value> {
         self.0.lock().comparison.clone()
     }
-    pub fn activity(&self, port: u16, event: &'static str) {
-        *self
-            .0
-            .lock()
+    pub(crate) fn activity(&self, epoch: u64, port: u16, event: &'static str) -> bool {
+        let mut state = self.0.lock();
+        if state.epoch != epoch {
+            return false;
+        }
+        *state
+            .probe_mut()
             .activity
             .entry(port)
             .or_default()
             .entry(event)
             .or_default() += 1;
+        true
     }
     pub fn probe_certificate(&self, port: u16, spki: String) {
-        self.0.lock().spki.insert(port, spki);
+        self.0.lock().probe_mut().probe_spki.insert(port, spki);
     }
     #[cfg(debug_assertions)]
     pub fn probe_ca(&self, port: u16, pem: String) {
-        self.0.lock().probe_ca_pem.insert(port, pem);
+        self.0.lock().probe_mut().probe_ca_pem.insert(port, pem);
     }
     pub fn epoch(&self) -> u64 {
         self.0.lock().epoch
     }
     pub fn reset(&self) {
-        let mut s = self.0.lock();
-        s.first = None;
-        s.ready = None;
-        s.error = None;
-        s.revision += 1;
-        s.epoch += 1;
-        s.activity.clear();
-        #[cfg(debug_assertions)]
-        {
-            s.comparison = None;
+        self.0.lock().reset_calibration();
+    }
+
+    /// 切网只废弃未完成的双端口采样。已校准的本地浏览器配置可继续使用，
+    /// 端口未配齐时也要保留绑定错误，等待核心重启。
+    pub(crate) fn reset_pending_on_network_change(&self) {
+        let mut state = self.0.lock();
+        if state.ready.is_none() && state.probe.probe_ports.len() == 2 {
+            state.reset_calibration();
         }
     }
     pub fn ports(&self, ports: Vec<u16>) {
-        self.0.lock().ports = ports;
+        self.0.lock().probe_mut().probe_ports = ports;
     }
     pub fn record(&self, epoch: u64, port: u16, sample: Sample) -> Result<(), BoxError> {
         let mut state = self.0.lock();
@@ -146,6 +225,7 @@ impl Templates {
             Ok(profile) => {
                 state.ready = Some(Arc::new(profile));
                 state.error = None;
+                state.connection_errors.clear();
                 state.revision += 1;
                 Ok(())
             }
@@ -165,13 +245,23 @@ impl Templates {
             .map(|p| (state.revision, p.clone()))
     }
     pub fn status(&self) -> serde_json::Value {
+        serde_json::json!(self.status_snapshot(SnapshotScope::Status))
+    }
+
+    pub(crate) fn status_snapshot(&self, scope: SnapshotScope) -> CalibrationStatus {
         let state = self.0.lock();
-        let observed = |event: &str| state.activity.values()
-            .any(|counts| counts.get(event).copied().unwrap_or(0) > 0);
+        let error = state.pending_error(state.first.as_ref().map(|(port, _)| *port));
+        let observed = |event: &str| {
+            state
+                .probe
+                .activity
+                .values()
+                .any(|counts| counts.get(event).copied().unwrap_or(0) > 0)
+        };
         // 仅描述实际观测，不把没有 QUIC 握手推断成浏览器不支持 H3。
         let reason = if state.ready.is_some() {
             "sampled_quic_h3_profile"
-        } else if state.error.is_some() {
+        } else if error.is_some() {
             "native_quic_h3_calibration_failed"
         } else if state.first.is_some() {
             "native_quic_h3_waiting_for_second_sample"
@@ -182,17 +272,30 @@ impl Templates {
         } else {
             "native_quic_h3_profile_not_calibrated"
         };
-        let status=serde_json::json!({"enabled_for_template":state.ready.is_some(), "epoch":state.epoch, "probe_ports":state.ports,"probe_spki":state.spki,
-            "observations":if state.ready.is_some() {2} else if state.first.is_some() {1} else {0},
-            "activity":state.activity,"error":state.error,"reason":reason});
-        #[cfg(debug_assertions)]
-        let status={let mut status=status;status["probe_ca_pem"]=serde_json::json!(state.probe_ca_pem);status};
-        status
+        CalibrationStatus {
+            enabled_for_template: state.ready.is_some(),
+            epoch: state.epoch,
+            observations: if state.ready.is_some() {
+                2
+            } else {
+                u8::from(state.first.is_some())
+            },
+            error: error.map(str::to_owned),
+            reason,
+            details: state.details(scope),
+        }
     }
     pub fn failure(&self, error: impl ToString) {
         let mut state = self.0.lock();
         if state.ready.is_none() {
             state.error = Some(error.to_string());
+        }
+    }
+
+    pub(crate) fn connection_failure(&self, epoch: u64, port: u16, error: impl ToString) {
+        let mut state = self.0.lock();
+        if state.epoch == epoch && state.ready.is_none() {
+            state.connection_errors.insert(port, error.to_string());
         }
     }
 }
@@ -1239,6 +1342,85 @@ mod tests {
         infer_huffman(&mut preference, b"x-value", b"aaaaaaaaaaaaaaaaaaaa");
         assert_eq!(preference.value_huffman, Some(false));
     }
+    #[test]
+    fn network_reset_preserves_listener_binding_failure() {
+        let templates = Templates::default();
+        templates.ports(vec![10001]);
+        templates.failure("第二个端口绑定失败");
+        let before = templates.status();
+        templates.reset_pending_on_network_change();
+        assert_eq!(templates.status(), before);
+    }
+
+    #[test]
+    fn probe_details_follow_activity_and_certificates_within_one_epoch() {
+        let templates = Templates::default();
+        let read = || templates.status_snapshot(SnapshotScope::Diagnostics);
+        let empty = read();
+        templates.ports(vec![10001]);
+        assert_eq!(serde_json::json!(read())["probe_ports"][0], 10001);
+        templates.probe_certificate(10001, "spki".into());
+        let before = read();
+        assert_eq!(serde_json::json!(before)["probe_spki"]["10001"], "spki");
+        templates.activity(empty.epoch, 10001, "tcp_requests");
+        let first = read();
+        assert_eq!(first.epoch, empty.epoch);
+        assert!(std::ptr::eq(first.details.json(), read().details.json()));
+        assert_eq!(first.reason, "native_probe_only_tcp_observed");
+        assert_eq!(
+            serde_json::json!(first)["activity"]["10001"]["tcp_requests"],
+            1
+        );
+        templates.activity(empty.epoch, 10001, "tcp_requests");
+        let fields: serde_json::Value = serde_json::from_str(read().details.json()).unwrap();
+        assert_eq!(fields["activity"]["10001"]["tcp_requests"], 2);
+        templates.reset();
+        let reset = serde_json::json!(read());
+        assert_eq!(reset["activity"], serde_json::json!({}));
+        assert_eq!(reset["probe_spki"]["10001"], "spki");
+        assert_eq!(
+            serde_json::json!(first)["activity"]["10001"]["tcp_requests"],
+            1
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn diagnostic_reads_neither_expose_nor_clear_debug_probe_ca() {
+        let templates = Templates::default();
+        for cert in ["debug-cert", "updated-cert"] {
+            templates.probe_ca(10001, cert.into());
+            let full = templates.status_snapshot(SnapshotScope::Status);
+            let diagnostic = templates.status_snapshot(SnapshotScope::Diagnostics);
+            assert!(!diagnostic.details.json().contains("probe_ca_pem"));
+            assert!(!diagnostic.details.json().contains(cert));
+            assert!(serde_json::json!(diagnostic).get("probe_ca_pem").is_none());
+            assert!(full.details.json().contains(cert));
+            assert_eq!(templates.status()["probe_ca_pem"]["10001"], cert);
+        }
+    }
+
+    #[test]
+    fn connection_errors_only_affect_unsampled_ports_in_the_current_epoch() {
+        let templates = Templates::default();
+        let epoch = templates.epoch();
+        templates.connection_failure(epoch, 10001, "first");
+        assert_eq!(templates.status()["error"], "first");
+        assert_eq!(templates.0.lock().pending_error(Some(10001)), None);
+        templates.connection_failure(epoch, 10002, "second");
+        templates.connection_failure(epoch, 10001, "late");
+        assert_eq!(
+            templates.0.lock().pending_error(Some(10001)),
+            Some("second")
+        );
+        assert_eq!(templates.0.lock().pending_error(Some(10002)), Some("late"));
+        templates.failure("calibration failed");
+        assert_eq!(templates.status()["error"], "calibration failed");
+        templates.reset();
+        templates.connection_failure(epoch, 10002, "stale");
+        assert!(templates.status()["error"].is_null());
+    }
+
     #[test]
     fn reset_invalidates_sampling_generation_and_clears_diagnostic_error() {
         let templates = Templates::default();

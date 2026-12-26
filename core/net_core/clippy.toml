@@ -1,0 +1,10 @@
+# 独立 Tokio 任务必须明确归属和退出方式。JoinSet 由父任务持有，不受此限制。
+disallowed-methods = [
+    "tokio::task::spawn",
+    "tokio::task::spawn_local",
+    "tokio::task::spawn_blocking",
+    "tokio::runtime::Runtime::spawn",
+    "tokio::runtime::Runtime::spawn_blocking",
+    "tokio::runtime::Handle::spawn",
+    "tokio::runtime::Handle::spawn_blocking",
+]

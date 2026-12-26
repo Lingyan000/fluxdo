@@ -239,3 +239,4 @@ CC="${LINUX_CC}" CXX="${LINUX_CXX}" cmake \
 ninja -C build/linux/x64/release install
 
 cp -a build/linux/x64/release/bundle/. "${INSTALL_ROOT}/"
+dart tool/bridge/check_exports.dart linux x86_64 "${INSTALL_ROOT}/native/libfluxdo_core.so"

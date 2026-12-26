@@ -15,6 +15,7 @@ import 'package:fluxdo/services/app_logger.dart';
 import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 import 'package:http/http.dart' as http;
+import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_http_adapter.dart';
 import 'package:fluxdo/services/network/deadline_dio.dart';
 import 'package:fluxdo/services/network/cookie/csrf_session_trace.dart';
@@ -34,6 +35,8 @@ void main() {
   late Directory templateDirectory;
   late Dio dio;
   final receivedSlow = StreamController<void>.broadcast();
+  // 保留的整个响应超过全局外部缓冲额度，末尾另有不足一批的数据。
+  const retainedBytes = 16 * 1024 * 1024 + 17;
 
   Future<void> serve(HttpRequest request) async {
     try {
@@ -86,9 +89,15 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 350));
           request.response.add([2]);
         case '/burst':
-          request.response.add(
-            List<int>.generate(8 * 1024 * 1024 + 17, (i) => i % 251),
-          );
+        case '/known-burst':
+          final known = request.uri.path == '/known-burst';
+          final size = known ? retainedBytes : 8 * 1024 * 1024 + 17;
+          if (known) request.response.contentLength = size;
+          final bytes = Uint8List(size);
+          for (var i = 0; i < size; i++) {
+            bytes[i] = i % 251;
+          }
+          request.response.add(bytes);
         default:
           request.response.write(request.uri.toString());
       }
@@ -152,6 +161,50 @@ void main() {
     await templateDirectory.delete(recursive: true);
   });
 
+  test('日志端口自动取批，释放时排空，重新订阅不接收上次的消息', () async {
+    final logs = await Directory.systemTemp.createTemp('core_log_port_');
+    final bindings = NetCoreBindings.instance;
+    await LogWriter.initForTesting(logs);
+    addTearDown(() async {
+      bindings.releaseLogHost();
+      await LogWriter.resetForTesting();
+      await logs.delete(recursive: true);
+    });
+    final warnings = LogWriter.instance.entries
+        .where(
+          (row) =>
+              row['tag'] == 'core' &&
+              row['module'] == 'ffi' &&
+              row['level'] == 'warning',
+        )
+        .map((row) => row['message'] as String);
+    const invalid = '{"_host_generation":0}';
+    const timeout = Duration(seconds: 3);
+    bindings.ensureLoggingBound();
+    final drain = LogWriter.instance.drainCoreLogs;
+    expect(drain, isNotNull);
+    bindings.ensureLoggingBound();
+    expect(LogWriter.instance.drainCoreLogs, same(drain));
+
+    // 直接监听落盘前的记录，避免主动 flush 掩盖通知未到达的问题。
+    final first = warnings.first;
+    expect(bindings.start(invalid), -1);
+    expect(await first.timeout(timeout), contains('invalid host generation'));
+
+    final next = warnings.take(2).toList();
+    expect(bindings.start('{'), -1);
+    bindings.releaseLogHost();
+    bindings.releaseLogHost();
+    expect(LogWriter.instance.drainCoreLogs, isNull);
+    expect(bindings.start('{'), -1);
+    bindings.ensureLoggingBound();
+    expect(bindings.start(invalid), -1);
+    expect(await next.timeout(timeout), [
+      contains('invalid config'),
+      contains('invalid host generation'),
+    ]);
+  }, skip: skip);
+
   test('并发插件请求的真实核心回调和失败观测保留各自归属', () async {
     final logs = await Directory.systemTemp.createTemp('core_plugin_logs_');
     await LogWriter.initForTesting(logs);
@@ -159,6 +212,7 @@ void main() {
     AppLogger.setVerbose(true);
     addTearDown(() async {
       AppLogger.setVerbose(oldVerbose);
+      NetCoreBindings.instance.releaseLogHost();
       await LogWriter.resetForTesting();
       await logs.delete(recursive: true);
     });
@@ -187,7 +241,7 @@ void main() {
         throwsA(isA<DioException>()),
       );
     });
-    // 日志与响应走不同的 FFI 监听器，允许完成日志在响应终态后到达。
+    // 日志与响应走不同的消息端口，允许完成日志在响应终态后到达。
     await Future<void>.delayed(const Duration(milliseconds: 150));
     await LogWriter.instance.flushNow();
     final rows = const LineSplitter()
@@ -345,6 +399,65 @@ void main() {
     expect(trace['sentBodyBytes'], bytes.length);
     expect(trace['sentBodyChunks'], 17);
     expect(trace['sentBodyComplete'], isTrue);
+    final service = NetCoreService.instance;
+    await service.refreshStatusAsync();
+    final metrics = service.status.requestMetrics!;
+    expect(metrics.queuedUploadBytes, 0);
+    expect(metrics.peakQueuedUploadBytes, greaterThanOrEqualTo(64 * 1024));
+    expect(metrics.pendingResponseBytes, 0);
+    expect(metrics.pendingResponseBudgetBytes, 0);
+    expect(metrics.peakPendingResponseBytes, isPositive);
+    final diagnostic = await service.readDiagnosticsAsync();
+    final fields = diagnostic.toLogFields(appProxyEnabled: false);
+    final exported = fields['coreRequestMetrics'] as Map;
+    expect(exported['peakQueuedUploadBytes'], metrics.peakQueuedUploadBytes);
+    expect(
+      exported['peakPendingResponseBytes'],
+      metrics.peakPendingResponseBytes,
+    );
+  }, skip: skip);
+  test('大小交错的上传分块跨过多轮队列后，字节顺序和写入计数一致', () async {
+    const sizes = [1024, 63 * 1024, 64 * 1024, 4096, 17];
+    final data = Uint8List(2 * 1024 * 1024 + 7);
+    for (var i = 0; i < data.length; i++) {
+      data[i] = i % 251;
+    }
+    final chunks = <Uint8List>[];
+    var offset = 0;
+    while (offset < data.length) {
+      final size = sizes[chunks.length % sizes.length];
+      final end = (offset + size).clamp(0, data.length);
+      chunks.add(Uint8List.sublistView(data, offset, end));
+      offset = end;
+    }
+    final response = await dio.post<Map<String, dynamic>>(
+      '/echo',
+      data: Stream.fromIterable(chunks),
+      options: Options(headers: {'X-CSRF-Token': 'test-token'}),
+    );
+    expect(response.data?['body'], base64Encode(data));
+    final trace =
+        response.requestOptions.extra[CsrfSessionTrace.extraKey] as Map;
+    expect(trace['sentBodyBytes'], data.length);
+    expect(trace['sentBodyChunks'], chunks.length);
+    expect(trace['sentBodyComplete'], isTrue);
+  }, skip: skip);
+  test('两个并发上传交替使用同一 isolate 的填充回调，首尾和内容都不串写', () async {
+    Future<void> upload(int seed) async {
+      final data = Uint8List(1024 * 1024 + 2 * seed);
+      for (var i = 0; i < data.length; i++) {
+        data[i] = (i + seed) % 251;
+      }
+      final view = Uint8List.sublistView(data, seed, data.length - 1);
+      final response = await dio.post<Map<String, dynamic>>(
+        '/echo',
+        data: Stream.value(view),
+      );
+      expect(response.data?['length'], view.length);
+      expect(response.data?['body'], base64Encode(view));
+    }
+
+    await Future.wait([upload(3), upload(17)]);
   }, skip: skip);
   test('multipart 文件和字段完整送达', () async {
     final response = await dio.post<Map<String, dynamic>>(
@@ -976,6 +1089,33 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 2));
     }
     expect(received, 8 * 1024 * 1024 + 17);
+  }, skip: skip);
+
+  test('响应结束和回执归还后保留的分块仍独立可读写', () async {
+    final body = await dio.httpClientAdapter.fetch(
+      RequestOptions(path: '${dio.options.baseUrl}/known-burst'),
+      null,
+      null,
+    );
+    // 保留原始视图，让早到的分块跨过后续批次的写入、回执和请求结束。
+    final chunks = await body.stream.toList();
+    expect(chunks.length, greaterThan(1));
+    for (final bytes in chunks) {
+      expect(bytes, isNotEmpty);
+      expect(bytes.length, lessThanOrEqualTo(256 * 1024));
+      bytes[0] ^= 0xff;
+    }
+    var offset = 0;
+    for (final bytes in chunks) {
+      expect(bytes[0], (offset % 251) ^ 0xff);
+      for (var i = 1; i < bytes.length; i++) {
+        if (bytes[i] != (offset + i) % 251) {
+          fail('保留的响应内容在偏移 ${offset + i} 处发生变化');
+        }
+      }
+      offset += bytes.length;
+    }
+    expect(offset, retainedBytes);
   }, skip: skip);
 
   for (final sendFirstChunk in [false, true]) {

@@ -61,11 +61,42 @@ def initial_frames(template):
             if not ('Settings' in f and f['Settings']['flags'] & 1)]
 
 
+def fetch_priority_matches(sampled, actual, parallel=None):
+    """独立请求重挂根；并发组在同一新连接上收齐后才响应，按实测流号核对整条链。"""
+    dependency = sampled['dependency']
+    parent = 0
+    if parallel is not None:
+        requests = parallel.get('requests', [])
+        streams = parallel.get('streams', [])
+        if len(requests) < 2 or len(streams) != len(requests):
+            return False
+        connection = requests[0].get('connection_id')
+        if connection is None or any(r.get('connection_id') != connection for r in requests):
+            return False
+        previous = 0
+        for stream in streams:
+            stream_id = stream.get('stream_id')
+            if type(stream_id) is not int or stream_id <= previous or stream_id % 2 != 1:
+                return False
+            expected = None if dependency is None else dict(dependency, dependency_id=parent)
+            if 'dependency' not in stream or stream['dependency'] != expected:
+                return False
+            previous = stream_id
+            if dependency and dependency['is_exclusive']:
+                parent = stream_id
+        # 采集端在接收请求时同步更新快照，末条流必须与模板中的优先级一致。
+        return actual == dict(sampled, dependency=streams[-1]['dependency'])
+    if dependency is not None:
+        sampled = dict(sampled, dependency=dict(dependency, dependency_id=0))
+    return actual == sampled
+
+
 def compare(folder):
     load = lambda name: json.loads((folder / name).read_text(encoding='utf-8'))
     reference = load('reference.json')
     hello = reference['hello']
     policy = reference.get('tls_permute_extensions')
+    scenarios = load('scenarios.json') if (folder / 'scenarios.json').exists() else []
     connections = []
     paths = sorted(folder.glob('core-[0-9]*.json'))
     paths.extend(sorted(folder.glob('scenario-*-core.json')))
@@ -81,11 +112,11 @@ def compare(folder):
             'accept_encoding': reference['accept_encoding'] == actual['accept_encoding'],
         }
         if reference.get('fetch_h2_priority') is not None:
-            expected_priority = dict(reference['fetch_h2_priority'])
-            if expected_priority.get('dependency') is not None:
-                # 采样流号属于另一条连接；生产 fetch 保留属性并重挂当前连接根节点。
-                expected_priority['dependency'] = dict(expected_priority['dependency'], dependency_id=0)
-            checks['h2_fetch_priority'] = expected_priority == actual.get('fetch_h2_priority')
+            parallel = None
+            if path.name == 'scenario-parallel-core.json':
+                parallel = next((s for s in scenarios if s['scenario'] == 'cold_parallel_h2'), {})
+            checks['h2_fetch_priority'] = fetch_priority_matches(
+                reference['fetch_h2_priority'], actual.get('fetch_h2_priority'), parallel)
         if policy is False:
             checks['fixed_extension_order'] = extension_ids(hello) == extension_ids(actual['hello'])
         if reference.get('low_entropy_client_hints') is not None:
@@ -112,7 +143,6 @@ def compare(folder):
                 row.get('hpack_indexing', {}).get('if-none-match') == hpack_policy['if-none-match']
                 for row in rows)
     if (folder / 'scenarios.json').exists():
-        scenarios = load('scenarios.json')
         checks['transport_scenarios'] = len(scenarios) == 5 and all(s['passed'] for s in scenarios)
         checks['scenario_wire_captures'] = len(list(folder.glob('scenario-*-core.json'))) == 4
     if policy is not None:
@@ -130,7 +160,7 @@ def compare(folder):
               'excluded': ['random/key material', 'GREASE values', 'ECH ciphertext',
                            'padding length', 'PSK/cookie extensions', 'SETTINGS ACK timing'],
               'not_verified': ['platforms/devices outside the supplied capture and full application flow', 'Cloudflare outcome',
-                               'cross-connection H2 dependency-tree identity; sampled weights are reanchored to root',
+                               'cross-connection H2 dependency-tree identity; parent streams are connection-local',
                                'navigation/resource priority and exact HPACK bytes', 'QUIC/H3 fingerprint']}
     (folder / 'comparison.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return result

@@ -320,7 +320,8 @@ class _FakeNetCoreService extends Fake implements NetCoreService {
   }
 
   @override
-  Future<NetCoreDnsCache> dnsCache() async => _FakeNetCoreDnsCache();
+  Future<NetCoreDnsCache> dnsCache({bool includeRecords = true}) async =>
+      _FakeNetCoreDnsCache();
 }
 
 InstalledMetaversePlugin _makeTaskPlugin({

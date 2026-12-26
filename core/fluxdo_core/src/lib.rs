@@ -4,6 +4,12 @@
 //! `fluxdo_highlight`、`fluxdo_svg` 及后续原生模块）统一链接为单一五端动态/静态库
 //! `libfluxdo_core`，共享 Rust 标准库与公共依赖以控制包体并支持跨 crate LTO。
 
+/// cbindgen:ignore
+pub mod api;
+/// cbindgen:ignore
+mod frb_generated;
+
+pub mod event_ffi;
 pub mod graphviz_ffi;
 pub mod highlight_ffi;
 pub mod image_region_ffi;
@@ -23,27 +29,33 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_init_logging as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_set_log_callback as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_register_log_host as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_register_log_batch_host as *const ()),
+    SymbolPtr(event_ffi::fluxdo_net_register_log_port as *const ()),
+    SymbolPtr(event_ffi::fluxdo_net_finalize_log_port as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_take_log_batch as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_unregister_log_host as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_set_log_level as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_set_event_callback as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_register_event_host as *const ()),
+    SymbolPtr(event_ffi::fluxdo_net_register_event_port as *const ()),
+    SymbolPtr(event_ffi::fluxdo_net_finalize_event_port as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_ack_event as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_unregister_event_host as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_init as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_ensure_init as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_host_generation as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_shutdown_if_generation as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_shutdown as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_detach_host as *const ()),
-    SymbolPtr(fluxdo_net::ffi::fluxdo_net_status_json as *const ()),
     #[cfg(debug_assertions)]
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_diagnostic_h3_profile_json as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_connections as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_ipv6_available as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_network_state as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_host_connections as *const ()),
-    SymbolPtr(fluxdo_net::ffi::fluxdo_net_dns_cache_json as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_clear_dns_cache as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_set_ech_dns_policy as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_set_edge_select as *const ()),
-    SymbolPtr(fluxdo_net::ffi::fluxdo_net_edge_select_status_json as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_edge_select_reselect as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_generate_ca as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_verify_webview_certificate as *const ()),
@@ -55,6 +67,8 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_pause as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_resume as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_write as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_write_from as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_watch_writable as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_finish as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_cancel as *const ()),
     // 显式锚定渲染相关的 FFI 符号，防止五端 LTO / cdylib 链接期裁剪。
@@ -74,6 +88,8 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
 #[cfg(target_os = "android")]
 #[used]
 static _FLUXDO_NET_ANDROID_FFI_KEEP: &[SymbolPtr] = &[
-    SymbolPtr(fluxdo_net::ffi::Java_com_github_lingyan000_fluxdo_NetCoreBridge_nativeInit as *const ()),
+    SymbolPtr(
+        fluxdo_net::ffi::Java_com_github_lingyan000_fluxdo_NetCoreBridge_nativeInit as *const (),
+    ),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_android_ready as *const ()),
 ];

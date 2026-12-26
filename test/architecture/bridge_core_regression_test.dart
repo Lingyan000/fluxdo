@@ -1,0 +1,165 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yaml/yaml.dart';
+
+import '../../tool/bridge/test_core.dart' as regression;
+
+void main() {
+  test('自动收集读取本机核心路径的测试，不混入外网实测和辅助文件', () {
+    final root = Directory.systemTemp.createTempSync('fluxdo_test_discovery_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File put(String path, String content) {
+      final file = File('${root.path}/$path');
+      file.parent.createSync(recursive: true);
+      return file..writeAsStringSync(content);
+    }
+
+    const key = regression.coreTestVariable;
+    put('live_test.dart', "Platform.environment['FLUXDO_LIVE']");
+    put('helper.dart', "env['$key']");
+    expect(() => regression.discoverCoreTests(root), throwsStateError);
+    final first = put('a_test.dart', "Platform.environment['$key']");
+    final second = put('sub/b_test.dart', 'env[ "$key" ]');
+    expect(
+      regression.discoverCoreTests(root).map((path) => File(path).absolute.uri),
+      [first.absolute.uri, second.absolute.uri],
+    );
+  });
+
+  const path = 'test/network_test.dart';
+  final suite = jsonEncode({
+    'type': 'suite',
+    'suite': {'id': 0, 'path': File(path).absolute.path.replaceAll('\\', '/')},
+  });
+  String start(int id) => jsonEncode({
+    'type': 'testStart',
+    'test': {'id': id, 'suiteID': 0, 'name': '用例 $id'},
+  });
+  String finish(int id, {bool hidden = false, bool skipped = false}) =>
+      jsonEncode({
+        'type': 'testDone',
+        'testID': id,
+        'result': 'success',
+        'hidden': hidden,
+        'skipped': skipped,
+      });
+  const done = '{"type":"done","success":true}';
+  final loaded = [suite, start(1), finish(1, hidden: true)];
+  final passed = [...loaded, start(2), finish(2)];
+
+  test('按文件统计可见用例，加载成功或其他套件通过不能代替执行', () {
+    final report = [...passed, done];
+    expect(regression.verifyCoreTests([path], report), {path: 1});
+    expect(
+      () => regression.verifyCoreTests([path], [...loaded, done]),
+      throwsStateError,
+    );
+    expect(
+      () => regression.verifyCoreTests([path, 'test/other_test.dart'], report),
+      throwsStateError,
+    );
+  });
+
+  test('同一文件内有成功用例时仍拒绝跳过、未完成和失败报告', () {
+    for (final report in [
+      [...passed, start(3), finish(3, skipped: true), done],
+      [...passed, start(3), done],
+      passed,
+      [...passed, '{"type":"done","success":false}'],
+    ]) {
+      expect(
+        () => regression.verifyCoreTests([path], report),
+        throwsStateError,
+      );
+    }
+  });
+
+  final workflow = loadYaml(
+    File('.github/workflows/native-bridge.yaml').readAsStringSync(),
+  );
+  test('原生桥接 PR 和推送覆盖真实核心套件与移动端宿主输入', () {
+    final mobile = jsonDecode(
+      File('tool/ci/bridge_mobile.json').readAsStringSync(),
+    );
+    final inputs = [
+      ...regression.discoverCoreTests(Directory('test')),
+      ...(mobile['shared'] as List).cast<String>(),
+      for (final row in mobile['platforms'])
+        ...(row['inputs'] as List).cast<String>(),
+    ];
+    for (final trigger in ['pull_request', 'push']) {
+      final paths = (workflow['on'][trigger]['paths'] as List).cast<String>();
+      for (final file in inputs) {
+        final path = file.replaceAll('\\', '/');
+        expect(
+          paths.any(
+            (rule) =>
+                rule == path ||
+                rule.endsWith('/**') &&
+                    path.startsWith(rule.substring(0, rule.length - 2)),
+          ),
+          isTrue,
+          reason: '$trigger 未覆盖 $path',
+        );
+      }
+    }
+  });
+
+  test('移动冒烟任务使用完整历史选择平台，空矩阵跳过且不得忽略失败', () {
+    final jobs = workflow['jobs'];
+    final changes = jobs['mobile_changes'];
+    final steps = changes['steps'] as List;
+    final checkout = steps.singleWhere(
+      (step) => step['uses']?.startsWith('actions/checkout@') == true,
+    );
+    expect(checkout['with']['fetch-depth'], 0);
+    final plan = steps.singleWhere((step) => step['id'] == 'plan');
+    expect(plan['run'], 'node tool/ci/bridge_mobile.mjs');
+    for (final key in ['matrix', 'has_mobile']) {
+      expect(changes['outputs'][key], contains('steps.plan.outputs.$key'));
+    }
+    final mobile = jobs['mobile'];
+    expect(mobile['needs'], containsAll(['mobile_changes', 'ffi']));
+    final preflight = (jobs['ffi']['steps'] as List).singleWhere(
+      (step) => step['run'] == 'dart tool/bridge/check_hosts.dart',
+    );
+    expect(preflight['continue-on-error'], isNot(true));
+    expect(preflight['if'], isNull);
+    expect(mobile['if'], "needs.mobile_changes.outputs.has_mobile == 'true'");
+    expect(
+      mobile['strategy']['matrix'],
+      contains('fromJSON(needs.mobile_changes.outputs.matrix)'),
+    );
+    expect(mobile['continue-on-error'], isNot(true));
+  });
+
+  test('探针和发布检查复用各自的核心库，Flutter 回归必须成功', () {
+    const command = 'dart tool/bridge/test_core.dart';
+    final jobs = workflow['jobs'];
+    for (final job in ['probe', 'release']) {
+      final steps = jobs[job]['steps'] as List;
+      final run = steps.singleWhere(
+        (step) => (step['run'] as String? ?? '').startsWith('$command '),
+      );
+      expect(run['continue-on-error'], isNot(true));
+      expect(run['if'], isNull);
+      if (job == 'probe') {
+        expect(run['run'], contains('core/target/debug/libfluxdo_core.so'));
+      } else {
+        final smoke = steps.singleWhere(
+          (step) => step['id'] == 'release_library',
+        );
+        expect(
+          smoke['run'],
+          contains(r'echo "path=$library_path" >> "$GITHUB_OUTPUT"'),
+        );
+        expect(
+          run['run'],
+          contains(r'${{ steps.release_library.outputs.path }}'),
+        );
+      }
+    }
+  });
+}

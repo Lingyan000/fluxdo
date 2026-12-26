@@ -1,7 +1,7 @@
 // 网络核心的端到端冒烟测试：直接加载本机编出的动态库，经 FFI 发真实 HTTPS 请求。
 //
 // 依赖外网与 `core/net_core` 的 cargo 产物，默认跳过。手动运行：
-//   (cd core/net_core && cargo build)
+//   (cd core && cargo build -p fluxdo_core --lib)
 //   FLUXDO_LIVE=1 dart tool/flutterw.dart test test/services/network/core/net_core_live_test.dart
 @TestOn('mac-os || linux || windows')
 library;
@@ -44,8 +44,8 @@ void main() {
   test('同域名 8 个冷并发请求共享一条 HTTP/2 连接', () async {
     final bindings = NetCoreBindings.instance;
     bindings.resetConnections();
-    final before =
-        jsonDecode(bindings.statusJson()!)['established_connections'] as int;
+    await NetCoreService.instance.refreshStatusAsync();
+    final before = NetCoreService.instance.status.establishedConnections;
     final responses = await Future.wait(
       List.generate(
         8,
@@ -53,8 +53,8 @@ void main() {
       ),
     );
     expect(responses.every((r) => r.statusCode == 200), isTrue);
-    final after =
-        jsonDecode(bindings.statusJson()!)['established_connections'] as int;
+    await NetCoreService.instance.refreshStatusAsync();
+    final after = NetCoreService.instance.status.establishedConnections;
     expect(after - before, 1);
   }, skip: skip);
 

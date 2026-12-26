@@ -9,7 +9,6 @@ typealias CoreLog = @convention(c) (UInt8, UnsafeMutablePointer<UInt8>?, Int) ->
 @_silgen_name("fluxdo_net_init_logging") func coreInitLogging()
 @_silgen_name("fluxdo_net_set_log_callback") func coreSetLogCallback(_ callback: CoreLog?)
 @_silgen_name("fluxdo_net_init") func coreInit(_ config: UnsafePointer<CChar>) -> Int32
-@_silgen_name("fluxdo_net_status_json") func coreStatus() -> UnsafeMutablePointer<CChar>?
 @_silgen_name("fluxdo_net_diagnostic_h3_profile_json") func coreProfile() -> UnsafeMutablePointer<CChar>?
 @_silgen_name("fluxdo_net_free_string") func coreFreeString(_ value: UnsafeMutablePointer<CChar>?)
 @_silgen_name("fluxdo_net_set_event_callback") func coreSetCallback(_ callback: CoreEvent?)
@@ -197,10 +196,20 @@ final class CoreProbe: NSObject, WKNavigationDelegate {
         }
     }
 
-    func state() throws -> [String: Any] {
-        guard let text = coreStatus() else { throw CoreProbeError.failed("Core status missing") }
+    func probeSnapshot() throws -> [String: Any] {
+        guard let text = coreProfile() else { throw CoreProbeError.failed("Core probe missing") }
         defer { coreFreeString(text) }
-        return try JSONSerialization.jsonObject(with: Data(String(cString: text).utf8)) as! [String: Any]
+        guard let snapshot = try JSONSerialization.jsonObject(
+            with: Data(String(cString: text).utf8)
+        ) as? [String: Any] else { throw CoreProbeError.failed("Invalid Core probe") }
+        return snapshot
+    }
+
+    func state() throws -> [String: Any] {
+        guard let state = try probeSnapshot()["state"] as? [String: Any] else {
+            throw CoreProbeError.failed("Core calibration state missing")
+        }
+        return state
     }
 
     func navigate(_ url: String) async throws {
@@ -359,10 +368,9 @@ final class CoreProbe: NSObject, WKNavigationDelegate {
                 return
             }
             report["stage"] = "controlled_replay"
-            guard let profileText = coreProfile() else { throw CoreProbeError.failed("Calibrated profile missing") }
-            defer { coreFreeString(profileText) }
-            let profile = try JSONSerialization.jsonObject(with: Data(String(cString: profileText).utf8))
-            guard profile is [String: Any] else { throw CoreProbeError.failed("Calibrated profile unavailable") }
+            guard let profile = try probeSnapshot()["profile"] as? [String: Any] else {
+                throw CoreProbeError.failed("Calibrated profile unavailable")
+            }
             report["calibrated_profile"] = profile
             let origin = "https://\(host):\(port)"
             var reached = false

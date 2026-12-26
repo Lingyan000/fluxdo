@@ -1361,6 +1361,7 @@ class _MainPageState extends ConsumerState<MainPage>
   Timer? _pendingSingleTap;
   List<NavEntry> _lastResolvedEntries = const [];
   late final NetworkLifecycleCoordinator _networkLifecycle;
+  final _backgroundTime = Stopwatch();
   final BackExitGuard _backExitGuard = BackExitGuard();
   bool _doubleBackExitArmed = false;
   Timer? _doubleBackExitTimer;
@@ -1381,7 +1382,13 @@ class _MainPageState extends ConsumerState<MainPage>
         }
       },
       disableBackground: BackgroundNotificationService().disable,
-      restoreNetwork: NetworkSettingsService.instance.ensureProxyAlive,
+      restoreNetwork: () async {
+        _backgroundTime.stop();
+        await ConnectivityService().check(
+          backgroundDuration: _backgroundTime.elapsed,
+        );
+        await NetworkSettingsService.instance.ensureProxyAlive();
+      },
       reloadSession: () async {
         // iOS 后台 isolate 可能轮换 Cookie，恢复请求前先吸收磁盘上的新值。
         if (Platform.isIOS) await CookieJarService().reloadPersistedCookies();
@@ -1906,7 +1913,6 @@ class _MainPageState extends ConsumerState<MainPage>
     EdgeSelectService.instance.setForeground(true);
     MessageBusService().exitBackgroundMode();
     ref.invalidate(notificationListProvider);
-    unawaited(ConnectivityService().check());
     unawaited(_checkClipboardTopicLink());
   }
 
@@ -1972,6 +1978,9 @@ class _MainPageState extends ConsumerState<MainPage>
 
   /// 立即登记后台模式；保活服务的异步交接由网络生命周期协调器串行执行。
   void _enterBackground() {
+    _backgroundTime
+      ..reset()
+      ..start();
     MessageBusService().enterBackgroundMode();
     EdgeSelectService.instance.setForeground(false);
     BrowserTrustCoordinator.instance.pauseForBackground();

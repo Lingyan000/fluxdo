@@ -1,5 +1,14 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
+
+/// 同一次脱敏的结果。订阅者读取字段，文件缓冲直接使用带换行符的 UTF-8 快照。
+final class PreparedLog {
+  PreparedLog._(this.entry) : line = utf8.encode('${jsonEncode(entry)}\n');
+
+  final Map<String, dynamic> entry;
+  final Uint8List line;
+}
 
 /// 落盘与导出共用的边界：稳定字段、敏感值过滤、单条容量。
 class LogPolicy {
@@ -18,57 +27,80 @@ class LogPolicy {
     r'^(computer_?name|user_?name|proxy_?(host|address|url)|doh_?(server(_?ech)?|url)|(custom_?)?atlas(_?routes)?_?url|edge_select_atlas_url)$',
     caseSensitive: false,
   );
+  static final _request = RegExp(
+    r'(\bRequest\s+[A-Z]+)\s+(?:https?://|/)[^\s]+',
+  );
+  static final _invalidDoh = RegExp(
+    r'(Invalid DOH URL|Unsupported DOH URL scheme|Missing host in DOH URL|Missing URL scheme)[^\r\n]*',
+    caseSensitive: false,
+  );
+  static final _doh = RegExp(
+    r'\bDoH\s+https?://[^\s，,）)]+',
+    caseSensitive: false,
+  );
+  static final _proxy = RegExp(
+    r'((?:应用|系统)?代理|\bproxy)\s+(?:(?:https?|socks5?h?|ss)://)?(?:[^\s，,）)]+@)?(?:\[[0-9a-f:]+\]|[a-z0-9_.:-]+):\d+',
+    caseSensitive: false,
+  );
+  static final _user = RegExp(r'(/u/)[^/\s?#<>"\x27]+', caseSensitive: false);
+  static final _avatar = RegExp(
+    r'(/user_avatar/[^/\s]+/)[^/\s?#<>"\x27]+',
+    caseSensitive: false,
+  );
+  static final _bearer = RegExp(r'Bearer\s+[^\s,;]+', caseSensitive: false);
+  static final _assignment = RegExp(
+    r'(authorization|cookie|set-cookie|password|pay_key|code_verifier|token|api_key|x-csrf-token)\s*[:=]\s*[^\r\n]+',
+    caseSensitive: false,
+  );
+  static final _verifier = RegExp(
+    r'\b(verifier)\s*=\s*[^\r\n]+',
+    caseSensitive: false,
+  );
+
+  static final _delimiter = RegExp(r'[/=:\s]');
+
   static String cleanText(String text) {
-    final bounded = text.length > 8192 ? text.substring(0, 8192) : text;
-    // 兼容历史版本已经写入消息正文的配置摘要。
-    var value = bounded.replaceAllMapped(
-      RegExp(r'(\bRequest\s+[A-Z]+)\s+(?:https?://|/)[^\s]+'),
-      (m) => '${m[1]} [redacted]',
-    ).replaceAllMapped(
-      RegExp(
-        r'(Invalid DOH URL|Unsupported DOH URL scheme|Missing host in DOH URL|Missing URL scheme)[^\r\n]*',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}: [redacted]',
-    ).replaceAllMapped(
-      RegExp(r'\bDoH\s+https?://[^\s，,）)]+', caseSensitive: false),
-      (_) => 'DoH [redacted]',
-    ).replaceAllMapped(
-      RegExp(
-        r'((?:应用|系统)?代理|\bproxy)\s+(?:(?:https?|socks5?h?|ss)://)?(?:[^\s，,）)]+@)?(?:\[[0-9a-f:]+\]|[a-z0-9_.:-]+):\d+',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]} [redacted]',
-    );
-    value = value.replaceAllMapped(_url, (m) {
-      final uri = Uri.tryParse(m[0]!);
-      if (uri == null) return '[invalid-url]';
-      return '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}${uri.path}';
-    });
-    // 同时覆盖完整 URL、相对路径及历史消息；保留接口后缀便于定位请求。
-    value = value.replaceAllMapped(
-      RegExp(r'(/u/)[^/\s?#<>"\x27]+', caseSensitive: false),
-      (m) => '${m[1]}[user]${m[0]!.endsWith('.json') ? '.json' : ''}',
-    ).replaceAllMapped(
-      RegExp(r'(/user_avatar/[^/\s]+/)[^/\s?#<>"\x27]+', caseSensitive: false),
-      (m) => '${m[1]}[user]',
-    );
-    value = value.replaceAll(
-      RegExp(r'Bearer\s+[^\s,;]+', caseSensitive: false),
-      'Bearer [redacted]',
-    );
-    value = value.replaceAllMapped(
-      RegExp(
-        r'(authorization|cookie|set-cookie|password|pay_key|code_verifier|token|api_key|x-csrf-token)\s*[:=]\s*[^\r\n]+',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}=[redacted]',
-    );
+    var value = text.length > 8192 ? text.substring(0, 8192) : text;
+    // 所有规则至少需要斜杠、赋值符、冒号或空白，普通字段名可直接保留。
+    // 仍需限制长文本，空白覆盖制表符和 Unicode 空白。
+    if (value.length <= 4096 && !_delimiter.hasMatch(value)) return value;
+    if (value.contains('Request') && value.contains('/')) {
+      value = value.replaceAllMapped(_request, (m) => '${m[1]} [redacted]');
+    }
+    if (value.contains(' ') && _invalidDoh.hasMatch(value)) {
+      value = value.replaceAllMapped(_invalidDoh, (m) => '${m[1]}: [redacted]');
+    }
+    if (value.contains('://')) {
+      value = value.replaceAllMapped(_doh, (_) => 'DoH [redacted]');
+    }
+    if (value.contains(':') && _proxy.hasMatch(value)) {
+      value = value.replaceAllMapped(_proxy, (m) => '${m[1]} [redacted]');
+    }
+    if (value.contains('://')) {
+      value = value.replaceAllMapped(_url, (m) {
+        final uri = Uri.tryParse(m[0]!);
+        if (uri == null) return '[invalid-url]';
+        return '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}${uri.path}';
+      });
+    }
+    if (value.contains('/')) {
+      value = value
+          .replaceAllMapped(
+            _user,
+            (m) => '${m[1]}[user]${m[0]!.endsWith('.json') ? '.json' : ''}',
+          )
+          .replaceAllMapped(_avatar, (m) => '${m[1]}[user]');
+    }
+    if (_bearer.hasMatch(value)) {
+      value = value.replaceAll(_bearer, 'Bearer [redacted]');
+    }
+    if (value.contains('=') || value.contains(':')) {
+      value = value.replaceAllMapped(_assignment, (m) => '${m[1]}=[redacted]');
+    }
     // 裸 verifier 只按参数赋值脱敏，保留平台证书校验器的诊断正文。
-    value = value.replaceAllMapped(
-      RegExp(r'\b(verifier)\s*=\s*[^\r\n]+', caseSensitive: false),
-      (m) => '${m[1]}=[redacted]',
-    );
+    if (value.contains('=')) {
+      value = value.replaceAllMapped(_verifier, (m) => '${m[1]}=[redacted]');
+    }
     return value.length > 4096
         ? '${value.substring(0, 4096)}…[truncated]'
         : value;
@@ -81,18 +113,22 @@ class LogPolicy {
       if (depth > 6) return '[depth-limit]';
       if (item is Map) {
         final isAtlasUrlSetting = item['setting'] == 'edge_select_atlas_url';
-        return {
-          for (final e in item.entries.take(64))
-            cleanText(e.key.toString()): (_secret.hasMatch(e.key.toString()) ||
-                    _privateField.hasMatch(e.key.toString()) ||
-                    (isAtlasUrlSetting &&
-                        (e.key == 'value' || e.key == 'previousValue') &&
-                        e.value is String &&
-                        e.value != 'default' &&
-                        e.value != 'custom'))
-                ? '[redacted]'
-                : walk(e.value, depth + 1),
-        };
+        final result = <String, dynamic>{};
+        for (final e in item.entries.take(64)) {
+          final key = e.key.toString();
+          final redact =
+              _secret.hasMatch(key) ||
+              _privateField.hasMatch(key) ||
+              (isAtlasUrlSetting &&
+                  (e.key == 'value' || e.key == 'previousValue') &&
+                  e.value is String &&
+                  e.value != 'default' &&
+                  e.value != 'custom');
+          result[cleanText(key)] = redact
+              ? '[redacted]'
+              : walk(e.value, depth + 1);
+        }
+        return result;
       }
       if (item is Iterable) {
         return item.take(64).map((v) => walk(v, depth + 1)).toList();
@@ -104,20 +140,32 @@ class LogPolicy {
     return walk(value, 0);
   }
 
-  static Map<String, dynamic> normalize(Map<String, dynamic> source) {
-    final entry = Map<String, dynamic>.from(sanitize(source) as Map);
-    entry.addAll({
-      'schemaVersion': 2,
-      'sessionId': sessionId,
-      'seq': ++_sequence,
-      'timestamp': source['timestamp'] ?? DateTime.now().toIso8601String(),
-      'level': source['level'] == 'warn'
-          ? 'warning'
-          : source['level'] ?? 'info',
-      'type': source['type'] ?? 'general',
-      'event': source['event'] ?? source['type'] ?? 'message',
-    });
-    if (utf8.encode(jsonEncode(entry)).length > 16 * 1024) {
+  static Map<String, dynamic> normalize(Map<String, dynamic> source) =>
+      prepare(source).entry;
+
+  static PreparedLog prepare(Map<String, dynamic> source) {
+    final entry = sanitize(source) as Map<String, dynamic>;
+    // 公共字段可能排在第 64 个键之后，补取时也要先过脱敏边界。
+    Object? metadata(String key) {
+      final value = entry[key];
+      if (value != null) return value;
+      final original = source[key];
+      return original == null ? null : sanitize(original);
+    }
+
+    final level = metadata('level');
+    final type = metadata('type');
+    entry['schemaVersion'] = 2;
+    entry['sessionId'] = sessionId;
+    entry['seq'] = ++_sequence;
+    entry['timestamp'] =
+        metadata('timestamp') ?? DateTime.now().toIso8601String();
+    entry['level'] = level == 'warn' ? 'warning' : level ?? 'info';
+    entry['type'] = type ?? 'general';
+    entry['event'] = metadata('event') ?? type ?? 'message';
+    final prepared = PreparedLog._(entry);
+    // 单条容量按 JSON 本身计算，换行只计入队列和文件大小。
+    if (prepared.line.length - 1 > 16 * 1024) {
       final retained = <String, dynamic>{
         for (final key in [
           'schemaVersion',
@@ -141,9 +189,9 @@ class LogPolicy {
           if (entry.containsKey(key)) key: entry[key],
       };
       retained['truncated'] = true;
-      return retained;
+      return PreparedLog._(retained);
     }
-    return entry;
+    return prepared;
   }
 
   /// 默认导出仍在本地保留的历史；需要当前启动时显式传 fullHistory: false。

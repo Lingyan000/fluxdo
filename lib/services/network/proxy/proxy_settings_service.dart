@@ -126,6 +126,9 @@ class ProxySettings {
 class ProxySettingsService {
   ProxySettingsService._internal();
 
+  @visibleForTesting
+  ProxySettingsService.forTesting();
+
   static final ProxySettingsService instance = ProxySettingsService._internal();
 
   static const _enabledKey = 'http_proxy_enabled';
@@ -152,7 +155,7 @@ class ProxySettingsService {
       ValueNotifier<ProxyTestResult?>(null);
   final ValueNotifier<bool> isTesting = ValueNotifier(false);
 
-  SharedPreferences? _prefs;
+  bool _initialized = false;
   int _version = 0;
   Future<ProxyTestResult>? _activeTest;
 
@@ -162,9 +165,12 @@ class ProxySettingsService {
   ProxySettings get current => notifier.value;
 
   Future<void> initialize(SharedPreferences prefs) async {
-    if (_prefs != null) return;
-    _prefs = prefs;
+    if (_initialized) return;
+    _initialized = true;
+    notifier.value = readPreferences(prefs);
+  }
 
+  static ProxySettings readPreferences(SharedPreferences prefs) {
     final enabled = prefs.getBool(_enabledKey) ?? false;
     final protocol = UpstreamProxyProtocol.fromStorage(
       prefs.getString(_protocolKey),
@@ -175,7 +181,7 @@ class ProxySettingsService {
     final password = prefs.getString(_passwordKey);
     final cipher = prefs.getString(_cipherKey) ?? '';
 
-    notifier.value = ProxySettings(
+    return ProxySettings(
       enabled: enabled,
       protocol: protocol,
       host: host,
@@ -186,14 +192,22 @@ class ProxySettingsService {
     );
   }
 
-  /// 启用/禁用上游 HTTP 代理
-  Future<void> setEnabled(bool enabled) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
+  /// 和网络设置一起提交核心接受的那份代理配置，包含凭据，不能用于日志。
+  static Map<String, Object?> preferenceValues(ProxySettings proxy) => {
+    _protocolKey: proxy.protocol.storageValue,
+    _hostKey: proxy.host,
+    _portKey: proxy.port,
+    _usernameKey: proxy.username?.isNotEmpty == true ? proxy.username : null,
+    _passwordKey: proxy.password?.isNotEmpty == true ? proxy.password : null,
+    _cipherKey: proxy.cipher.isNotEmpty ? proxy.cipher : null,
+    _enabledKey: proxy.enabled,
+  };
 
+  /// 编辑只更新草稿，由网络设置服务监听并在核心确认后保存。
+  Future<void> setEnabled(bool enabled) async {
+    if (!_initialized) return;
+    _version++;
     notifier.value = notifier.value.copyWith(enabled: enabled);
-    await prefs.setBool(_enabledKey, enabled);
-    _touch();
   }
 
   /// 设置上游代理服务器地址、协议和端口
@@ -205,9 +219,8 @@ class ProxySettingsService {
     String? password,
     String? cipher,
   }) async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-
+    if (!_initialized) return;
+    _version++;
     notifier.value = ProxySettings(
       enabled: notifier.value.enabled,
       protocol: protocol,
@@ -220,33 +233,7 @@ class ProxySettingsService {
           : '',
     );
 
-    await prefs.setString(_protocolKey, protocol.storageValue);
-    await prefs.setString(_hostKey, host);
-    await prefs.setInt(_portKey, port);
-
-    if (username != null && username.isNotEmpty) {
-      await prefs.setString(_usernameKey, username);
-    } else {
-      await prefs.remove(_usernameKey);
-    }
-
-    if (password != null && password.isNotEmpty) {
-      await prefs.setString(_passwordKey, password);
-    } else {
-      await prefs.remove(_passwordKey);
-    }
-
-    final normalizedCipher = protocol == UpstreamProxyProtocol.shadowsocks
-        ? normalizeShadowsocksCipher(cipher)
-        : '';
-    if (normalizedCipher.isNotEmpty) {
-      await prefs.setString(_cipherKey, normalizedCipher);
-    } else {
-      await prefs.remove(_cipherKey);
-    }
-
     _resetTestResult();
-    _touch();
   }
 
   Future<ProxyTestResult> testCurrentAvailability() {
@@ -275,11 +262,6 @@ class ProxySettingsService {
 
   void _resetTestResult() {
     testResultNotifier.value = null;
-  }
-
-  void _touch() {
-    _version++;
-    notifier.value = notifier.value.copyWith();
   }
 
   Future<ProxyTestResult> _runAvailabilityTest(ProxySettings settings) async {

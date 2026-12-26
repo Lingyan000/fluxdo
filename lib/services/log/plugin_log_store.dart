@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -18,19 +19,18 @@ class PluginLogStore {
   int get pendingLines =>
       _buffers.values.fold(0, (count, buffer) => count + buffer.lines.length);
 
-  void append(Map<String, dynamic> entry) {
-    final id = entry['pluginId'] as String;
+  void append(PreparedLog prepared) {
+    final id = prepared.entry['pluginId'] as String;
     final buffer = _buffers.putIfAbsent(id, _PluginLogBuffer.new);
-    final line = '${jsonEncode(entry)}\n';
-    final bytes = utf8.encode(line).length;
+    final line = prepared.line;
     while (buffer.lines.isNotEmpty &&
-        (buffer.bytes + bytes > _maxBufferBytes ||
+        (buffer.bytes + line.length > _maxBufferBytes ||
             buffer.lines.length >= _maxBufferedLines)) {
-      buffer.bytes -= utf8.encode(buffer.lines.removeAt(0)).length;
+      buffer.bytes -= buffer.lines.removeFirst().length;
       buffer.dropped++;
     }
     buffer.lines.add(line);
-    buffer.bytes += bytes;
+    buffer.bytes += line.length;
   }
 
   Future<void> initialize(Directory parent) async {
@@ -57,7 +57,8 @@ class PluginLogStore {
     for (final entry in pending.entries) {
       final buffer = entry.value;
       if (buffer.dropped > 0) {
-        final last = jsonDecode(buffer.lines.last) as Map<String, dynamic>;
+        final last =
+            jsonDecode(utf8.decode(buffer.lines.last)) as Map<String, dynamic>;
         final summary = LogPolicy.normalize({
           'pluginId': entry.key,
           'emitter': 'framework',
@@ -72,7 +73,7 @@ class PluginLogStore {
           'seq': last['seq'],
           'timestamp': last['timestamp'],
         });
-        buffer.lines.add('${jsonEncode(summary)}\n');
+        buffer.lines.add(utf8.encode('${jsonEncode(summary)}\n'));
       }
       try {
         await _appendFiles(entry.key, buffer.lines);
@@ -82,13 +83,12 @@ class PluginLogStore {
     }
   }
 
-  Future<void> _appendFiles(String id, List<String> lines) async {
+  Future<void> _appendFiles(String id, Iterable<Uint8List> lines) async {
     final file = _file(id);
     final rotated = _file(id, rotated: true);
     var size = await file.exists() ? await file.length() : 0;
     final batch = BytesBuilder(copy: false);
-    for (final line in lines) {
-      final bytes = utf8.encode(line);
+    for (final bytes in lines) {
       if (size + batch.length + bytes.length > maxFileBytes) {
         if (batch.isNotEmpty) {
           await file.writeAsBytes(batch.takeBytes(), mode: FileMode.append);
@@ -173,7 +173,7 @@ class PluginLogStore {
 }
 
 class _PluginLogBuffer {
-  final lines = <String>[];
+  final lines = Queue<Uint8List>();
   int bytes = 0;
   int dropped = 0;
 }

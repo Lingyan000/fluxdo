@@ -84,20 +84,40 @@ async fn main() -> Result<(), BoxError> {
         "trusted_origin":trusted.is_some(),"origin_hostname":hostname,"tcp_calibration_source":samples,"probe":"production Listener / HttpEgressClient",
         "physical_device":false}))?,
     )?;
-    for (index, port) in state["h3"]["probe_ports"]
+    let client = HttpEgressClient::new(egress, Some(templates.clone()));
+    let scenario = std::env::var("FLUXDO_H3_NETWORK_SCENARIO").unwrap_or_default();
+    let network_change = scenario == "network-change";
+    let reset = network_change || scenario == "reset";
+    let mut calibration = serde_json::Map::new();
+    let checkpoint = || {
+        let h3 = templates.h3.status();
+        serde_json::json!({
+            "epoch": h3["epoch"], "observations": h3["observations"],
+            "ready": h3["enabled_for_template"], "error": h3["error"],
+        })
+    };
+    let ports = state["h3"]["probe_ports"]
         .as_array()
-        .ok_or("missing probe ports")?
-        .iter()
-        .enumerate()
-    {
+        .ok_or("missing probe ports")?;
+    // 首个端口完成后重置。切网后先采另一个端口，再重采首个端口，
+    // 这样沿用旧样本导致的提前就绪也会被场景检查发现。
+    let repeat_first = ports.first().filter(|_| network_change);
+    for (index, port) in ports.iter().chain(repeat_first).enumerate() {
+        if reset && index == 1 {
+            calibration.insert("pending".into(), checkpoint());
+            client.reset_connections_with_options(network_change).await;
+            calibration.insert("after_reset".into(), checkpoint());
+        }
+        let observations = templates.h3.status()["observations"].as_u64().unwrap_or(0);
         let port = port.as_u64().unwrap();
         let spki = state["h3"]["probe_spki"][port.to_string()]
             .as_str()
             .ok_or("missing probe SPKI")?;
         let helper = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let helper_port = helper.local_addr()?.port();
+        let epoch = templates.h3.epoch();
         let html = format!(
-            "<!doctype html><script>(async()=>{{for(let i=0;i<10;i++){{let r=await fetch('https://{hostname}:{port}/fluxdo-h3/fetch');if(await r.text()==='h3-policy'){{for(let j=0;j<2;j++)await(await fetch('https://{hostname}:{port}/fluxdo-h3/reuse')).text();break;}}await new Promise(r=>setTimeout(r,150));}}document.title='done';}})()</script>"
+            "<!doctype html><script>(async()=>{{for(let i=0;i<10;i++){{let r=await fetch('https://{hostname}:{port}/fluxdo-h3/fetch?epoch={epoch}');if(await r.text()==='h3-policy'){{for(let j=0;j<2;j++)await(await fetch('https://{hostname}:{port}/fluxdo-h3/reuse?epoch={epoch}')).text();break;}}await new Promise(r=>setTimeout(r,150));}}document.title='done';}})()</script>"
         );
         let helper_task = tokio::spawn(async move {
             use rama::{
@@ -151,7 +171,7 @@ async fn main() -> Result<(), BoxError> {
                 command.env_remove("FLUXDO_NATIVE_PROBE_CA_PEM");
             }
             if trusted.is_some() { command.env("FLUXDO_TRUSTED_PROBE_HOST", hostname); }
-            command.arg(format!("https://{hostname}:{port}/fluxdo-h3"));
+            command.arg(format!("https://{hostname}:{port}/fluxdo-h3?epoch={epoch}"));
         } else {
             if std::env::var_os("FLUXDO_H3_FORCE_QUIC").is_some() {
                 command.arg(format!("--origin-to-force-quic-on=localhost:{port}"));
@@ -192,7 +212,7 @@ async fn main() -> Result<(), BoxError> {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let state: serde_json::Value = serde_json::from_str(&templates.status_json())?;
             std::fs::write(out.join("status.json"), serde_json::to_vec_pretty(&state)?)?;
-            if state["h3"]["observations"].as_u64().unwrap_or(0) > index as u64 {
+            if state["h3"]["observations"].as_u64().unwrap_or(0) > observations {
                 break;
             }
         }
@@ -203,6 +223,9 @@ async fn main() -> Result<(), BoxError> {
         }
         let _ = child.kill().await;
         helper_task.abort();
+        if reset && index == 1 {
+            calibration.insert("after_second_port".into(), checkpoint());
+        }
     }
     let state: serde_json::Value = serde_json::from_str(&templates.status_json())?;
     std::fs::write(out.join("status.json"), serde_json::to_vec_pretty(&state)?)?;
@@ -211,7 +234,7 @@ async fn main() -> Result<(), BoxError> {
         out.join("calibration.json"),
         serde_json::to_vec_pretty(&templates.h3.calibration_diagnostics())?,
     )?;
-    let (_, profile) = templates
+    let (revision, profile) = templates
         .h3
         .snapshot(reference.user_agent.as_deref())
         .ok_or("production H3 calibration failed")?;
@@ -222,16 +245,25 @@ async fn main() -> Result<(), BoxError> {
         "boundary":profile.sample.boundary,"warm_boundary":profile.sample.warm_boundary,"wire_fields":profile.sample.wire_fields,"insert_on_reuse":profile.sample.insert_on_reuse,"quic":profile.quic,"permute_tls":profile.permute_tls,
         "header_order":profile.sample.header_order,"pseudo_order":profile.sample.pseudo_order}))?,
     )?;
-    let client = HttpEgressClient::new(egress, Some(templates));
     let origin = url.trim_end_matches("/fluxdo-probe");
-    let scenario = std::env::var("FLUXDO_H3_NETWORK_SCENARIO").unwrap_or_default();
     let expect_tcp = scenario == "blocked";
-    let rounds = if scenario == "reset" { 2 } else { 1 };
+    let rounds = if reset { 2 } else { 1 };
     let mut results = Vec::new();
     let mut reached = false;
     for round in 0..rounds {
         if round > 0 {
-            client.reset_connections().await;
+            calibration.insert("ready".into(), checkpoint());
+            client.reset_connections_with_options(network_change).await;
+            let retained = templates
+                .h3
+                .snapshot(reference.user_agent.as_deref())
+                .is_some_and(|(id, current)| id == revision && Arc::ptr_eq(&profile, &current));
+            calibration.insert("retained".into(), retained.into());
+            calibration.insert("after_ready_reset".into(), checkpoint());
+            std::fs::write(
+                out.join("reset-calibration.json"),
+                serde_json::to_vec_pretty(&calibration)?,
+            )?;
         }
         reached = false;
         for attempt in 0..12 {

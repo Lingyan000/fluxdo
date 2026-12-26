@@ -7,4 +7,6 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # 桥接工具有独立的 pubspec 和版本锁，由 native-bridge 工作流单独分析。
+    - tool/bridge/**
 include: package:flutter_lints/flutter.yaml

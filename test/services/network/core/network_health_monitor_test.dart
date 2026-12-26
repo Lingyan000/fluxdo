@@ -1,7 +1,6 @@
-import 'dart:ffi';
-
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/native/network_event_port.dart';
 import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_http_adapter.dart';
 import 'package:fluxdo/services/network/core/network_health_monitor.dart';
@@ -262,7 +261,7 @@ void main() {
     });
 
     tearDown(() {
-      NetCoreHttpAdapter.releaseEventHost(bindings: fakeBindings);
+      NetCoreHttpAdapter.releaseEventHost();
     });
 
     test('取消错误从 _inFlight 移除且不计为连通性故障', () async {
@@ -365,7 +364,7 @@ void main() {
       final headFuture = adapter.fetch(options, null, null);
       expect(monitor.activeRequests, hasLength(1));
 
-      NetCoreHttpAdapter.releaseEventHost(bindings: fakeBindings);
+      NetCoreHttpAdapter.releaseEventHost();
       await expectLater(headFuture, throwsA(isA<DioException>()));
 
       expect(monitor.activeRequests, isEmpty);
@@ -382,15 +381,13 @@ class _FakeNetCoreBindings implements NetCoreBindings {
   bool get isAvailable => true;
 
   @override
-  bool get supportsEventHosts => true;
-
-  @override
-  int registerEventHost(
-    Pointer<NativeFunction<NetCoreEventCallback>> callback,
-  ) => 1;
-
-  @override
-  void unregisterEventHost(int hostId) {}
+  NetworkEventPort registerEventHost(NetworkEventHandler onEvent) =>
+      NetworkEventPort(
+        register: (_) => 1,
+        unregister: (_) {},
+        acknowledge: (_, _) {},
+        onEvent: onEvent,
+      );
 
   @override
   int requestStart(String metaJson) => ++_nextId;

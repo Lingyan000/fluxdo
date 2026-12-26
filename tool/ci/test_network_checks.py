@@ -29,6 +29,15 @@ class SelectionTest(unittest.TestCase):
         self.assertFalse(result['rust'])
         self.assertEqual(result['platforms']['include'], [])
 
+    def test_bridge_tools_run_architecture_guards_without_native_rebuilds(self):
+        for path in ('tool/bridge/generate.dart', 'tool/flutterw.dart',
+                     '.github/workflows/native-bridge.yaml'):
+            with self.subTest(path=path):
+                result = plan([path])
+                self.assertTrue(result['dart'])
+                self.assertFalse(result['rust'])
+                self.assertEqual(result['platforms']['include'], [])
+
     def test_ci_change_runs_fast_checks_and_manual_can_request_platforms(self):
         result = plan(['.github/workflows/network-regression.yaml'])
         self.assertTrue(all(result[key] for key in ('dart', 'rust', 'python')))

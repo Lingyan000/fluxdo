@@ -88,9 +88,66 @@ description = "显式准备平台原生产物（如 mise r native macos --debug�
 raw = true
 run = "dart tool/cli.dart native"
 
+[tasks."native:clippy"]
+description = "检查 Rust 工作区的 FFI 安全、缓冲所有权和异步任务"
+dir = "core"
+run = "cargo lint-core"
+
 # ============================================================================
 # 代码生成与资源校验
 # ============================================================================
+
+[tasks."bridge:setup"]
+description = "安装桥接生成工具到项目本地（仅修改原生接口时需要）"
+run = "dart tool/bridge/setup.dart"
+
+[tasks.bridge]
+description = "生成 C ABI 绑定及 FRB 的 Rust 和 Dart 代码"
+run = "dart tool/bridge/generate.dart"
+
+[tasks."bridge:check"]
+description = "在临时目录重新生成并校验 C ABI 和 FRB 产物"
+run = "dart tool/bridge/generate.dart --check"
+
+[tasks."bridge:exports"]
+description = "校验原生产物的架构、平台与实际导出符号"
+run = "dart tool/bridge/check_exports.dart"
+
+[tasks."bridge:hosts"]
+description = "检查正式应用的 Android JNI 初始化与 iOS Runner 静态链接"
+run = "dart tool/bridge/check_hosts.dart"
+
+[tasks."bridge:abi"]
+description = "核对已提交的原生类型签名，可额外指定历史 ABI 基线"
+run = "dart tool/bridge/abi.dart"
+
+[tasks."bridge:smoke"]
+description = "加载指定的桌面 Release 库，验证跨语言调用和宿主重启"
+run = "dart tool/bridge/smoke.dart"
+
+[tasks."bridge:test"]
+description = "用指定的桌面核心运行 Flutter 回归并检查用例是否实际执行"
+run = "dart tool/bridge/test_core.dart"
+
+[tasks."bridge:bench"]
+description = "用桌面 Release 核心和 Dart AOT 测量桥接、回环传输与资源回收"
+run = "dart tool/bridge/benchmark.dart"
+
+[tasks."bridge:watch"]
+description = "监听 Rust 源文件和桥接配置，更新 C ABI 和 FRB 产物"
+run = "dart tool/bridge/watch.dart"
+
+[tasks."bridge:probe:setup"]
+description = "安装结构化桥接生成器到项目本地"
+run = "dart tool/bridge/setup.dart --frb-only"
+
+[tasks."bridge:probe:generate"]
+description = "更新应用的 Rust 和 Dart 结构化桥接代码"
+run = "dart tool/bridge/generate.dart --frb-only"
+
+[tasks."bridge:probe"]
+description = "使用本机调试库验证两种桥接共享同一网络核心"
+run = "dart tool/bridge/run_probe.dart"
 
 [tasks.l10n]
 description = "生成国际化和设置项代码（有增量缓存；加 --force 强制重跑）"

@@ -14,11 +14,20 @@ class H3CalibrationStatus {
         'status_unavailable',
       );
     }
-    final sampled = value['enabled_for_template'] == true;
     final reason = value['error'] ?? value['reason'];
+    return H3CalibrationStatus.fromFields(
+      sampled: value['enabled_for_template'] == true,
+      reason: reason is String ? reason : null,
+    );
+  }
+
+  factory H3CalibrationStatus.fromFields({
+    required bool sampled,
+    String? reason,
+  }) {
     return H3CalibrationStatus._(
       sampled ? H3CalibrationState.sampled : H3CalibrationState.notReady,
-      reason is String && reason.isNotEmpty
+      reason != null && reason.isNotEmpty
           ? reason
           : (sampled ? 'sampled_quic_h3_profile' : 'reason_unavailable'),
     );
