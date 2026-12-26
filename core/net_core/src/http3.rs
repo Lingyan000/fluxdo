@@ -74,6 +74,8 @@ impl DetachedH3Endpoints {
 type BindHook = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 pub(super) struct Http3Upgrade {
+    /// 只管理响应返回后的后台升级，冷连接竞速仍随原请求结束。
+    pub(super) background: crate::tasks::TaskGroup,
     alternatives: parking_lot::Mutex<HashMap<String, Alternative>>,
     lifecycle: parking_lot::Mutex<H3LifecycleState>,
     probes: Arc<Semaphore>,
@@ -91,6 +93,7 @@ pub(super) struct Http3Upgrade {
 impl Default for Http3Upgrade {
     fn default() -> Self {
         Self {
+            background: Default::default(),
             alternatives: Default::default(),
             lifecycle: parking_lot::Mutex::new(H3LifecycleState::default()),
             probes: Arc::new(Semaphore::new(2)),
@@ -372,7 +375,9 @@ impl Http3Upgrade {
         if blocks_uncalibrated_h3(target) || egress.has_fixed_proxy() || egress.is_edge_probe() {
             return;
         }
-        if !self.observe_at(target.key, target.host, headers, generation) {
+        if self.background.is_closed()
+            || !self.observe_at(target.key, target.host, headers, generation)
+        {
             return;
         }
         let Ok(capacity) = pool.capacity.clone().try_acquire_owned() else {
@@ -394,7 +399,7 @@ impl Http3Upgrade {
                 .map(|t| (t.hello.clone(), t.tls_permute_extensions == Some(true)))
         }).flatten();
         // 后台升级和冷建连共用两个探测名额；超时、切网和 RAII 负责清理。
-        tokio::spawn(async move {
+        let _ = self.background.spawn_on(&tokio::runtime::Handle::current(), async move {
             let started = Instant::now();
             let result = tokio::select! {
                 _ = probe.token.cancelled() => return,
@@ -402,7 +407,9 @@ impl Http3Upgrade {
                     result.map_err(|_| BoxError::from("H3 probe timeout")).and_then(|r| r),
             };
             let mut alternatives = state.alternatives.lock();
-            if probe.generation != state.generation.load(Ordering::Acquire) {
+            if state.background.is_closed()
+                || probe.generation != state.generation.load(Ordering::Acquire)
+            {
                 return;
             }
             let Some(alt) = alternatives
@@ -1347,6 +1354,55 @@ mod tests {
         })
         .await;
         assert!(error.is_err());
+    }
+
+    #[tokio::test]
+    async fn dropping_client_releases_background_probe_capacity_with_h3_state_still_alive() {
+        let egress = Arc::new(EgressConnector::new(
+            None,
+            None,
+            None,
+            None,
+            Duration::from_secs(1),
+        ));
+        let client = HttpEgressClient::new(egress.clone(), None);
+        let state = client.h3.clone();
+        let pool = client.pool.clone();
+        let target = Target {
+            key: "key",
+            template: None,
+            uses_browser_fingerprint: false,
+            allow_uncalibrated_http3: false,
+            h3_template: None,
+            h3_revision: None,
+            h3_ua: None,
+            host: "127.0.0.1",
+            port: 443,
+            secure: true,
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("alt-svc", "h3=\":443\"; ma=600".parse().unwrap());
+        let upgrade = || {
+            state.observe_and_upgrade(
+                &target,
+                &headers,
+                egress.clone(),
+                pool.clone(),
+                Executor::new(),
+                state.generation(),
+            );
+        };
+        upgrade();
+        assert_eq!(state.background.len(), 1);
+        assert_eq!(pool.capacity.available_permits(), MAX_CONNECTIONS - 1);
+        drop(client);
+        state.background.wait("test").await;
+        assert_eq!(state.background.len(), 0);
+        assert!(!state.alternatives.lock()["key"].probing);
+        assert_eq!(pool.capacity.available_permits(), MAX_CONNECTIONS);
+        assert_eq!(state.probes.available_permits(), 2);
+        upgrade();
+        assert_eq!(state.background.len(), 0);
     }
 
     #[tokio::test]

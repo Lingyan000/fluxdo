@@ -176,12 +176,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     )
     .await?;
     let destination = endpoint.local_addr()?;
-    let proxy = Arc::new(tokio::net::UdpSocket::bind((bind_address, 0)).await?);
+    let (proxy, listener) = if learn_alt_svc {
+        let (udp, tcp) = fluxdo_net::probe::bind_h3_probe_proxy(bind_address).await?;
+        (udp, Some(tcp))
+    } else {
+        (tokio::net::UdpSocket::bind((bind_address, 0)).await?, None)
+    };
+    let proxy = Arc::new(proxy);
     let port = proxy.local_addr()?.port();
     let tcp_requests = Arc::new(Mutex::new(Vec::new()));
     let native_finished = Arc::new(tokio::sync::Notify::new());
-    let tcp_server = if learn_alt_svc {
-        let listener = tokio::net::TcpListener::bind((bind_address, port)).await?;
+    let tcp_server = if let Some(listener) = listener {
         let tls = TlsServerConfig::new()
             .with_server_auth(identity)
             .with_alpn_http_auto();

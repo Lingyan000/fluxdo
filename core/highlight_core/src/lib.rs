@@ -1,14 +1,14 @@
 //! FluxDO 高性能语法高亮核心。
 //!
 //! 基于 `syntect` + `two-face`（`fancy-regex` 纯 Rust 后端，零 C 依赖）：
-//! - 进程级 `LazyLock` 懒加载预编译语法集，多线程/多 Isolate 共享同一份只读数据；
+//! - 进程级 `OnceLock` 懒加载预编译语法集，多线程/多 Isolate 共享同一份只读数据；
 //! - 将 TextMate scope 直接折叠为固定的语义槽枚举 [`HighlightSlot`] 并合并相邻同槽区间；
 //! - 输出紧凑的 UTF-16 偏移三元组 `[utf16_start, utf16_len, slot_id]`，省略纯文本区间，
 //!   供 Dart 侧直接切片并查定长主题样式表，实现零 Map/JSON 序列化开销；
 //! - `auto` / 无语言标注时对齐 highlight.js 的 `highlightAuto` 原理：先走首行特征，
 //!   再在有界前缀上用 `syntect` 真实语法对高频候选集做相关性打分，无硬编码特征词表。
 
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
@@ -93,7 +93,11 @@ pub enum HighlightSlot {
     Deletion = 14,
 }
 
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+// 加载异常由 FFI 捕获。未完成初始化时保留重试机会，不发布半成品。
+fn syntax_set() -> &'static SyntaxSet {
+    static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SYNTAX_SET.get_or_init(two_face::syntax::extra_newlines)
+}
 
 /// 预编译的 TextMate scope 前缀表。`Scope::is_prefix_of` 为纯整数位运算，零分配。
 struct ScopeMatchers {
@@ -440,27 +444,33 @@ impl ScopeMatchers {
     }
 }
 
-static MATCHERS: LazyLock<ScopeMatchers> = LazyLock::new(ScopeMatchers::new);
+fn scope_matchers() -> &'static ScopeMatchers {
+    static MATCHERS: OnceLock<ScopeMatchers> = OnceLock::new();
+    MATCHERS.get_or_init(ScopeMatchers::new)
+}
 
 /// 预解析后的候选语法引用列表（进程级只查找一次）。
-static AUTO_CANDIDATES: LazyLock<Vec<&'static SyntaxReference>> = LazyLock::new(|| {
-    let ss = &*SYNTAX_SET;
-    let mut list = Vec::with_capacity(AUTO_CANDIDATE_TOKENS.len());
-    for &tok in AUTO_CANDIDATE_TOKENS {
-        if let Some(s) = ss.find_syntax_by_token(tok) {
-            if !list.iter().any(|existing: &&SyntaxReference| existing.name == s.name) {
+fn auto_candidates() -> &'static [&'static SyntaxReference] {
+    static CANDIDATES: OnceLock<Vec<&'static SyntaxReference>> = OnceLock::new();
+    CANDIDATES.get_or_init(|| {
+        let ss = syntax_set();
+        let mut list: Vec<&SyntaxReference> = Vec::with_capacity(AUTO_CANDIDATE_TOKENS.len());
+        for &tok in AUTO_CANDIDATE_TOKENS {
+            if let Some(s) = ss.find_syntax_by_token(tok)
+                && !list.iter().any(|existing| existing.name == s.name)
+            {
                 list.push(s);
             }
         }
-    }
-    list
-});
+        list
+    })
+}
 
 /// 预热语法集与 scope 匹配器（可由后台线程提前触发）。
 pub fn warm_up() {
-    let _ = &*SYNTAX_SET;
-    let _ = &*MATCHERS;
-    let _ = &*AUTO_CANDIDATES;
+    syntax_set();
+    scope_matchers();
+    auto_candidates();
 }
 
 #[inline]
@@ -638,12 +648,12 @@ fn detect_syntax_auto<'a>(ss: &'a SyntaxSet, code: &str) -> Option<&'a SyntaxRef
         return None;
     }
 
-    let matchers = &*MATCHERS;
+    let matchers = scope_matchers();
     let mut best: Option<&'static SyntaxReference> = None;
     // 最低相关性阈值，避免普通纯文本偶然命中 1~2 个词被强行上色
     let mut best_score = 5;
 
-    for &syntax in &*AUTO_CANDIDATES {
+    for &syntax in auto_candidates() {
         let score = score_syntax_relevance(ss, matchers, syntax, &sample_lines);
         if score > best_score {
             best_score = score;
@@ -706,7 +716,7 @@ pub fn highlight_with_language(code: &str, language: Option<&str>) -> HighlightO
         };
     }
 
-    let ss = &*SYNTAX_SET;
+    let ss = syntax_set();
     let Some(syntax) = resolve_syntax(ss, code, language) else {
         return HighlightOutput {
             spans: Vec::new(),
@@ -720,7 +730,7 @@ pub fn highlight_with_language(code: &str, language: Option<&str>) -> HighlightO
         };
     };
 
-    let matchers = &*MATCHERS;
+    let matchers = scope_matchers();
     let mut parse_state = ParseState::new(syntax);
     let mut scope_stack = ScopeStack::new();
     let mut out: Vec<u32> = Vec::with_capacity((code.len() / 8).min(4096) * 3);
@@ -922,7 +932,7 @@ mod tests {
 
     #[test]
     fn detects_auto_language_by_syntax_relevance() {
-        let ss = &*SYNTAX_SET;
+        let ss = syntax_set();
 
         // Shebang 首行直出
         let py = "#!/usr/bin/env python3\ndef f(): return 1\n";

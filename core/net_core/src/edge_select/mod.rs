@@ -13,6 +13,7 @@ use std::{
 
 use jiff::Timestamp;
 use parking_lot::Mutex;
+use rama::futures::FutureExt as _;
 use rama::http::{Body, Request};
 use rama::net::{
     address::{HostRef, OptPort},
@@ -148,14 +149,37 @@ struct Winner {
     selected_at: String,
 }
 
+/// 结构化查询返回的快照，宿主只需原样保存 state。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeSelectStatus {
+    pub enabled: bool,
+    pub phase: &'static str,
+    pub winner: Option<EdgeSelectWinner>,
+    pub tested: usize,
+    pub passed: usize,
+    pub last_error: Option<&'static str>,
+    pub last_race_at: Option<String>,
+    pub state: Option<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeSelectWinner {
+    pub ip: IpAddr,
+    pub family: &'static str,
+    pub rtt_ms: u64,
+    pub selected_at: String,
+}
+
 impl Winner {
-    fn status(&self) -> Value {
-        json!({
-            "ip": self.ip,
-            "family": if self.ip.is_ipv4() { "v4" } else { "v6" },
-            "rttMs": self.rtt_ms,
-            "selectedAt": self.selected_at,
-        })
+    fn status(&self) -> EdgeSelectWinner {
+        EdgeSelectWinner {
+            ip: self.ip,
+            family: if self.ip.is_ipv4() { "v4" } else { "v6" },
+            rtt_ms: self.rtt_ms,
+            selected_at: self.selected_at.clone(),
+        }
     }
 }
 
@@ -175,14 +199,24 @@ struct PersistedBudget {
     manual: Option<i64>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Phase {
     #[default]
     Idle,
     Racing,
     Ready,
     Failed,
+}
+
+impl Phase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Racing => "racing",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -333,6 +367,7 @@ type Invalidate = Box<dyn Fn(&[String], Option<u64>) + Send + Sync>;
 pub(crate) struct EdgeSelect {
     state: Mutex<State>,
     runtime: Handle,
+    tasks: crate::tasks::TaskGroup,
     network: Arc<ProbeNetwork>,
     invalidate: OnceLock<Invalidate>,
 }
@@ -342,9 +377,26 @@ impl EdgeSelect {
         Arc::new(Self {
             state: Mutex::default(),
             runtime: Handle::current(),
+            tasks: Default::default(),
             network: Arc::new(network),
             invalidate: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn stop(&self) {
+        // 与登记任务、回填赢家共用短锁。保留旧赢家供在途连接使用。
+        let mut state = self.state.lock();
+        if !self.tasks.is_closed() {
+            self.tasks.stop();
+            state.cancel();
+            if state.phase == Phase::Racing {
+                state.phase = Phase::Idle;
+            }
+        }
+    }
+
+    pub(crate) async fn wait_stopped(&self) {
+        self.tasks.wait("edge selection").await;
     }
 
     pub(crate) fn on_change(
@@ -360,6 +412,9 @@ impl EdgeSelect {
             .take()
             .and_then(|state| serde_json::from_value::<Persisted>(state).ok());
         let mut state = self.state.lock();
+        if self.tasks.is_closed() {
+            return;
+        }
         // 同实例先收到停用再收到启用，才算主动开启。重建后的首次下发沿用自动预算。
         let reenabled = state.configured && state.config.is_none() && config.enabled;
         state.configured = true;
@@ -423,6 +478,9 @@ impl EdgeSelect {
 
     pub(crate) fn reset_network(self: &Arc<Self>) {
         let mut state = self.state.lock();
+        if self.tasks.is_closed() {
+            return;
+        }
         // 新任务使用新解析器。仍在退出的旧任务只持有旧缓存和旧连接池。
         state.public_dns = Arc::default();
         let Some(config) = state.config.clone() else {
@@ -465,7 +523,8 @@ impl EdgeSelect {
 
     pub(crate) fn record(self: &Arc<Self>, edge: SelectedEdge, success: bool) {
         let mut state = self.state.lock();
-        if edge.revision != state.revision
+        if self.tasks.is_closed()
+            || edge.revision != state.revision
             || state.winner.as_ref().map(|winner| winner.ip) != Some(edge.addr.ip())
         {
             return;
@@ -508,7 +567,7 @@ impl EdgeSelect {
 
     pub(crate) fn reselect(self: &Arc<Self>, reason: &str) -> i32 {
         let mut state = self.state.lock();
-        if state.config.is_none() || self.network.fixed_override() {
+        if self.tasks.is_closed() || state.config.is_none() || self.network.fixed_override() {
             return -1;
         }
         if !state.budget.manual_ready(Instant::now()) {
@@ -523,29 +582,38 @@ impl EdgeSelect {
         }
     }
 
-    pub(crate) fn status(&self) -> Value {
+    pub(crate) fn status_snapshot(&self) -> EdgeSelectStatus {
         let state = self.state.lock();
-        if state.config.is_none() {
-            let mut status = disabled_status();
-            // 空对象由宿主写回，停用后重新开启时不会复用旧赢家。
-            status["state"] = json!({});
-            return status;
-        }
-        let persisted = state.config.as_ref().map(|config| Persisted {
+        let Some(config) = &state.config else {
+            // 停用后宿主写回空对象，重新开启时不会复用旧赢家。
+            return EdgeSelectStatus {
+                state: Some(json!({})),
+                ..disabled_status()
+            };
+        };
+        let persisted = Persisted {
             probe_host: config.probe_host.clone(),
             winner: state.last_good.clone(),
             budget: state.budget.snapshot(),
-        });
-        json!({
-            "enabled": state.config.is_some(),
-            "phase": state.phase,
-            "winner": state.winner.as_ref().map(Winner::status),
-            "tested": state.tested,
-            "passed": state.passed,
-            "lastError": state.last_error,
-            "lastRaceAt": state.last_race_at,
-            "state": persisted,
-        })
+        };
+        let mut snapshot = EdgeSelectStatus {
+            enabled: true,
+            phase: state.phase.as_str(),
+            winner: state.winner.as_ref().map(Winner::status),
+            tested: state.tested,
+            passed: state.passed,
+            last_error: state.last_error,
+            last_race_at: state.last_race_at.clone(),
+            state: None,
+        };
+        drop(state);
+        snapshot.state = Some(json!(persisted));
+        snapshot
+    }
+
+    #[cfg(test)]
+    fn status(&self) -> Value {
+        json!(self.status_snapshot())
     }
 
     fn publish(&self, state: &mut State, winner: Option<Winner>, hosts: &[String]) {
@@ -567,7 +635,7 @@ impl EdgeSelect {
             return false;
         };
         let started = Instant::now();
-        if self.network.fixed_override() || state.job.is_some() {
+        if self.tasks.is_closed() || self.network.fixed_override() || state.job.is_some() {
             return false;
         }
         let delayed = trigger == RaceTrigger::ConfigurationChanged;
@@ -588,7 +656,7 @@ impl EdgeSelect {
         let public_dns = state.public_dns.clone();
         let sticky = state.last_good.as_ref().map(|winner| winner.ip);
         let mut atlas = state.atlas.clone();
-        let task = self.runtime.spawn(async move {
+        let task = self.tasks.spawn_on(&self.runtime, async move {
             let started = if delayed {
                 // 每次变更替换定时任务。到期后才开始收集来源并记录测速时间。
                 tokio::time::sleep_until(started + CONFIG_CHANGE_DEBOUNCE).await;
@@ -606,7 +674,11 @@ impl EdgeSelect {
             } else {
                 started
             };
-            let result = network.run(&config, sticky, &mut atlas, &public_dns).await;
+            // 测速异常也必须结束当前任务，保留重试机会。部分更新的来源缓存不回填。
+            let result =
+                std::panic::AssertUnwindSafe(network.run(&config, sticky, &mut atlas, &public_dns))
+                    .catch_unwind()
+                    .await;
             let Some(selector) = weak.upgrade() else {
                 return;
             };
@@ -615,7 +687,16 @@ impl EdgeSelect {
                 return;
             }
             state.job = None;
-            state.atlas = atlas;
+            let result = match result {
+                Ok(result) => {
+                    state.atlas = atlas;
+                    result
+                }
+                Err(_) => RaceResult {
+                    error: Some("edge selection task panicked"),
+                    ..Default::default()
+                },
+            };
             state.tested = result.tested;
             state.passed = result.passed;
             state.last_error = result.error;
@@ -645,8 +726,8 @@ impl EdgeSelect {
                 selector.publish(&mut state, None, &config.hosts);
             }
         });
-        state.job = Some((task.abort_handle(), trigger));
-        true
+        state.job = task.map(|handle| (handle, trigger));
+        state.job.is_some()
     }
 
     #[cfg(test)]
@@ -855,11 +936,18 @@ impl ProbeNetwork {
     }
 }
 
-pub(crate) fn disabled_status() -> Value {
-    json!({
-        "enabled": false, "phase": Phase::Idle, "winner": null,
-        "tested": 0, "passed": 0, "lastError": null, "lastRaceAt": null, "state": null,
-    })
+pub(crate) fn disabled_status() -> EdgeSelectStatus {
+    EdgeSelectStatus {
+        enabled: false,
+        phase: Phase::Idle.as_str(),
+        winner: None,
+        tested: 0,
+        passed: 0,
+        last_error: None,
+        last_race_at: None,
+        // 核心尚未启动时，宿主应保留上次保存的状态。
+        state: None,
+    }
 }
 
 fn trace_matches(body: &[u8], host: &str) -> bool {
@@ -1092,6 +1180,75 @@ mod tests {
                 .ips_at(Instant::now())
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn stopped_selector_cancels_active_race_and_rejects_late_work() {
+        let mut network = test_network(&crate::NetConfig::default());
+        let (started, mut events) = tokio::sync::mpsc::unbounded_channel();
+        network.test_race = Some(Box::new(move |_| {
+            let started = started.clone();
+            Box::pin(async move {
+                started.send(()).unwrap();
+                std::future::pending().await
+            })
+        }));
+        let selector = EdgeSelect::new(network);
+        let config =
+            Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap();
+        selector.configure(config.clone());
+        assert_eq!(events.recv().await, Some(()));
+        selector.stop();
+        selector.wait_stopped().await;
+        assert_eq!(selector.tasks.len(), 0);
+        assert!(selector.state.lock().job.is_none());
+        assert_eq!(selector.status()["phase"], "idle");
+
+        // 旧客户端可能仍然持有优选器，迟到的请求和配置更新都不能再启动测速。
+        selector.touch("a.test");
+        selector.reset_network();
+        selector.configure(config);
+        assert_eq!(selector.reselect("manual"), -1);
+        assert_eq!(selector.tasks.len(), 0);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn panicking_race_releases_job_and_allows_reselection() {
+        let mut network = test_network(&crate::NetConfig::default());
+        let (started, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let first = std::sync::atomic::AtomicBool::new(true);
+        network.test_race = Some(Box::new(move |_| {
+            let should_panic = first.swap(false, std::sync::atomic::Ordering::Relaxed);
+            let started = started.clone();
+            Box::pin(async move {
+                started.send(()).unwrap();
+                if should_panic {
+                    panic!("注入测速异常");
+                }
+                RaceResult {
+                    winner: Some(("104.18.0.1".parse().unwrap(), Duration::from_millis(4))),
+                    ..Default::default()
+                }
+            })
+        }));
+        let selector = EdgeSelect::new(network);
+        selector.configure(
+            Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap(),
+        );
+        tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(selector.status()["phase"], "failed");
+        assert!(selector.state.lock().job.is_none());
+        assert!(selector.state.lock().retry_at.is_some());
+        assert_eq!(selector.reselect("manual"), 0);
+        tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(selector.status()["phase"], "ready");
     }
 
     #[tokio::test]

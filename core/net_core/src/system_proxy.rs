@@ -377,6 +377,31 @@ mod pac {
         pending_evals: usize,
     }
 
+    /// 从入队到发布结果共用同一个守卫。任务未开始即被取消时也会释放名额并通知等待者。
+    struct FlightFinishGuard {
+        state: Arc<Mutex<PacState>>,
+        key: PacFlightKey,
+        flight: Arc<PacFlight>,
+        result: Option<ProxyChoice>,
+    }
+
+    impl Drop for FlightFinishGuard {
+        fn drop(&mut self) {
+            {
+                let mut state = self.state.lock();
+                state.pending_evals = state.pending_evals.saturating_sub(1);
+                if state
+                    .inflight
+                    .get(&self.key)
+                    .is_some_and(|existing| Arc::ptr_eq(existing, &self.flight))
+                {
+                    state.inflight.remove(&self.key);
+                }
+            }
+            self.flight.tx.send_replace(Some(self.result.take()));
+        }
+    }
+
     pub struct PacCoordinator {
         state: Arc<Mutex<PacState>>,
         /// 同一时刻严格串行执行一个 PAC，避免 CFRunLoop / JS 上下文并发抖动。
@@ -501,43 +526,20 @@ mod pac {
             };
 
             if let Some((flight_key, flight)) = start_flight {
-                let state = self.state.clone();
+                let finish = FlightFinishGuard {
+                    state: self.state.clone(),
+                    key: flight_key,
+                    flight,
+                    result: None,
+                };
                 let exec_semaphore = self.exec_semaphore.clone();
                 let limits = self.limits;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "多个调用方共享 PAC 查询，FlightFinishGuard 在预算内等阻塞任务收尾"
+                )]
                 tokio::spawn(async move {
-                    struct FlightFinishGuard {
-                        state: Arc<Mutex<PacState>>,
-                        flight_key: PacFlightKey,
-                        flight: Arc<PacFlight>,
-                        completed: bool,
-                    }
-
-                    impl Drop for FlightFinishGuard {
-                        fn drop(&mut self) {
-                            if self.completed {
-                                return;
-                            }
-                            {
-                                let mut guard = self.state.lock();
-                                guard.pending_evals = guard.pending_evals.saturating_sub(1);
-                                if guard
-                                    .inflight
-                                    .get(&self.flight_key)
-                                    .is_some_and(|existing| Arc::ptr_eq(existing, &self.flight))
-                                {
-                                    guard.inflight.remove(&self.flight_key);
-                                }
-                            }
-                            self.flight.tx.send_replace(Some(None));
-                        }
-                    }
-
-                    let mut finish_guard = FlightFinishGuard {
-                        state: state.clone(),
-                        flight_key: flight_key.clone(),
-                        flight: flight.clone(),
-                        completed: false,
-                    };
+                    let mut finish = finish;
 
                     // 排队等待串行执行许可也计入总超时预算。
                     let permit = match tokio::time::timeout_at(
@@ -571,26 +573,14 @@ mod pac {
                     let within_budget = Instant::now() < deadline;
                     let published = if within_budget { outcome } else { None };
 
-                    {
-                        let mut guard = state.lock();
-                        guard.pending_evals = guard.pending_evals.saturating_sub(1);
-                        if guard
-                            .inflight
-                            .get(&flight_key)
-                            .is_some_and(|existing| Arc::ptr_eq(existing, &flight))
-                        {
-                            guard.inflight.remove(&flight_key);
-                        }
-                        // 仅在成功、仍处于本次绝对超时预算内且失效代数一致时回填缓存；
-                        // 超预算迟到结果绝不写入成功缓存，也绝不把失败/超时缓存为 Direct。
+                    if let Some(choice) = &published {
+                        let mut guard = finish.state.lock();
+                        // 只回填预算内且未失效的成功结果。失败不会被记为直连。
                         let now = Instant::now();
-                        if let Some(choice) = &published
-                            && now < deadline
-                            && guard.generation == flight_key.generation
-                        {
-                            guard
-                                .entries
-                                .retain(|_, (_, at)| now.saturating_duration_since(*at) < limits.cache_ttl);
+                        if now < deadline && guard.generation == finish.key.generation {
+                            guard.entries.retain(|_, (_, at)| {
+                                now.saturating_duration_since(*at) < limits.cache_ttl
+                            });
                             if limits.max_entries > 0 {
                                 while guard.entries.len() >= limits.max_entries {
                                     if let Some(oldest_key) = guard
@@ -604,15 +594,12 @@ mod pac {
                                         break;
                                     }
                                 }
-                                guard
-                                    .entries
-                                    .insert(cache_key, (choice.clone(), now));
+                                guard.entries.insert(cache_key, (choice.clone(), now));
                             }
                         }
                     }
 
-                    finish_guard.completed = true;
-                    flight.tx.send_replace(Some(published));
+                    finish.result = published;
                 });
             }
 
@@ -750,6 +737,8 @@ mod linux {
     }
 }
 
+// 这里声明的是系统库的导入函数，不属于宿主可调用的导出。
+/// cbindgen:ignore
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple {
     use std::ffi::c_void;
@@ -1243,6 +1232,30 @@ mod tests {
         assert!(proxy_config("http", "", 7890).is_none());
         assert!(proxy_config("http", "127.0.0.1", 0).is_none());
         assert!(proxy_config("socks5", "127.0.0.1", 7891).is_some());
+    }
+
+    #[test]
+    fn pac_unpolled_driver_does_not_leave_a_pending_flight() {
+        use rama::futures::FutureExt;
+
+        let coord = PacCoordinator::new(PacLimits::default());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        {
+            let _entered = runtime.enter();
+            let waiter = coord.evaluate_with(
+                PacSpec::Url("http://pac.local/proxy.pac".into()),
+                format_target_url("example.test", 443),
+                |_, _, _, _| panic!("驱动任务不应开始执行"),
+            );
+            assert!(waiter.now_or_never().is_none());
+            assert_eq!(coord.inflight_len(), 1);
+        }
+        drop(runtime);
+        assert_eq!(coord.inflight_len(), 0);
+        assert_eq!(coord.pending_evals(), 0);
     }
 
     #[tokio::test]

@@ -1232,6 +1232,16 @@ mod ech_query_tests {
         let stats_before = DnsResolver::shared_cache_stats_in(&registry);
         assert_eq!(stats_before.resolver_count, 3);
         assert_eq!(stats_before.preferred_ip_count, 2);
+        let full = DnsResolver::shared_cache_snapshot_in(&registry, true);
+        assert_eq!(full.stats.resolver_count, 3);
+        assert_eq!(full.records.len(), 2);
+        assert!(full.records.iter().any(|r| r.host == "live-evicted.test"));
+        let summary = DnsResolver::shared_cache_snapshot_in(&registry, false);
+        assert!(summary.records.is_empty());
+        assert_eq!(
+            serde_json::to_value(summary.stats).unwrap(),
+            serde_json::to_value(full.stats).unwrap()
+        );
 
         // 同键再次查找 r1 时经 Weak 索引升级复用同一个实例，不重新构造。
         let r1_reused = DnsResolver::shared_with_policy_in(
@@ -1303,6 +1313,71 @@ mod ech_query_tests {
         let stats_after_drop = DnsResolver::shared_cache_stats_in(&registry);
         assert!(stats_after_drop.resolver_count <= 2);
         assert!(registry.lock().live.len() <= 2);
+    }
+
+    #[test]
+    fn dns_cache_snapshot_keeps_counts_records_and_ttl_consistent() {
+        let resolver = DnsResolver::empty(false);
+        let now = std::time::Instant::now();
+        let expires_at = now + Duration::from_millis(12345);
+        let addr = "192.0.2.8".parse().unwrap();
+        resolver.ip_cache.write().insert(
+            "a.test".into(),
+            CachedIpAddrs {
+                skipped_aaaa: false,
+                addrs: vec![addr, "2001:db8::8".parse().unwrap()],
+                expires_at,
+            },
+        );
+        resolver.ech_cache.write().insert(
+            "a.test".into(),
+            CachedEchConfig {
+                config: vec![1, 2, 3],
+                expires_at,
+            },
+        );
+        resolver
+            .ech_negative_cache
+            .write()
+            .insert("b.test".into(), expires_at);
+        resolver
+            .ech_negative_cache
+            .write()
+            .insert("expired.test".into(), now);
+        {
+            let mut state = resolver.route_state.write();
+            state
+                .preferred_host_ips
+                .insert("a.test".into(), CachedPreferredHostIp { addr, expires_at });
+            state.ip_rtt.insert(
+                addr,
+                CachedIpRtt {
+                    rtt_ms: 8,
+                    expires_at,
+                },
+            );
+        }
+        let mut full = DnsCacheSnapshot::default();
+        resolver.append_cache(&mut full, now, true);
+        let mut summary = DnsCacheSnapshot::default();
+        resolver.append_cache(&mut summary, now, false);
+        assert!(summary.records.is_empty());
+        let expected = serde_json::json!({
+            "resolver_count": 1, "host_count": 2, "ip_count": 1,
+            "ech_count": 1, "ech_negative_count": 1, "ip_rtt_count": 1,
+            "preferred_ip_count": 1,
+        });
+        assert_eq!(serde_json::to_value(full.stats).unwrap(), expected);
+        assert_eq!(serde_json::to_value(summary.stats).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(full.records).unwrap(),
+            serde_json::json!([
+                {"host":"a.test","kind":"ech","values":["AQID"],"ttl_ms":12345},
+                {"host":"a.test","kind":"ip","values":["192.0.2.8","2001:db8::8"],"ttl_ms":12345},
+                {"host":"a.test","kind":"preferred_ip","values":["192.0.2.8"],"ttl_ms":12345},
+                {"host":"b.test","kind":"ech_negative","values":[],"ttl_ms":12345},
+            ])
+        );
     }
 
     #[test]
@@ -1718,7 +1793,14 @@ pub struct LookupHostResult {
     pub ttl: Duration,
 }
 
-#[derive(Default, Clone, Copy)]
+/// 同一批活跃解析器的诊断快照。仅查询统计时不构造明细。
+#[derive(Default, serde::Serialize)]
+pub struct DnsCacheSnapshot {
+    pub stats: DnsCacheStats,
+    pub records: Vec<DnsCacheRecord>,
+}
+
+#[derive(Default, Clone, Copy, serde::Serialize)]
 pub struct DnsCacheStats {
     pub resolver_count: usize,
     pub host_count: usize,
@@ -1739,6 +1821,7 @@ impl DnsCacheStats {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct DnsCacheRecord {
     pub host: String,
     pub kind: &'static str,
@@ -2045,22 +2128,25 @@ impl DnsResolver {
     }
 
     fn shared_cache_stats_in(registry: &FlightMutex<SharedResolverRegistry>) -> DnsCacheStats {
+        Self::shared_cache_snapshot_in(registry, false).stats
+    }
+
+    pub fn shared_cache_snapshot_sync(include_records: bool) -> DnsCacheSnapshot {
+        Self::shared_cache_snapshot_in(Self::shared_registry(), include_records)
+    }
+
+    fn shared_cache_snapshot_in(
+        registry: &FlightMutex<SharedResolverRegistry>,
+        include_records: bool,
+    ) -> DnsCacheSnapshot {
+        // 只在取活跃引用时持有注册表锁，所有解析器采用同一时刻判定过期。
         let resolvers = registry.lock().collect_live(false);
-        let mut stats = DnsCacheStats {
-            resolver_count: resolvers.len(),
-            ..Default::default()
-        };
-        for resolver in &resolvers {
-            let item = resolver.cache_stats();
-            stats.host_count += item.host_count;
-            stats.ip_count += item.ip_count;
-            stats.ech_count += item.ech_count;
-            stats.ech_negative_count += item.ech_negative_count;
-            stats.ip_rtt_count += item.ip_rtt_count;
-            stats.preferred_ip_count += item.preferred_ip_count;
+        let now = std::time::Instant::now();
+        let mut snapshot = DnsCacheSnapshot::default();
+        for resolver in resolvers {
+            resolver.append_cache(&mut snapshot, now, include_records);
         }
-        drop(resolvers);
-        stats
+        snapshot
     }
 
     pub async fn shared_cache_stats() -> DnsCacheStats {
@@ -2109,17 +2195,7 @@ impl DnsResolver {
     }
 
     pub fn shared_cache_records_sync() -> Vec<DnsCacheRecord> {
-        Self::shared_cache_records_in(Self::shared_registry())
-    }
-
-    fn shared_cache_records_in(registry: &FlightMutex<SharedResolverRegistry>) -> Vec<DnsCacheRecord> {
-        let resolvers = registry.lock().collect_live(false);
-        let mut records = Vec::new();
-        for resolver in &resolvers {
-            records.extend(resolver.cache_records());
-        }
-        drop(resolvers);
-        records
+        Self::shared_cache_snapshot_sync(true).records
     }
 
     pub async fn shared_cache_records() -> Vec<DnsCacheRecord> {
@@ -2541,134 +2617,107 @@ impl DnsResolver {
     }
 
     pub fn cache_stats(&self) -> DnsCacheStats {
-        let now = std::time::Instant::now();
-        let mut hosts = HashSet::new();
-
-        let ip_count = {
-            let cache = self.ip_cache.read();
-            cache
-                .iter()
-                .filter(|(_, entry)| entry.expires_at > now)
-                .map(|(domain, _)| {
-                    hosts.insert(domain.clone());
-                })
-                .count()
-        };
-        let ech_count = {
-            let cache = self.ech_cache.read();
-            cache
-                .iter()
-                .filter(|(_, entry)| entry.expires_at > now)
-                .map(|(domain, _)| {
-                    hosts.insert(domain.clone());
-                })
-                .count()
-        };
-        let ech_negative_count = {
-            let cache = self.ech_negative_cache.read();
-            cache
-                .iter()
-                .filter(|(_, expires_at)| **expires_at > now)
-                .map(|(domain, _)| {
-                    hosts.insert(domain.clone());
-                })
-                .count()
-        };
-        let (preferred_ip_count, ip_rtt_count) = {
-            let state = self.route_state.read();
-            let preferred = state
-                .preferred_host_ips
-                .iter()
-                .filter(|(_, entry)| entry.expires_at > now)
-                .map(|(domain, _)| {
-                    hosts.insert(domain.clone());
-                })
-                .count();
-            let rtt = state
-                .ip_rtt
-                .values()
-                .filter(|entry| entry.expires_at > now)
-                .count();
-            (preferred, rtt)
-        };
-
-        DnsCacheStats {
-            resolver_count: 1,
-            host_count: hosts.len(),
-            ip_count,
-            ech_count,
-            ech_negative_count,
-            ip_rtt_count,
-            preferred_ip_count,
-        }
+        let mut snapshot = DnsCacheSnapshot::default();
+        self.append_cache(&mut snapshot, std::time::Instant::now(), false);
+        snapshot.stats
     }
 
     pub fn cache_records(&self) -> Vec<DnsCacheRecord> {
-        let now = std::time::Instant::now();
-        let mut records = Vec::new();
+        let mut snapshot = DnsCacheSnapshot::default();
+        self.append_cache(&mut snapshot, std::time::Instant::now(), true);
+        snapshot.records
+    }
 
+    fn append_cache(
+        &self,
+        snapshot: &mut DnsCacheSnapshot,
+        now: std::time::Instant,
+        include_records: bool,
+    ) {
+        let DnsCacheSnapshot { stats, records } = snapshot;
+        let start = records.len();
+        // 保留原有口径：域名在单个解析器内去重，RTT 只计数，不生成明细。
+        let mut hosts = HashSet::new();
+        stats.resolver_count += 1;
         {
             let cache = self.ip_cache.read();
             for (host, entry) in cache.iter() {
                 if entry.expires_at <= now {
                     continue;
                 }
-                records.push(DnsCacheRecord {
-                    host: host.clone(),
-                    kind: "ip",
-                    values: entry.addrs.iter().map(|addr| addr.to_string()).collect(),
-                    ttl_ms: Self::remaining_ttl_ms(entry.expires_at, now),
-                });
+                stats.ip_count += 1;
+                hosts.insert(host.clone());
+                if include_records {
+                    records.push(DnsCacheRecord {
+                        host: host.clone(),
+                        kind: "ip",
+                        values: entry.addrs.iter().map(|addr| addr.to_string()).collect(),
+                        ttl_ms: Self::remaining_ttl_ms(entry.expires_at, now),
+                    });
+                }
             }
         }
-
         {
             let cache = self.ech_cache.read();
             for (host, entry) in cache.iter() {
                 if entry.expires_at <= now {
                     continue;
                 }
-                records.push(DnsCacheRecord {
-                    host: host.clone(),
-                    kind: "ech",
-                    values: vec![STANDARD.encode(entry.config.as_slice())],
-                    ttl_ms: Self::remaining_ttl_ms(entry.expires_at, now),
-                });
+                stats.ech_count += 1;
+                hosts.insert(host.clone());
+                if include_records {
+                    records.push(DnsCacheRecord {
+                        host: host.clone(),
+                        kind: "ech",
+                        values: vec![STANDARD.encode(entry.config.as_slice())],
+                        ttl_ms: Self::remaining_ttl_ms(entry.expires_at, now),
+                    });
+                }
             }
         }
-
         {
             let cache = self.ech_negative_cache.read();
             for (host, expires_at) in cache.iter() {
                 if *expires_at <= now {
                     continue;
                 }
-                records.push(DnsCacheRecord {
-                    host: host.clone(),
-                    kind: "ech_negative",
-                    values: Vec::new(),
-                    ttl_ms: Self::remaining_ttl_ms(*expires_at, now),
-                });
+                stats.ech_negative_count += 1;
+                hosts.insert(host.clone());
+                if include_records {
+                    records.push(DnsCacheRecord {
+                        host: host.clone(),
+                        kind: "ech_negative",
+                        values: Vec::new(),
+                        ttl_ms: Self::remaining_ttl_ms(*expires_at, now),
+                    });
+                }
             }
         }
-
         {
             let state = self.route_state.read();
             for (host, entry) in state.preferred_host_ips.iter() {
                 if entry.expires_at <= now {
                     continue;
                 }
-                records.push(DnsCacheRecord {
-                    host: host.clone(),
-                    kind: "preferred_ip",
-                    values: vec![entry.addr.to_string()],
-                    ttl_ms: Self::remaining_ttl_ms(entry.expires_at, now),
-                });
+                stats.preferred_ip_count += 1;
+                hosts.insert(host.clone());
+                if include_records {
+                    records.push(DnsCacheRecord {
+                        host: host.clone(),
+                        kind: "preferred_ip",
+                        values: vec![entry.addr.to_string()],
+                        ttl_ms: Self::remaining_ttl_ms(entry.expires_at, now),
+                    });
+                }
             }
+            stats.ip_rtt_count += state
+                .ip_rtt
+                .values()
+                .filter(|entry| entry.expires_at > now)
+                .count();
         }
-
-        records.sort_by(|a, b| a.host.cmp(&b.host).then(a.kind.cmp(b.kind)));
-        records
+        stats.host_count += hosts.len();
+        records[start..].sort_by(|a, b| a.host.cmp(&b.host).then(a.kind.cmp(b.kind)));
     }
 
     fn remaining_ttl_ms(expires_at: std::time::Instant, now: std::time::Instant) -> u64 {

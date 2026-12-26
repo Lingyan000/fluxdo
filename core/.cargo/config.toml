@@ -1,3 +1,16 @@
+# 只检查工作区自己的库。FFI 所有权和异步任务错误必须修复，其他提示保持 Clippy 默认级别。
+[alias]
+lint-core = [
+    "clippy", "--locked", "--workspace", "--lib", "--no-deps", "--",
+    "-Dunsafe_op_in_unsafe_fn",
+    "-Dclippy::not_unsafe_ptr_arg_deref",
+    "-Dclippy::missing_safety_doc",
+    "-Dclippy::mem_forget",
+    "-Dclippy::await_holding_lock",
+    "-Dclippy::await_holding_refcell_ref",
+    "-Dclippy::let_underscore_future",
+]
+
 # C 依赖（aws-lc、BoringSSL 等）与 Rust 链接必须使用同一最低系统版本：
 # 否则 C 代码按本机 SDK 的新版本编译、Rust 按目标默认的旧版本链接，
 # 会出现 ___chkstk_darwin 等仅新系统提供的符号找不到。取值与 App 工程一致。

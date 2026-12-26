@@ -8,6 +8,10 @@
 //! 出站统一经 [`egress`]：选址（上游代理 / 系统代理 / DoH / 粘性 IP / Happy Eyeballs）
 //! 与 TLS 握手（BoringSSL，按模板复刻 ClientHello，可注入 ECH）在这里收口。
 
+// 生产任务优先交给 TaskGroup 或 JoinSet。已有独立所有者时在调用点说明退出约定。
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use serde::{Deserialize, Serialize};
@@ -18,9 +22,11 @@ pub mod h3_template;
 mod h3_probe;
 #[cfg(target_os = "linux")]
 pub mod linux_tls;
+mod cache_writer;
 pub mod cert;
 pub mod client;
 pub mod core;
+mod diagnostics;
 pub mod dns;
 pub mod ech_dns_policy;
 mod edge_select;
@@ -36,8 +42,10 @@ pub mod mirror;
 mod presets;
 pub mod probe;
 mod request_trace;
+mod route_key;
 mod session_cache;
 pub mod system_proxy;
+mod tasks;
 mod upload_timeout;
 #[cfg(all(test, target_os = "linux"))]
 mod android_revocation_tests;
@@ -50,6 +58,7 @@ pub mod upstream;
 mod ech_test_keys;
 
 pub use error::NetError;
+pub use route_key::network_route_key;
 
 /// Upstream proxy configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

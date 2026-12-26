@@ -3,11 +3,11 @@
 pub use graphviz_pure::CancelToken;
 use graphviz_pure::{Limits, render_dot};
 use std::borrow::Cow;
-use std::sync::Once;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
-static DISABLE_FILES: Once = Once::new();
+static DISABLE_FILES: OnceLock<()> = OnceLock::new();
 
 /// 解析器按 UTF-8 字节计数，兼容编辑器最多 50000 个 UTF-16 码元。
 pub const MAX_INPUT_BYTES: usize = 150_000;
@@ -62,7 +62,7 @@ pub fn render(source: &str, engine: &str, cancel: &CancelToken) -> Result<String
     if source.len() > MAX_INPUT_BYTES {
         return Err(String::new());
     }
-    DISABLE_FILES.call_once(|| {
+    DISABLE_FILES.get_or_init(|| {
         // 禁用 image、shapefile 和 HTML IMG 等本地文件探测。只影响此库，不改进程环境。
         graphviz_pure_core::usershape::set_server_name(Some("fluxdo"));
     });

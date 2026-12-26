@@ -32,7 +32,21 @@ def verify(folder, case, exit_code):
         checks['one_initial_dropped'] = network['dropped_datagrams'] == 1
     elif case == 'retry':
         checks['retry_received'] = network['issued_retries'] >= 1
-    elif case == 'reset':
+    elif case in ('reset', 'network-change'):
+        calibration = json.loads((folder / 'client/reset-calibration.json').read_text())
+        pending = calibration['pending']
+        changed = case == 'network-change'
+        epoch = pending['epoch'] + int(changed)
+
+        def expected(count):
+            return {'epoch': epoch, 'observations': count, 'ready': count == 2, 'error': None}
+
+        checks.update(
+            first_port_pending=pending['observations'] == 1 and not pending['ready'] and pending['error'] is None,
+            pending_reset=calibration['after_reset'] == expected(0 if changed else 1),
+            second_port_isolated=calibration['after_second_port'] == expected(1 if changed else 2),
+            calibrated=calibration['ready'] == expected(2),
+            ready_profile_retained=calibration['retained'] is True and calibration['after_ready_reset'] == expected(2))
         rounds = [r for r in requests if r.get('round') is not None and r['version'] == 'HTTP/3.0']
         checks['both_rounds_h3'] = {r['round'] for r in rounds} == {0, 1}
         checks['fresh_connections'] = len({r['connection_id'] for r in rounds}) == 2
@@ -67,11 +81,14 @@ def verify(folder, case, exit_code):
 
 
 def main():
+    scenarios = [('loss', '--drop-first-initial'), ('retry', '--require-retry'),
+                 ('blocked', '--block-quic'), ('reset', None), ('network-change', None),
+                 ('requests', None), ('post-loss', '--drop-post-response')]
     parser = argparse.ArgumentParser()
     parser.add_argument('--browser', required=True)
     parser.add_argument('--samples', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--case', action='append', choices=['loss','retry','blocked','reset','requests','post-loss'])
+    parser.add_argument('--case', action='append', choices=[case for case, _ in scenarios])
     parser.add_argument('--force-quic', action='store_true',
                         help='仅实验浏览器采样强制 QUIC，不能用作原生 WebView 可用性证据')
     args = parser.parse_args()
@@ -79,18 +96,18 @@ def main():
     binaries = root / 'core/target/debug/examples'
     suffix = '.exe' if os.name == 'nt' else ''
     results = []
-    for case, flag in [('loss', '--drop-first-initial'), ('retry', '--require-retry'),
-                       ('blocked', '--block-quic'), ('reset', None), ('requests', None),
-                       ('post-loss', '--drop-post-response')]:
+    for case, flag in scenarios:
         if args.case and case not in args.case:
             continue
         folder = args.output.resolve() / case
         (folder / 'server').mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
+        # 平台证书验证器从增量信任源加载实验 CA，限定在本场景的子进程内。
+        ca = str(folder / 'server/h3-ca.pem')
         env.update(FLUXDO_H3_OUTPUT=str(folder / 'client'),
                    FLUXDO_TCP_SAMPLES=str(args.samples.resolve()),
                    FLUXDO_H3_BROWSER=args.browser, FLUXDO_H3_NETWORK_SCENARIO=case,
-                   SSL_CERT_FILE=str(folder / 'server/h3-ca.pem'))
+                   SSL_CERT_FILE=ca, SSL_CERT_EXTRA_FILE=ca)
         env.pop('FLUXDO_H3_FORCE_QUIC', None)
         if args.force_quic:
             env['FLUXDO_H3_FORCE_QUIC'] = '1'

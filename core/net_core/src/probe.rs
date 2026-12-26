@@ -6,6 +6,7 @@
 //! 回环采样提供 TLS/TCP 与 H2 的参考字段，不代表任意公网目标的完整指纹，
 //! 真 ECH、QUIC/H3、会话恢复和目标相关行为必须另做对照。
 
+pub use crate::h3_probe::bind_h3_probe_proxy;
 use std::{
     convert::Infallible,
     sync::{
@@ -134,6 +135,11 @@ impl ProbeEndpoint {
             #[cfg(test)]
             test_before_handshake_delay: None,
         })
+    }
+
+    /// TLS 和 H3 探针共用当前身份的模板，监听器也据此判断关停请求的归属。
+    pub(crate) fn templates(&self) -> &Arc<FingerprintTemplates> {
+        &self.templates
     }
 
     #[cfg(test)]

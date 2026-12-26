@@ -10,6 +10,7 @@ use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
     io::{self, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
@@ -26,7 +27,10 @@ use rama::{
     extensions::ExtensionsRef,
     http::{
         Request,
-        proto::h2::{PseudoHeaderOrder, frame::{EarlyFrameCapture, StreamDependency}},
+        proto::h2::{
+            PseudoHeaderOrder,
+            frame::{EarlyFrame, EarlyFrameCapture, StreamDependency},
+        },
         proxy::mitm::{DefaultErrorResponse, HttpMitmRelay},
     },
     io::BridgeIo,
@@ -56,6 +60,7 @@ use tracing::{debug, info, warn};
 
 use crate::BoxStream;
 use crate::browser_tls;
+use crate::diagnostics::{SnapshotDetails, SnapshotScope};
 use crate::egress::{EGRESS_TLS_TIMEOUT, EgressConnector, HandshakeFailure};
 use crate::error::{NetError, Result};
 
@@ -210,18 +215,37 @@ struct TemplateMutableState {
     low_entropy_client_hints: Option<Vec<(String, String)>>,
     hello_hash: Option<u64>,
     generation: u64,
-    /// 当前采样会话的 TLS 握手来源代际：TLS 能力指纹变化或冷启动重采时递增，
-    /// 供同连接 HTTP 观察核对，拒绝已过期连接的迟到请求污染新握手状态。
-    active_hello_epoch: u64,
+    /// 同一 TLS 能力下也可能有新旧 WebView 的并发连接。握手逐条编号，
+    /// 只有身份变化才抬高下界，正常的同代并发请求仍然可以补齐采样。
+    latest_hello_epoch: u64,
+    first_valid_hello: u64,
+    latest_ua_hello: u64,
     /// 在采样发布锁内单调分配的持久化序号，防止并发采样任务逆序入队覆盖新快照。
     persist_seq: u64,
     hello_observations: u64,
     cache_state: &'static str,
     fetch_h2_priority: Option<H2FetchPriority>,
     hpack_indexing: Option<std::collections::BTreeMap<String, bool>>,
+    /// 每次发布更换缓存槽，旧读者即使较晚完成审计也不会写回新模板。
+    audit: Option<Arc<OnceLock<SnapshotDetails>>>,
     /// 冷启动载入的缓存模板。本进程重新采样校准完成前，业务请求继续按它回放，
     /// 不用采样途中被清空的半成品——否则启动时的连接按半成品建立，校准完又得重连。
     revalidating: Option<Arc<PreparedTemplate>>,
+}
+
+impl TemplateMutableState {
+    fn accepts_hello(&self, epoch: u64) -> bool {
+        (self.first_valid_hello..=self.latest_hello_epoch).contains(&epoch)
+    }
+
+    /// 导航和 fetch 可能分属两个请求，旧 UA 的编码策略和提示不能补齐新导航。
+    fn clear_request_sample(&mut self) {
+        self.fetch = None;
+        self.accept_language = None;
+        self.low_entropy_client_hints = None;
+        self.fetch_h2_priority = None;
+        self.hpack_indexing = None;
+    }
 }
 
 impl Default for TemplateMutableState {
@@ -238,12 +262,15 @@ impl Default for TemplateMutableState {
             low_entropy_client_hints: None,
             hello_hash: None,
             generation: 0,
-            active_hello_epoch: 0,
+            latest_hello_epoch: 0,
+            first_valid_hello: 0,
+            latest_ua_hello: 0,
             persist_seq: 0,
             hello_observations: 0,
             cache_state: "missing",
             fetch_h2_priority: None,
             hpack_indexing: None,
+            audit: None,
             revalidating: None,
         }
     }
@@ -253,6 +280,17 @@ impl Default for TemplateMutableState {
 struct PathWriterMeta {
     latest_instance_epoch: u64,
     last_written: (u64, u64),
+}
+
+/// 临时文件在提交前归写者所有，异常退出也不能留下半份模板。
+struct UncommittedFile<'a>(Option<&'a Path>);
+
+impl Drop for UncommittedFile<'_> {
+    fn drop(&mut self) {
+        if let Some(path) = self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 enum PersistOutcome {
@@ -392,15 +430,16 @@ impl PathWriter {
                 Err(err) => return PersistOutcome::Failed(err),
             }
         }
-        let Some((tmp_path, mut file)) = created else {
+        let Some((tmp_path, file)) = created else {
             return PersistOutcome::Failed(
                 last_err.unwrap_or_else(|| io::Error::other("failed to allocate temp file")),
             );
         };
 
+        let mut cleanup = UncommittedFile(Some(&tmp_path));
+        // 展开栈时先关闭文件再清理路径，兼容 Windows。
+        let mut file = file;
         if let Err(error) = file.write_all(&bytes).and_then(|_| file.flush()) {
-            drop(file);
-            let _ = std::fs::remove_file(&tmp_path);
             return PersistOutcome::Failed(error);
         }
         drop(file);
@@ -417,8 +456,6 @@ impl PathWriter {
         // 新实例 for_path 接管同一路径也必须拿 commit_lock，彻底消除校验与 rename 间窗口。
         let mut meta = self.commit_lock.lock();
         if Self::is_stale_locked(&meta, instance_epoch, write_seq) {
-            drop(meta);
-            let _ = std::fs::remove_file(&tmp_path);
             return PersistOutcome::SkippedStale;
         }
 
@@ -428,24 +465,19 @@ impl PathWriter {
             if let Some(hook) = hook
                 && let Err(error) = hook(&tmp_path, &self.path)
             {
-                drop(meta);
-                let _ = std::fs::remove_file(&tmp_path);
                 return PersistOutcome::Failed(error);
             }
         }
 
         match std::fs::rename(&tmp_path, &self.path) {
             Ok(()) => {
+                cleanup.0 = None;
                 if (instance_epoch, write_seq) > meta.last_written {
                     meta.last_written = (instance_epoch, write_seq);
                 }
                 PersistOutcome::Written
             }
-            Err(error) => {
-                drop(meta);
-                let _ = std::fs::remove_file(&tmp_path);
-                PersistOutcome::Failed(error)
-            }
+            Err(error) => PersistOutcome::Failed(error),
         }
     }
 }
@@ -469,6 +501,52 @@ struct PersistRuntime {
     last_persist: Mutex<Option<Instant>>,
 }
 
+/// 在交给运行时前就接管 running。未执行的阻塞任务被丢弃时也要唤醒两类等待者。
+struct PersistWorker {
+    persist: Arc<PersistRuntime>,
+    active: bool,
+}
+
+impl Drop for PersistWorker {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut queue = self.persist.queue.lock();
+        queue.running = false;
+        queue.pending = None;
+        queue.latest_finished_seq = queue.highest_enqueued_seq;
+        queue.last_status = PersistStatus::Failed("persist worker stopped".into());
+        self.persist.done_condvar.notify_all();
+        // 锁内发布失败，避免下一个写者的更新被旧序号覆盖。
+        self.persist.done_tx.send_replace(PersistCompletion {
+            seq: queue.latest_finished_seq,
+            status: queue.last_status.clone(),
+        });
+    }
+}
+
+/// 宿主、镜像探针与诊断导出共用的采样快照。协议审计详情保留可扩展的键。
+#[derive(serde::Serialize)]
+pub struct TemplateStatus {
+    pub ready: bool,
+    pub source: Option<&'static str>,
+    pub preset: Option<&'static str>,
+    pub user_agent: Option<String>,
+    pub tls_permute_extensions: Option<bool>,
+    pub fetch_headers_sampled: bool,
+    pub tls_observations: u64,
+    pub needs_revalidation: bool,
+    pub cache_state: &'static str,
+    pub cache_revision: &'static str,
+    pub runtime_identity: Option<String>,
+    pub fetch_h2_priority_sampled: bool,
+    pub system_proxy: bool,
+    pub h3: crate::h3_template::CalibrationStatus,
+    #[serde(flatten)]
+    pub details: SnapshotDetails,
+}
+
 /// 最近一次镜像的 WebView 握手与 HTTP 层特征，作为网关（dio）回放的模板。
 ///
 /// 配置了缓存路径时落盘，冷启动即可回放，不必等 WebView 再经过一次镜像。
@@ -481,8 +559,8 @@ pub struct FingerprintTemplates {
     state: Mutex<TemplateMutableState>,
     /// 读侧不可变快照：请求热路径仅 `Arc::clone`，零深拷贝与零连接身份重算。
     published: RwLock<PublishedSnapshots>,
-    capability_audit: RwLock<Option<(u64, serde_json::Value)>>,
-    persist: Option<Arc<PersistRuntime>>,
+    cache_path: Option<PathBuf>,
+    persist: OnceLock<Arc<PersistRuntime>>,
     #[cfg(test)]
     test_h3_revision: Mutex<Option<u64>>,
 }
@@ -496,8 +574,8 @@ impl Default for FingerprintTemplates {
             runtime_identity: None,
             state: Mutex::new(TemplateMutableState::default()),
             published: RwLock::new(PublishedSnapshots::default()),
-            capability_audit: RwLock::new(None),
-            persist: None,
+            cache_path: None,
+            persist: OnceLock::new(),
             #[cfg(test)]
             test_h3_revision: Mutex::new(None),
         }
@@ -595,9 +673,29 @@ impl FingerprintTemplates {
         preset_id: Option<&str>,
         runtime_identity: Option<&str>,
     ) -> Result<Self> {
+        let templates = Self::prepare_runtime_selection(
+            cache_path,
+            platform,
+            user_agent,
+            preset_id,
+            runtime_identity,
+        )
+        .map_err(NetError::Parse)?;
+        templates.activate_persistence();
+        Ok(templates)
+    }
+
+    /// 准备期只读缓存。证书、解析器或监听端口可能仍会失败，此时旧实例仍有写入权。
+    pub(crate) fn prepare_runtime_selection(
+        cache_path: Option<PathBuf>,
+        platform: &str,
+        user_agent: Option<&str>,
+        preset_id: Option<&str>,
+        runtime_identity: Option<&str>,
+    ) -> std::result::Result<Self, String> {
         if let Some(id) = preset_id {
             let preset = crate::presets::by_id(id)
-                .ok_or_else(|| NetError::Parse(format!("Unknown fingerprint preset: {id}")))?;
+                .ok_or_else(|| format!("Unknown fingerprint preset: {id}"))?;
             info!("Pinned fingerprint preset: {id}");
             let prepared = Arc::new(PreparedTemplate::new(preset));
             return Ok(Self {
@@ -623,18 +721,17 @@ impl FingerprintTemplates {
         platform: &str,
         user_agent: Option<&str>,
     ) -> Self {
-        Self::with_runtime_profile(cache_path, platform, user_agent, None)
+        let templates = Self::with_runtime_profile(cache_path, platform, user_agent, None);
+        templates.activate_persistence();
+        templates
     }
 
-    fn with_runtime_profile(
-        cache_path: Option<PathBuf>,
-        platform: &str,
-        user_agent: Option<&str>,
-        runtime_identity: Option<&str>,
-    ) -> Self {
-        let preset = crate::presets::select(platform, user_agent)
-            .map(|preset| Arc::new(PreparedTemplate::new(preset)));
-        let persist = cache_path.as_ref().map(|path| {
+    /// 仅在配置生效时登记路径与领取写入代际，失败的准备过程不占用全局写入器。
+    pub(crate) fn activate_persistence(&self) {
+        let Some(path) = &self.cache_path else {
+            return;
+        };
+        self.persist.get_or_init(|| {
             let (writer, instance_epoch) = PathWriter::for_path(path.clone());
             let (done_tx, _) = watch::channel(PersistCompletion::default());
             Arc::new(PersistRuntime {
@@ -646,15 +743,25 @@ impl FingerprintTemplates {
                 last_persist: Mutex::new(None),
             })
         });
+    }
+
+    fn with_runtime_profile(
+        cache_path: Option<PathBuf>,
+        platform: &str,
+        user_agent: Option<&str>,
+        runtime_identity: Option<&str>,
+    ) -> Self {
+        let preset = crate::presets::select(platform, user_agent)
+            .map(|preset| Arc::new(PreparedTemplate::new(preset)));
         let templates = Self {
             preset,
             runtime_identity: runtime_identity.map(str::to_owned),
-            persist,
+            cache_path,
             ..Self::default()
         };
 
         let mut loaded_reason = "missing";
-        let cached = cache_path.as_ref().and_then(|path| {
+        let cached = templates.cache_path.as_ref().and_then(|path| {
             if std::fs::metadata(path).ok()?.len() > 256 * 1024 {
                 loaded_reason = "oversized";
                 warn!("Ignore oversized fingerprint template cache");
@@ -768,6 +875,7 @@ impl FingerprintTemplates {
         state: &mut TemplateMutableState,
         reset_h3: bool,
     ) -> Option<(u64, Arc<PreparedTemplate>)> {
+        state.audit = None;
         let captured = self.build_captured_locked(state);
         let effective = if self.pinned {
             self.preset.clone()
@@ -786,7 +894,18 @@ impl FingerprintTemplates {
         };
         {
             let mut published = self.published.write();
-            if reset_h3 {
+            // 同 UA 的引擎也可能变更 H2 设置或 TLS 顺序策略。仅请求头变化
+            // 不改变连接身份，仍可复用已有的 TCP 连接。
+            let transport_changed = published
+                .effective
+                .as_ref()
+                .zip(effective.as_ref())
+                .is_some_and(|(old, new)| {
+                    old.is_calibrated()
+                        && new.is_calibrated()
+                        && old.connection_identity() != new.connection_identity()
+                });
+            if reset_h3 || transport_changed {
                 self.h3.reset();
                 #[cfg(test)]
                 {
@@ -807,12 +926,12 @@ impl FingerprintTemplates {
     }
 
     fn reset_persist_throttle(&self) {
-        if let Some(persist) = &self.persist {
+        if let Some(persist) = self.persist.get() {
             *persist.last_persist.lock() = None;
         }
     }
 
-    /// 记录一次真实完成的 TLS 握手，返回该连接归属的采样握手代际 `hello_epoch`。
+    /// 记录一次真实完成的 TLS 握手，返回该连接专属的握手序号 `hello_epoch`。
     /// 同一连接后续的 HTTP 观察应携带该代际，防止已过期连接的迟到请求污染新握手状态。
     pub fn record_hello(&self, hello: &ClientHello) -> u64 {
         if self.pinned {
@@ -824,6 +943,8 @@ impl FingerprintTemplates {
             let mut state = self.state.lock();
             let first_in_process = state.hello_observations == 0;
             state.hello_observations += 1;
+            state.latest_hello_epoch += 1;
+            let hello_epoch = state.latest_hello_epoch;
             let mut reset_throttle = false;
             // 同 UA 的引擎更新/实验变化也要重新比较本次进程内的两次握手。
             // 不把旧缓存的一次握手算作本次校准，也允许过去的乱序策略恢复为固定顺序。
@@ -831,13 +952,9 @@ impl FingerprintTemplates {
                 state.tls_permute_extensions = None;
                 state.h2 = None;
                 state.h2_signature = None;
-                state.fetch = None;
-                state.accept_language = None;
-                state.low_entropy_client_hints = None;
-                state.fetch_h2_priority = None;
-                state.hpack_indexing = None;
+                state.clear_request_sample();
                 state.generation += 1;
-                state.active_hello_epoch += 1;
+                state.first_valid_hello = hello_epoch;
                 reset_throttle = true;
             }
             let old_hash = state.hello_hash.replace(hash);
@@ -845,18 +962,18 @@ impl FingerprintTemplates {
             if old_hash != Some(hash) {
                 need_h3_reset = true;
                 state.generation += 1;
-                state.active_hello_epoch += 1;
+                state.first_valid_hello = hello_epoch;
                 // 不把新 TLS 与旧 H2/头模板拼成未采集过的组合。
                 if old_hash.is_some() {
+                    if state.revalidating.take().is_some() {
+                        state.cache_state = "tls_profile_changed";
+                    }
+                    state.hello_observations = 1;
                     state.h2 = None;
                     state.h2_signature = None;
-                    state.fetch = None;
-                    state.accept_language = None;
+                    state.clear_request_sample();
                     state.user_agent = None;
                     state.tls_permute_extensions = None;
-                    state.low_entropy_client_hints = None;
-                    state.fetch_h2_priority = None;
-                    state.hpack_indexing = None;
                     reset_throttle = true;
                 }
             } else if !first_in_process
@@ -872,7 +989,6 @@ impl FingerprintTemplates {
             }
             state.source = TemplateSource::Sampled;
             state.hello = Some(hello.clone());
-            let hello_epoch = state.active_hello_epoch;
             let candidate = self.republish_locked_with_h3_reset(&mut state, need_h3_reset);
             (hello_epoch, reset_throttle, candidate)
         };
@@ -912,7 +1028,7 @@ impl FingerprintTemplates {
         if self.pinned || !candidate.is_calibrated() {
             return;
         }
-        let Some(persist) = self.persist.as_ref().cloned() else {
+        let Some(persist) = self.persist.get().cloned() else {
             return;
         };
 
@@ -951,31 +1067,29 @@ impl FingerprintTemplates {
             }
         };
 
-        match is_async {
-            Ok(handle) => {
-                if !should_drive {
-                    return;
-                }
+        if should_drive {
+            let worker = PersistWorker {
+                persist,
+                active: true,
+            };
+            if let Ok(handle) = is_async {
                 // 异步运行时内一律在锁外 spawn_blocking 串行落盘，绝不阻塞 worker 线程；
                 // 首次完整采样与测试可通过 `flush_persist().await` 显式等待落盘确认。
-                handle.spawn_blocking(move || Self::drain_persist_queue(&persist));
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "PersistWorker 独立完成落盘并通知所有等待者"
+                )]
+                handle.spawn_blocking(move || Self::drain_persist_queue(worker));
+            } else {
+                Self::drain_persist_queue(worker);
             }
-            Err(_) => {
-                // 无 Tokio 运行时的同步调用（如冷启动同步入口）：
-                // 若当前无活跃写者则直接驱动落盘；若已有写者在途或已有更新序号排队，
-                // 必须经 Condvar 等到本 `seq`（或更新版本）真正落盘完成后再返回，并记录真实写盘状态。
-                if should_drive {
-                    Self::drain_persist_queue(&persist);
-                } else if let Some(target_seq) = wait_target {
-                    if let PersistStatus::Failed(message) =
-                        Self::wait_persist_sync(&persist, target_seq)
-                    {
-                        warn!(
-                            "Synchronous wait for fingerprint template persist failed (seq={target_seq}): {message}"
-                        );
-                    }
-                }
-            }
+        } else if is_async.is_err()
+            && let Some(target_seq) = wait_target
+            && let PersistStatus::Failed(message) = Self::wait_persist_sync(&persist, target_seq)
+        {
+            warn!(
+                "Synchronous wait for fingerprint template persist failed (seq={target_seq}): {message}"
+            );
         }
     }
 
@@ -989,7 +1103,8 @@ impl FingerprintTemplates {
         queue.last_status.clone()
     }
 
-    fn drain_persist_queue(persist: &PersistRuntime) {
+    fn drain_persist_queue(mut worker: PersistWorker) {
+        let persist = &worker.persist;
         loop {
             let item = {
                 let mut queue = persist.queue.lock();
@@ -997,15 +1112,20 @@ impl FingerprintTemplates {
                     Some(item) => item,
                     None => {
                         queue.running = false;
+                        worker.active = false;
                         persist.done_condvar.notify_all();
                         return;
                     }
                 }
             };
             let (seq, candidate) = item;
-            let outcome = persist
-                .writer
-                .write_template(persist.instance_epoch, seq, &candidate);
+            // 单次写盘失败走正常的完成通知，后续已经排队的新快照仍可继续落盘。
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                persist
+                    .writer
+                    .write_template(persist.instance_epoch, seq, &candidate)
+            }))
+            .unwrap_or_else(|_| PersistOutcome::Failed(io::Error::other("persist panicked")));
             let status = match outcome {
                 PersistOutcome::Written => {
                     // 只有原子 rename 真正成功后才开启 60s 写盘节流。
@@ -1050,7 +1170,7 @@ impl FingerprintTemplates {
     /// 显式同步等待本实例当前已排队的写盘任务完成并传播真实写盘结果。
     /// 若写入失败绝不吞错，返回 `Err` 以便同步调用方感知并重试。
     pub fn flush_persist_sync(&self) -> io::Result<()> {
-        let Some(persist) = &self.persist else {
+        let Some(persist) = self.persist.get() else {
             return Ok(());
         };
         let target = persist.queue.lock().highest_enqueued_seq;
@@ -1066,7 +1186,7 @@ impl FingerprintTemplates {
     /// 显式等待本实例当前已排队的异步模板写盘任务完成并返回真实写盘结果。
     /// 若写入失败绝不伪报成功，返回 `Err` 以便调用方感知并允许后续重试。
     pub async fn flush_persist(&self) -> io::Result<()> {
-        let Some(persist) = &self.persist else {
+        let Some(persist) = self.persist.get() else {
             return Ok(());
         };
         let target = persist.queue.lock().highest_enqueued_seq;
@@ -1150,7 +1270,7 @@ impl FingerprintTemplates {
         let candidate = {
             let mut state = self.state.lock();
             if let Some(expected) = expected_hello_epoch
-                && state.active_hello_epoch != expected
+                && !state.accepts_hello(expected)
             {
                 return;
             }
@@ -1248,14 +1368,36 @@ impl FingerprintTemplates {
             None
         };
 
-        let candidate = {
+        let (candidate, ua_changed) = {
             let mut state = self.state.lock();
             if let Some(expected) = expected_hello_epoch
-                && state.active_hello_epoch != expected
+                && !state.accepts_hello(expected)
             {
                 return;
             }
             let mut changed = false;
+            let ua_changed = state
+                .user_agent
+                .as_ref()
+                .zip(next_ua.as_ref())
+                .is_some_and(|(old, new)| old != new);
+            if next_ua.is_some() {
+                let epoch = expected_hello_epoch.unwrap_or(state.latest_hello_epoch);
+                if ua_changed && epoch < state.latest_ua_hello {
+                    return;
+                }
+                state.latest_ua_hello = state.latest_ua_hello.max(epoch);
+                if ua_changed {
+                    state.first_valid_hello = epoch;
+                }
+            }
+            if ua_changed {
+                state.generation += 1;
+                state.clear_request_sample();
+                if state.revalidating.take().is_some() {
+                    state.cache_state = "user_agent_changed";
+                }
+            }
 
             if let Some((h2, sig)) = next_h2 {
                 let diff = state.h2_signature.as_ref() != sig.as_ref();
@@ -1268,14 +1410,11 @@ impl FingerprintTemplates {
                     changed = true;
                 }
             }
-            if let Some(ua) = next_ua {
-                if state.user_agent.as_deref().is_some_and(|old| old != ua) {
-                    state.generation += 1;
-                }
-                if state.user_agent.as_deref() != Some(ua.as_str()) {
-                    state.user_agent = Some(ua);
-                    changed = true;
-                }
+            if let Some(ua) = next_ua
+                && state.user_agent.as_deref() != Some(ua.as_str())
+            {
+                state.user_agent = Some(ua);
+                changed = true;
             }
             if let Some(priority) = next_fetch_priority {
                 if state.fetch_h2_priority.as_ref().is_some_and(|old| old != &priority) {
@@ -1318,8 +1457,8 @@ impl FingerprintTemplates {
                 }
             }
 
-            if changed {
-                self.republish_locked(&mut state)
+            let candidate = if changed {
+                self.republish_locked_with_h3_reset(&mut state, ua_changed)
             } else {
                 self.published
                     .read()
@@ -1330,9 +1469,13 @@ impl FingerprintTemplates {
                         state.persist_seq = state.persist_seq.wrapping_add(1).max(1);
                         (state.persist_seq, candidate)
                     })
-            }
+            };
+            (candidate, ua_changed)
         };
 
+        if ua_changed {
+            self.reset_persist_throttle();
+        }
         if let Some((seq, candidate)) = candidate {
             self.maybe_persist_candidate(seq, candidate);
         }
@@ -1397,7 +1540,7 @@ impl FingerprintTemplates {
 
     #[cfg(test)]
     pub(crate) fn test_set_before_rename(&self, hook: Option<BeforeRenameHook>) {
-        if let Some(persist) = &self.persist {
+        if let Some(persist) = self.persist.get() {
             *persist.writer.before_rename.lock() = hook;
         }
     }
@@ -1418,77 +1561,79 @@ impl FingerprintTemplates {
 
     /// 供宿主查询的模板状态：是否可回放、采样时的 UA。
     pub fn status_json(&self) -> String {
-        // 状态反映采样本身：重新校准期间不拿缓存模板冒充已就绪
+        serde_json::to_string(&self.status_snapshot(SnapshotScope::Status))
+            .expect("模板状态应可序列化")
+    }
+
+    pub(crate) fn status_snapshot(&self, scope: SnapshotScope) -> TemplateStatus {
+        // 与发布时按相同顺序取锁，保证采样字段、审计槽和模板来自同一次发布。
+        let mut state = self.state.lock();
+        // 状态反映采样本身：重新校准期间不拿缓存模板冒充已就绪。
         let template = if self.pinned {
             self.preset.clone()
         } else {
             self.prepared_captured_snapshot()
                 .or_else(|| self.preset.clone())
         };
-        let capabilities = template.as_ref().map(|template| {
-            let mut cached = self.capability_audit.write();
-            if cached
-                .as_ref()
-                .is_none_or(|(generation, _)| *generation != template.generation)
-            {
-                *cached = Some((
-                    template.generation,
-                    browser_tls::selected_capability_audit(
-                        &template.hello,
-                        template.tls_permute_extensions == Some(true),
-                    ),
-                ));
-            }
-            cached.as_ref().unwrap().1.clone()
+        let audit = state.audit.get_or_insert_with(Default::default).clone();
+        let hpack_indexing = if audit.get().is_none() {
+            state.hpack_indexing.clone()
+        } else {
+            None
+        };
+        let user_agent = match scope {
+            SnapshotScope::Status => state.user_agent.clone(),
+            SnapshotScope::Diagnostics => None,
+        };
+        let tls_permute_extensions = state.tls_permute_extensions;
+        let fetch_headers_sampled = state.low_entropy_client_hints.is_some();
+        let hello_observations = state.hello_observations;
+        let cache_state = state.cache_state;
+        let fetch_h2_priority_sampled = state.fetch_h2_priority.is_some();
+        let h3 = self.h3.status_snapshot(scope);
+        drop(state);
+
+        // 首次审计和其他读者等待审计完成时，都不占用采样锁。
+        let details = audit.get_or_init(|| {
+            let capabilities = template.as_ref().map(|template| {
+                browser_tls::selected_capability_audit(
+                    &template.hello,
+                    template.tls_permute_extensions == Some(true),
+                )
+            });
+            SnapshotDetails::new(serde_json::json!({
+                "tls_capabilities": capabilities,
+                "coverage": ["tls_client_hello", "h2_initial_frames", "h2_pseudo_order", "fetch_header_presence"],
+                "hpack_indexing": hpack_indexing,
+                // 本地校准不代表已验证业务请求协议、端到端一致性或站点放行。
+                "verification_scope": {
+                    "h3_template": "local_two_origin_calibration",
+                    "business_request_protocol": "per_connection_logs",
+                    "cf_acceptance": "not_verified",
+                },
+                "not_verified": ["hpack_encoding", "navigation_priority", "quic_h3_end_to_end", "cf_acceptance"],
+            }))
         });
-        let (
+        TemplateStatus {
+            // 预置回退不能代替真实采样，否则宿主会跳过后台探针。
+            ready: template
+                .as_ref()
+                .is_some_and(|template| template.source.id().is_none() && template.is_calibrated()),
+            source: template.as_ref().map(|template| template.source.name()),
+            preset: template.as_ref().and_then(|template| template.source.id()),
             user_agent,
             tls_permute_extensions,
             fetch_headers_sampled,
-            hello_observations,
+            tls_observations: hello_observations,
+            needs_revalidation: !self.pinned && hello_observations < 2,
             cache_state,
+            cache_revision: cache_revision_str(),
+            runtime_identity: self.runtime_identity.clone(),
             fetch_h2_priority_sampled,
-            hpack_indexing,
-        ) = {
-            let state = self.state.lock();
-            (
-                state.user_agent.clone(),
-                state.tls_permute_extensions,
-                state.low_entropy_client_hints.is_some(),
-                state.hello_observations,
-                state.cache_state,
-                state.fetch_h2_priority.is_some(),
-                state.hpack_indexing.clone(),
-            )
-        };
-        serde_json::json!({
-            // ready 仅表示真实采样就绪，不能因有预置而跳过后台探针。
-            "ready": template.as_ref().is_some_and(|template| template.source.id().is_none() && template.is_calibrated()),
-            "source": template.as_ref().map(|template| template.source.name()),
-            "preset": template.as_ref().and_then(|template| template.source.id()),
-            "user_agent": user_agent,
-            "tls_permute_extensions": tls_permute_extensions,
-            "fetch_headers_sampled": fetch_headers_sampled,
-            "tls_observations": hello_observations,
-            "needs_revalidation": !self.pinned && hello_observations < 2,
-            "cache_state": cache_state,
-            "cache_revision": cache_revision_str(),
-            "runtime_identity": self.runtime_identity,
-            "tls_capabilities": capabilities,
-            "h3": self.h3.status(),
-            "coverage": ["tls_client_hello", "h2_initial_frames", "h2_pseudo_order", "fetch_header_presence"],
-            "fetch_h2_priority_sampled": fetch_h2_priority_sampled,
-            "hpack_indexing": hpack_indexing,
-            // 本地 H3 模板就绪不等于业务请求协议、端到端一致性或站点放行已验证。
-            "verification_scope": {
-                "h3_template": "local_two_origin_calibration",
-                "business_request_protocol": "per_connection_logs",
-                "cf_acceptance": "not_verified",
-            },
-            "not_verified": ["hpack_encoding", "navigation_priority", "quic_h3_end_to_end", "cf_acceptance"],
-            "system_proxy": crate::system_proxy::configured(),
-        })
-        .to_string()
+            system_proxy: crate::system_proxy::configured(),
+            h3,
+            details: details.clone(),
+        }
     }
 }
 
@@ -1511,7 +1656,14 @@ impl FingerprintTemplate {
         }
         // Linux 是否改走系统 TLS 取决于是否完成校准
         self.is_calibrated().hash(&mut hasher);
-        serde_json::to_vec(&(&self.early_frames, &self.pseudo_order))
+        // SETTINGS ACK 由对端帧到达时机决定，回放器也会跳过它。保留原始采样，
+        // 仅在判定连接身份时忽略确认帧，避免同一浏览器反复淘汰连接和 H3 模板。
+        let frames: Vec<_> = self
+            .early_frames
+            .iter()
+            .filter(|frame| !matches!(frame, EarlyFrame::Settings(s) if s.flags.is_ack()))
+            .collect();
+        serde_json::to_vec(&(frames, &self.pseudo_order))
             .ok()
             .hash(&mut hasher);
         hasher.finish()
@@ -1781,14 +1933,12 @@ impl MirrorRelay {
                             built.connector_data
                         }
                     };
-                    let handshake =
-                        tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
-                            let handshake = this.tls.handshake(
-                                BridgeIo(ingress_input, egress),
-                                Some(connector_data),
-                            );
-                            tokio::time::timeout(EGRESS_TLS_TIMEOUT, handshake).await
-                        }));
+                    let handshake = crate::tasks::spawn_child(async move {
+                        let handshake = this
+                            .tls
+                            .handshake(BridgeIo(ingress_input, egress), Some(connector_data));
+                        tokio::time::timeout(EGRESS_TLS_TIMEOUT, handshake).await
+                    });
                     let outcome = handshake.await.map_err(|e| {
                         HandshakeFailure::abort(NetError::Proxy(format!(
                             "Mirror handshake task: {e}"
@@ -1960,6 +2110,59 @@ mod profile_tests {
             "../tests/fixtures/chrome156_linux_do_hello.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn audit_is_shared_until_sample_or_hpack_changes() {
+        // 从无预置模板的状态开始，避免平台预置和采样的审计恰好相同。
+        let templates = FingerprintTemplates::default();
+        let empty = templates.status_snapshot(SnapshotScope::Status);
+        let reference = crate::presets::by_id("ios-safari18").unwrap();
+        templates.record_hello(&reference.hello);
+        let mut request = Request::builder()
+            .version(rama::http::Version::HTTP_2)
+            .header("user-agent", "Fixture-WebKit/1")
+            .header("sec-fetch-mode", "cors")
+            .body(())
+            .unwrap();
+        request.extensions_mut().insert(reference.early_frames);
+        request.extensions_mut().insert(reference.pseudo_order);
+        templates.observe_request(&request);
+        let full = templates.status_snapshot(SnapshotScope::Status);
+        templates
+            .h3
+            .activity(templates.h3.epoch(), 10001, "tcp_requests");
+        let diagnostic = templates.status_snapshot(SnapshotScope::Diagnostics);
+        assert_eq!(full.user_agent.as_deref(), Some("Fixture-WebKit/1"));
+        assert!(diagnostic.user_agent.is_none());
+        assert!(std::ptr::eq(full.details.json(), diagnostic.details.json()));
+        assert_ne!(full.details.json(), empty.details.json());
+        assert_eq!(
+            serde_json::json!(diagnostic.h3)["activity"]["10001"]["tcp_requests"],
+            1
+        );
+        let fields: serde_json::Value = serde_json::from_str(full.details.json()).unwrap();
+        let native = serde_json::json!(full);
+        assert!(fields["tls_capabilities"].is_object());
+        assert_eq!(native["tls_capabilities"], fields["tls_capabilities"]);
+        assert!(!native.as_object().unwrap().contains_key("details"));
+
+        let header = hpack_probe_header_names()
+            .into_iter()
+            .find(|name| name.as_str() != "user-agent")
+            .unwrap();
+        let mut value = rama::http::HeaderValue::from_static("probe");
+        value.set_hpack_indexing(Some(true));
+        request.headers_mut().insert(header.clone(), value);
+        templates.observe_probe_hpack(&request);
+        let current = templates.status_snapshot(SnapshotScope::Diagnostics);
+        let updated: serde_json::Value = serde_json::from_str(current.details.json()).unwrap();
+        assert_eq!(updated["hpack_indexing"][header.as_str()], true);
+        assert!(serde_json::json!(full)["hpack_indexing"].is_null());
+        assert_eq!(
+            full.user_agent,
+            templates.status_snapshot(SnapshotScope::Status).user_agent
+        );
     }
 
     #[test]
@@ -2471,6 +2674,267 @@ mod profile_tests {
     }
 
     #[test]
+    fn ua_change_invalidates_h3_and_request_fields_before_the_next_fetch() {
+        let reference = crate::presets::by_id("android-webview133").unwrap();
+        let templates = FingerprintTemplates::new(None);
+        let epoch = templates.record_hello(&reference.hello);
+        templates.record_hello(&reference.hello);
+        let mut request = Request::builder()
+            .version(rama::http::Version::HTTP_2)
+            .header("user-agent", "UA-A")
+            .header("accept-language", "zh-CN")
+            .header("accept-encoding", "br")
+            .header("sec-ch-ua", "old")
+            .body(())
+            .unwrap();
+        request.extensions_mut().insert(reference.early_frames);
+        request.extensions_mut().insert(reference.pseudo_order);
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        templates.observe_probe_hpack_for_epoch(&request, epoch);
+        let before = templates.prepared_snapshot().unwrap();
+        assert!(before.is_calibrated());
+        assert!(before.hpack_indexing.is_some());
+        assert!(before.fetch_h2_priority.is_some());
+        let h3_epoch = templates.h3.epoch();
+        templates.test_set_h3_revision(Some(7));
+        templates.h3.connection_failure(h3_epoch, 10001, "旧轮次");
+        templates.observe_request_for_epoch(&request, epoch);
+        assert_eq!(templates.h3.epoch(), h3_epoch);
+        assert_eq!(
+            templates.current_pool_identity(Some("UA-A"), true).1,
+            Some(7)
+        );
+
+        request.headers_mut().clear();
+        request
+            .headers_mut()
+            .insert("user-agent", "UA-B".parse().unwrap());
+        templates.observe_request_for_epoch(&request, epoch);
+        let nav = templates.prepared_snapshot().unwrap();
+        assert_eq!(templates.h3.epoch(), h3_epoch + 1);
+        assert!(templates.h3.status()["error"].is_null());
+        assert_eq!(templates.current_pool_identity(Some("UA-A"), true).1, None);
+        assert_eq!(nav.user_agent.as_deref(), Some("UA-B"));
+        assert!(!nav.is_calibrated());
+        assert!(nav.accept_language.is_none());
+        assert!(nav.accept_encoding.is_none());
+        assert!(nav.low_entropy_client_hints.is_none());
+        assert!(nav.fetch_header_order.is_empty());
+        assert!(nav.fetch_h2_priority.is_none());
+        assert!(nav.hpack_indexing.is_none());
+        templates
+            .h3
+            .connection_failure(h3_epoch, 10001, "旧连接迟到");
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        let after = templates.prepared_snapshot().unwrap();
+        assert!(after.is_calibrated());
+        assert!(after.accept_language.is_none());
+        assert_eq!(after.connection_identity(), before.connection_identity());
+        assert_eq!(templates.h3.epoch(), h3_epoch + 1);
+        assert!(templates.h3.status()["error"].is_null());
+    }
+
+    #[test]
+    fn older_connections_cannot_roll_back_ua_with_the_same_tls_profile() {
+        let reference = crate::presets::by_id("android-webview133").unwrap();
+        let templates = FingerprintTemplates::new(None);
+        let first = templates.record_hello(&reference.hello);
+        let latest = templates.record_hello(&reference.hello);
+        let mut request = Request::builder()
+            .version(rama::http::Version::HTTP_2)
+            .header("user-agent", "UA-A")
+            .body(())
+            .unwrap();
+        request.extensions_mut().insert(reference.early_frames);
+        request.extensions_mut().insert(reference.pseudo_order);
+        templates.observe_request_for_epoch(&request, latest);
+        templates.observe_probe_fetch_for_epoch(&request, first);
+        let original = templates.prepared_snapshot().unwrap();
+        assert!(original.is_calibrated());
+
+        let mut other = Request::builder()
+            .header("user-agent", "UA-B")
+            .body(())
+            .unwrap();
+        other.extensions_mut().insert(original.early_frames.clone());
+        other.extensions_mut().insert(original.pseudo_order.clone());
+        templates.observe_probe_fetch_for_epoch(&other, first);
+        assert!(Arc::ptr_eq(
+            &original,
+            &templates.prepared_snapshot().unwrap()
+        ));
+
+        let next = templates.record_hello(&reference.hello);
+        templates.observe_probe_fetch_for_epoch(&other, next);
+        let current = templates.prepared_snapshot().unwrap();
+        assert_eq!(current.user_agent.as_deref(), Some("UA-B"));
+        let h3_epoch = templates.h3.epoch();
+        templates.observe_probe_fetch_for_epoch(&request, latest);
+        // 即使旧连接的请求碰巧也带了新 UA，仍不允许它发布迟到的 HPACK 观察。
+        request
+            .headers_mut()
+            .insert("user-agent", "UA-B".parse().unwrap());
+        templates.observe_probe_hpack_for_epoch(&request, first);
+        assert!(Arc::ptr_eq(
+            &current,
+            &templates.prepared_snapshot().unwrap()
+        ));
+        assert_eq!(templates.h3.epoch(), h3_epoch);
+    }
+
+    #[test]
+    fn settings_ack_timing_keeps_h2_connections_and_h3_calibration() {
+        let reference: FingerprintTemplate = serde_json::from_str(include_str!(
+            "../tests/fixtures/chromium99_linux_probe.json"
+        ))
+        .unwrap();
+        let templates = FingerprintTemplates::new(None);
+        templates.record_hello(&reference.hello);
+        let epoch = templates.record_hello(&reference.hello);
+        let mut request = Request::builder()
+            .header("user-agent", "same-UA")
+            .body(())
+            .unwrap();
+        let with_ack = reference.early_frames;
+        let mut raw = serde_json::to_value(&with_ack).unwrap();
+        let ack = raw.as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(ack["Settings"]["flags"], 1);
+        let without_ack: EarlyFrameCapture = serde_json::from_value(raw).unwrap();
+        request.extensions_mut().insert(reference.pseudo_order);
+        request.extensions_mut().insert(without_ack.clone());
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        templates.test_set_h3_revision(Some(9));
+        let key = templates.current_pool_identity(Some("same-UA"), true);
+        let h3_epoch = templates.h3.epoch();
+        assert_eq!(key.1, Some(9));
+        for frames in [with_ack, without_ack] {
+            let count = frames.as_slice().len();
+            request.extensions_mut().insert(frames);
+            templates.observe_probe_fetch_for_epoch(&request, epoch);
+            let current = templates.prepared_snapshot().unwrap();
+            assert_eq!(current.early_frames.as_slice().len(), count);
+            assert_eq!(templates.current_pool_identity(Some("same-UA"), true), key);
+            assert_eq!(templates.h3.epoch(), h3_epoch);
+        }
+    }
+
+    #[test]
+    fn frozen_ua_with_changed_h2_rotates_pool_identity_and_h3() {
+        let a = crate::presets::by_id("android-webview133").unwrap();
+        let b = crate::presets::by_id("ios-safari18").unwrap();
+        let templates = FingerprintTemplates::new(None);
+        templates.record_hello(&a.hello);
+        let epoch = templates.record_hello(&a.hello);
+        let mut request = Request::builder()
+            .header("user-agent", "frozen")
+            .body(())
+            .unwrap();
+        request.extensions_mut().insert(a.early_frames);
+        request.extensions_mut().insert(a.pseudo_order);
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        let first = templates.current_pool_identity(Some("frozen"), false).0;
+        let h3_epoch = templates.h3.epoch();
+        templates.test_set_h3_revision(Some(3));
+        request.extensions_mut().insert(b.early_frames);
+        request.extensions_mut().insert(b.pseudo_order);
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        let (second, h3) = templates.current_pool_identity(Some("frozen"), true);
+        assert!(first.is_some() && second.is_some());
+        assert_ne!(first, second);
+        assert_eq!(h3, None);
+        assert_eq!(templates.h3.epoch(), h3_epoch + 1);
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        assert_eq!(templates.h3.epoch(), h3_epoch + 1);
+
+        templates.record_hello(&b.hello);
+        let status = templates.status_snapshot(SnapshotScope::Status);
+        assert_eq!(status.tls_observations, 1);
+        assert!(status.needs_revalidation);
+        assert!(!status.ready);
+    }
+
+    #[test]
+    fn observed_ua_mismatch_retires_unknown_startup_cache_before_second_hello() {
+        let path = std::env::temp_dir().join(format!("fluxdo-ua-{}.json", uuid_for_test()));
+        let mut cached = crate::presets::by_id("android-webview133").unwrap();
+        cached.cache_revision = Some(cache_revision());
+        cached.user_agent = Some("cached-A".into());
+        cached.tls_permute_extensions = Some(true);
+        cached.low_entropy_client_hints = Some(Vec::new());
+        std::fs::write(&path, serde_json::to_vec(&cached).unwrap()).unwrap();
+        let templates = FingerprintTemplates::new(Some(path.clone()));
+        std::fs::remove_file(&path).unwrap();
+        let epoch = templates.record_hello(&cached.hello);
+        assert_eq!(templates.snapshot().unwrap().source, TemplateSource::Cached);
+        let mut request = Request::builder()
+            .header("user-agent", "runtime-B")
+            .body(())
+            .unwrap();
+        request.extensions_mut().insert(cached.early_frames);
+        request.extensions_mut().insert(cached.pseudo_order);
+        templates.observe_request_for_epoch(&request, epoch);
+        let now = templates.prepared_snapshot().unwrap();
+        assert_eq!(now.user_agent.as_deref(), Some("runtime-B"));
+        assert!(!now.is_calibrated());
+        assert_eq!(
+            templates.status_snapshot(SnapshotScope::Status).cache_state,
+            "user_agent_changed"
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn ua_change_persists_new_fetch_without_waiting_for_the_throttle() {
+        let path = std::env::temp_dir().join(format!("fluxdo-ua-save-{}.json", uuid_for_test()));
+        let reference = crate::presets::by_id("android-webview133").unwrap();
+        let templates = FingerprintTemplates::new(Some(path.clone()));
+        templates.record_hello(&reference.hello);
+        let epoch = templates.record_hello(&reference.hello);
+        let mut request = Request::builder()
+            .header("user-agent", "UA-A")
+            .body(())
+            .unwrap();
+        request.extensions_mut().insert(reference.early_frames);
+        request.extensions_mut().insert(reference.pseudo_order);
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        let saved = || -> FingerprintTemplate {
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        assert_eq!(saved().user_agent.as_deref(), Some("UA-A"));
+        let h3_epoch = templates.h3.epoch();
+        request
+            .headers_mut()
+            .insert("accept-language", "en-US".parse().unwrap());
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        assert_eq!(templates.h3.epoch(), h3_epoch);
+        request.headers_mut().remove("accept-language");
+        request
+            .headers_mut()
+            .insert("user-agent", "UA-B".parse().unwrap());
+        templates.observe_probe_fetch_for_epoch(&request, epoch);
+        let fresh = saved();
+        assert_eq!(fresh.user_agent.as_deref(), Some("UA-B"));
+        assert!(fresh.accept_language.is_none());
+        drop(templates);
+
+        // 同 UA 也要在观察到不同 TLS 能力时立刻停止回放旧缓存。
+        let templates = FingerprintTemplates::new(Some(path.clone()));
+        assert_eq!(templates.snapshot().unwrap().source, TemplateSource::Cached);
+        let updated = crate::presets::by_id("ios-safari18").unwrap();
+        templates.record_hello(&updated.hello);
+        assert!(templates.captured_snapshot().is_none());
+        assert!(matches!(
+            templates.snapshot().map(|t| t.source),
+            None | Some(TemplateSource::Builtin(_))
+        ));
+        assert_eq!(
+            templates.status_snapshot(SnapshotScope::Status).cache_state,
+            "tls_profile_changed"
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn first_field_none_to_some_publishes_new_snapshot_and_header_only_changes_keep_identity() {
         let reference = crate::presets::by_id("android-webview133").unwrap();
         let templates = FingerprintTemplates::new(None);
@@ -2586,6 +3050,61 @@ mod profile_tests {
     }
 
     #[tokio::test]
+    async fn persist_panic_notifies_waiters_cleans_temp_and_allows_retry() {
+        let dir = std::env::temp_dir().join(format!("fluxdo-persist-panic-{}", uuid_for_test()));
+        let path = dir.join("template.json");
+        let templates = FingerprintTemplates::new(Some(path.clone()));
+        let mut template = crate::presets::by_id("android-webview133").unwrap();
+        template.user_agent = Some("UA-Retry".into());
+        template.tls_permute_extensions = Some(true);
+        template.low_entropy_client_hints = Some(Vec::new());
+        let candidate = Arc::new(PreparedTemplate::new(template));
+        templates.test_set_before_rename(Some(Arc::new(|_, _| panic!("注入写盘异常"))));
+        templates.maybe_persist_candidate(1, candidate.clone());
+        let limit = Duration::from_secs(3);
+        let error = tokio::time::timeout(limit, templates.flush_persist())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(error.to_string().contains("persist panicked"));
+        assert!(templates.flush_persist_sync().is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        templates.test_set_before_rename(None);
+        templates.maybe_persist_candidate(2, candidate);
+        tokio::time::timeout(limit, templates.flush_persist())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(path.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropped_persist_worker_releases_pending_waiters() {
+        let templates =
+            FingerprintTemplates::new(Some(std::env::temp_dir().join(uuid_for_test().to_string())));
+        let persist = templates.persist.get().unwrap().clone();
+        {
+            let mut queue = persist.queue.lock();
+            queue.running = true;
+            queue.highest_enqueued_seq = 2;
+        }
+        drop(PersistWorker {
+            persist: persist.clone(),
+            active: true,
+        });
+        assert!(!persist.queue.lock().running);
+        assert!(templates.flush_persist_sync().is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), templates.flush_persist())
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn stale_core_writer_cannot_overwrite_newer_core_and_rename_failure_retries_without_throttle() {
         let dir = std::env::temp_dir().join(format!(
             "fluxdo-mirror-persist-race-{}-{}",
@@ -2610,7 +3129,7 @@ mod profile_tests {
         // 1. rename 失败时不开启 60s 节流，清理临时文件，并允许下一次采样立即重试落盘成功。
         let templates = FingerprintTemplates::new(Some(path.clone()));
         let fail_once = Arc::new(AtomicBool::new(true));
-        *templates.persist.as_ref().unwrap().writer.before_rename.lock() = Some(Arc::new({
+        *templates.persist.get().unwrap().writer.before_rename.lock() = Some(Arc::new({
             let fail_once = fail_once.clone();
             move |_, _| {
                 if fail_once.swap(false, Ordering::AcqRel) {
@@ -2665,7 +3184,7 @@ mod profile_tests {
         let release_before_commit = Arc::new(std::sync::Barrier::new(2));
         *old_core
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -2686,7 +3205,7 @@ mod profile_tests {
         // 清理钩子，由新 Core 接管同一路径并完成落盘。
         *old_core
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -2751,7 +3270,14 @@ mod profile_tests {
         let epoch_b = templates.record_hello(&safari.hello);
         let epoch_b_2 = templates.record_hello(&safari.hello);
         assert_ne!(epoch_a, epoch_b);
-        assert_eq!(epoch_b, epoch_b_2);
+        assert!(epoch_b < epoch_b_2);
+        // 两条同代连接都能继续补齐采样，代际边界前的连接 A 已失效。
+        {
+            let state = templates.state.lock();
+            assert!(!state.accepts_hello(epoch_a));
+            assert!(state.accepts_hello(epoch_b));
+            assert!(state.accepts_hello(epoch_b_2));
+        }
 
         // 连接 A 的 HTTP 观察迟到（反向交付：A hello -> B hello -> A HTTP -> B HTTP）
         let mut req_a = Request::builder()
@@ -2852,7 +3378,7 @@ mod profile_tests {
         let release = Arc::new(std::sync::Barrier::new(2));
         *templates
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -2873,7 +3399,7 @@ mod profile_tests {
         entered.wait();
         *templates
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -2942,7 +3468,7 @@ mod profile_tests {
         let release = Arc::new(std::sync::Barrier::new(2));
         *templates
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -2965,7 +3491,7 @@ mod profile_tests {
         entered.wait();
         *templates
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -3071,7 +3597,7 @@ mod profile_tests {
         assert!(
             throttled
                 .persist
-                .as_ref()
+                .get()
                 .unwrap()
                 .last_persist
                 .lock()
@@ -3084,7 +3610,7 @@ mod profile_tests {
         let release3 = Arc::new(std::sync::Barrier::new(2));
         *throttled
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
@@ -3107,13 +3633,13 @@ mod profile_tests {
         entered3.wait();
         *throttled
             .persist
-            .as_ref()
+            .get()
             .unwrap()
             .writer
             .before_commit_lock
             .lock() = None;
         // 恢复处于 60s 节流窗口内的状态，此时 latest_finished_seq == 1 且 seq=3 在途！
-        *throttled.persist.as_ref().unwrap().last_persist.lock() = Some(Instant::now());
+        *throttled.persist.get().unwrap().last_persist.lock() = Some(Instant::now());
 
         let seq2_done = Arc::new(AtomicBool::new(false));
         let t_seq2 = std::thread::spawn({
