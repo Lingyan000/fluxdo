@@ -39,6 +39,9 @@ on:
       - 'tool/ci/bridge_mobile.test.mjs'
       - 'tool/ci/changed_paths.mjs'
       - 'tool/flutterw.dart'
+      - 'tool/_cli_ui.dart'
+      - 'tool/package_patch.dart'
+      - 'tool/package_patches/**'
       - 'tool/_native_artifacts.dart'
       - 'tool/_workspace_cli.dart'
       - 'tool/project_tasks.dart'
@@ -159,6 +162,10 @@ jobs:
         with:
           flutter-version: '3.50.3'
           cache: true
+      # 新检出只有桥接工具的依赖，先准备 flutterw 导入的应用依赖。
+      - &prepare_core_tests
+        name: 准备 Flutter 回归依赖和本地化
+        run: dart tool/project_prep.dart test
       - name: 用已验证的 Release 核心运行 Flutter 回归
         timeout-minutes: 15
         run: dart tool/bridge/test_core.dart "${{ steps.release_library.outputs.path }}"
@@ -284,6 +291,7 @@ jobs:
       - name: 验证 C ABI 启停与 FRB 查询共享同一核心
         run: dart tool/bridge/run_probe.dart
       - *flutter
+      - *prepare_core_tests
       - name: 用探针构建的 Debug 核心运行 Flutter 回归
         timeout-minutes: 15
         run: dart tool/bridge/test_core.dart core/target/debug/libfluxdo_core.so

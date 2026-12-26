@@ -143,6 +143,16 @@ void main() {
       final run = steps.singleWhere(
         (step) => (step['run'] as String? ?? '').startsWith('$command '),
       );
+      final flutter = steps.singleWhere(
+        (step) => step['uses']?.startsWith('subosito/flutter-action@') == true,
+      );
+      final prepare = steps.singleWhere(
+        (step) => step['run'] == 'dart tool/project_prep.dart test',
+      );
+      expect(steps.indexOf(prepare), greaterThan(steps.indexOf(flutter)));
+      expect(steps.indexOf(prepare), lessThan(steps.indexOf(run)));
+      expect(prepare['if'], isNull);
+      expect(prepare['continue-on-error'], isNot(true));
       expect(run['continue-on-error'], isNot(true));
       expect(run['if'], isNull);
       if (job == 'probe') {
