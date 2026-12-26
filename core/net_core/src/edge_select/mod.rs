@@ -915,6 +915,8 @@ impl ProbeNetwork {
                     ProbeFailure::Timeout
                 } else if crate::error::is_route_unreachable(error.as_ref()) {
                     ProbeFailure::Offline
+                } else if crate::error::is_local_refusal(error.as_ref()) {
+                    ProbeFailure::Refused
                 } else {
                     ProbeFailure::Rejected
                 }
