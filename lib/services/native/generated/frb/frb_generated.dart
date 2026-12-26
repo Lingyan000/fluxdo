@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
-        stem: 'UNKNOWN',
+        stem: 'fluxdo_core',
         ioDirectory: '../../core/fluxdo_core/target/release/',
         webPrefix: 'pkg/',
         wasmBindgenName: 'wasm_bindgen',

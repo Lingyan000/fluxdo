@@ -500,14 +500,15 @@ void main() {
     expect(find.text('12.50 LDC'), findsOneWidget);
     expect(find.text('LD士多 · seller'), findsOneWidget);
     expect(payment.payments, 0);
-    expect(
-      tester
-          .widget<AppSheetScaffold>(find.byType(AppSheetScaffold))
-          .showDragHandle,
-      isTrue,
-    );
+    final sheet = tester.widget<AppSheetScaffold>(find.byType(AppSheetScaffold));
+    expect(sheet.style, AppSheetStyle.card);
+    expect(sheet.showDragHandle, isFalse);
     expect(find.byType(PinInput), findsOneWidget);
     await snapshot(tester, 'payment');
+    await tester.drag(find.text('12.50 LDC'), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(PinInput), findsOneWidget);
+    expect(payment.payments, 0);
     await tester.tap(
       findMaterialTooltip(
         tester.element(find.byType(Scaffold).first).l10n.common_cancel,

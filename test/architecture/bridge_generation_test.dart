@@ -37,6 +37,49 @@ void main() {
   List<String> sync({required bool check}) =>
       syncOutputs(outputs, root: root, temp: temp, check: check);
 
+  test('FRB 离线与完整元数据生成相同库名，保留其他字段的差异', () {
+    Map<String, dynamic> metadata(List<String> names) => {
+      'packages': [
+        {
+          'targets': [
+            {
+              'name': 'worker',
+              'kind': ['rlib'],
+            },
+            for (final name in names)
+              {
+                'name': name,
+                'kind': ['cdylib', 'staticlib'],
+              },
+          ],
+        },
+      ],
+    };
+    const offline =
+        "ExternalLibraryLoaderConfig(\n  stem: 'UNKNOWN',\n  ioDirectory: 'UNKNOWN',\n)";
+    const online =
+        "ExternalLibraryLoaderConfig(\n  stem: 'test_core',\n  ioDirectory: 'UNKNOWN',\n)";
+    final workspace = metadata(['test-core']);
+    expect(resolveFrbLibraryStem(offline, workspace), online);
+    expect(resolveFrbLibraryStem(online, workspace), online);
+    for (final invalid in [
+      metadata([]),
+      metadata(['a', 'b']),
+      metadata(['other']),
+    ]) {
+      expect(
+        () => resolveFrbLibraryStem(online, invalid),
+        throwsFormatException,
+      );
+    }
+    for (final invalid in ['', online + offline]) {
+      expect(
+        () => resolveFrbLibraryStem(invalid, workspace),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('统一检查一次列出缺失、过期和多余的文件，不修改任一产物', () {
     put(bindingPath, 'old');
     put(frbEntry, generated);

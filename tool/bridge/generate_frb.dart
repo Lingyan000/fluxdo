@@ -7,6 +7,20 @@ import 'outputs.dart';
 import 'toolchain.dart';
 
 Future<Map<String, String>> generateFrb(Directory temp) async {
+  final metadata = await Process.run('cargo', [
+    'metadata',
+    '--locked',
+    '--no-deps',
+    '--format-version',
+    '1',
+    '--manifest-path',
+    'core/Cargo.toml',
+  ], stdoutEncoding: utf8);
+  if (metadata.exitCode != 0) {
+    throw StateError('无法读取核心工作区元数据 ${metadata.stderr}');
+  }
+  final workspace =
+      jsonDecode(metadata.stdout as String) as Map<String, dynamic>;
   // FRB 必须从 crate 的 src 推导 Rust 模块名。单独生成到未挂载的临时子目录，
   // 保持模块文件名不变，并且不改写当前构建使用的 frb_generated.rs。
   final rustDir = File(frbRustPath).parent.createTempSync('bridge_tmp_');
@@ -66,7 +80,9 @@ Future<Map<String, String>> generateFrb(Directory temp) async {
     return {
       frbRustPath: rust.readAsStringSync(),
       for (final entry in files.entries)
-        '$frbDartDir/${entry.key}': entry.value.readAsStringSync(),
+        '$frbDartDir/${entry.key}': entry.key == 'frb_generated.dart'
+            ? resolveFrbLibraryStem(entry.value.readAsStringSync(), workspace)
+            : entry.value.readAsStringSync(),
       frbExportsPath:
           '${const JsonEncoder.withIndent("  ").convert(symbols)}\n',
       '$frbDartDir/runtime_symbols.g.dart': [
