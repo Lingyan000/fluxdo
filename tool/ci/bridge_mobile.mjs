@@ -15,8 +15,9 @@ export function mobileMatrix(paths) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const {GITHUB_EVENT_NAME: event, BASE_SHA: base, HEAD_SHA: head, GITHUB_OUTPUT: output} = process.env;
-  const matrix = mobileMatrix(changedPaths({event, base, head}));
+  const {GITHUB_EVENT_NAME: event, GITHUB_REF_TYPE: refType, BASE_SHA: base, HEAD_SHA: head, GITHUB_OUTPUT: output} = process.env;
+  // 发布标签始终验收两端，即使重推标签时有可供比较的旧提交。
+  const matrix = mobileMatrix(refType === 'tag' ? null : changedPaths({event, base, head}));
   console.log(JSON.stringify(matrix));
   if (output) {
     appendFileSync(output, `matrix=${JSON.stringify(matrix)}\nhas_mobile=${matrix.include.length > 0}\n`);

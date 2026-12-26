@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 export function plan(paths, all = false) {
   const shared = path => /^(?:\.github\/|tool\/|packages\/|lib\/|test\/|assets\/)/.test(path) ||
     /^(?:pubspec\.(?:yaml|lock)|mise\.toml|analysis_options\.yaml|\.gitmodules|AGENTS\.md)$/.test(path) || path.startsWith('.agents/');
-  const mobile = path => /^(?:packages\/(?:qjs|fluxdo_plugin_runtime)\/|lib\/modules\/metaverse\/plugin\/runtime\/|test\/fixtures\/metaverse\/sdk\/|tool\/(?:ci|plugin_tools)\/)/.test(path) ||
+  const mobile = path => /^(?:packages\/(?:qjs|fluxdo_plugin_runtime)\/|lib\/modules\/metaverse\/plugin\/runtime\/|test\/fixtures\/metaverse\/sdk\/|tool\/plugin_tools\/)/.test(path) ||
     path === '.github/workflows/plugin-mobile-smoke.yaml' || path === 'mise.toml';
   return {
     desktop: all || paths.some(path => shared(path) || /^(?:android|ios|macos|windows|linux)\//.test(path)),

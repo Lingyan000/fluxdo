@@ -154,9 +154,11 @@ Windows、Linux 和 Android 将 `llvm-readobj` 加入 PATH，Android 可直接�
 cargo test --locked --release -p fluxdo_net --lib -- ffi:: host_callback:: log:: tasks:: core::tests::
 ```
 
-GitHub Actions 的 **Native bridge** 工作流在相关 PR 和推送中执行 Linux Debug 与 Release 回归。移动端按 [宿主输入](../ci/bridge_mobile.json) 选择模拟器。Android 或 iOS 的宿主源码和构建配置改动只追加对应平台，共用冒烟脚本、核心加载器或两端宿主同时改动会追加两端。只改通用 Rust 实现或网络业务代码时，模拟器不启动。
+GitHub Actions 的 **Native bridge** 工作流在相关 PR 和分支推送中校验绑定、检查正式移动宿主配置，并复用 Linux 探针的 Debug 库执行 Flutter 回归。同一 PR 的新检查会替换整次旧运行。同一分支连续推送时，Linux 探针和各端模拟器分别取消重复任务，避免后一次推送没有改动某个宿主时漏掉该端的验证。
 
-PR 比较分支与共同祖先之间的差异，推送比较前后两份快照。删除和重命名会保留原路径。首次推送缺少基线时两端都执行。选择 **Run workflow** 可手动验证五端，无需发布标签、生产签名或上传权限。移动端在临时目录创建独立的测试宿主，复用正式 Dart 加载器和绑定。
+移动端按[宿主输入](../ci/bridge_mobile.json)选择模拟器。PR 比较分支与共同祖先之间的差异，推送比较前后两份快照。删除和重命名会保留原路径。单端宿主、构建配置或模拟器脚本改动只追加对应平台。共用冒烟脚本、核心加载器或两端宿主同时改动，以及首次推送缺少基线时，都会检查两端。只改通用 Rust 实现、网络业务、工作流或分流规则时，模拟器不启动。
+
+推送 `v*` 标签或选择 **Run workflow** 会额外验证 Linux、Windows 和 macOS 的 Release 库，并运行两个移动端模拟器。手动验收独立运行，无需发布标签、生产签名或上传权限。移动端在临时目录创建独立的测试宿主，复用正式 Dart 加载器和绑定。每端模拟器启动和测试共用 10 分钟，Release 核心编译和设备包构建单独计时。
 
 - Android 在 x86_64 模拟器安装测试签名的 Release APK，使用正式 Kotlin 入口初始化 JNI，检查应用进程返回的结果。
 - iOS 检查未签名的设备 Release Runner，再把模拟器架构的 Release 静态库链接到 Flutter 调试宿主中执行集成测试。

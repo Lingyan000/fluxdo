@@ -111,11 +111,3 @@ void main() {
 }
 DART
 (cd "$host" && flutter pub get)
-device="$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
-devices = json.load(sys.stdin)["devices"]
-print(next(d["udid"] for runtime, rows in devices.items() if ".iOS-" in runtime
-           for d in rows if d["name"].startswith("iPhone")))
-')"
-xcrun simctl bootstatus "$device" -b
-(cd "$host" && flutter test --no-pub -d "$device" integration_test/bridge_test.dart)

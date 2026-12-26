@@ -79,14 +79,56 @@ void main() {
   final workflow = loadYaml(
     File('.github/workflows/native-bridge.yaml').readAsStringSync(),
   );
-  test('原生桥接 PR 和推送覆盖真实核心套件与移动端宿主输入', () {
-    final mobile = jsonDecode(
-      File('tool/ci/bridge_mobile.json').readAsStringSync(),
+  final hosts = jsonDecode(
+    File('tool/ci/bridge_mobile.json').readAsStringSync(),
+  );
+
+  test('日常桥接保留绑定和探针，手动验收和发版覆盖桌面三端', () {
+    final build = loadYaml(
+      File('.github/workflows/build.yaml').readAsStringSync(),
     );
+    expect(workflow['on'], contains('workflow_dispatch'));
+    expect(workflow['on']['push']['tags'], build['on']['push']['tags']);
+    final jobs = workflow['jobs'];
+    expect(jobs['ffi']['if'], isNull);
+    expect(jobs['probe']['if'], isNull);
+    expect(
+      jobs['release']['if'],
+      "github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'",
+    );
+    expect(
+      jobs['release']['strategy']['matrix']['os'],
+      unorderedEquals(['ubuntu-24.04', 'windows-2022', 'macos-15']),
+    );
+  });
+
+  test('PR 整体替换，分支推送仅取消同类探针或同平台的过期任务', () {
+    final workflowGroup = workflow['concurrency'];
+    expect(workflowGroup['cancel-in-progress'], isTrue);
+    expect(
+      workflowGroup['group'],
+      contains('github.event.pull_request.number || github.run_id'),
+    );
+    final jobs = workflow['jobs'];
+    for (final job in ['probe', 'mobile']) {
+      final concurrency = jobs[job]['concurrency'];
+      expect(concurrency['cancel-in-progress'], isTrue);
+      expect(
+        concurrency['group'],
+        contains(
+          "github.event_name == 'push' && github.ref_type == 'branch' "
+          '&& github.ref || github.run_id',
+        ),
+      );
+    }
+    expect(jobs['mobile']['concurrency']['group'], contains('matrix.platform'));
+  });
+
+  test('原生桥接 PR 和推送覆盖真实核心套件与移动端宿主输入', () {
     final inputs = [
       ...regression.discoverCoreTests(Directory('test')),
-      ...(mobile['shared'] as List).cast<String>(),
-      for (final row in mobile['platforms'])
+      ...(hosts['shared'] as List).cast<String>(),
+      for (final row in hosts['platforms'])
         ...(row['inputs'] as List).cast<String>(),
     ];
     for (final trigger in ['pull_request', 'push']) {
@@ -133,6 +175,29 @@ void main() {
       contains('fromJSON(needs.mobile_changes.outputs.matrix)'),
     );
     expect(mobile['continue-on-error'], isNot(true));
+  });
+
+  test('先构建移动宿主，再给各端模拟器单独设置十分钟超时', () {
+    final steps = workflow['jobs']['mobile']['steps'] as List;
+    for (final row in hosts['platforms']) {
+      final platform = row['platform'];
+      final script = 'tool/bridge/${platform}_smoke.sh';
+      expect(row['inputs'], contains(script));
+      expect(File(script).existsSync(), isTrue);
+      final build = steps.singleWhere(
+        (step) => (step['run'] as String? ?? '').contains(
+          'bash tool/bridge/mobile_smoke.sh $platform',
+        ),
+      );
+      final run = steps.singleWhere(
+        (step) => (step['run'] ?? step['with']?['script']) == 'bash $script',
+      );
+      expect(steps.indexOf(build), lessThan(steps.indexOf(run)));
+      expect(build['if'], "matrix.platform == '$platform'");
+      expect(run['if'], build['if']);
+      expect(run['timeout-minutes'], 10);
+      expect(run['continue-on-error'], isNot(true));
+    }
   });
 
   test('探针和发布检查复用各自的核心库，Flutter 回归必须成功', () {

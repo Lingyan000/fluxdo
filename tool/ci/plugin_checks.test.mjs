@@ -33,6 +33,12 @@ test('设备壳覆盖运行时、实际 SDK 输入与测试脚本，普通 UI �
   assert.equal(plan(['lib/modules/metaverse/plugin/ui/metaverse_widget_library.dart']).mobile, false);
   assert.deepEqual(plan([], true), {desktop:true, mobile:true});
 });
+test('桥接分流和冒烟脚本只触发插件桌面检查', () => {
+  const bridge = ['.github/workflows/native-bridge.yaml', 'tool/ci/bridge_mobile.mjs',
+    'tool/ci/bridge_mobile.json', 'tool/bridge/mobile_smoke.sh', 'tool/bridge/ios_smoke.sh'];
+  assert.deepEqual(plan(bridge), {desktop:true, mobile:false});
+  assert.equal(plan([...bridge, 'packages/qjs/src/qjs.c']).mobile, true);
+});
 test('PR 比较共同祖先，push 比较快照；无基线与手动运行完整检查', () => {
   const calls=[];
   const git=args => { calls.push(args); return 'old.dart\0new.dart\0'; };
