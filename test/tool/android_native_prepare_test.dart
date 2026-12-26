@@ -138,6 +138,12 @@ void main(List<String> args) {
   final output = File('target/aarch64-linux-android/release/libfluxdo_core.so');
   output.parent.createSync(recursive: true);
   output.writeAsStringSync('test native library');
+  final resource = File('net_core/presets/sample name.json');
+  resource.parent.createSync(recursive: true);
+  if (!resource.existsSync()) resource.writeAsStringSync('original');
+  final dep = File('${output.parent.path}/libfluxdo_core.d');
+  final escaped = resource.absolute.path.replaceAll(' ', r'\ ');
+  dep.writeAsStringSync('${output.absolute.path}: $escaped\n');
 }
 ''');
     await writeLauncher(
@@ -288,6 +294,21 @@ void main(List<String> args) {
     expect(callsFile.readAsLinesSync(), hasLength(1));
     expect(probes.readAsStringSync(), initialProbes);
     expect(second.stdout, contains('Android 原生核心产物已是最新状态'));
+  });
+
+  test('Cargo 记录的内嵌资源变更或依赖文件丢失会使暂存产物失效', () async {
+    final first = await prepare();
+    expect(first.exitCode, 0, reason: '${first.stdout}\n${first.stderr}');
+    File('${workspace.path}/core/net_core/presets/sample name.json')
+        .writeAsStringSync('changed contents');
+    final second = await prepare();
+    expect(second.exitCode, 0, reason: '${second.stdout}\n${second.stderr}');
+    expect(callsFile.readAsLinesSync(), hasLength(2));
+    File('${workspace.path}/core/target/aarch64-linux-android/release/libfluxdo_core.d')
+        .deleteSync();
+    final third = await prepare();
+    expect(third.exitCode, 0, reason: '${third.stdout}\n${third.stderr}');
+    expect(callsFile.readAsLinesSync(), hasLength(3));
   });
 
   test('preserves an explicit NDK and CMake generator', () async {

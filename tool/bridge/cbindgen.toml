@@ -1,0 +1,15 @@
+language = "C"
+usize_is_size_t = true
+documentation = false
+sort_by = "Name"
+no_includes = true
+sys_includes = ["stddef.h", "stdint.h", "stdbool.h"]
+
+[parse]
+parse_deps = true
+include = ["fluxdo_net"]
+extra_bindings = ["fluxdo_net"]
+
+[defines]
+'target_os = android' = "FLUXDO_ANDROID"
+'debug_assertions' = "FLUXDO_DEBUG"

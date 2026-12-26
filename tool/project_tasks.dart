@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-import '_workspace_cli.dart';
+import '_native_artifacts.dart';
 import '_semver.dart' show selectLatestReleaseTag;
+import '_workspace_cli.dart';
 
 enum _BuildMode { debug, release }
 
@@ -611,7 +612,7 @@ Future<void> _prepareMacOsNative(_BuildMode mode, {String? arch}) async {
 
   final resolvedArch = arch ?? await _detectMacOsHostArch();
   final macTarget = _resolveMacOsArch(resolvedArch);
-  final variantKey = _macOsVariantKey(macTarget);
+  final rustTargets = [macTarget.rustTarget];
 
   final stagedOutputs = _macOsStagedOutputs;
 
@@ -619,7 +620,7 @@ Future<void> _prepareMacOsNative(_BuildMode mode, {String? arch}) async {
     'macos',
     mode,
     stagedOutputs,
-    variantKey: variantKey,
+    rustTargets: rustTargets,
   )) {
     stdout.writeln('==> macOS 原生核心产物已是最新状态(${macTarget.arch})');
     return;
@@ -644,7 +645,7 @@ Future<void> _prepareMacOsNative(_BuildMode mode, {String? arch}) async {
   final base = '$_coreWorkspaceDir/target/${macTarget.rustTarget}/$cargoDir';
   _stageFile('$base/libfluxdo_core.dylib', stagedOutputs[0]);
   _removeIfExists('macos/Runner/native/libfluxdo_net.dylib');
-  _writeNativeStageStamp('macos', mode, variantKey: variantKey);
+  _writeNativeStageStamp('macos', mode, rustTargets: rustTargets);
 }
 
 Future<void> _prepareLinuxNative(_BuildMode mode) async {
@@ -684,13 +685,13 @@ Future<void> _prepareAndroidNative(
 ) async {
   final androidTargets = _resolveAndroidTargets(targetPlatforms);
   final stagedOutputs = _androidStagedOutputs(androidTargets);
-  final variantKey = _androidVariantKey(androidTargets);
+  final rustTargets = androidTargets.map((t) => t.rustTarget).toList();
 
   if (_nativeStageCurrent(
     'android',
     mode,
     stagedOutputs,
-    variantKey: variantKey,
+    rustTargets: rustTargets,
   )) {
     stdout.writeln('==> Android 原生核心产物已是最新状态');
     return;
@@ -746,8 +747,8 @@ Future<void> _prepareAndroidNative(
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
   for (final target in androidTargets) {
     _stageFile(
-      '$_coreWorkspaceDir/target/${target.rustTarget}/$cargoDir/libfluxdo_core.so',
-      'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_core.so',
+      '$_coreWorkspaceDir/target/${target.rustTarget}/$cargoDir/$androidCoreFile',
+      androidCoreOutput(target.androidAbi),
     );
     // 旧核心的库若还留在 jniLibs 里会被一起打包，白占体积
     _removeIfExists(
@@ -757,15 +758,13 @@ Future<void> _prepareAndroidNative(
       'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_net.so',
     );
   }
-  _writeNativeStageStamp('android', mode, variantKey: variantKey);
+  _writeNativeStageStamp('android', mode, rustTargets: rustTargets);
 }
 
 Future<void> _prepareIosNative(_BuildMode mode) async {
   _assertHostPlatform('macos');
 
-  final stagedOutputs = _iosStagedOutputs;
-
-  if (_nativeStageCurrent('ios', mode, stagedOutputs)) {
+  if (_iosStageCurrent(mode)) {
     stdout.writeln('==> iOS 原生核心产物已是最新状态');
     return;
   }
@@ -780,31 +779,24 @@ Future<void> _prepareIosNative(_BuildMode mode) async {
     'staticlib',
   ];
 
-  await runOrExit(
-    title: '构建 iOS device 原生核心',
-    executable: 'cargo',
-    arguments: [...buildArgs, '--target', 'aarch64-apple-ios'],
-    workingDirectory: _coreWorkspaceDir,
-  );
-  await runOrExit(
-    title: '构建 iOS simulator 原生核心',
-    executable: 'cargo',
-    arguments: [...buildArgs, '--target', 'aarch64-apple-ios-sim'],
-    workingDirectory: _coreWorkspaceDir,
-  );
-
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
-  _stageFile(
-    '$_coreWorkspaceDir/target/aarch64-apple-ios/$cargoDir/libfluxdo_core.a',
-    stagedOutputs[0],
-  );
-  _stageFile(
-    '$_coreWorkspaceDir/target/aarch64-apple-ios-sim/$cargoDir/libfluxdo_core.a',
-    stagedOutputs[1],
-  );
+  for (final entry in iosCoreOutputs.entries) {
+    await runOrExit(
+      title: '构建 iOS 原生核心（${entry.key}）',
+      executable: 'cargo',
+      arguments: [...buildArgs, '--target', entry.key],
+      workingDirectory: _coreWorkspaceDir,
+    );
+  }
+  for (final entry in iosCoreOutputs.entries) {
+    _stageFile(
+      '$_coreWorkspaceDir/target/${entry.key}/$cargoDir/$iosCoreFile',
+      entry.value,
+    );
+  }
   _removeIfExists('ios/rust_libs/device/libfluxdo_net.a');
   _removeIfExists('ios/rust_libs/simulator/libfluxdo_net.a');
-  _writeNativeStageStamp('ios', mode);
+  _writeNativeStageStamp('ios', mode, rustTargets: iosCoreOutputs.keys);
 }
 
 void _removeIfExists(String path) {
@@ -812,83 +804,104 @@ void _removeIfExists(String path) {
   if (file.existsSync()) file.deleteSync();
 }
 
+bool _iosStageCurrent(_BuildMode mode) => _nativeStageCurrent(
+  'ios', mode, iosCoreOutputs.values, rustTargets: iosCoreOutputs.keys,
+);
+
 bool _nativeStageCurrent(
   String target,
   _BuildMode mode,
-  List<String> outputs, {
-  String? variantKey,
+  Iterable<String> outputs, {
+  Iterable<String> rustTargets = const [''],
 }) {
-  final stageStamp = File(_nativeStageStampPath(target));
-  if (!stageStamp.existsSync()) {
+  final stamp = File(_nativeStageStampPath(target));
+  if (!stamp.existsSync() || outputs.any((path) => !File(path).existsSync())) {
     return false;
   }
-
-  if (outputs.any((path) => !File(path).existsSync())) {
-    return false;
-  }
-
-  return stageStamp.readAsStringSync() ==
-      _nativeStageStampContent(mode, variantKey: variantKey);
+  return stamp.readAsStringSync() == _nativeStageStampContent(target, mode, rustTargets);
 }
 
 void _writeNativeStageStamp(
   String target,
   _BuildMode mode, {
-  String? variantKey,
+  Iterable<String> rustTargets = const [''],
 }) {
-  final stampFile = File(_nativeStageStampPath(target));
-  stampFile.parent.createSync(recursive: true);
-  stampFile.writeAsStringSync(
-    _nativeStageStampContent(mode, variantKey: variantKey),
-  );
+  final stamp = File(_nativeStageStampPath(target));
+  final content = _nativeStageStampContent(target, mode, rustTargets);
+  if (content == null) {
+    // 缺少构建依赖时仍可使用本次产物，但下一次必须重新让 Cargo 判断。
+    _removeIfExists(stamp.path);
+    return;
+  }
+  stamp.parent.createSync(recursive: true);
+  stamp.writeAsStringSync(content);
 }
 
 String _nativeStageStampPath(String target) =>
     '.dart_tool/fluxdo_tooling/native/$target.stamp';
 
-String _nativeStageStampContent(_BuildMode mode, {String? variantKey}) {
-  final lines = <String>['mode=${mode.name}'];
-  if (variantKey != null) {
-    lines.add(variantKey);
+String? _nativeStageStampContent(
+  String target, _BuildMode mode, Iterable<String> rustTargets,
+) {
+  final tracked = <String>{};
+  void track(File file) {
+    tracked.add(file.absolute.uri.normalizePath().toFilePath());
   }
-  lines.add(_rustInputStamp());
-  return lines.join('\n');
-}
 
-String _rustInputStamp() {
-  // 自动扫描 core/ workspace 根与所有成员子 crate 的源码、配置和 vendored 依赖，
-  // 后续新增 core/* 子模块时无需手改白名单。
-  final trackedFiles = <File>[
+  // Cargo 的 dep-info 包含宏展开后的 include_* 和 build.rs 的 rerun-if-changed。
+  // 只记录项目内输入的路径和文件属性，避免把用户机器上的注册表依赖写入缓存。
+  final root = Directory.current.absolute.uri;
+  final core = Directory(_coreWorkspaceDir);
+  final stem = target == 'windows' ? 'fluxdo_core' : 'libfluxdo_core';
+  for (final triple in rustTargets) {
+    final base = triple.isEmpty ? 'target' : 'target/$triple';
+    final dep = File('$_coreWorkspaceDir/$base/${mode.name}/$stem.d');
+    if (!dep.existsSync()) return null;
+    final text = dep.readAsStringSync();
+    // Windows 盘符也有冒号，只有冒号加空格才是 Make 规则分隔符。
+    final separator = text.indexOf(': ');
+    if (separator < 0) return null;
+    final inputs = text.substring(separator + 2).replaceAll(RegExp(r'\\\r?\n'), ' ').trim();
+    if (inputs.isEmpty) return null;
+    var local = false;
+    for (final raw in inputs.split(RegExp(r'(?<!\\)\s+'))) {
+      final path = raw.replaceAll(r'\ ', ' ');
+      final uri = core.absolute.uri.resolveUri(File(path).uri).normalizePath();
+      if (!uri.toString().startsWith(root.toString())) continue;
+      final file = File.fromUri(uri);
+      if (!file.existsSync()) return null;
+      local = true;
+      track(file);
+    }
+    if (!local) return null;
+    track(dep);
+  }
+
+  // 补充跟踪工作区配置及增删文件，覆盖上一次编译还未引用的新模块。
+  for (final file in [
+    File('mise.toml'),
     File('$_coreWorkspaceDir/Cargo.toml'),
     File('$_coreWorkspaceDir/Cargo.lock'),
     File('$_coreWorkspaceDir/.cargo/config.toml'),
-  ];
-  final coreDir = Directory(_coreWorkspaceDir);
-  if (coreDir.existsSync()) {
-    for (final entity in coreDir.listSync(followLinks: false)) {
-      if (entity is! Directory) continue;
-      final name = entity.uri.pathSegments
-          .where((segment) => segment.isNotEmpty)
-          .last;
-      if (name == 'target' || name.startsWith('.')) continue;
-      final memberDir = entity.path;
-      trackedFiles.addAll([
-        File('$memberDir/Cargo.toml'),
-        File('$memberDir/build.rs'),
-        ..._collectFiles('$memberDir/src'),
-        ..._collectFiles('$memberDir/vendor'),
-      ]);
-    }
+  ]) {
+    if (file.existsSync()) track(file);
   }
-  final existing = trackedFiles.where((file) => file.existsSync()).toList()
-    ..sort((a, b) => a.path.compareTo(b.path));
+  for (final dir in core.listSync(followLinks: false).whereType<Directory>()) {
+    final manifest = File('${dir.path}/Cargo.toml');
+    if (!manifest.existsSync()) continue;
+    track(manifest);
+    final build = File('${dir.path}/build.rs');
+    if (build.existsSync()) track(build);
+    _collectFiles('${dir.path}/src').forEach(track);
+    _collectFiles('${dir.path}/vendor').forEach(track);
+  }
 
-  return existing
-      .map((file) {
-        final stat = file.statSync();
-        return '${file.path}|${stat.modified.millisecondsSinceEpoch}|${stat.size}';
-      })
-      .join('\n');
+  final lines = ['mode=${mode.name}', 'targets=${rustTargets.join(',')}'];
+  for (final path in tracked.toList()..sort()) {
+    final stat = File(path).statSync();
+    lines.add('$path|${stat.modified.microsecondsSinceEpoch}|${stat.size}');
+  }
+  return lines.join('\n');
 }
 
 Iterable<File> _collectFiles(String path) sync* {
@@ -967,13 +980,10 @@ Future<_AutoPrepareCheck> _checkDesktopAutoPrepare(
     _ => const <String>[],
   };
 
-  // macOS 走 host 架构默认编译,缓存戳带 arch variantKey,
-  // 这里必须用同一 key 才能正确命中(否则永远 cache miss)。
-  final variantKey = target == 'macos'
-      ? _macOsVariantKey(_resolveMacOsArch(await _detectMacOsHostArch()))
-      : null;
-
-  if (_nativeStageCurrent(target, mode, stagedOutputs, variantKey: variantKey)) {
+  final rustTargets = target == 'macos'
+      ? [_resolveMacOsArch(await _detectMacOsHostArch()).rustTarget]
+      : const [''];
+  if (_nativeStageCurrent(target, mode, stagedOutputs, rustTargets: rustTargets)) {
     return const _AutoPrepareCheck.ready();
   }
 
@@ -985,7 +995,7 @@ Future<_AutoPrepareCheck> _checkDesktopAutoPrepare(
 }
 
 Future<_AutoPrepareCheck> _checkIosAutoPrepare(_BuildMode mode) async {
-  if (_nativeStageCurrent('ios', mode, _iosStagedOutputs)) {
+  if (_iosStageCurrent(mode)) {
     return const _AutoPrepareCheck.ready();
   }
 
@@ -1241,7 +1251,7 @@ Future<Map<String, String>> _checkedAndroidNativeEnvironment(
     problems.add('Android NDK 不支持当前 CMAKE_GENERATOR=$generator。请使用 Ninja。');
   }
 
-  final libclang = await _findLoadableLibclang(environment);
+  final libclang = await findLoadableLibclang(environment);
   if (libclang == null) {
     final install = Platform.isWindows
         ? 'winget install --id LLVM.LLVM --exact'
@@ -1269,7 +1279,7 @@ Future<Map<String, String>> _checkedAndroidNativeEnvironment(
   return environment;
 }
 
-Future<String?> _findLoadableLibclang(Map<String, String> environment) async {
+Future<String?> findLoadableLibclang(Map<String, String> environment) async {
   final configured = environment['LIBCLANG_PATH']?.trim();
   final locations = <String>[];
   if (configured != null && configured.isNotEmpty) {
@@ -1532,15 +1542,8 @@ String _decodePropertiesPath(String path) {
 
 List<String> _androidStagedOutputs(List<_AndroidTarget> targets) {
   return targets
-      .map(
-        (target) =>
-            'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_core.so',
-      )
+      .map((target) => androidCoreOutput(target.androidAbi))
       .toList(growable: false);
-}
-
-String _androidVariantKey(List<_AndroidTarget> targets) {
-  return 'targets=${targets.map((target) => target.flutterTarget).join(',')}';
 }
 
 Future<String> _detectMacOsHostArch() async {
@@ -1560,8 +1563,6 @@ _MacOsArch _resolveMacOsArch(String arch) {
     },
   );
 }
-
-String _macOsVariantKey(_MacOsArch target) => 'arch=${target.arch}';
 
 String? _parseMacOsArch(List<String> args) {
   for (final value in args) {
@@ -1669,11 +1670,6 @@ const _windowsStagedOutputs = <String>['windows/runner/native/fluxdo_core.dll'];
 const _macOsStagedOutputs = <String>['macos/Runner/native/libfluxdo_core.dylib'];
 
 const _linuxStagedOutputs = <String>['linux/runner/native/libfluxdo_core.so'];
-
-const _iosStagedOutputs = <String>[
-  'ios/rust_libs/device/libfluxdo_core.a',
-  'ios/rust_libs/simulator/libfluxdo_core.a',
-];
 
 const _allAndroidTargets = <_AndroidTarget>[
   _AndroidTarget('android-arm64', 'arm64-v8a', 'aarch64-linux-android'),

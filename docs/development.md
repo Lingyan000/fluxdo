@@ -297,6 +297,8 @@ mise r net:check python
   Apple Swift 身份代码以 iOS 15 部署目标检查。这些是 Core/SDK 编译检查，不是五平台完整应用构建或真机运行证据。
 - 缓存依赖和 Rust 编译结果；冷缓存可能明显慢于本地或后续运行。`Network regression result` 是统一汇总状态，仓库规则可将其设为必需检查。
 
+独立的 `native-bridge.yaml` 在涉及核心、桥接和网络设置的 PR 及 dev/main 推送中，复用 Linux 探针构建的 Debug 库和发布检查的 Release 库，分别执行 Flutter 真实核心回归。Android 和 iOS 宿主改动会追加对应模拟器的冒烟测试，共用冒烟脚本改动会追加两端。手动触发覆盖桌面三端和两个模拟器。本地可执行 `mise r bridge:test <桌面动态库路径>`，详见[桥接运行时验证](../tool/bridge/README.md#运行时验证)。
+
 `network-diagnostics.yaml` 是唯一手动诊断入口，每次选择一个平台；默认 TCP，H3 必须显式选择。
 Windows Flutter 选项固定运行生产 H3 探针及错误 SPKI 负对照。H3 未校准时严格诊断会失败，不表示 TLS/H2 不可用。
 诊断使用一次性 GitHub runner/模拟器，不访问付费真机平台；产物保留 7 天。

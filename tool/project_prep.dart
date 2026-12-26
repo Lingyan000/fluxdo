@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '_workspace_cli.dart';
+import 'bridge/toolchain.dart';
 import 'package_patch.dart';
 
 // 本脚本可能在 pub get 之前（无 .dart_tool/package_config.json）由 CI 或全新克隆运行，
@@ -167,6 +168,14 @@ Future<void> _runDoctor(
   await _printCommandStatus('Flutter', flutterExecutable, const ['--version']);
   await _printCommandStatus('Dart', Platform.resolvedExecutable, const ['--version']);
   await _printCommandStatus('Cargo', 'cargo', const ['--version']);
+  stdout.writeln('==> 桥接生成工具（仅修改原生接口时需要）');
+  for (final tool in BridgeTool.values) {
+    final problem = await tool.problem();
+    stdout.writeln(problem == null ? '[OK] ${tool.expected}' : '[OPTIONAL] $problem');
+  }
+  if (!File('tool/bridge/.dart_tool/package_config.json').existsSync()) {
+    stdout.writeln('[OPTIONAL] 桥接工具的 Dart 依赖未准备，请运行 mise r bridge:setup');
+  }
   await _printAndroidJavaStatus();
   await _printIdeSdkLinkStatus();
 

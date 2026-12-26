@@ -1,0 +1,10 @@
+name: fluxdo_bridge_tool
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  ffi: ^2.2.0
+  ffigen: 23.0.0
+  flutter_rust_bridge: 2.13.0
