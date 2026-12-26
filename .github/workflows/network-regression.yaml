@@ -87,6 +87,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -97,6 +99,9 @@ jobs:
           # SVG 的中英文懒加载测试要求常用字形能直接从快速字体库命中。
           sudo apt-get install -y cmake clang libclang-dev pkg-config libgnutls28-dev \
             fonts-dejavu-core fonts-noto-cjk
+      - name: 检查原生接口的所有权和异步任务
+        working-directory: core
+        run: cargo lint-core
       - name: Run Core tests with local sockets and reject zero tests
         run: python3 tool/ci/network_checks.py rust
 

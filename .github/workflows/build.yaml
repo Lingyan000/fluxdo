@@ -113,6 +113,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
+      - name: 检查正式移动宿主接入
+        if: matrix.platform == 'android' || matrix.platform == 'ios'
+        run: dart tool/bridge/check_hosts.dart "${{ matrix.platform }}"
+
       # 先应用第三方 pub 包本地补丁，再解析依赖；flutterw 导入的 CLI 界面依赖 dart_console。
       - name: Install Flutter dependencies
         run: |
@@ -180,7 +184,9 @@ jobs:
         if: startsWith(matrix.platform, 'android')
         run: |
           dart tool/flutterw.dart build apk --release --target-platform ${{ matrix.flutter-target }} --split-debug-info=build/symbols
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep "lib/${{ matrix.arch }}/libfluxdo_core.so"
+          unzip -p build/app/outputs/flutter-apk/app-release.apk "lib/${{ matrix.arch }}/libfluxdo_core.so" > "$RUNNER_TEMP/libfluxdo_core.so"
+          PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH" \
+            dart tool/bridge/check_exports.dart android "${{ matrix.arch }}" "$RUNNER_TEMP/libfluxdo_core.so"
           cmp -s core/net_core/certs/ca.der android/app/src/main/res/raw/proxy_ca.der
           cmp -s core/net_core/certs/ca.crt assets/certs/proxy_ca.pem
           mkdir -p dist
@@ -215,7 +221,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           dart tool/flutterw.dart build ios --release --no-codesign \
             --build-name="${version%%-*}" --dart-define="FLUXDO_RELEASE_VERSION=$version"
-          nm -gU build/ios/iphoneos/Runner.app/Runner | grep "_fluxdo_net_request_start"
+          dart tool/bridge/check_exports.dart ios arm64 build/ios/iphoneos/Runner.app/Runner
           mkdir -p dist
           cd build/ios/iphoneos
           mkdir Payload
@@ -255,9 +261,8 @@ jobs:
             --build-name="${version%%-*}" --dart-define="FLUXDO_RELEASE_VERSION=$version"
           mkdir -p dist
           APP_PATH="build/macos/Build/Products/Release/fluxdo.app"
-          test -f "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib"
           lipo -archs "$APP_PATH/Contents/MacOS/fluxdo" | grep -qw "${{ matrix.arch }}"
-          lipo -archs "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib" | grep -qw "${{ matrix.arch }}"
+          dart tool/bridge/check_exports.dart macos "${{ matrix.arch }}" "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib"
           codesign --verify --deep --strict "$APP_PATH"
           # 有证书时校验产物确实用自签证书签名(而非静默回退 adhoc)
           if [ "$HAS_CODESIGN_CERT" = "true" ]; then
@@ -313,8 +318,11 @@ jobs:
         if: matrix.platform == 'windows'
         run: |
           dart tool/flutterw.dart build windows --release
-          $releaseDir = "build\\windows\\x64\\runner\\Release"
-          if (-not (Test-Path "$releaseDir\\native\\fluxdo_core.dll")) { throw "Missing fluxdo_core.dll" }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $releaseDir = "build\windows\x64\runner\Release"
+          $env:PATH += ";$env:ProgramFiles\LLVM\bin"
+          dart tool/bridge/check_exports.dart windows "${{ matrix.arch }}" "$releaseDir\native\fluxdo_core.dll"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           mkdir dist
 
       - name: Package Windows ZIP

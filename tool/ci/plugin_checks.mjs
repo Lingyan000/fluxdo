@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {readFlutterVersion} from '../plugin_tools/toolchain.mjs';
+import {changedPaths} from './changed_paths.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -17,18 +18,6 @@ export function plan(paths, all = false) {
     desktop: all || paths.some(path => shared(path) || /^(?:android|ios|macos|windows|linux)\//.test(path)),
     mobile: all || paths.some(mobile),
   };
-}
-
-export function changedPaths({event, base, head = 'HEAD', git = args => {
-  const result = spawnSync('git', args, {cwd: root, encoding: 'utf8'});
-  if (result.status !== 0) throw new Error(result.stderr || '读取 Git 变更失败');
-  return result.stdout;
-}}) {
-  if (event === 'workflow_dispatch' || !base || /^0+$/.test(base)) return null;
-  // PR 使用共同祖先；push 比较前后快照，删除与重命名两端都参与分流。
-  return git(['diff', '--no-renames', '--name-only', '-z',
-    event === 'pull_request' ? `${base}...${head}` : base,
-    ...(event === 'pull_request' ? [] : [head]), '--']).split('\0').filter(Boolean);
 }
 
 export function discover(patterns, directory = root) {

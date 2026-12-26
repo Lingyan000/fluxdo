@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {plan, changedPaths, discover, checkResults} from './plugin_checks.mjs';
+import {plan, discover, checkResults} from './plugin_checks.mjs';
+import {changedPaths} from './changed_paths.mjs';
 import {readFlutterVersion} from '../plugin_tools/toolchain.mjs';
 
 test('设备与桌面检查共用 mise 固定版本，缺失或浮动配置不能静默回退', () => {
