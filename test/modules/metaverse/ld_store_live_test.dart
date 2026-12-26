@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_manifest.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_network.dart';
 import 'package:fluxdo/services/network/doh/doh_resolver.dart';
-import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/proxy/proxy_settings_service.dart';
 
@@ -108,7 +107,7 @@ void main() {
         isTrue,
       );
       addTearDown(NetCoreService.instance.stop);
-      expect(NetCoreBindings.instance.supportsPluginRequests, isTrue);
+      expect(NetCoreService.instance.isRunning, isTrue);
     }
     final client = MetaversePluginNetwork(
       lookup: lookup,

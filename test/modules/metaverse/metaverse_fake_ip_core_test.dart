@@ -11,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_manifest.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_network.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
-import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/proxy/proxy_settings_service.dart';
 
@@ -59,7 +58,7 @@ void main() {
       ),
       isTrue,
     );
-    expect(NetCoreBindings.instance.supportsPluginRequests, isTrue);
+    expect(NetCoreService.instance.isRunning, isTrue);
     final manifest = MetaversePluginManifest.parse(
       jsonDecode(
         File('docs/examples/metaverse-plugin/plugin.json').readAsStringSync(),

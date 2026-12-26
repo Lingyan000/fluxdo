@@ -70,9 +70,30 @@ void main() {
   });
 
   group('SvgResvgService Rust FFI 端到端光栅化', () {
-    testWidgets('通过本机 libfluxdo_core 动态库完成复杂静态 SVG 光栅化并命中内存缓存', (
-      tester,
-    ) async {
+    testWidgets('启动或渲染中重置后，旧任务不会抢走同键新请求的回复', (tester) async {
+      const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">'
+          '<rect width="64" height="32" fill="#123456"/></svg>';
+      await tester.runAsync(() async {
+        for (final size in [128, 256]) {
+          Future<ResvgRenderResult?> render() =>
+              SvgResvgService.renderWithinBounds(
+                svg,
+                maxWidth: size,
+                maxHeight: size,
+              );
+          final old = render();
+          SvgResvgService.debugReset();
+          final next = render();
+          expect(await old, isNull);
+          final result = await next;
+          expect(result, isNotNull);
+          result!.image.dispose();
+        }
+      });
+    });
+
+    testWidgets('通过本机 libfluxdo_core 动态库完成复杂静态 SVG 光栅化并命中内存缓存', (tester) async {
       const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60">
   <defs>

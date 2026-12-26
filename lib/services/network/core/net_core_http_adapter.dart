@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi';
 
 import 'package:dio/dio.dart';
-import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 
+import '../../native/network_event_port.dart';
+import '../../native/network_upload.dart';
 import '../../network_logger.dart';
 import '../../log/log_policy.dart';
 import 'net_core_bindings.dart';
@@ -41,57 +41,31 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
 
   /// 在途请求：核心的事件按 id 投递到这里。
   static final Map<int, _PendingRequest> _pending = {};
-  static NativeCallable<NetCoreEventCallback>? _callback;
-  static int _hostId = 0;
+  static NetworkEventPort? _eventHost;
 
-  /// 请求体缓冲满时的退避区间（核心用非阻塞写，满了由这里重试）。
-  /// 建连期间缓冲会一直满着，指数退避避免空转。
-  static const _writeRetryMin = Duration(milliseconds: 2);
-  static const _writeRetryMax = Duration(milliseconds: 50);
   // 核心队列按块计数（8 块），宿主限制块大小，避免单块大数据放大原生缓冲。
-  static const _uploadChunkSize = 64 * 1024;
+  static const _uploadChunkSize = NetworkUploadWriter.maxChunkBytes;
 
   final Set<int> _ownedRequests = {};
   bool _closed = false;
 
-  /// 每个 isolate 注册一次独立事件宿主；同进程多个 isolate 互不覆盖回调。
-  static int _ensureCallback(NetCoreBindings bindings) {
-    if (_callback != null) return _hostId;
-    final callback = Zone.root.run(
-      () => NativeCallable<NetCoreEventCallback>.listener(_onEvent),
-    );
-    if (bindings.supportsEventHosts) {
-      final hostId = bindings.registerEventHost(callback.nativeFunction);
-      if (hostId == 0) {
-        callback.close();
-        throw StateError('注册网络核心事件宿主失败');
-      }
-      _hostId = hostId;
-    } else {
-      _hostId = 0;
-      bindings.setEventCallback(callback.nativeFunction);
-    }
-    _callback = callback;
-    return _hostId;
-  }
+  /// 每个 isolate 注册一次独立消息端口，宿主号随请求提交。
+  static int _ensureEventPort(NetCoreBindings bindings) =>
+      (_eventHost ??= bindings.registerEventHost(_onEvent)).id;
 
-  /// 释放当前 isolate 在网络核心注册的事件宿主并取消本 isolate 遗留请求，
-  /// 不影响同进程内其他 isolate（供后台短任务退出前调用）。
-  static void releaseEventHost({NetCoreBindings? bindings}) {
-    final callback = _callback;
-    final hostId = _hostId;
-    if (callback == null) return;
-    _callback = null;
-    _hostId = 0;
-    final target = bindings ?? NetCoreBindings.instance;
-    if (hostId != 0 && target.supportsEventHosts) {
-      target.unregisterEventHost(hostId);
+  /// 关闭端口时允许丢弃尚未处理的消息，原生宿主统一回收未确认的许可。
+  static void releaseEventHost() {
+    final host = _eventHost;
+    if (host == null) return;
+    _eventHost = null;
+    final pending = _pending.values.toList();
+    try {
+      host.close();
+    } finally {
+      for (final request in pending) {
+        request.onError('{"kind":"cancelled","message":"事件宿主已释放"}');
+      }
     }
-    for (final pending in _pending.values.toList()) {
-      pending.onError('{"kind":"cancelled","message":"事件宿主已释放"}');
-    }
-    _pending.clear();
-    callback.close();
   }
 
   @visibleForTesting
@@ -109,49 +83,28 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
     _pending[id]?.onError(json);
   }
 
-  static void _onEvent(int id, int kindCode, Pointer<Uint8> ptr, int length) {
+  static void _onEvent(int id, NetCoreEventKind kind, Uint8List bytes) {
     final pending = _pending[id];
-    final kind = NetCoreEventKind.fromCode(kindCode);
-    if (pending == null || kind == null) {
-      // 请求已被取消：载荷仍要归还，否则泄漏
-      if (ptr != nullptr) NetCoreBindings.instance.bufferFree(ptr, length);
-      return;
-    }
+    if (pending == null) return;
     pending.zone.run(() {
-      switch (kind) {
-        case NetCoreEventKind.head:
-          pending.onHead(_takeString(ptr, length));
-        case NetCoreEventKind.data:
-          pending.onData(_takeBytes(ptr, length));
-        case NetCoreEventKind.done:
-          pending.onDone();
-        case NetCoreEventKind.error:
-          pending.onError(_takeString(ptr, length));
+      try {
+        switch (kind) {
+          case NetCoreEventKind.head:
+            pending.onHead(utf8.decode(bytes));
+          case NetCoreEventKind.data:
+            pending.onData(bytes);
+          case NetCoreEventKind.done:
+            pending.onDone();
+          case NetCoreEventKind.error:
+            pending.onError(utf8.decode(bytes));
+          case NetCoreEventKind.writable:
+            pending.onWritable();
+        }
+      } catch (_) {
+        // 解码失败也必须终止请求，否则原生侧可能永远等不到响应体订阅。
+        pending.invalidEvent();
       }
     });
-  }
-
-  /// 读走载荷并归还核心分配的缓冲区。
-  static String _takeString(Pointer<Uint8> ptr, int length) {
-    if (ptr == nullptr || length == 0) return '';
-    try {
-      return utf8.decode(ptr.cast<Uint8>().asTypedList(length));
-    } finally {
-      NetCoreBindings.instance.bufferFree(ptr, length);
-    }
-  }
-
-  /// 读走响应体分块并立即归还缓冲区。
-  ///
-  /// 这里拷贝一次而不是挂 [NativeFinalizer]：finalizer 只接受单参数函数，
-  /// 而归还需要长度；一次内存拷贝相对网络开销可以忽略，换来确定的释放时机。
-  static Uint8List _takeBytes(Pointer<Uint8> ptr, int length) {
-    if (ptr == nullptr || length == 0) return Uint8List(0);
-    try {
-      return Uint8List.fromList(ptr.asTypedList(length));
-    } finally {
-      NetCoreBindings.instance.bufferFree(ptr, length);
-    }
   }
 
   @override
@@ -172,7 +125,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
         reason: _bindings.lastInitError ?? '网络核心不可用',
       );
     }
-    final hostId = _ensureCallback(_bindings);
+    final hostId = _ensureEventPort(_bindings);
 
     options.extra.putIfAbsent('traceId', LogPolicy.newTraceId);
     options.extra.putIfAbsent('attemptId', LogPolicy.newTraceId);
@@ -186,7 +139,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       trace['bodyCountStage'] = 'core-input';
     }
     final meta = jsonEncode({
-      if (hostId != 0) 'host_id': hostId,
+      'host_id': hostId,
       'method': options.method.toUpperCase(),
       if (pinnedOnly || pluginRequests)
         'pinned_addresses': options.extra['pinnedAddresses'],
@@ -239,11 +192,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
 
     // 取消贯通到核心：连接与上游请求一起中止
     cancelFuture?.whenComplete(() {
-      final active = _pending[id];
-      if (active != null) {
-        active.stopUpload();
-        _bindings.requestCancel(id);
-      }
+      _pending[id]?.cancelUpstream();
     });
 
     if (requestStream != null) {
@@ -252,7 +201,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
     return pending.head;
   }
 
-  /// 把 dio 的请求体流泵给核心。核心的写入不阻塞，缓冲满时在这里退避重试。
+  /// 核心写满时暂停在当前分块，等可写事件后重试同一段字节。
   Future<void> _pumpRequestBody(
     int id,
     Stream<Uint8List> stream,
@@ -281,29 +230,21 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
           offset += _uploadChunkSize
         ) {
           final length = (chunk.length - offset).clamp(0, _uploadChunkSize);
-          final buffer = calloc<Uint8>(length);
-          try {
-            buffer.asTypedList(length).setRange(0, length, chunk, offset);
-            var delay = _writeRetryMin;
-            while (true) {
-              if (pending.isUploadStopped) return;
-              final result = _bindings.requestWrite(id, buffer, length);
-              if (result == 0) {
-                if (trace != null) {
-                  trace['sentBodyBytes'] =
-                      (trace['sentBodyBytes'] as int? ?? 0) + length;
-                  trace['sentBodyChunks'] =
-                      (trace['sentBodyChunks'] as int? ?? 0) + 1;
-                }
-                break;
+          while (true) {
+            if (pending.isUploadStopped) return;
+            final result = _bindings.requestWrite(id, chunk, offset, length);
+            if (result == 0) {
+              if (trace != null) {
+                trace['sentBodyBytes'] =
+                    (trace['sentBodyBytes'] as int? ?? 0) + length;
+                trace['sentBodyChunks'] =
+                    (trace['sentBodyChunks'] as int? ?? 0) + 1;
               }
-              if (result != NetCoreBindings.writeWouldBlock) return;
-              await Future<void>.delayed(delay);
-              final next = delay * 2;
-              delay = next > _writeRetryMax ? _writeRetryMax : next;
+              break;
             }
-          } finally {
-            calloc.free(buffer);
+            if (result != NetCoreBindings.writeWouldBlock) return;
+            final watch = _bindings.requestWatchWritable(id);
+            if (!await pending.waitForWritable(watch)) return;
           }
         }
       }
@@ -316,7 +257,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
         '[Core] 请求体写入失败 ${options.method} ${options.uri.path}: $e',
         level: 'warning',
       );
-      _bindings.requestCancel(id);
+      pending.cancelUpstream();
     } finally {
       // 提前拒绝时不伪造上传 EOF：Content-Length 未写满会使 HTTP/1 关闭连接，
       // 连带丢失正在读取的错误响应。写入端由核心请求终态统一释放。
@@ -344,8 +285,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
     _closed = true;
     if (!force) return;
     for (final id in _ownedRequests.toList()) {
-      _pending[id]?.stopUpload();
-      _bindings.requestCancel(id);
+      _pending[id]?.cancelUpstream();
     }
   }
 }
@@ -387,10 +327,12 @@ class _PendingRequest {
   final VoidCallback onAbandon;
   final Completer<ResponseBody> _head = Completer<ResponseBody>();
   final Completer<void> _uploadStopped = Completer<void>();
+  NetworkUploadGate? _uploadGate;
   late final StreamController<Uint8List> _body;
   bool _bodyCancelled = false;
   bool _finished = false;
   bool _released = false;
+  bool _cancelSent = false;
 
   Future<ResponseBody> get head => _head.future;
 
@@ -398,16 +340,41 @@ class _PendingRequest {
   bool get isUploadStopped => _uploadStopped.isCompleted;
   Future<void> get uploadStopped => _uploadStopped.future;
 
+  Future<bool> waitForWritable(int watch) =>
+      (_uploadGate ??= NetworkUploadGate()).wait(watch);
+
+  void onWritable() => _uploadGate?.writable();
+
   void stopUpload() {
+    _uploadGate?.stop();
     if (!_uploadStopped.isCompleted) _uploadStopped.complete();
+  }
+
+  void cancelUpstream() {
+    if (_cancelSent || _finished) return;
+    _cancelSent = true;
+    stopUpload();
+    onAbandon();
+  }
+
+  void invalidEvent() {
+    if (isDone) return;
+    try {
+      cancelUpstream();
+    } finally {
+      onError('{"kind":"internal","message":"原生响应事件无效"}');
+    }
   }
 
   void abandon() {
     if (_bodyCancelled || _finished) return;
     _bodyCancelled = true;
-    onAbandon();
-    _finish();
-    if (!_body.isClosed) unawaited(_body.close());
+    try {
+      cancelUpstream();
+    } finally {
+      _finish();
+      if (!_body.isClosed) unawaited(_body.close());
+    }
   }
 
   /// 只在终态事件里移出在途表，不挂在 StreamController.done 上——
@@ -488,12 +455,14 @@ class _PendingRequest {
 
   void onData(Uint8List chunk) {
     if (isDone || _body.isClosed) return;
+    if (!_head.isCompleted) return invalidEvent();
     healthMonitor.received(observation, chunk.length);
     _body.add(chunk);
   }
 
   void onDone() {
     if (_finished) return;
+    if (!_head.isCompleted) return invalidEvent();
     _finished = true;
     healthMonitor.completed(observation);
     _finish();

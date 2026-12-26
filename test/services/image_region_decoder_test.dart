@@ -66,9 +66,7 @@ void main() {
     expect(request.fraction.bottom, lessThanOrEqualTo(1));
   });
 
-  final native = FluxdoCoreLibrary.open(
-    requiredSymbol: 'fluxdo_image_decode_region',
-  );
+  final native = FluxdoCoreLibrary.open(FluxdoModule.image);
   for (final format in ['png', 'jpeg']) {
     test('原生 $format 局部解码按像素裁切，非整块边界不会错位', () async {
       final image = img.Image(width: 120, height: 400);

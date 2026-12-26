@@ -103,34 +103,9 @@ Future<ui.Size?> imageRegionSourceSize(Uint8List data) async {
   }
 }
 
-typedef _DecodeNative = ffi.Int32 Function(
-  ffi.Pointer<ffi.Uint8>,
-  ffi.Size,
-  ffi.Uint32,
-  ffi.Uint32,
-  ffi.Uint32,
-  ffi.Uint32,
-  ffi.Uint32,
-  ffi.Pointer<ffi.Uint8>,
-  ffi.Size,
-);
-typedef _DecodeDart = int Function(
-  ffi.Pointer<ffi.Uint8>,
-  int,
-  int,
-  int,
-  int,
-  int,
-  int,
-  ffi.Pointer<ffi.Uint8>,
-  int,
-);
-
 Uint8List? _decode((Uint8List, ImageRegionRequest) input) {
-  const symbol = 'fluxdo_image_decode_region';
-  final library = FluxdoCoreLibrary.open(requiredSymbol: symbol);
-  if (library == null) return null;
-  final decode = library.lookupFunction<_DecodeNative, _DecodeDart>(symbol);
+  final bindings = FluxdoCoreLibrary.open(FluxdoModule.image);
+  if (bindings == null) return null;
   final (data, region) = input;
   final count = region.width * region.height * 4;
   return using((arena) {
@@ -138,7 +113,7 @@ Uint8List? _decode((Uint8List, ImageRegionRequest) input) {
     final dst = arena<ffi.Uint8>(count);
     src.asTypedList(data.length).setAll(0, data);
     final rect = region.pixels;
-    final ok = decode(
+    final ok = bindings.fluxdo_image_decode_region(
       src,
       data.length,
       rect.left.toInt(),

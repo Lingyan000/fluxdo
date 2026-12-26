@@ -28,6 +28,7 @@ class NetworkLogger {
     required int level,
     required String target,
     required String message,
+    DateTime? timestamp,
     Map<String, dynamic>? fields,
   }) {
     final levelName = switch (level) {
@@ -43,11 +44,11 @@ class NetworkLogger {
     if (kDebugMode) debugPrint('[Core/$module] $message');
     // 核心回调来自共享监听器，只使用请求号关联的归属。
     LogWriter.instance.write({
-      'timestamp': DateTime.now().toIso8601String(),
-      'level': levelName,
-      'type': 'network',
       ...?fields,
       ...CoreRequestLogContext.instance.fieldsFor(fields?['coreRequestId']),
+      'timestamp': (timestamp ?? DateTime.now()).toIso8601String(),
+      'level': levelName,
+      'type': 'network',
       'tag': 'core',
       'module': module,
       'message': '[Core/$module] $message',

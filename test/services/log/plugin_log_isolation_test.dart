@@ -164,11 +164,11 @@ void main() {
     final store = PluginLogStore();
     await store.initialize(directory);
     store.append(
-      LogPolicy.normalize({'pluginId': 'first', 'message': 'first'}),
+      LogPolicy.prepare({'pluginId': 'first', 'message': 'first'}),
     );
     for (var index = 0; index < 300; index++) {
       store.append(
-        LogPolicy.normalize({'pluginId': 'second', 'message': 'row-$index'}),
+        LogPolicy.prepare({'pluginId': 'second', 'message': 'row-$index'}),
       );
     }
     // 第一分区首次 IO 挂起后，第二分区尚未生成汇总。

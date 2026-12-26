@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'log_policy.dart';
 import 'plugin_log_store.dart';
@@ -73,7 +75,7 @@ class LogWriter {
   IOSink? _sink;
   int _currentSize = 0;
 
-  final List<String> _buffer = [];
+  final _buffer = Queue<Uint8List>();
   int _bufferBytes = 0;
   int _dropped = 0;
   Future<void>? _flushPending;
@@ -82,43 +84,33 @@ class LogWriter {
   final _plugins = PluginLogStore();
   bool get _hasPending => _buffer.isNotEmpty || _plugins.pendingLines > 0;
 
-  void _append(Map<String, dynamic> entry) {
-    if (entry['pluginId'] case final String id when id.isNotEmpty) {
-      _plugins.append(entry);
+  void _append(PreparedLog prepared) {
+    if (prepared.entry['pluginId'] case final String id when id.isNotEmpty) {
+      _plugins.append(prepared);
       return;
     }
-    final line = '${jsonEncode(entry)}\n';
-    final bytes = utf8.encode(line).length;
+    final line = prepared.line;
     while (_buffer.isNotEmpty &&
-        (_bufferBytes + bytes > _maxBufferBytes ||
+        (_bufferBytes + line.length > _maxBufferBytes ||
             _buffer.length >= _maxPendingLines)) {
-      _bufferBytes -= utf8.encode(_buffer.removeAt(0)).length;
+      _bufferBytes -= _buffer.removeFirst().length;
       _dropped++;
     }
     _buffer.add(line);
-    _bufferBytes += bytes;
+    _bufferBytes += line.length;
   }
 
   void _flushRepeats() {
     for (final item in _repeats.values) {
-      if ((item['suppressed'] as int) > 0) _append(LogPolicy.normalize(item));
+      if ((item['suppressed'] as int) > 0) _append(LogPolicy.prepare(item));
     }
     _repeats.clear();
-    if (_dropped > 0) {
-      final count = _dropped;
-      _dropped = 0;
-      _append(
-        LogPolicy.normalize({
-          'level': 'warning',
-          'event': 'log_overflow',
-          'message': '日志缓冲超限，丢弃最旧记录',
-          'dropped': count,
-        }),
-      );
-    }
   }
 
   Timer? _flushTimer;
+
+  /// 日志宿主绑定后提供同步快照，保证显式落盘与清理包含尚在原生队列中的记录。
+  void Function()? drainCoreLogs;
 
   /// 串行化所有文件操作（flush / 轮换 / 清空），避免交错
   Future<void> _io = Future.value();
@@ -284,11 +276,19 @@ class LogWriter {
     // debug 级日志仅在开发者模式下落盘
     if (level == 'debug' && !verboseEnabled) return;
 
-    entry = LogPolicy.normalize({
-      ...entry,
-      if (inheritPluginContext) ...?PluginExecutionContext.current?.fields,
-      if (_appVersion != null) 'appVersion': _appVersion,
-    });
+    final context = inheritPluginContext
+        ? PluginExecutionContext.current?.fields
+        : null;
+    final prepared = LogPolicy.prepare(
+      context == null && _appVersion == null
+          ? entry
+          : {
+              ...entry,
+              ...?context,
+              if (_appVersion != null) 'appVersion': _appVersion,
+            },
+    );
+    entry = prepared.entry;
     if (_entries.hasListener) _entries.add(Map.unmodifiable(entry));
     // 仅合并没有请求身份的完全相同事件；请求/重试记录始终保留。
     if (entry['traceId'] == null &&
@@ -318,19 +318,15 @@ class LogWriter {
         'suppressed': 0,
       };
     }
-    _append(entry);
+    _append(prepared);
 
-    // 未初始化（应用启动早期 / 测试环境）：只缓冲，init 完成后统一落盘
-    if (!_initialized) {
-      if (_buffer.length > _maxPendingLines) {
-        _buffer.removeRange(0, _buffer.length - _maxPendingLines);
-      }
-      return;
-    }
+    // 初始化前只缓冲，条数和字节上限均由 _append 维护。
+    if (!_initialized) return;
 
     if (level == 'error' ||
         _buffer.length + _plugins.pendingLines >= _maxBufferedLines) {
-      flushNow();
+      // 取批本身也会触发容量阈值。自动落盘只处理已有缓冲，避免递归取批。
+      unawaited(_flushBuffered());
     } else {
       _flushTimer ??= Timer(_flushInterval, () {
         _flushTimer = null;
@@ -342,6 +338,11 @@ class LogWriter {
   /// 立即落盘缓冲中的日志，返回完成 Future（崩溃处理 / 读取前调用）
   Future<void> flushNow() async {
     if (!_initialized) return;
+    drainCoreLogs?.call();
+    await _flushBuffered();
+  }
+
+  Future<void> _flushBuffered() async {
     _flushTimer?.cancel();
     _flushTimer = null;
     await _enqueueFlush();
@@ -371,11 +372,25 @@ class LogWriter {
     final sink = _sink;
     if (sink == null) return;
 
-    final lines = _buffer.join();
+    final lines = BytesBuilder(copy: false);
+    for (final line in _buffer) {
+      lines.add(line);
+    }
+    // 摘要直接跟随本批落盘，避免占用满队列的名额，再次触发淘汰。
+    if (_dropped > 0) {
+      final summary = LogPolicy.prepare({
+        'level': 'warning',
+        'event': 'log_overflow',
+        'message': '日志缓冲超限，丢弃最旧记录',
+        'dropped': _dropped,
+      });
+      lines.add(summary.line);
+      _dropped = 0;
+    }
     _buffer.clear();
     _bufferBytes = 0;
     try {
-      final bytes = utf8.encode(lines);
+      final bytes = lines.takeBytes();
       sink.add(bytes);
       await sink.flush();
       _currentSize += bytes.length;
@@ -427,6 +442,7 @@ class LogWriter {
   Future<void> clearPlugin(String pluginId) => _clear(pluginId: pluginId);
 
   Future<void> _clear({String? pluginId}) {
+    drainCoreLogs?.call();
     final cutoff = LogPolicy.sequence;
     bool belongsToClearedScope(Map<dynamic, dynamic> row) =>
         (pluginId == null || row['pluginId'] == pluginId) &&
@@ -446,8 +462,8 @@ class LogWriter {
     if (pluginId == null) _dropped = 0;
     _repeats.removeWhere((_, row) => belongsToClearedScope(row));
     _plugins.discardPending(pluginId: pluginId);
-    _buffer.removeWhere((line) => !keep(line));
-    _bufferBytes = _buffer.fold(0, (size, line) => size + utf8.encode(line).length);
+    _buffer.removeWhere((line) => !keep(utf8.decode(line)));
+    _bufferBytes = _buffer.fold(0, (size, line) => size + line.length);
     final operation = _io.then((_) async {
       await _closeSink();
       try {

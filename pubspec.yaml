@@ -160,6 +160,8 @@ dependencies:
   flutter_math_fork: ^0.7.4
   device_info_plus: 13.3.0
   connectivity_plus: ^7.3.2
+  # 使用平台原始通知，保留网络类型不变时的出口切换。
+  connectivity_plus_platform_interface: ^2.1.0
   ota_update: ^7.1.0
   app_links: ^7.2.2
   chat_bottom_container: ^0.5.4
@@ -220,6 +222,8 @@ dependencies:
   audioplayers_linux: ^4.3.0
   audioplayers_platform_interface: ^7.2.0
   ffi: any
+  # 与统一原生核心和桥接生成器保持同一版本。
+  flutter_rust_bridge: 2.13.0
   # 性能诊断:掉帧时 app 内连接自身 VM Service 抓取当帧 timeline,
   # 自动归并出耗时 widget(debug/profile 有效,release 无 VM Service)
   vm_service: ^15.4.0

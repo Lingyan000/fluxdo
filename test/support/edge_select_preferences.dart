@@ -22,6 +22,9 @@ class EdgeSelectTestPreferences implements SharedPreferences {
   bool? getBool(String key) => _inner.getBool(key);
 
   @override
+  int? getInt(String key) => _inner.getInt(key);
+
+  @override
   String? getString(String key) => _inner.getString(key);
 
   Future<bool> _write(String key, Future<bool> result) async {
@@ -32,6 +35,10 @@ class EdgeSelectTestPreferences implements SharedPreferences {
   @override
   Future<bool> setBool(String key, bool value) =>
       _write(key, _inner.setBool(key, value));
+
+  @override
+  Future<bool> setInt(String key, int value) =>
+      _write(key, _inner.setInt(key, value));
 
   @override
   Future<bool> setString(String key, String value) =>

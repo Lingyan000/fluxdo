@@ -2,15 +2,22 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/native/generated/frb/api.dart' as api;
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/proxy/proxy_settings_service.dart';
+
+import 'network_diagnostics_fixture.dart';
 
 void main() {
   test('日志摘要不暴露 DoH 与代理配置，实际网络配置仍完整', () {
     const config = NetCoreConfig(
       enableDoh: true,
       dohServer: 'https://resolver.example/path-secret',
-      upstreamProxy: ProxySettings(enabled: true, host: 'private-proxy.example', port: 7890),
+      upstreamProxy: ProxySettings(
+        enabled: true,
+        host: 'private-proxy.example',
+        port: 7890,
+      ),
       systemProxy: NetCoreProxy(host: 'private-system.example', port: 8080),
     );
     final description = config.describe();
@@ -20,7 +27,10 @@ void main() {
     expect(description, isNot(contains('.example')));
     expect(description, isNot(contains('path-secret')));
     expect(config.toJson()['doh_server'], config.dohServer);
-    expect((config.toJson()['upstream_proxy'] as Map)['host'], 'private-proxy.example');
+    expect(
+      (config.toJson()['upstream_proxy'] as Map)['host'],
+      'private-proxy.example',
+    );
   });
 
   test('配置复制保留实际 UA 并传递平台身份', () {
@@ -48,27 +58,34 @@ void main() {
       false,
     );
   });
-  test('预置可用与真实采样就绪分别表达，旧核心状态仍能读取', () {
-    final preset = NetCoreStatus.fromJson({
-      'running': true,
-      'template_ready': false,
-      'template_source': 'builtin',
-      'template_preset': 'android-webview133',
-    });
+  test('预置可用与真实采样就绪分别表达', () {
+    final preset = NetCoreStatus.fromNative(
+      api.NetworkStatus(
+        hostGeneration: 1,
+        active: api.ActiveNetworkStatus(
+          establishedConnections: 0,
+          pooledHttp2: 0,
+          pooledHttp3: 0,
+          pooledHttp1Idle: 0,
+          activeWebviewTunnels: 0,
+          templateReady: false,
+          diagnostics: activeDiagnostics(
+            source: 'builtin',
+            preset: 'android-webview133',
+          ),
+          webviewMitm: false,
+          allowUncalibratedHttp3: false,
+          doh: true,
+        ),
+      ),
+    );
     expect(preset.templateReady, false);
     expect(preset.templateSource, 'builtin');
     expect(preset.templatePreset, 'android-webview133');
-    expect(NetCoreStatus.fromJson({'running': true}).templateSource, isNull);
-    expect(NetCoreStatus.fromJson({'running': true}).templateDiagnostics, isEmpty);
-    final status = NetCoreStatus.fromJson({
-      'running': true,
-      'template_diagnostics': {
-        'cache_state': 'runtime_changed',
-        'h3': {'enabled_for_template': false},
-        'tls_capabilities': {'status': 'backend_mismatch'},
-      },
-    });
-    expect(status.templateDiagnostics['cache_state'], 'runtime_changed');
-    expect(() => status.templateDiagnostics['extra'] = true, throwsUnsupportedError);
+    expect(preset.templateDiagnostics['cache_state'], 'runtime_changed');
+    expect(
+      () => preset.templateDiagnostics['extra'] = true,
+      throwsUnsupportedError,
+    );
   });
 }

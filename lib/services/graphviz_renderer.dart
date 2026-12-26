@@ -6,52 +6,12 @@ import 'package:flutter/foundation.dart';
 
 import 'native/fluxdo_core_library.dart';
 
-typedef _Task = ffi.Pointer<ffi.Void>;
-typedef _RenderNative = ffi.Int32 Function(
-  _Task,
-  ffi.Pointer<ffi.Uint8>,
-  ffi.Size,
-  ffi.Pointer<ffi.Uint8>,
-  ffi.Size,
-  ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
-  ffi.Pointer<ffi.Size>,
-);
-typedef _RenderDart = int Function(
-  _Task,
-  ffi.Pointer<ffi.Uint8>,
-  int,
-  ffi.Pointer<ffi.Uint8>,
-  int,
-  ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
-  ffi.Pointer<ffi.Size>,
-);
-
-class _GraphvizBindings {
-  _GraphvizBindings(ffi.DynamicLibrary lib)
-    : create = lib.lookupFunction<_Task Function(), _Task Function()>(
-        'fluxdo_graphviz_new',
-      ),
-      cancel = lib
-          .lookupFunction<ffi.Void Function(_Task), void Function(_Task)>(
-            'fluxdo_graphviz_cancel',
-          ),
-      free = lib.lookupFunction<ffi.Void Function(_Task), void Function(_Task)>(
-        'fluxdo_graphviz_free',
-      ),
-      render = lib.lookupFunction<_RenderNative, _RenderDart>(
-        'fluxdo_graphviz_render',
-      );
-
-  final _Task Function() create;
-  final void Function(_Task) cancel;
-  final void Function(_Task) free;
-  final _RenderDart render;
-
-  static final instance = _GraphvizBindings(
-    FluxdoCoreLibrary.open(requiredSymbol: 'fluxdo_graphviz_render') ??
-        (throw StateError('原生核心缺少 Graphviz')),
-  );
-}
+final _bindings =
+    FluxdoCoreLibrary.open(
+      FluxdoModule.graphviz,
+      onError: (error) => throw StateError(error),
+    ) ??
+    (throw StateError('原生核心缺少 Graphviz'));
 
 /// 原生句柄由发起方持有，后台 isolate 只借用。取消仅置位，绝不提前释放结果。
 Future<String> layoutGraphviz(
@@ -59,13 +19,13 @@ Future<String> layoutGraphviz(
   String engine,
   Future<void> cancelled,
 ) async {
-  final bindings = _GraphvizBindings.instance;
-  final task = bindings.create();
+  final task = _bindings.fluxdo_graphviz_new();
+  if (task == ffi.nullptr) throw StateError('未能创建 Graphviz 任务');
   var active = true;
-  cancelled.then((_) {
-    if (active) bindings.cancel(task);
-  });
   try {
+    cancelled.then((_) {
+      if (active) _bindings.fluxdo_graphviz_cancel(task);
+    });
     return await compute(_renderSvg, (
       task.address,
       source,
@@ -73,7 +33,7 @@ Future<String> layoutGraphviz(
     ), debugLabel: 'Graphviz');
   } finally {
     active = false;
-    bindings.free(task);
+    _bindings.fluxdo_graphviz_free(task);
   }
 }
 
@@ -87,7 +47,7 @@ String _renderSvg((int, String, String) job) => using((arena) {
   layout.asTypedList(name.length).setAll(0, name);
   final out = arena<ffi.Pointer<ffi.Uint8>>();
   final len = arena<ffi.Size>();
-  final status = _GraphvizBindings.instance.render(
+  final status = _bindings.fluxdo_graphviz_render(
     ffi.Pointer.fromAddress(address),
     input,
     bytes.length,

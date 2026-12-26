@@ -1,6 +1,13 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'generated/ffi_preflight.g.dart';
+import 'generated/fluxdo_ffi.g.dart';
+
+export 'generated/ffi_preflight.g.dart' show FluxdoModule;
+
+typedef FluxdoCoreImage = ({FluxdoFfi bindings, String? path});
+
 /// 统一原生核心（`libfluxdo_core`）的五端动态/静态库加载器。
 ///
 /// 不依赖网络日志或业务单例，可在主 Isolate 与后台 Worker Isolate 中安全调用。
@@ -10,81 +17,80 @@ abstract final class FluxdoCoreLibrary {
   static const String _windowsLib = 'fluxdo_core.dll';
   static const String _linuxLib = 'libfluxdo_core.so';
 
-  /// 加载 `libfluxdo_core` 并校验 [requiredSymbol] 存在。
-  ///
-  /// [strictMacOsHost] 为 true 时（网络核心路径），macOS 应用运行期强制复用
-  /// `NetCoreLibraryHost` 在进程内持有的映像，禁止按路径二次 `dlopen` 避免热重启
-  /// 加载出两份静态运行时状态；测试环境（`FLUTTER_TEST=true`）仍允许按路径加载。
-  static DynamicLibrary? open({
-    required String requiredSymbol,
-    bool strictMacOsHost = false,
+  /// 首次调用前解析当前模块的全部发布入口，业务层直接复用绑定中缓存的指针。
+  static FluxdoFfi? open(
+    FluxdoModule module, {
+    void Function(String message)? onLog,
+    void Function(String error)? onError,
+  }) => resolve(module, onLog: onLog, onError: onError)?.bindings;
+
+  /// FRB 复用 C 绑定选定的映像。path 为 null 时只能使用进程映像。
+  static FluxdoCoreImage? resolve(
+    FluxdoModule module, {
     void Function(String message)? onLog,
     void Function(String error)? onError,
   }) {
     try {
       if (Platform.isIOS) {
-        final process = DynamicLibrary.process();
-        if (process.providesSymbol(requiredSymbol)) {
-          return process;
-        }
-        onError?.call('iOS 静态链接核心缺少符号: $requiredSymbol');
-        return null;
+        return _checked(module, DynamicLibrary.process(), null);
       }
       if (Platform.isAndroid) {
-        final lib = DynamicLibrary.open(_androidLib);
-        if (lib.providesSymbol(requiredSymbol)) {
-          return lib;
-        }
-        onError?.call('Android 原生核心缺少符号: $requiredSymbol');
-        return null;
+        return _checked(module, DynamicLibrary.open(_androidLib), _androidLib);
+      }
+      final isTest = Platform.environment['FLUTTER_TEST'] == 'true';
+      // 桌面测试指定的产物优先于进程和其他路径，防止实际校验了旧副本。
+      final override = isTest ? Platform.environment['FLUXDO_TEST_CORE'] : null;
+      if (override != null && override.isNotEmpty) {
+        final path = File(override).absolute.path;
+        return _checked(module, DynamicLibrary.open(path), path);
       }
       if (Platform.isMacOS) {
-        final process = DynamicLibrary.process();
-        if (process.providesSymbol(requiredSymbol)) {
+        try {
+          final image = _checked(module, DynamicLibrary.process(), null);
           onLog?.call('[Core] 复用 macOS 原生宿主持有的原生核心');
-          return process;
-        }
-        final isTest = Platform.environment['FLUTTER_TEST'] == 'true';
-        if (strictMacOsHost && !isTest) {
-          onError?.call('macOS 原生宿主未加载原生核心，请完整停止并重新运行应用');
-          return null;
+          return image;
+        } on ArgumentError catch (error) {
+          // 网络必须复用 NetCoreLibraryHost 持有的映像，避免热重启后出现两份运行时。
+          if (module == FluxdoModule.net && !isTest) {
+            throw StateError('macOS 原生宿主未加载完整的网络核心，请完整停止并重新运行应用。$error');
+          }
         }
         return _loadBundled(
+          module,
           _macOsLib,
-          requiredSymbol: requiredSymbol,
           bundleDirs: const ['../Frameworks', '../Resources/native'],
           sourceDirs: const ['macos/Runner/native'],
           onLog: onLog,
         );
       }
-      if (Platform.isWindows) {
+      if (Platform.isWindows || Platform.isLinux) {
         return _loadBundled(
-          _windowsLib,
-          requiredSymbol: requiredSymbol,
+          module,
+          Platform.isWindows ? _windowsLib : _linuxLib,
           bundleDirs: const ['native'],
-          sourceDirs: const ['windows/runner/native'],
+          sourceDirs: ['${Platform.operatingSystem}/runner/native'],
           onLog: onLog,
         );
       }
-      if (Platform.isLinux) {
-        return _loadBundled(
-          _linuxLib,
-          requiredSymbol: requiredSymbol,
-          // linux/CMakeLists.txt 把 runner/native/ 装到 bundle 的 native/ 下
-          bundleDirs: const ['native'],
-          sourceDirs: const ['linux/runner/native'],
-          onLog: onLog,
-        );
-      }
-    } catch (e) {
-      onError?.call('加载原生核心失败: $e');
+    } catch (error) {
+      onError?.call('加载原生核心 ${module.name} 失败: $error');
     }
     return null;
   }
 
-  static DynamicLibrary? _loadBundled(
+  static FluxdoCoreImage _checked(
+    FluxdoModule module,
+    DynamicLibrary library,
+    String? path,
+  ) {
+    final bindings = FluxdoFfi(library);
+    module.preflight(bindings, platform: Platform.operatingSystem);
+    return (bindings: bindings, path: path);
+  }
+
+  static FluxdoCoreImage _loadBundled(
+    FluxdoModule module,
     String libName, {
-    required String requiredSymbol,
     required List<String> bundleDirs,
     required List<String> sourceDirs,
     void Function(String message)? onLog,
@@ -114,24 +120,18 @@ abstract final class FluxdoCoreLibrary {
     for (final path in candidates) {
       if (!seen.add(path)) continue;
       if (!File(path).existsSync()) continue;
+      final DynamicLibrary library;
       try {
-        final lib = DynamicLibrary.open(path);
-        if (lib.providesSymbol(requiredSymbol)) {
-          onLog?.call('[Core] 加载原生核心: $path');
-          return lib;
-        }
-      } catch (_) {
+        library = DynamicLibrary.open(path);
+      } on ArgumentError {
         continue;
       }
+      // 映像一经加载就校验完整性，缺少入口时不能再切换到另一份运行时。
+      final image = _checked(module, library, path);
+      onLog?.call('[Core] 加载原生核心: $path');
+      return image;
     }
-
-    try {
-      final lib = DynamicLibrary.open(libName);
-      if (lib.providesSymbol(requiredSymbol)) {
-        return lib;
-      }
-    } catch (_) {}
-    return null;
+    return _checked(module, DynamicLibrary.open(libName), libName);
   }
 
   static String? _projectRootFromBuildPath(String execPath) {

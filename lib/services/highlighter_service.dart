@@ -13,7 +13,6 @@ export 'highlight/highlight_native_bindings.dart'
 
 /// 持久化后台高亮 Worker（每个 Worker 持有独立 Isolate，共享进程内 Rust 语法集）。
 class _HighlightWorker {
-  Isolate? _isolate;
   SendPort? _sendPort;
   Completer<void>? _readyCompleter;
   final bool warmUpOnStart;
@@ -29,17 +28,19 @@ class _HighlightWorker {
 
     final receivePort = ReceivePort();
     try {
-      _isolate = await Isolate.spawn(_isolateMain, (
-        receivePort.sendPort,
-        warmUpOnStart,
-      ));
-      _sendPort = await receivePort.first as SendPort;
+      await Isolate.spawn(_isolateMain, (receivePort.sendPort, warmUpOnStart));
+      final port = await receivePort.first as SendPort;
+      if (identical(_readyCompleter, completer)) {
+        _sendPort = port;
+      } else {
+        // 启动过程中已关闭，不能用迟到的端口覆盖新 Worker。
+        port.send(null);
+      }
       completer.complete();
     } catch (e, st) {
-      _readyCompleter = null;
-      receivePort.close();
+      if (identical(_readyCompleter, completer)) _readyCompleter = null;
       completer.completeError(e, st);
-      rethrow;
+      return completer.future;
     } finally {
       receivePort.close();
     }
@@ -97,9 +98,8 @@ class _HighlightWorker {
   }
 
   void shutdown() {
+    // 已提交的任务先复制结果并归还 Rust 内存，再按消息顺序退出。
     _sendPort?.send(null);
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
     _sendPort = null;
     _readyCompleter = null;
   }

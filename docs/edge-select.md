@@ -31,7 +31,7 @@ IPv4 或 IPv6 优先模式在首选地址族内取最快地址。自动模式在
 
 默认节点表由个人维护，也可在设置里填入自定义 HTTPS 绝对 URL、恢复默认或关闭 Atlas 来源。校验前去掉首尾空白，剩余内容必须为 ASCII 且不能含空白。URL 必须有主机，支持域名、IPv4 和带方括号的 IPv6。国际化域名须使用 Punycode。可省略端口，显式端口必须由十进制数字组成且介于 1 至 65535。路径和查询参数可选，禁止用户信息与片段。核心拒绝非法 URL 时返回 -1，完整保留上一份运行时配置和赢家。
 
-客户端对配置的 URL 发出匿名 `GET`，请求带有 `Accept: application/json`。服务应直接返回 HTTP 200，解码后的正文上限为 256 KiB。拉表沿用应用的出站与 DoH 策略。Atlas 地址的路径和查询参数可能带访问凭证，不进入核心日志和状态 JSON，应用的设置变更日志只记录使用的是默认还是自定义地址。主机名与其他连接目标一样，会出现在建连日志和 DNS 缓存诊断里。
+客户端对配置的 URL 发出匿名 `GET`，请求带有 `Accept: application/json`。服务应直接返回 HTTP 200，解码后的正文上限为 256 KiB。拉表沿用应用的出站与 DoH 策略。Atlas 地址的路径和查询参数可能带访问凭证，不进入核心日志和状态快照，应用的设置变更日志只记录使用的是默认还是自定义地址。主机名与其他连接目标一样，会出现在建连日志和 DNS 缓存诊断里。
 
 | 字段 | 类型 | 缺省值与含义 |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ IPv4 或 IPv6 优先模式在首选地址族内取最快地址。自动模式在
 
 `fluxdo_net_set_edge_select(config_json)` 在核心运行期间更新配置，成功返回 0，无效参数返回 -1，核心未初始化返回 -2。配置包含 `enabled`、`hosts`、`probeHost`、`atlasRoutesUrl`、`communityDomains` 和可选的 `state`。空 atlas URL 关闭拉表。核心重建后需要重新应用配置。
 
-`fluxdo_net_edge_select_status_json()` 返回 `enabled`、`phase`、`winner`、`tested`、`passed`、`lastError`、`lastRaceAt`、`state`。阶段为 `idle`、`racing`、`ready` 或 `failed`。等待配置防抖时显示 `racing`，`lastRaceAt` 在实际开始测速时写入。时间使用 UTC RFC 3339，字符串用 `fluxdo_net_free_string` 释放。`state` 为不透明对象，宿主落盘并在下次初始化时原样回传，其中包含上次通过探测的赢家和测速额度。运行中停用时，状态返回 `state: {}`，宿主应覆盖旧值以清除已持久化的赢家。核心未初始化时返回 `state: null`，宿主保留已落盘的状态。
+`read_edge_select_status()` 通过 FRB 返回 `enabled`、`phase`、`winner`、`tested`、`passed`、`lastError`、`lastRaceAt`、`state`。阶段为 `idle`、`racing`、`ready` 或 `failed`。等待配置防抖时显示 `racing`，`lastRaceAt` 在实际开始测速时写入。时间使用 UTC RFC 3339。`state` 以 `stateJson` 传递不透明对象，宿主落盘并在下次初始化时原样回传，其中包含上次通过探测的赢家和测速额度。运行中停用时，状态返回 `state: {}`，宿主应覆盖旧值以清除已持久化的赢家。核心未初始化时返回 `state: null`，宿主保留已落盘的状态。
 
 `fluxdo_net_edge_select_reselect(reason)` 返回 0 表示已开始，1 表示手动冷却，-1 表示无效参数或当前配置无法优选，-2 表示核心未初始化。换网继续调用 `fluxdo_net_reset_network_state()`。
 
