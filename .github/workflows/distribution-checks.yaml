@@ -10,6 +10,8 @@ on:
       - scripts/ci/test_publish_release.py
       - .github/workflows/distribution-checks.yaml
       - .github/workflows/build.yaml
+      - macos/Podfile
+      - macos/Podfile.lock
       - scripts/ci/macos/setup_signing.sh
       - scripts/ci/macos/test_setup_signing.py
       - scripts/ci/macos/setup_package_auth.sh
@@ -22,6 +24,8 @@ on:
       - scripts/ci/test_publish_release.py
       - .github/workflows/distribution-checks.yaml
       - .github/workflows/build.yaml
+      - macos/Podfile
+      - macos/Podfile.lock
       - scripts/ci/macos/setup_signing.sh
       - scripts/ci/macos/test_setup_signing.py
       - scripts/ci/macos/setup_package_auth.sh
