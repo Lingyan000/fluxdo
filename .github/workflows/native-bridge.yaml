@@ -51,11 +51,17 @@ on:
       - '.github/workflows/native-bridge.yaml'
   push:
     branches: [dev, main]
+    tags: ['v*']
     paths: *bridge-paths
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# PR 比较完整差异，可替换整次运行。分支推送只比较本次改动，按下方任务分别取消。
+concurrency:
+  group: native-bridge-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   ffi:
@@ -72,6 +78,12 @@ jobs:
       - name: 检查 Android 正式应用的 JNI 初始化和 iOS Runner 链接设置
         run: dart tool/bridge/check_hosts.dart
       - uses: dtolnay/rust-toolchain@1.96.0
+      - &bridge_tools
+        name: 缓存桥接生成工具
+        uses: actions/cache@v4
+        with:
+          path: .tooling/bridge-tools/bin
+          key: bridge-tools-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('tool/bridge/toolchain.dart', 'tool/bridge/setup.dart', 'mise.toml') }}
       - name: 安装生成工具
         run: |
           sudo apt-get update
@@ -93,12 +105,13 @@ jobs:
             dart tool/bridge/abi.dart "$RUNNER_TEMP/base-abi.json"
           fi
 
-  # 桌面回归默认在 Linux 执行，手动触发时覆盖桌面三端。
+  # 日常回归复用 probe 的 Linux Debug 库，发版和手动验收再构建三端 Release。
   release:
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","windows-2022","macos-15"]' || '["ubuntu-24.04"]') }}
+        os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -185,6 +198,8 @@ jobs:
         with:
           node-version: '24'
       - run: node --test tool/ci/bridge_mobile.test.mjs
+      - name: 检查移动端冒烟脚本语法
+        run: for script in tool/bridge/*_smoke.sh; do bash -n "$script"; done
       - name: 选择受影响的移动端宿主
         id: plan
         env:
@@ -199,10 +214,11 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.mobile_changes.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    # 后续推送可能只改了核心或另一端，不能取消尚未验证的宿主。
     concurrency:
-      group: bridge-mobile-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.platform }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    timeout-minutes: 120
+      group: bridge-mobile-${{ matrix.platform }}-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: '3'
       ANDROID_NDK_VERSION: '27.3.13750724'
@@ -240,28 +256,42 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - name: 在 Android 模拟器验证 Release 宿主
+        uses: reactivecircus/android-emulator-runner@v2
         if: matrix.platform == 'android'
+        timeout-minutes: 10
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
           script: bash tool/bridge/android_smoke.sh
-      - name: 构建 iOS 设备和模拟器 Release 核心，校验 Runner 并运行模拟器测试
+      - name: 构建 iOS 设备和模拟器 Release 核心
         if: matrix.platform == 'ios'
+        env:
+          RUST_TARGETS: ${{ matrix.targets }}
         run: |
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
           command -v cmake || brew install cmake
           # 两个目标的构建脚本共用源码树里的证书，依次构建以免首次生成时竞争。
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+          IFS=, read -ra targets <<< "$RUST_TARGETS"
+          for target in "${targets[@]}"; do
             (cd core && cargo build --release --locked -p fluxdo_core --lib --target "$target")
           done
-          bash tool/bridge/mobile_smoke.sh ios
+      - name: 链接 iOS 设备 Release 宿主并校验 Runner 导出
+        if: matrix.platform == 'ios'
+        run: bash tool/bridge/mobile_smoke.sh ios
+      - name: 在 iOS 模拟器验证核心加载和宿主重启
+        if: matrix.platform == 'ios'
+        timeout-minutes: 10
+        run: bash tool/bridge/ios_smoke.sh
 
   probe:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: bridge-probe-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref || github.run_id }}
+      cancel-in-progress: true
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: '3'
@@ -281,6 +311,7 @@ jobs:
         with:
           workspaces: core
           key: bridge-probe-linux
+      - *bridge_tools
       - name: 安装网络状态桥接工具
         run: |
           sudo apt-get update

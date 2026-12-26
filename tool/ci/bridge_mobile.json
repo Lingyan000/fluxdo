@@ -1,7 +1,5 @@
 {
   "shared": [
-    ".github/workflows/native-bridge.yaml",
-    "tool/ci/bridge_mobile.json",
     "tool/_native_artifacts.dart",
     "tool/bridge/mobile_smoke.sh",
     "tool/bridge/pubspec.yaml",
@@ -37,7 +35,8 @@
         "ios/Runner.xcodeproj/project.pbxproj",
         "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
         "ios/Flutter/*.xcconfig",
-        "ios/Podfile"
+        "ios/Podfile",
+        "tool/bridge/ios_smoke.sh"
       ]
     }
   ]
