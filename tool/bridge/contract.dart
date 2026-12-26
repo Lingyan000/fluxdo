@@ -5,6 +5,37 @@ const frbRustPath = 'core/fluxdo_core/src/frb_generated.rs';
 const frbDartDir = 'lib/services/native/generated/frb';
 const frbExportsPath = 'tool/bridge/frb_exports.json';
 
+/// FRB 读取完整依赖图失败时会给默认库名填 UNKNOWN。只从工作区的
+/// cdylib 目标确定库名，避免跨平台依赖是否已缓存改变生成结果。
+String resolveFrbLibraryStem(String source, Map<String, dynamic> metadata) {
+  final targets = [
+    for (final package in metadata['packages'] as List)
+      for (final target in package['targets'] as List)
+        if ((target['kind'] as List).contains('cdylib'))
+          target['name'] as String,
+  ];
+  if (targets.length != 1 || targets.single.isEmpty) {
+    throw const FormatException('核心工作区必须有唯一的 cdylib 目标');
+  }
+  final name = targets.single.replaceAll('-', '_');
+  final matches = RegExp(r"ExternalLibraryLoaderConfig\(\s*stem:\s*'([^']*)'")
+      .allMatches(source);
+  if (matches.length != 1) {
+    throw const FormatException('无法唯一确定 FRB 默认库名');
+  }
+  final match = matches.single;
+  final stem = match[1]!;
+  if (stem == name) return source;
+  if (stem != 'UNKNOWN') {
+    throw FormatException('FRB 默认库名 $stem 与 Cargo 目标 $name 不一致');
+  }
+  return source.replaceRange(
+    match.start,
+    match.end,
+    match[0]!.replaceFirst("'UNKNOWN'", "'$name'"),
+  );
+}
+
 /// FRB 的运行时入口由依赖包生成。Dart_ 开头的调用由虚拟机提供。
 List<String> frbRuntimeSymbols(String bindings) {
   final source = bindings.replaceAll(RegExp(r'//[^\n]*'), '');
