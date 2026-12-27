@@ -22,7 +22,10 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
     emit("stop", webView.url?.absoluteString)
   }
 
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { emit("terminated") }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    cancelPanel?()
+    emit("terminated")
+  }
   func webViewDidClose(_ webView: WKWebView) { emit("closed") }
 
   func webView(
@@ -65,7 +68,7 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
 
   func webView(
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
   ) {
     let request = action.request
     if action.shouldPerformDownload, let url = request.url, options.flag("download") {
@@ -87,7 +90,7 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
 
   func webView(
     _ webView: WKWebView, decidePolicyFor navigation: WKNavigationResponse,
-    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
   ) {
     let response = navigation.response
     let url = response.url?.absoluteString ?? ""
@@ -122,7 +125,7 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
 
   func webView(
     _ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
   ) {
     let space = challenge.protectionSpace
     guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
@@ -174,7 +177,7 @@ extension BrowserPage: WKNavigationDelegate, WKUIDelegate {
   func webView(
     _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-    decisionHandler: @escaping (WKPermissionDecision) -> Void
+    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
   ) {
     decisionHandler(.deny)
   }

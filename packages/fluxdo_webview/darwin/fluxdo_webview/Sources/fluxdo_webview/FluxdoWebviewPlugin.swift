@@ -1,10 +1,10 @@
 import WebKit
 
 #if os(iOS)
-  import Flutter
+  @preconcurrency import Flutter
   import UIKit
 #else
-  import FlutterMacOS
+  @preconcurrency import FlutterMacOS
   import AppKit
 #endif
 
@@ -20,7 +20,7 @@ func failure(_ description: String) -> FlutterError {
 }
 
 @MainActor
-public final class FluxdoWebviewPlugin: NSObject, FlutterPlugin, FlutterPlatformViewFactory {
+public final class FluxdoWebviewPlugin: NSObject {
   private static let name = "fluxdo/webview"
   private let messenger: FlutterBinaryMessenger
   private var pages: [Int: BrowserPage] = [:]
@@ -32,17 +32,20 @@ public final class FluxdoWebviewPlugin: NSObject, FlutterPlugin, FlutterPlatform
     self.messenger = messenger
   }
 
-  public static func register(with registrar: FlutterPluginRegistrar) {
-    #if os(iOS)
-      let messenger = registrar.messenger()
-    #else
-      let messenger = registrar.messenger
-    #endif
-    let plugin = FluxdoWebviewPlugin(messenger: messenger)
-    registrar.register(plugin, withId: name)
-    registrar.addMethodCallDelegate(
-      plugin, channel: FlutterMethodChannel(name: name, binaryMessenger: messenger))
-    registrar.publish(plugin)
+  // Flutter 生成的注册函数没有主线程标注，注册本身在平台主线程同步完成。
+  public nonisolated static func register(with registrar: FlutterPluginRegistrar) {
+    MainActor.assumeIsolated {
+      #if os(iOS)
+        let messenger = registrar.messenger()
+      #else
+        let messenger = registrar.messenger
+      #endif
+      let plugin = FluxdoWebviewPlugin(messenger: messenger)
+      registrar.register(plugin, withId: name)
+      registrar.addMethodCallDelegate(
+        plugin, channel: FlutterMethodChannel(name: name, binaryMessenger: messenger))
+      registrar.publish(plugin)
+    }
   }
 
   public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
@@ -136,7 +139,7 @@ public final class FluxdoWebviewPlugin: NSObject, FlutterPlugin, FlutterPlatform
       let host = NSView(frame: .zero)
       if let id = args as? Int, let page = pages[id] {
         let view = page.view
-        view.removeFromSuperview()
+        view.detachFromHost()
         view.frame = host.bounds
         view.autoresizingMask = [.width, .height]
         host.addSubview(view)
@@ -145,6 +148,13 @@ public final class FluxdoWebviewPlugin: NSObject, FlutterPlugin, FlutterPlatform
     }
   #endif
 }
+
+// Flutter 的 Objective-C 协议未标注执行线程。Swift 6.2 起可为协议实现声明主线程隔离。
+#if compiler(>=6.2)
+  extension FluxdoWebviewPlugin: @MainActor FlutterPlugin, @MainActor FlutterPlatformViewFactory {}
+#else
+  extension FluxdoWebviewPlugin: FlutterPlugin, FlutterPlatformViewFactory {}
+#endif
 
 #if os(iOS)
   private final class PageHost: UIView, FlutterPlatformView {
@@ -157,7 +167,7 @@ public final class FluxdoWebviewPlugin: NSObject, FlutterPlugin, FlutterPlatform
 final class PendingWindow: NSObject, WKNavigationDelegate {
   let parent: Int
   let view: WKWebView
-  private var pending: ((WKNavigationActionPolicy) -> Void)?
+  private var pending: (@MainActor (WKNavigationActionPolicy) -> Void)?
 
   init(parent: Int, configuration: WKWebViewConfiguration) {
     self.parent = parent
@@ -169,7 +179,7 @@ final class PendingWindow: NSObject, WKNavigationDelegate {
 
   func webView(
     _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
   ) {
     pending?(.cancel)
     pending = decisionHandler

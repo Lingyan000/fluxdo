@@ -1,10 +1,10 @@
 import WebKit
 
 #if os(iOS)
-  import Flutter
+  @preconcurrency import Flutter
   import UIKit
 #else
-  import FlutterMacOS
+  @preconcurrency import FlutterMacOS
   import AppKit
 #endif
 
@@ -16,6 +16,7 @@ final class BrowserPage: NSObject {
   let view: WKWebView
   let channel: FlutterMethodChannel
   private(set) var closed = false
+  var cancelPanel: (@MainActor () -> Void)?
   private var window: PendingWindow?
   private var observations: [NSKeyValueObservation] = []
   private var nextDecision = 0
@@ -41,6 +42,9 @@ final class BrowserPage: NSObject {
       config.websiteDataStore = plugin.storage.dataStore(privateMode: options.flag("incognito"))
       config.defaultWebpagePreferences.allowsContentJavaScript = options.flag("javascript")
       config.preferences.javaScriptCanOpenWindowsAutomatically = options.flag("scriptWindows")
+      if #available(iOS 15.4, macOS 12.3, *) {
+        config.preferences.isElementFullscreenEnabled = options.flag("elementFullscreen")
+      }
       config.mediaTypesRequiringUserActionForPlayback = options.flag("mediaGesture") ? .all : []
       #if os(iOS)
         config.allowsInlineMediaPlayback = options.flag("inlineMedia")
@@ -81,13 +85,18 @@ final class BrowserPage: NSObject {
           injectionTime: script.flag("start") ? .atDocumentStart : .atDocumentEnd,
           forMainFrameOnly: script.flag("main")))
     }
+    // KVO 的闭包没有主线程标注。同步转发 WebKit 通知，保持和导航回调的原始顺序。
     observations = [
       view.observe(\.estimatedProgress) { [weak self] view, _ in
-        self?.emit("progress", Int(view.estimatedProgress * 100))
+        MainActor.assumeIsolated { self?.emit("progress", Int(view.estimatedProgress * 100)) }
       },
-      view.observe(\.title) { [weak self] view, _ in self?.emit("title", view.title) },
+      view.observe(\.title) { [weak self] view, _ in
+        MainActor.assumeIsolated { self?.emit("title", view.title) }
+      },
       view.observe(\.url) { [weak self] view, _ in
-        if let url = view.url { self?.emit("history", ["url": url.absoluteString]) }
+        MainActor.assumeIsolated {
+          if let url = view.url { self?.emit("history", ["url": url.absoluteString]) }
+        }
       },
     ]
     channel.setMethodCallHandler { [weak self] call, result in
@@ -131,6 +140,7 @@ final class BrowserPage: NSObject {
     observations.removeAll()
     view.navigationDelegate = nil
     view.uiDelegate = nil
+    cancelPanel?()
     let content = view.configuration.userContentController
     content.removeAllScriptMessageHandlers()
     content.removeAllUserScripts()
@@ -140,7 +150,7 @@ final class BrowserPage: NSObject {
     replies.removeAll()
     for reply in pending.values { reply(nil) }
     view.stopLoading()
-    view.removeFromSuperview()
+    view.detachFromHost()
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -148,7 +158,10 @@ final class BrowserPage: NSObject {
     let args = arg as? Args ?? [:]
     switch call.method {
     case "active":
-      if arg as? Bool == false { view.removeFromSuperview() }
+      if arg as? Bool == false {
+        view.detachFromHost()
+        cancelPanel?()
+      }
     case "adopt":
       guard let window else { return result(failure("弹窗已关闭")) }
       window.adopt(self)
@@ -263,6 +276,20 @@ final class BrowserPage: NSObject {
   }
 }
 
+extension WKWebView {
+  func detachFromHost() {
+    #if os(macOS)
+      // 直接移除仍有键盘焦点的网页时，AppKit 的焦点环可能一直持有它。
+      if let window, let focused = window.firstResponder as? NSView,
+        focused === self || focused.isDescendant(of: self)
+      {
+        window.makeFirstResponder(nil)
+      }
+    #endif
+    removeFromSuperview()
+  }
+}
+
 // WKUserContentController 强持有消息处理器，不能直接把页面注册给它。
 @MainActor
 private final class ScriptHandler: NSObject, WKScriptMessageHandlerWithReply {
@@ -271,7 +298,7 @@ private final class ScriptHandler: NSObject, WKScriptMessageHandlerWithReply {
 
   func userContentController(
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
-    replyHandler: @escaping (Any?, String?) -> Void
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
   ) {
     guard let page, let body = message.body as? String else { return replyHandler(nil, "closed") }
     let frame = message.frameInfo

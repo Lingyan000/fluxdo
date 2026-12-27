@@ -42,6 +42,23 @@ void main() {
           ],
       ];
       await scene(320);
+      if (platform == TargetPlatform.windows) {
+        for (final button in [kBackMouseButton, kForwardMouseButton]) {
+          await tester.tapAt(
+            const Offset(60, 100),
+            kind: PointerDeviceKind.mouse,
+            buttons: button,
+          );
+        }
+        expect(
+          native.calls('focus').where((e) => e.arguments == true),
+          isEmpty,
+        );
+        expect(
+          native.calls('pointer').where((e) => e.arguments['type'] == 'down'),
+          isEmpty,
+        );
+      }
       for (var i = 0; i < 4; i++) {
         await tester.tapAt(
           const Offset(60, 100),

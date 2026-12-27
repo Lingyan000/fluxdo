@@ -242,42 +242,12 @@ class AppConstants {
     String? freshUa;
 
     try {
-      if (debugRuntimeUaFetcher != null) {
-        final stopwatch = Stopwatch()..start();
-        Duration remainingTimeout() {
-          final remaining = debugWebViewUaTimeout - stopwatch.elapsed;
-          return remaining.isNegative ? Duration.zero : remaining;
-        }
-
-        if (Platform.isMacOS || Platform.isIOS) {
-          final Future<String?> safariFuture = () async {
-            return await (debugSafariVersionReader?.call() ??
-                _readSafariVersion());
-          }();
-          _cachedSafariVersion = await safariFuture.timeout(
-            remainingTimeout(),
-            onTimeout: () => _cachedSafariVersion,
-          );
-        }
-        // 显式包装为 Future<String?>，防止 fetcher 仅 throw 推导为 Future<Never>
-        // 导致 `.timeout(onTimeout: () => null)` 触发协变 TypeError 与未捕获异常。
-        final Future<String?> rawFuture = () async {
-          return await debugRuntimeUaFetcher!();
-        }();
-        final raw = await rawFuture.timeout(
-          remainingTimeout(),
-          onTimeout: () => null,
-        );
-        if (raw != null && raw.isNotEmpty) {
-          freshUa = Platform.isWindows ? raw : _sanitizeUserAgent(raw);
-        }
-      } else if (Platform.isWindows ||
-          debugDesktopEnsureEnvironment != null ||
-          debugDesktopUaRunnerFactory != null) {
-        final runtimeUa = await _getDesktopWebViewUserAgent();
-        if (runtimeUa != null && runtimeUa.isNotEmpty) {
-          freshUa = runtimeUa;
-        }
+      final fetcher = debugRuntimeUaFetcher;
+      if (fetcher == null &&
+          (Platform.isWindows ||
+              debugDesktopEnsureEnvironment != null ||
+              debugDesktopUaRunnerFactory != null)) {
+        freshUa = await _getDesktopWebViewUserAgent();
       } else {
         final stopwatch = Stopwatch()..start();
         Duration remainingTimeout() {
@@ -295,17 +265,15 @@ class AppConstants {
             onTimeout: () => _cachedSafariVersion,
           );
         }
-        final Future<String?> webViewFuture = () async {
-          return await WebViewController.getDefaultUserAgent();
-        }();
-        final webViewUA = await webViewFuture.timeout(
-          remainingTimeout(),
-          onTimeout: () => null,
-        );
-        if (webViewUA != null && webViewUA.isNotEmpty) {
-          freshUa = _sanitizeUserAgent(webViewUA);
+        // 插件返回 Future<String>，传入返回 null 的超时回调会立即触发类型错误。
+        final read = fetcher ?? WebViewController.getDefaultUserAgent;
+        final raw = await read().timeout(remainingTimeout());
+        if (raw != null && raw.isNotEmpty) {
+          freshUa = Platform.isWindows ? raw : _sanitizeUserAgent(raw);
         }
       }
+    } on TimeoutException {
+      return null;
     } catch (e) {
       debugPrint('[AppConstants] 后台校验刷新 WebView UA 失败（静默兜底）: $e');
       return null;

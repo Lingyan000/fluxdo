@@ -96,8 +96,23 @@ void Page::navigation(ICoreWebView2NavigationStartingEventArgs* args) {
   args->get_NavigationId(&navigation_);
   location_ = url.str();
   gesture_ = gesture != FALSE;
+}
+
+// NavigationStarting 早于应用的放行决策，同一次跳转还可能多次重定向。
+// 确认换了文档再清理旧页面的桥、通知开始加载。
+void Page::beginDocument() {
+  if (document_ == navigation_) return;
+  document_ = navigation_;
   emit("start", V(location_));
   progress(5);
+}
+
+void Page::cancelNavigation(uint64_t id) {
+  if (closed_ || id != navigation_ || id == document_) return;
+  // 仅忽略本次主动取消产生的 NavigationCompleted，原页面仍可继续完成加载。
+  navigation_ = document_;
+  location_ = source();
+  gesture_ = false;
 }
 
 template <class Event>
@@ -117,10 +132,10 @@ auto Page::messages() {
       if (!frame) return S_OK;
     }
     Map packet{{V("main"), V(main)}, {V("url"), V(url.str())}, {V("body"), V(body.str())}};
-    auto respond = [weak, frame, id = page->navigation_](const V* result) {
+    auto respond = [weak, frame, id = page->document_](const V* result) {
       auto current = weak.lock();
       auto data = result ? std::get_if<std::string>(result) : nullptr;
-      if (!data || !current || current->closed_ || id != current->navigation_) return;
+      if (!data || !current || current->closed_ || id != current->document_) return;
       auto message = to_hstring(*data);
       if (frame)
         frame->PostWebMessageAsString(message.c_str());
@@ -147,11 +162,15 @@ void Page::listen() {
                              UINT64 id = 0;
                              a->get_NavigationId(&id);
                              if (id != p.navigation_) return;
+                             p.beginDocument();
                              p.progress(35);
                              p.emit("commit", V(p.source()));
                            }).Get(),
                            &token);
-  web_->add_SourceChanged(watch<ICoreWebView2SourceChangedEventHandler>([](Page& p, auto*) {
+  web_->add_SourceChanged(watch<ICoreWebView2SourceChangedEventHandler>([](Page& p, auto* a) {
+                            BOOL changed = FALSE;
+                            a->get_IsNewDocument(&changed);
+                            if (changed) p.beginDocument();
                             p.emit("history", V(Map{{V("url"), V(p.source())}}));
                           }).Get(),
                           &token);
@@ -169,6 +188,7 @@ void Page::listen() {
         if (id != p.navigation_) return;
         BOOL ok = FALSE;
         a->get_IsSuccess(&ok);
+        if (ok) p.beginDocument();
         p.progress(100);
         if (ok) return p.emit("stop", V(p.source()));
         COREWEBVIEW2_WEB_ERROR_STATUS status{};

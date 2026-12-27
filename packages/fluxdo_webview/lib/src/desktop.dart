@@ -54,12 +54,22 @@ class _DesktopViewState extends State<_DesktopView> {
     final touch = e.kind == PointerDeviceKind.touch;
     var button = e.buttons;
     if (type == 'down') {
+      _buttons[e.pointer] = button;
+    } else if (type == 'up' || type == 'cancel') {
+      button = _buttons.remove(e.pointer) ?? button;
+    }
+    // Windows 的前进、后退键由外层处理，不能先抢走输入框的焦点。
+    if (!touch &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        button & (kBackMouseButton | kForwardMouseButton) != 0) {
+      return;
+    }
+    if (type == 'down') {
       _bounds();
       if (!_focus.hasFocus) {
         _send('focus', true);
         _focus.requestFocus();
       }
-      _buttons[e.pointer] = button;
       _count =
           _lastDown != null &&
               e.timeStamp - _lastDown! < kDoubleTapTimeout &&
@@ -68,8 +78,6 @@ class _DesktopViewState extends State<_DesktopView> {
           : 1;
       _lastDown = e.timeStamp;
       _lastPoint = pos;
-    } else if (type == 'up' || type == 'cancel') {
-      button = _buttons.remove(e.pointer) ?? button;
     }
     _send('pointer', {
       'type': type,

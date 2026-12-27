@@ -76,7 +76,7 @@ class WebViewOptions {
     this.preferCache = false,
     this.mediaPlaybackRequiresUserGesture = true,
     this.allowsInlineMediaPlayback = false,
-    this.iframeAllowFullscreen = false,
+    this.iframeAllowFullscreen,
     this.disableContextMenu = false,
     this.verticalScrollBarEnabled = true,
     this.horizontalScrollBarEnabled = true,
@@ -106,7 +106,9 @@ class WebViewOptions {
   bool preferCache;
   bool mediaPlaybackRequiresUserGesture;
   bool allowsInlineMediaPlayback;
-  bool iframeAllowFullscreen;
+
+  /// 只有直接承载 iframe 的页面才传入其全屏权限，普通网页遵循浏览器策略。
+  bool? iframeAllowFullscreen;
   bool disableContextMenu;
   bool verticalScrollBarEnabled;
   bool horizontalScrollBarEnabled;
@@ -135,7 +137,7 @@ class WebViewOptions {
     'preferCache': preferCache,
     'mediaGesture': mediaPlaybackRequiresUserGesture,
     'inlineMedia': allowsInlineMediaPlayback,
-    'fullscreen': iframeAllowFullscreen,
+    'elementFullscreen': iframeAllowFullscreen ?? true,
     'noMenu': disableContextMenu,
     'scrollbarY': verticalScrollBarEnabled,
     'scrollbarX': horizontalScrollBarEnabled,
@@ -347,6 +349,7 @@ class WebViewConfig {
     this.findInteractionController,
     this.gestureRecognizers,
     this.webViewEnvironment,
+    this.dialogLabels,
     this.initialUrlRequest,
     this.initialData,
     this.onWebViewCreated,
@@ -380,6 +383,7 @@ class WebViewConfig {
   final FindInteractionController? findInteractionController;
   final Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers;
   final WebViewEnvironment? webViewEnvironment;
+  final ({String confirm, String cancel})? dialogLabels;
   final URLRequest? initialUrlRequest;
   final WebViewDocument? initialData;
   final WebViewEvent? onWebViewCreated;
@@ -412,6 +416,10 @@ class WebViewConfig {
 
   Map<String, Object?> get _options => {
     ...initialSettings._encode(),
+    if (dialogLabels case final labels?) ...{
+      'confirmLabel': labels.confirm,
+      'cancelLabel': labels.cancel,
+    },
     'navigation': shouldOverrideUrlLoading != null,
     'response': onNavigationResponse != null,
     'httpError': onReceivedHttpError != null,

@@ -15,6 +15,38 @@ LRESULT CALLBACK pageTimer(HWND window, UINT msg, WPARAM id, LPARAM arg, UINT_PT
   return DefSubclassProc(window, msg, id, arg);
 }
 
+// WebView2 的键盘窗口属于 Flutter 纹理视图。内部交接若也通知引擎失焦，
+// Flutter 会挂起焦点节点，把焦点抢回后又恢复节点，形成无限循环。
+// 只在焦点离开这棵子树时通知引擎，仍让 WebView2 自己处理键盘和输入法。
+LRESULT CALLBACK pageFocus(HWND window, UINT msg, WPARAM wparam, LPARAM lparam,
+                           UINT_PTR host, DWORD_PTR data) {
+  auto view = reinterpret_cast<HWND>(data);
+  if (msg == WM_KILLFOCUS) {
+    auto next = reinterpret_cast<HWND>(wparam);
+    if (window == view) {
+      if (IsChild(reinterpret_cast<HWND>(host), next) &&
+          SetWindowSubclass(next, pageFocus, host, data)) {
+        DestroyCaret();
+        return 0;
+      }
+    } else {
+      RemoveWindowSubclass(window, pageFocus, host);
+      if (next != view && IsChild(view, window)) SendMessageW(view, msg, wparam, lparam);
+    }
+  } else if (msg == WM_DESTROY && window == view) {
+    // 引擎可能先销毁 Flutter 视图，再释放插件。此时若焦点还在网页内，
+    // 子窗口销毁会把焦点还给已在析构的视图，触发输入法查询已释放的无障碍对象。
+    auto focused = GetFocus();
+    if (IsChild(reinterpret_cast<HWND>(host), focused)) {
+      RemoveWindowSubclass(focused, pageFocus, host);
+      SetFocus(nullptr);
+    }
+  } else if (msg == WM_NCDESTROY) {
+    RemoveWindowSubclass(window, pageFocus, host);
+  }
+  return DefSubclassProc(window, msg, wparam, lparam);
+}
+
 // 每个页面一次注册，按配置顺序注入。某段脚本异常不能阻止后续脚本安装。
 std::string documentScript(const V& value) {
   std::string code;
@@ -53,18 +85,27 @@ void Page::create(const Map& params, const Reply& reply) {
                             parent, nullptr, nullptr, nullptr);
   if (!window_ || !SetWindowSubclass(window_, pageTimer, 1, reinterpret_cast<DWORD_PTR>(this)))
     return creationFailed(reply, E_FAIL);
+  if (!headless_ && parent &&
+      !SetWindowSubclass(parent, pageFocus, reinterpret_cast<UINT_PTR>(window_),
+                         reinterpret_cast<DWORD_PTR>(parent)))
+    return creationFailed(reply, E_FAIL);
 
   auto done = [weak = weak_from_this(), reply, scripts = documentScript(get(params, "scripts"))](
                   HRESULT hr, Controller* controller, Composition* composition) -> HRESULT {
     auto page = weak.lock();
+    // 失败回调也可能带非空接口，此时不能访问控制器或拆卸合成树。
+    if (FAILED(hr) || !controller) {
+      if (page && !page->closed_) page->creationFailed(reply, FAILED(hr) ? hr : E_FAIL);
+      return S_OK;
+    }
     if (!page || page->closed_) {
-      if (controller) controller->Close();
+      controller->Close();
       return S_OK;
     }
     page->controller_ = hold(controller);
     page->composition_ = hold(composition);
-    if (FAILED(hr) || !controller || page->profile_->retired) {
-      page->creationFailed(reply, FAILED(hr) ? hr : E_ABORT);
+    if (page->profile_->retired) {
+      page->creationFailed(reply, E_ABORT);
       return S_OK;
     }
     try {
@@ -94,6 +135,7 @@ void Page::create(const Map& params, const Reply& reply) {
     if (!env3) return creationFailed(reply, E_NOINTERFACE);
     auto callback = Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
         [done](HRESULT status, Composition* view) {
+          if (FAILED(status) || !view) return done(status, nullptr, nullptr);
           auto controller = hold(view).try_as<Controller>();
           return done(status, controller.get(), view);
         });
@@ -174,6 +216,19 @@ void Page::creationFailed(const Reply& reply, HRESULT hr) {
 void Page::close(bool engineShutdown) {
   if (closed_) return;
   closed_ = true;
+  if (window_ && !headless_) {
+    if (auto parent = GetParent(window_)) {
+      auto id = reinterpret_cast<UINT_PTR>(window_);
+      if (IsChild(window_, GetFocus())) {
+        RemoveWindowSubclass(GetFocus(), pageFocus, id);
+        if (!engineShutdown) SetFocus(parent);
+      }
+      RemoveWindowSubclass(parent, pageFocus, id);
+    }
+  }
+  // 保活页可能在组件卸载前就被关闭。先交回焦点，再隐藏控制器，
+  // 否则 WebView2 会在宿主内留下已经退出的渲染进程句柄。
+  if (controller_) controller_->put_IsVisible(FALSE);
   if (!engineShutdown) channel_.SetMethodCallHandler(nullptr);
   while (!pending_.empty()) answer(pending_.begin()->first, V());
   owner_.cancelWindows(id_);
@@ -229,14 +284,19 @@ void Page::handle(const Call& call, const Reply& reply) {
   HRESULT hr = S_OK;
   if (op == "active") {
     auto visible = flag(value);
+    if (!visible && IsChild(window_, GetFocus())) SetFocus(GetParent(window_));
     if (surface_) surface_->active(visible);
     hr = controller_->put_IsVisible(visible);
   } else if (op == "bounds" || op == "focus" || op == "pointer" || op == "wheel") {
     if (op == "focus") {
-      if (flag(value))
-        controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-      else if (auto parent = owner_.parent())
+      auto parent = GetParent(window_);
+      auto focused = GetFocus();
+      if (parent && flag(value)) {
+        if (!IsChild(window_, focused) && (focused == parent || IsChild(parent, focused)))
+          controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+      } else if (parent && IsChild(window_, focused)) {
         SetFocus(parent);
+      }
     } else {
       hr = input(op, args);
       if (FAILED(hr) && op == "pointer")
@@ -388,23 +448,38 @@ HRESULT Page::input(const std::string& method, const Map& args) {
                                         static_cast<UINT>(data), point);
   };
   if (method == "wheel") {
-    const auto dx = std::lround(number(get(args, "dx")) * -6);
-    const auto dy = std::lround(number(get(args, "dy")) * 6);
-    if (dx) mouse(WM_MOUSEHWHEEL, dx);
-    if (dy) mouse(WM_MOUSEWHEEL, dy);
+    // Flutter 已转换过滚动量，水平滚轮向右为正。保留触摸板不足一格的余量。
+    auto wheel = [&](UINT message, double delta, double& remainder) {
+      if (delta == 0) return;
+      remainder += delta;
+      const auto units = std::lround(remainder);
+      remainder -= units;
+      if (units) mouse(message, units);
+    };
+    wheel(WM_MOUSEHWHEEL, -number(get(args, "dx")), wheelX_);
+    wheel(WM_MOUSEWHEEL, number(get(args, "dy")), wheelY_);
     return S_OK;
   }
-  if (type == "leave")
+  // 捕获鼠标的元素在视图外抬键也可能触发点击。取消时不抬键，先清除
+  // 双击计数，再通知离开，否则下一次单击可能被识别成双击。
+  if (type == "cancel") {
+    point = {-GetSystemMetrics(SM_CXDOUBLECLK), -GetSystemMetrics(SM_CYDOUBLECLK)};
+    keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
+    mouse(WM_MOUSEMOVE);
+  }
+  if (type == "leave" || type == "cancel")
     return composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
                                         COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, {0, 0});
-  if (type == "down") {
+  const bool down = type == "down";
+  if (!down && type != "up") return mouse(WM_MOUSEMOVE);
+  // 未支持的侧键和组合键不能回退为左键。
+  if (buttons != 1 && buttons != 2 && buttons != 4) return S_OK;
+  if (down)
     mouse(WM_MOUSEMOVE);
-    return mouse((buttons & 2) ? WM_RBUTTONDOWN : (buttons & 4) ? WM_MBUTTONDOWN : WM_LBUTTONDOWN);
-  }
-  if (type == "up" || type == "cancel") {
+  else
     keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
-    return mouse((buttons & 2) ? WM_RBUTTONUP : (buttons & 4) ? WM_MBUTTONUP : WM_LBUTTONUP);
-  }
-  return mouse(WM_MOUSEMOVE);
+  if (buttons == 2) return mouse(down ? WM_RBUTTONDOWN : WM_RBUTTONUP);
+  if (buttons == 4) return mouse(down ? WM_MBUTTONDOWN : WM_MBUTTONUP);
+  return mouse(down ? WM_LBUTTONDOWN : WM_LBUTTONUP);
 }
 }  // namespace flux

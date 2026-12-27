@@ -3,10 +3,10 @@ import Security
 import WebKit
 
 #if os(iOS)
-  import Flutter
+  @preconcurrency import Flutter
   import UIKit
 #else
-  import FlutterMacOS
+  @preconcurrency import FlutterMacOS
   import AppKit
 #endif
 

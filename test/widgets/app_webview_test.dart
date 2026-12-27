@@ -37,6 +37,8 @@ void main() {
       );
       final params = platform.webView!.params;
       expect(params.keepAlive, same(token));
+      expect(params.dialogLabels?.confirm, isNotEmpty);
+      expect(params.dialogLabels?.cancel, isNotEmpty);
       expect(params.shouldInterceptRequest, isNull);
       return params;
     }

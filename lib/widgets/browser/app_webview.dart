@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../services/browser_tabs.dart';
 import '../../services/webview_settings.dart';
 import '../../services/windows_webview_environment_service.dart';
@@ -90,6 +91,7 @@ Widget buildAppWebView({
           findInteractionController: findInteractionController,
           gestureRecognizers: gestureRecognizers,
           webViewEnvironment: environment,
+          dialogLabels: (confirm: t.common_confirm, cancel: t.common_cancel),
           initialSettings: initialSettings,
           initialUserScripts: initialUserScripts ?? const [],
           initialUrlRequest: initialUrlRequest,

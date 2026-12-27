@@ -86,7 +86,7 @@ void Page::resource(Requested* event) {
   Wide uri;
   request->get_Uri(&uri.value);
   auto url = uri.str();
-  const bool main = document && sameDocument(url, location_);
+  const bool main = document && navigation_ != document_ && sameDocument(url, location_);
   if (main && !virtualUri_.empty()) {
     bool matches = sameDocument(url, virtualUri_);
     virtualUri_.clear();
@@ -113,8 +113,11 @@ void Page::resource(Requested* event) {
     deferral->Complete();
   };
   if (!navigate) return decide("intercept", std::move(data), complete);
-  auto then = [this, custom, data, complete](const V& answer) {
-    if (closed_ || !flag(answer)) return complete(V(false));
+  auto then = [this, custom, main, id = navigation_, data, complete](const V& answer) {
+    if (closed_ || !flag(answer)) {
+      if (main) cancelNavigation(id);
+      return complete(V(false));
+    }
     if (custom)
       decide("intercept", data, complete);
     else
@@ -135,7 +138,7 @@ void Page::response(ICoreWebView2WebResourceResponseReceivedEventArgs* event) {
   Wide uri;
   request->get_Uri(&uri.value);
   auto url = uri.str();
-  bool main = sameDocument(url, location_) && progress_ < 100;
+  bool main = sameDocument(url, location_) && (navigation_ != document_ || progress_ < 100);
   if (main) {
     com_ptr<ICoreWebView2HttpRequestHeaders> h;
     Wide dest;
@@ -154,7 +157,10 @@ void Page::response(ICoreWebView2WebResourceResponseReceivedEventArgs* event) {
             {V("headers"), V(values)},
             {V("status"), V(status)}},
            [this, id = navigation_](const V& allow) {
-             if (!closed_ && id == navigation_ && !allow.IsNull() && !flag(allow)) web_->Stop();
+             if (!closed_ && id == navigation_ && !allow.IsNull() && !flag(allow)) {
+               cancelNavigation(id);
+               web_->Stop();
+             }
            });
   if (error) {
     Wide reason;

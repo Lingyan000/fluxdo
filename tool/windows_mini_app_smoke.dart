@@ -1,16 +1,18 @@
 // Windows 真实 WebView2 资源拦截回归入口。使用独立临时数据目录和合成网页，
 // 不访问登录态或社区接口。flutter build windows --debug -t tool/windows_mini_app_smoke.dart
+// 最后一轮带焦点退出会在日志写完后才销毁引擎，必须同时检查进程退出码为 0。
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitType, ViewFocusEvent, ViewFocusState;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:fluxdo_webview/fluxdo_webview.dart';
-import 'package:window_manager/legacy.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 
 late File _log;
@@ -51,7 +53,6 @@ Future<void> main() async {
   final environment = await WebViewEnvironment.create(
     settings: WebViewEnvironmentSettings(userDataFolder: folder.path),
   );
-  await windowManager.ensureInitialized();
   runApp(MaterialApp(home: _Smoke(environment: environment)));
 }
 
@@ -62,12 +63,59 @@ class _Smoke extends StatefulWidget {
   State<_Smoke> createState() => _SmokeState();
 }
 
-class _SmokeState extends State<_Smoke> {
+class _SmokeState extends State<_Smoke> with WidgetsBindingObserver {
   final _textureKey = GlobalKey();
   int _cycle = 0;
+  int _focusLosses = 0;
   bool _show = true;
   Completer<void>? _pending;
   WebViewKeepAlive _keepAlive = WebViewKeepAlive();
+
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    if (event.state == ViewFocusState.unfocused) _focusLosses++;
+  }
+
+  Future<void> _verifyScrollFocus(WebViewController controller) async {
+    // 不能只断言滚动成功。抢焦点时网页仍能滚动，Flutter 却在反复收发失焦通知。
+    final before = _focusLosses;
+    // 宿主自身禁止滚动，只有内容区可以消费滚轮。
+    await controller.evaluateJavascript(
+      source: '''
+        const scroller = document.createElement('div');
+        scroller.id = 'scroll-probe';
+        scroller.style.cssText = 'height:100vh;overflow:auto';
+        scroller.innerHTML = '<div style="height:200vh"></div>';
+        document.body.append(scroller);
+      ''',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    GestureBinding.instance.handlePointerEvent(
+      const PointerScrollEvent(
+        position: Offset(60, 100),
+        scrollDelta: Offset(0, 20),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    final sample = await controller.evaluateJavascript(
+      source: '''
+        (() => {
+          const area = document.getElementById('scroll-probe');
+          const result = {focused:document.hasFocus(), offset:area.scrollTop};
+          area.remove();
+          return result;
+        })()
+      ''',
+    );
+    if (sample is! Map ||
+        sample['focused'] != true ||
+        (sample['offset'] as num) <= 0 ||
+        _focusLosses != before) {
+      _fail('focus losses: ${_focusLosses - before}, scroll sample: $sample');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    _record('scroll and keyboard focus stable $_cycle');
+  }
 
   Future<void> _verifyNestedViewport(WebViewController controller) async {
     Future<Map> metrics() async =>
@@ -207,6 +255,7 @@ class _SmokeState extends State<_Smoke> {
         );
       }
       await WidgetsBinding.instance.endOfFrame;
+      if (step == 0) await _verifyScrollFocus(controller);
       final boundary =
           _textureKey.currentContext!.findRenderObject()
               as RenderTextureCaptureBoundary;
@@ -440,13 +489,18 @@ class _SmokeState extends State<_Smoke> {
         }
       }
       _record('host adapter and capture ready $_cycle');
-      await _verifyTextureSampling(controller);
+      WidgetsBinding.instance.addObserver(this);
+      try {
+        await _verifyTextureSampling(controller);
+      } finally {
+        WidgetsBinding.instance.removeObserver(this);
+      }
       if (_cycle == 3) {
         // 主消息循环结束时仍有 WebView，覆盖 Flutter controller 析构重入。
         _record(
           'PASS 3 disposed cycles; closing native window with live WebView',
         );
-        await windowManager.destroy();
+        await ServicesBinding.instance.exitApplication(AppExitType.required);
         return;
       }
       // 特意让 Dart 回执晚于事件返回与 WebView 关闭，验证原生对象持有与清理。

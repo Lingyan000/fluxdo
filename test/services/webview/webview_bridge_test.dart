@@ -36,6 +36,24 @@ extension on WebViewMessenger {
 }
 
 void main() {
+  testWidgets('普通页面可全屏，直接承载 iframe 时尊重显式权限，弹窗沿用宿主文案', (tester) async {
+    final native = WebViewMessenger(TargetPlatform.linux);
+    for (final allow in [null, false, true]) {
+      final page = WebViewPlatform.instance.background(
+        WebViewConfig(
+          initialSettings: WebViewOptions(iframeAllowFullscreen: allow),
+          dialogLabels: (confirm: '确定', cancel: '取消'),
+        ),
+      );
+      await page.start();
+      final options = native.created[native.id]!['options'] as Map;
+      expect(options['elementFullscreen'], allow ?? true);
+      expect(options['confirmLabel'], '确定');
+      expect(options['cancelLabel'], '取消');
+      await page.close();
+    }
+  });
+
   testWidgets('页面桥安装后只通知一次，监听器可立即向原生端发消息', (tester) async {
     final native = WebViewMessenger(TargetPlatform.android);
     final page = WebViewPlatform.instance.background(WebViewConfig());

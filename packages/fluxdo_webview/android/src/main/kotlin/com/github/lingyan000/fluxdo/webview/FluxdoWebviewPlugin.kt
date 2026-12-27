@@ -2,16 +2,12 @@ package com.github.lingyan000.fluxdo.webview
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.MutableContextWrapper
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -22,7 +18,6 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import io.flutter.plugin.common.PluginRegistry.ActivityResultListener
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
@@ -34,7 +29,7 @@ internal fun Args.number(key: String) = (get(key) as? Number)?.toDouble() ?: 0.0
 internal fun Reply.failed(e: Exception) = error("webview", e.message, null)
 internal val main = Handler(Looper.getMainLooper())
 
-class FluxdoWebviewPlugin : FlutterPlugin, ActivityAware, ActivityResultListener {
+class FluxdoWebviewPlugin : FlutterPlugin, ActivityAware {
     private lateinit var channel: MethodChannel
     private lateinit var messenger: BinaryMessenger
     private lateinit var app: Context
@@ -43,8 +38,7 @@ class FluxdoWebviewPlugin : FlutterPlugin, ActivityAware, ActivityResultListener
     private val pages = mutableMapOf<Int, BrowserPage>()
     private val popups = mutableMapOf<Int, Pair<Int, Message>>()
     private var nextWindow = 0
-    private var picker: Pair<Int, ValueCallback<Array<Uri>>>? = null
-    private val pickerCode = 0xf37
+    internal val picker = WebViewFileChooser { activity }
 
     // 仅向宿主应用提供它所在引擎中的实例，供安全区使用。
     fun webView(id: String?): FluxWebView? = id?.toIntOrNull()?.let { pages[it]?.view }
@@ -120,32 +114,9 @@ class FluxdoWebviewPlugin : FlutterPlugin, ActivityAware, ActivityResultListener
         message.sendToTarget()
     }
 
-    internal fun chooseFile(owner: Int, params: FileChooserParams, callback: ValueCallback<Array<Uri>>): Boolean {
-        val current = activity ?: return false
-        if (picker != null) return false
-        return try {
-            current.startActivityForResult(params.createIntent(), pickerCode)
-            picker = owner to callback
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    override fun onActivityResult(code: Int, result: Int, data: Intent?): Boolean {
-        if (code != pickerCode) return false
-        val callback = picker?.second ?: return false
-        picker = null
-        callback.onReceiveValue(FileChooserParams.parseResult(result, data))
-        return true
-    }
-
     internal fun cancel(owner: Int) {
         pages.remove(owner)
-        if (picker?.first == owner) {
-            picker?.second?.onReceiveValue(null)
-            picker = null
-        }
+        picker.close(owner)
         popups.filterValues { it.first == owner }.keys.forEach { adopt(it, null) }
     }
 
@@ -157,19 +128,23 @@ class FluxdoWebviewPlugin : FlutterPlugin, ActivityAware, ActivityResultListener
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         this.binding = binding
-        binding.addActivityResultListener(this)
+        binding.addActivityResultListener(picker)
+        binding.addRequestPermissionsResultListener(picker)
         pages.values.forEach { it.attachActivity() }
     }
 
     override fun onDetachedFromActivity() {
-        binding?.removeActivityResultListener(this)
+        onDetachedFromActivityForConfigChanges()
+        picker.cancel()
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        binding?.removeActivityResultListener(picker)
+        binding?.removeRequestPermissionsResultListener(picker)
         binding = null
         pages.values.forEach { it.detachActivity() }
-        picker?.second?.onReceiveValue(null)
-        picker = null
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
         onAttachedToActivity(binding)
-    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
 }

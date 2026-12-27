@@ -81,12 +81,13 @@ class Page : public std::enable_shared_from_this<Page> {
   com_ptr<Web> web_;
   std::unique_ptr<Surface> surface_;
   double scale_ = 1;
+  double wheelX_ = 0, wheelY_ = 0;
   LONG width_ = 0, height_ = 0;
   int progress_ = 0;
   std::string location_;
   std::string virtualUri_, virtualBody_;
   bool gesture_ = false;
-  uint64_t navigation_ = 0;
+  uint64_t navigation_ = 0, document_ = 0;
   com_ptr<ICoreWebView2Find> find_;
   struct Subscription {
     com_ptr<ICoreWebView2DevToolsProtocolEventReceiver> receiver;
@@ -133,6 +134,8 @@ class Page : public std::enable_shared_from_this<Page> {
   void search(const std::string& method, const V& value, const Reply& result);
   void matches();
   void navigation(ICoreWebView2NavigationStartingEventArgs* event);
+  void beginDocument();
+  void cancelNavigation(uint64_t id);
   void resource(ICoreWebView2WebResourceRequestedEventArgs* event);
   void response(ICoreWebView2WebResourceResponseReceivedEventArgs* event);
   void trust(ICoreWebView2ServerCertificateErrorDetectedEventArgs* event);

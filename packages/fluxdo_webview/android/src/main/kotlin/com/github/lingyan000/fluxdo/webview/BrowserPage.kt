@@ -187,7 +187,10 @@ internal class BrowserPage(
             when (call.method) {
                 "adopt" -> plugin.adopt(arg as Int, view)
                 "active" -> {
-                    if (arg != true) exitFullscreen()
+                    if (arg != true) {
+                        exitFullscreen()
+                        plugin.picker.cancel(id)
+                    }
                     view.visibility = if (arg == true) View.VISIBLE else View.INVISIBLE
                 }
                 "pause" -> {
@@ -251,7 +254,8 @@ internal class BrowserPage(
         }
 
         override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>,
-            params: FileChooserParams) = plugin.chooseFile(id, params, callback)
+            params: FileChooserParams) = !closed && !headless && view.isShown &&
+            plugin.picker.choose(id, params, callback)
 
         override fun onShowCustomView(content: View, callback: CustomViewCallback) {
             if (!closed && view.showFullscreen(plugin.activity, content, callback)) emit("fullscreen", true)

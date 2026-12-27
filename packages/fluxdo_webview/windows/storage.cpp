@@ -118,6 +118,7 @@ void Profile::storage(
   window_ = CreateWindowExW(0, L"STATIC", L"", parent ? WS_CHILD : WS_POPUP, 0, 0, 1, 1, parent,
                             nullptr, nullptr, nullptr);
   auto done = [weak = weak_from_this()](HRESULT hr, Controller* controller) -> HRESULT {
+    if (FAILED(hr)) controller = nullptr;
     auto self = weak.lock();
     if (!self || self->retired) {
       if (controller) controller->Close();
@@ -126,7 +127,7 @@ void Profile::storage(
     if (controller) {
       controller->put_IsVisible(FALSE);
       self->temporary_ = hold(controller);
-      if (SUCCEEDED(hr)) controller->get_CoreWebView2(self->store_.put());
+      controller->get_CoreWebView2(self->store_.put());
     }
     auto operations = std::move(self->operations_);
     for (auto& operation : operations) operation(self->store_.get());
