@@ -2,18 +2,23 @@
 
 `scripts/ci/` 只保留 CI / 打包链路内部脚本，不作为日常开发入口。
 
-当前按领域分层：
+## 发布与本地验证
 
-- `scripts/ci/linux/`
-  - Linux bundle 构建与 Linux 插件补丁
-- `scripts/ci/flatpak/`
-  - Flatpak source tree、WPE layer、容器内打包及离线修补
+日常开发使用 `mise`。发版边界、失败重试和安装验收见[发版说明](../../docs/release.md)。脚本均在仓库根目录执行。
 
-约定：
+- `release.py` 从标签生成版本信息和构建矩阵，发布检查使用同一份架构定义。项目工具版本由 `tool/ci/versions.mjs` 读取 `mise.toml`。
+- 各平台目录的 `build.sh` 或 `build.ps1` 负责构建、检查原生导出和打包。独立的 `flatpak/` 负责联网准备与离线打包。
+- `release_notes.sh` 供预览和正式发布共用。`publish_release.py` 会写入 GitHub，验证时使用模拟测试。
+- `tool/ci/distribution_checks.mjs` 根据变更路径选择分发检查。新增入口时同步核对工作流触发路径和分流测试。
 
-- 本地开发、运行、构建、发版统一走 `just`；需要脱离 `just` 时直接调用 `tool/*.dart`
-- `melos` 只保留 workspace bootstrap，不再扩张为本地开发命令面
-- CI shell/python 脚本只保留工作流级环境胶水，不承载项目业务逻辑
+以下命令只做本地检查，分别需要 Python 3 和 Node.js 24。Linux 安装包测试还需要[打包依赖](../../docs/release.md#linux-原生包)。
+
+```sh
+python3 -m unittest discover -s scripts/ci
+python3 -m unittest discover -s scripts/ci/linux
+python3 -m unittest discover -s scripts/ci/flatpak
+node --test tool/ci/*.test.mjs
+```
 
 ## Android 插件兼容验证
 

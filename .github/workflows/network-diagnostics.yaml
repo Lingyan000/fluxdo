@@ -29,7 +29,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - &versions
+        id: versions
+        run: node tool/ci/versions.mjs
+      - &rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.versions.outputs.rust }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -87,7 +93,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - *versions
+      - *rust
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -131,9 +138,8 @@ jobs:
           # runner 镜像预装 26.3，但默认仍为 16.4；显式固定已核对的稳定版。
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           xcodebuild -version
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.96.0
+      - *versions
+      - *rust
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -173,24 +179,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - *versions
+      - *rust
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
           cache-on-failure: true
       - uses: ilammy/setup-nasm@v1
-      # Git for Windows 2.56+ 移除了自带的 unzip.exe，未命中 Flutter 缓存时解压会失败。
-      - name: Ensure unzip on Windows
-        shell: pwsh
-        run: |
-          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
-            choco install unzip -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: ./scripts/ci/windows/ensure_unzip.ps1
           }
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.3
+          flutter-version: ${{ steps.versions.outputs.flutter }}
           channel: stable
           cache: true
       - name: Build production collector

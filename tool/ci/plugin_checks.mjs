@@ -3,19 +3,23 @@ import {appendFileSync, globSync, mkdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {readFlutterVersion} from '../plugin_tools/toolchain.mjs';
+import {versions} from './versions.mjs';
 import {changedPaths} from './changed_paths.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
 // 公共 Dart、主题和构建依赖变化时保守回归。只有昂贵的设备壳进一步筛选。
 export function plan(paths, all = false) {
-  const shared = path => /^(?:\.github\/|tool\/|packages\/|lib\/|test\/|assets\/)/.test(path) ||
+  paths = paths.filter(path => !path.startsWith('tool/ci/distribution_checks.') &&
+    path !== '.github/workflows/distribution-checks.yaml' && path !== '.github/release_template.md');
+  const shared = path => path === 'scripts/ci/windows/ensure_unzip.ps1' ||
+    /^(?:\.github\/|tool\/|packages\/|lib\/|test\/|assets\/)/.test(path) ||
     /^(?:pubspec\.(?:yaml|lock)|mise\.toml|analysis_options\.yaml|\.gitmodules|AGENTS\.md)$/.test(path) || path.startsWith('.agents/');
   const mobile = path => /^(?:packages\/(?:qjs|fluxdo_plugin_runtime)\/|lib\/modules\/metaverse\/plugin\/runtime\/|test\/fixtures\/metaverse\/sdk\/|tool\/plugin_tools\/)/.test(path) ||
     path === '.github/workflows/plugin-mobile-smoke.yaml' || path === 'mise.toml';
   return {
-    desktop: all || paths.some(path => shared(path) || /^(?:android|ios|macos|windows|linux)\//.test(path)),
+    desktop: all || paths.some(path => shared(path) ||
+      (/^(?:android|ios|macos|windows|linux)\//.test(path) && !path.startsWith('linux/packaging/'))),
     mobile: all || paths.some(mobile),
   };
 }
@@ -56,7 +60,7 @@ export function main(task) {
   switch (task) {
     case 'plan': {
       const paths = changedPaths({event: process.env.GITHUB_EVENT_NAME, base: process.env.BASE_SHA, head: process.env.HEAD_SHA});
-      const selected = {...plan(paths ?? [], paths === null), flutter: readFlutterVersion()};
+      const selected = {...plan(paths ?? [], paths === null), flutter: versions().flutter};
       console.log(JSON.stringify(selected));
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
         Object.entries(selected).map(([key, value]) => `${key}=${value}\n`).join(''));

@@ -73,7 +73,9 @@ dart tool/build_ipa_nosign.dart 0.2.3
 - 同一核心版本共用一个 GitHub Release。例如 `0.2.31-beta.1`、`0.2.31-beta.2` 和 `0.2.31` 依次更新同一条 Release 的完整标签、标题、说明和安装包。
 - Release 标题保留完整版本号，例如 `FluxDO v0.2.31-beta.10`，关联标签为 `v0.2.31-beta.10`。Beta / RC 显示 `Pre-release` 标识，正式版发布时标题变为 `FluxDO v0.2.31` 并取消该标识。应用通过完整标签比较版本，开启「检查 Beta 更新」后可发现预发布。
 - 发布流程按核心版本串行执行。较旧版本的构建晚完成时会跳过发布，产物上传失败时保留草稿，可重跑恢复。
-- Release 公开前会核验产物上传完整。替换后旧 Beta 下载链接失效，Git 标签保留用于源码追溯。客户端检查 Beta 更新时会重新验证服务器状态。
+- [发布工作流](../.github/workflows/build.yaml) 在修改现有 Release 前核对五个平台的安装包、两种 macOS 架构的更新文件和对应的 SHA-256 校验文件。正式版还会核对包管理器清单中的版本与安装包摘要。缺少文件、空文件或多出未声明的文件都会阻止发布。
+- 上传后核对远端文件列表、大小和状态。GitHub 返回[产物摘要](https://docs.github.com/en/rest/releases/assets)时还会比对 SHA-256。替换后旧 Beta 下载链接失效，Git 标签保留用于源码追溯。客户端检查 Beta 更新时会重新验证服务器状态。
+- 发布完成后，Telegram 通知、正式版 AltStore 源和主分支更新日志各自执行。某一项失败可在同一次 Actions 运行中单独重试该任务，无需重建安装包。跳过的旧版本不会触发这三项任务。
 - iOS 无签名 IPA 只能在 macOS 上打包
 - `ios:ipa-nosign` 不传版本号时，会默认读取 `pubspec.yaml` 当前版本并进入确认
 
@@ -148,7 +150,27 @@ GitHub Release 随安装包发布以下文件。
 包签名和 appcast 签名均为必需。签名工具复用 Swift Package Manager 已锁定和校验的 Sparkle 依赖。Apple 应用代码签名
 继续沿用现有 CI 配置，Sparkle 的 Ed25519 密钥用于更新发布签名。
 
-### WinGet 与 Homebrew Cask
+### Linux 原生包
+
+Linux x86_64 原生包在 Ubuntu 24.04 上编译一次，deb 与 rpm 使用同一份应用目录。
+原生包通过系统包管理器安装 WebKitGTK 6.0、mpv 和 FFmpeg。发行版的编解码器配置会影响视频播放和转码。
+依赖版本不满足时可使用独立构建的 [Flatpak](flatpak.md)，无需自行替换系统库。
+
+在已完成项目初始化的 Ubuntu 24.04 环境中，在仓库根目录执行以下命令。第一条会通过 apt 安装构建依赖。
+
+```bash
+bash scripts/ci/linux/install_dependencies.sh build
+bash scripts/ci/linux/build.sh "v$(awk -F'[ +]+' '/^version:/ {print $2}' pubspec.yaml)"
+```
+
+构建脚本将产物写入 `dist/`。已有 Release 目录时也可单独运行 `python3 -m scripts.ci.linux.package --tag <版本标签>`，默认写入 `.artifacts/linux/`。打包时扫描主程序、插件、原生核心和网页进程的动态依赖。
+Flutter 主进程使用 GTK 3，独立网页进程使用 GTK 4，二者不能混入同一个进程。
+主程序需要优先链接系统的 `libgcc_s`，以免插件捕获异常时混用 Flutter 导出的部分异常处理函数。
+
+安装验收需要从桌面入口和 `/usr/bin/fluxdo` 各启动一次，在没有构建目录的环境中打开网页、播放视频并测试 `fluxdo://` 链接。
+用 `apt install ./fluxdo-linux-x86_64.deb` 或 `dnf install ./fluxdo-linux-x86_64.rpm` 安装本地文件，后续更新仍需安装新版文件。
+
+### WinGet、Homebrew Cask 和 AUR
 
 稳定版发布流程会运行 `scripts/ci/generate_distribution_manifests.py`，使用本次发布的真实安装包
 计算 SHA-256，并将配置打包为 `fluxdo-package-managers.zip` 发布到 Release。
@@ -161,14 +183,18 @@ GitHub Release 随安装包发布以下文件。
   并支持手动运行 `Sync FluxDO release`。工作流核验清单 ZIP 的 SHA-256，加载 Cask 后提交到 tap。
   首次包含清单的稳定版同步后，可使用 `brew install --cask Lingyan000/tap/fluxdo`。
   Homebrew 更新命令为 `brew upgrade --cask --greedy fluxdo`。官方 `homebrew/cask` 收录还要求产物通过 Gatekeeper 检查。
+- `aur/fluxdo-bin/` 包含 `PKGBUILD` 和由 `makepkg --printsrcinfo` 生成的 `.SRCINFO`。
+  Arch / Omarchy 用户可以在该目录执行 `makepkg -si`。配方校验同版本 deb 的 SHA-256，只提取 `usr/`，由 pacman 处理 Arch 依赖。
+  维护者在干净环境验证后将这两个文件提交至 AUR。发布流程不会自动推送到 AUR。
 
 清单需要同步到对应包源，完成后上述安装命令生效。
 
 ### 分发配置 CI
 
-`Distribution checks` 在 `dev`、`main` 上的清单生成脚本或工作流改动时运行，也支持 PR 和手动触发。
+[分发检查](../.github/workflows/distribution-checks.yaml) 根据 PR 和 `dev`、`main` 分支推送的变更选择任务。手动运行和没有比较基线时覆盖全部分发检查。Linux 原生包与 Flatpak 分别验证，共用的桌面资源发生变化时同时验证两条路径。WebKitGTK 的生命周期检查在虚拟显示器中加载本地网页，检查滚动规则和窗口关闭后的对象释放。
 它使用测试文件调用正式清单生成入口，核验 SHA-256、预发布版本拒绝逻辑和微软官方 JSON schema，
 再分别在 macOS 上加载 Homebrew Cask、在 Windows 上使用官方 WinGet 1.29.380 执行 `winget validate`。
+Linux 可先用 `bash scripts/ci/linux/install_dependencies.sh test` 安装测试依赖，再通过 `python3 -m unittest discover -s scripts/ci/linux` 构建测试包，验证预发布版本排序、动态依赖、安装入口和三种包的文件一致性。
 测试清单只用于 CI 验证，正式发布清单由发版流程根据实际产物生成。
 
 ### WinGet 首次提交

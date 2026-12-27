@@ -2,43 +2,38 @@
 """同一核心版本复用一个 GitHub Release，上传完整产物后公开。"""
 
 import argparse
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 
-
-TAG_PATTERN = re.compile(
-    r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-)
+from generate_distribution_manifests import checksum, validate_manifests
+from release import MANAGERS, Version, release_assets
 
 
-@dataclass(frozen=True)
-class Version:
-    core: tuple[int, int, int]
-    prerelease: tuple[str, ...]
-
-    @property
-    def precedence(self):
-        identifiers = tuple(
-            (0, int(part)) if part.isdigit() else (1, part)
-            for part in self.prerelease
+def validate_assets(version, directory):
+    # 任何远程写入前完成整套检查，避免残缺的重跑把已公开的版本改回草稿。
+    names = release_assets(version)
+    expected = names | {f"{name}.sha256" for name in names}
+    files = {path.name: path for path in directory.iterdir()}
+    if not files:
+        raise ValueError("发布目录中没有产物")
+    if files.keys() != expected:
+        raise ValueError(
+            f"发布产物不匹配，缺少 {sorted(expected - files.keys())}，"
+            f"多出 {sorted(files.keys() - expected)}"
         )
-        return (*self.core, not self.prerelease, identifiers)
-
-    @classmethod
-    def from_tag(cls, tag):
-        match = TAG_PATTERN.fullmatch(tag)
-        if match is None:
-            return None
-        prerelease = tuple(match[4].split(".")) if match[4] else ()
-        if any(part.isdigit() and len(part) > 1 and part[0] == "0" for part in prerelease):
-            return None
-        return cls(tuple(int(match[index]) for index in (1, 2, 3)), prerelease)
+    for path in files.values():
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"无效或空的发布文件 {path.name}")
+    hashes = {name: checksum(path) for name, path in files.items()}
+    for name in sorted(names):
+        content = files[f"{name}.sha256"].read_text(encoding="utf-8")
+        if content != f"{hashes[name]}  ./{name}\n":
+            raise ValueError(f"SHA-256 不匹配 {name}")
+    if not version.prerelease:
+        validate_manifests(files[MANAGERS], version.core_version, hashes)
+    return hashes
 
 
 def api(endpoint, *, method="GET", payload=None):
@@ -69,10 +64,11 @@ def publish_release(repository, tag, assets_directory, notes_path):
     version = Version.from_tag(tag)
     if version is None:
         raise ValueError(f"无法识别应用版本标签 {tag}")
-    assets = sorted(path for path in assets_directory.iterdir() if path.is_file())
-    if not assets:
-        raise ValueError("发布目录中没有产物")
+    hashes = validate_assets(version, assets_directory)
+    assets = [assets_directory / name for name in sorted(hashes)]
     notes = notes_path.read_text(encoding="utf-8")
+    if not notes.strip():
+        raise ValueError("发布说明不能为空")
     endpoint = f"repos/{repository}/releases"
 
     # 标签必须来自已构建的提交，避免 Release API 自动创建标签。
@@ -123,8 +119,13 @@ def publish_release(repository, tag, assets_directory, notes_path):
     )
     uploaded = list_all(f"{release_endpoint}/assets")
     if (
-        {asset["name"]: asset["size"] for asset in uploaded} != expected
+        len(uploaded) != len(expected)
+        or {asset["name"]: asset["size"] for asset in uploaded} != expected
         or any(asset["state"] != "uploaded" for asset in uploaded)
+        or any(
+            asset.get("digest") and asset["digest"] != f"sha256:{hashes[asset['name']]}"
+            for asset in uploaded
+        )
     ):
         raise RuntimeError("Release 产物尚未完整上传，保留草稿供重跑")
 
@@ -157,7 +158,7 @@ def main():
     if version is None:
         parser.error(f"无法识别应用版本标签 {args.tag}")
     if args.print_core:
-        print(".".join(map(str, version.core)))
+        print(version.core_version)
         return
     if not args.repo:
         parser.error("需要 --repo 或 GITHUB_REPOSITORY")
@@ -165,6 +166,8 @@ def main():
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as destination:
             destination.write(f"published={str(published).lower()}\n")
+            if published:
+                destination.write(f"ipa_size={(args.assets / 'fluxdo-unsigned.ipa').stat().st_size}\n")
 
 
 if __name__ == "__main__":

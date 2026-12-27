@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Generate Homebrew Cask and WinGet manifests from the release artifacts."""
+"""根据正式版产物生成 Homebrew、WinGet 和 AUR 清单。"""
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import zipfile
 
 
 REPOSITORY = "https://github.com/Lingyan000/fluxdo"
 PACKAGE_ID = "Lingyan000.FluxDO"
 SCHEMA_VERSION = "1.28.0"
+AUR_TEMPLATE = Path(__file__).resolve().parents[2] / "linux/packaging/PKGBUILD.in"
 
 
 def checksum(path):
@@ -68,7 +71,9 @@ ReleaseNotesUrl: {REPOSITORY}/releases/tag/v{version}
 ManifestType: defaultLocale
 ManifestVersion: {SCHEMA_VERSION}
 '''
+    pkgbuild = AUR_TEMPLATE.read_text(encoding="utf-8").replace("@VERSION@", version)
     files = {
+        "aur/fluxdo-bin/PKGBUILD": pkgbuild.replace("@SHA256@", hashes["fluxdo-linux-x86_64.deb"]),
         "homebrew/Casks/fluxdo.rb": cask,
         f"{root}.yaml": common + f"DefaultLocale: en-US\nManifestType: version\nManifestVersion: {SCHEMA_VERSION}\n",
         f"{root}.installer.yaml": installer,
@@ -82,20 +87,44 @@ ManifestVersion: {SCHEMA_VERSION}
     return files
 
 
+def validate_manifests(path, version, hashes):
+    # 正式清单必须指向本次上传的安装包，不能复用旧版本或缺少 AUR 的测试清单。
+    expected = manifests(version, hashes)
+    srcinfo = "aur/fluxdo-bin/.SRCINFO"
+    with zipfile.ZipFile(path) as archive:
+        if sorted(archive.namelist()) != sorted([*expected, srcinfo]):
+            raise ValueError("包管理器清单不完整")
+        for name, content in expected.items():
+            if archive.read(name) != content.encode():
+                raise ValueError(f"包管理器清单与发布产物不符 {name}")
+        lines = {line.strip() for line in archive.read(srcinfo).decode().splitlines()}
+        if not {f"pkgver = {version}", f"sha256sums = {hashes['fluxdo-linux-x86_64.deb']}"} <= lines:
+            raise ValueError("AUR .SRCINFO 的版本或校验值不符")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--assets", type=Path, default=Path("dist"))
+    parser.add_argument("--aur-srcinfo", action="store_true", help="使用 makepkg 生成 .SRCINFO")
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         parser.error("Only stable release versions can be distributed")
     hashes = {
         name: checksum(args.assets / name)
-        for name in ["fluxdo-macos-arm64.dmg", "fluxdo-macos-x86_64.dmg", "fluxdo-windows-x86_64-setup.exe"]
+        for name in ["fluxdo-macos-arm64.dmg", "fluxdo-macos-x86_64.dmg",
+                     "fluxdo-windows-x86_64-setup.exe", "fluxdo-linux-x86_64.deb"]
     }
+    files = manifests(args.version, hashes)
+    if args.aur_srcinfo:
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "PKGBUILD").write_text(files["aur/fluxdo-bin/PKGBUILD"], encoding="utf-8")
+            files["aur/fluxdo-bin/.SRCINFO"] = subprocess.check_output(
+                ["makepkg", "--printsrcinfo"], cwd=directory, text=True,
+            )
     output = args.assets / "fluxdo-package-managers.zip"
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, content in manifests(args.version, hashes).items():
+        for name, content in files.items():
             archive.writestr(name, content)
     print(f"Generated {output}")
 

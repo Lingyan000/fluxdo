@@ -122,23 +122,28 @@ void main() {
 
   test('正式标签构建先检查移动宿主，再编译 Flutter 应用', () {
     final workflow = loadYaml(read('.github/workflows/build.yaml'));
-    final steps = workflow['jobs']['build']['steps'] as List;
-    final check = steps.singleWhere(
-      (step) =>
-          step['run'] ==
-          r'dart tool/bridge/check_hosts.dart "${{ matrix.platform }}"',
-    );
-    expect(check['continue-on-error'], isNot(true));
     for (final row in jsonDecode(
       read('tool/ci/bridge_mobile.json'),
     )['platforms']) {
-      expect(check['if'], contains("matrix.platform == '${row['platform']}'"));
+      final platform = row['platform'] as String;
+      final steps = workflow['jobs'][platform]['steps'] as List;
+      final check = steps.singleWhere(
+        (step) => step['run'] == 'dart tool/bridge/check_hosts.dart $platform',
+      );
+      expect(check['if'], isNull);
+      expect(check['continue-on-error'], isNot(true));
+      final script = 'scripts/ci/$platform/build.sh';
+      final build = steps.singleWhere(
+        (step) => (step['run'] as String? ?? '').startsWith('bash $script '),
+      );
+      expect(steps.indexOf(check), lessThan(steps.indexOf(build)));
+      expect(build['if'], isNull);
+      expect(build['continue-on-error'], isNot(true));
+      expect(read(script), contains('dart tool/flutterw.dart build '));
+      expect(
+        read(script),
+        contains('tool/bridge/check_exports.dart $platform'),
+      );
     }
-    final build = steps.indexWhere(
-      (step) => (step['run'] as String? ?? '').contains(
-        'dart tool/flutterw.dart build ',
-      ),
-    );
-    expect(steps.indexOf(check), lessThan(build));
   });
 }

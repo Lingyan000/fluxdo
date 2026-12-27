@@ -5,16 +5,23 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {plan, discover, checkResults} from './plugin_checks.mjs';
 import {changedPaths} from './changed_paths.mjs';
-import {readFlutterVersion} from '../plugin_tools/toolchain.mjs';
+import {versions} from './versions.mjs';
 
-test('设备与桌面检查共用 mise 固定版本，缺失或浮动配置不能静默回退', () => {
-  assert.equal(readFlutterVersion('[tools]\nflutter = "3.50.0"\nrust = "1.96.0"\n\n[tasks.dev]\nflutter = "1.0.0"'), '3.50.0');
-  assert.equal(readFlutterVersion("[tools]\r\nflutter = '3.51.1' # fixed\r\n[hooks]\r\n"), '3.51.1');
-  assert.equal(readFlutterVersion('[tools]\nflutter = "3.52.0"'), '3.52.0');
-  for (const text of ['[tools]\nflutter = "latest"', '[tools]\nrust = "1.96.0"',
-    '[tasks.dev]\nflutter = "3.50.0"', '[tools]\nflutter = "3.50.0"\nflutter = "3.51.0"']) {
-    assert.throws(() => readFlutterVersion(text));
+test('CI 只读取 mise 的固定工具版本', () => {
+  const tools = "[tools]\r\nflutter = '3.51.1' # fixed\r\nrust = '1.96.0'\r\njava = 'temurin-21'";
+  assert.deepEqual(versions(tools + '\n[tasks.dev]\nflutter = "1.0.0"'),
+    {flutter: '3.51.1', rust: '1.96.0', distribution: 'temurin', java: '21'});
+  for (const text of [tools.replace('3.51.1', 'latest'), tools.replace('rust', 'other'),
+    tools.replace('temurin-21', 'temurin'), tools.replace('[tools]', '[tasks.dev]'),
+    tools + '\nflutter = "3.51.0"']) {
+    assert.throws(() => versions(text));
   }
+});
+
+test('Linux 包管理器清单不启动插件回归，宿主改动仍需检查', () => {
+  assert.deepEqual(plan(['linux/packaging/PKGBUILD.in', '.github/release_template.md',
+    'tool/ci/distribution_checks.mjs', '.github/workflows/distribution-checks.yaml']), {desktop:false, mobile:false});
+  assert.equal(plan(['linux/CMakeLists.txt']).desktop, true);
 });
 
 test('公共组件、主题、子模块指针和新增测试触发桌面回归', () => {

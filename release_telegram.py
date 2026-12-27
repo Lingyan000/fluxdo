@@ -322,7 +322,7 @@ def main() -> int:
         package_files = sorted(
             p
             for p in artifacts_dir.iterdir()
-            if p.is_file() and p.suffix in {".apk", ".ipa", ".dmg", ".exe", ".flatpak"}
+            if p.is_file() and p.suffix in {".apk", ".ipa", ".dmg", ".exe", ".deb", ".rpm", ".flatpak"}
         )
 
     files_hint = "<i>📦 安装包见下方文件</i>" if package_files else ""

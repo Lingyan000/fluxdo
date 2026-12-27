@@ -9,6 +9,12 @@ class SelectionTest(unittest.TestCase):
         self.assertFalse(any(result[key] for key in ('dart', 'rust', 'python')))
         self.assertEqual(result['platforms']['include'], [])
 
+    def test_packaging_only_skips_network_but_linux_host_still_runs_rust(self):
+        result = plan(['linux/packaging/PKGBUILD.in', 'tool/ci/distribution_checks.mjs'])
+        self.assertFalse(any(result[key] for key in ('dart', 'rust', 'python')))
+        self.assertEqual(result['platforms']['include'], [])
+        self.assertTrue(plan(['linux/CMakeLists.txt'])['rust'])
+
     def test_shared_core_checks_all_native_backends(self):
         result = plan(['core/net_core/vendor/rama-quic/src/proto/mod.rs'])
         self.assertTrue(result['rust'])
@@ -31,7 +37,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_bridge_tools_run_architecture_guards_without_native_rebuilds(self):
         for path in ('tool/bridge/generate.dart', 'tool/flutterw.dart',
-                     '.github/workflows/native-bridge.yaml'):
+                     '.github/workflows/native-bridge.yaml', '.github/workflows/build.yaml'):
             with self.subTest(path=path):
                 result = plan([path])
                 self.assertTrue(result['dart'])

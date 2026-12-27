@@ -11,19 +11,19 @@ import tempfile
 from urllib.request import urlopen
 import zipfile
 
-import jsonschema
-import yaml
+from release import MACOS, installers
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--platform", choices=["macOS", "Windows"], help="仅验证当前平台的清单")
     args = parser.parse_args()
     generator = Path(__file__).with_name("generate_distribution_manifests.py")
     with tempfile.TemporaryDirectory() as directory:
         assets = Path(directory)
         hashes = {}
-        for name in ["fluxdo-macos-arm64.dmg", "fluxdo-macos-x86_64.dmg", "fluxdo-windows-x86_64-setup.exe"]:
+        for name in installers():
             data = f"Manifest validation fixture: {name}".encode()
             (assets / name).write_bytes(data)
             hashes[name] = hashlib.sha256(data).hexdigest()
@@ -31,8 +31,8 @@ def main():
             sys.executable, str(generator), "--version", "1.0.0", "--assets", str(assets),
         ], check=True)
         with zipfile.ZipFile(assets / "fluxdo-package-managers.zip") as archive:
-            if len(archive.namelist()) != 4:
-                raise ValueError("Expected one Cask and three WinGet manifests")
+            if len(archive.namelist()) != 5:
+                raise ValueError("Expected one Cask, one PKGBUILD and three WinGet manifests")
             archive.extractall(args.output)
         invalid = subprocess.run([
             sys.executable, str(generator), "--version", "1.0.0-beta.1", "--assets", str(assets),
@@ -40,11 +40,24 @@ def main():
         if invalid.returncode == 0:
             raise ValueError("Prerelease version was accepted")
 
-    cask = (args.output / "homebrew/Casks/fluxdo.rb").read_text()
-    for architecture in ["arm64", "x86_64"]:
-        if hashes[f"fluxdo-macos-{architecture}.dmg"] not in cask:
-            raise ValueError("Cask archive checksum mismatch")
-    for path in (args.output / "winget").rglob("*.yaml"):
+    pkgbuild = (args.output / "aur/fluxdo-bin/PKGBUILD").read_text(encoding="utf-8")
+    if "pkgver=1.0.0\n" not in pkgbuild or hashes["fluxdo-linux-x86_64.deb"] not in pkgbuild:
+        raise ValueError("AUR version or checksum mismatch")
+    if args.platform != "Windows":
+        cask = (args.output / "homebrew/Casks/fluxdo.rb").read_text()
+        for architecture in MACOS:
+            if hashes[f"fluxdo-macos-{architecture}.dmg"] not in cask:
+                raise ValueError("Cask archive checksum mismatch")
+    if args.platform != "macOS":
+        check_winget(args.output / "winget", hashes)
+    print("Fixture manifests passed. These files are only for CI validation.")
+
+
+def check_winget(directory, hashes):
+    import jsonschema
+    import yaml
+
+    for path in directory.rglob("*.yaml"):
         text = path.read_text()
         schema_url = text.splitlines()[0].split("$schema=", 1)[1]
         with urlopen(schema_url, timeout=30) as response:
@@ -58,7 +71,6 @@ def main():
             if installer["InstallerSha256"] != hashes["fluxdo-windows-x86_64-setup.exe"].upper():
                 raise ValueError("WinGet installer checksum mismatch")
         print(f"Validated {path.name}")
-    print("Fixture manifests passed. These files are only for CI validation.")
 
 
 if __name__ == "__main__":

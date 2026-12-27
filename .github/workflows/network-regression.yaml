@@ -29,6 +29,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      flutter: ${{ steps.versions.outputs.flutter }}
+      rust_version: ${{ steps.versions.outputs.rust }}
       dart: ${{ steps.plan.outputs.dart }}
       rust: ${{ steps.plan.outputs.rust }}
       python: ${{ steps.plan.outputs.python }}
@@ -39,6 +41,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: versions
+        run: node tool/ci/versions.mjs
       - name: Select checks from changed paths
         id: plan
         env:
@@ -63,7 +67,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - name: Install Linux native dependencies for Flutter tests
         run: |
@@ -86,8 +90,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: ${{ needs.changes.outputs.rust_version }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
@@ -129,7 +134,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ needs.changes.outputs.rust_version }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -159,25 +166,33 @@ jobs:
       - uses: subosito/flutter-action@v2
         if: matrix.platform == 'apple'
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - name: Check macOS Core and iOS device / simulator SDKs
         if: matrix.platform == 'apple'
         shell: bash
         run: |
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
-          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export LIBCLANG_PATH
           command -v cmake || brew install cmake
           flutter precache --ios --macos
           engine="$(dirname "$(command -v flutter)")/cache/artifacts/engine"
           webview=(packages/fluxdo_webview/darwin/fluxdo_webview/Sources/fluxdo_webview/*.swift)
           check_webview() {
-            xcrun --sdk "$1" swiftc -typecheck -swift-version 5 -parse-as-library -module-name fluxdo_webview \
-              -sdk "$(xcrun --sdk "$1" --show-sdk-path)" -target "$2" -F "$3" "${webview[@]}"
+            xcrun --sdk "$1" swiftc -swift-version 5 -parse-as-library -module-name fluxdo_webview \
+              -sdk "$(xcrun --sdk "$1" --show-sdk-path)" -target "$2" -F "$3" "${webview[@]}" "${@:4}"
           }
-          check_webview macosx arm64-apple-macosx12.0 "$engine/darwin-x64/FlutterMacOS.xcframework"/macos-*
-          check_webview iphoneos arm64-apple-ios15.0 "$engine/ios/Flutter.xcframework/ios-arm64"
-          check_webview iphonesimulator arm64-apple-ios15.0-simulator "$engine/ios/Flutter.xcframework"/ios-*-simulator
+          mac_framework=("$engine/darwin-x64/FlutterMacOS.xcframework"/macos-*)
+          if [[ "$(uname -m)" != arm64 ]]; then
+            check_webview macosx arm64-apple-macosx12.0 "${mac_framework[0]}" -typecheck
+          fi
+          check_webview macosx "$(uname -m)-apple-macosx12.0" "${mac_framework[0]}" \
+            packages/fluxdo_webview/darwin/Tests/MacOSWebViewProbe.swift -framework FlutterMacOS \
+            -Xlinker -rpath -Xlinker "${mac_framework[0]}" -o "$RUNNER_TEMP/mac_webview_probe"
+          "$RUNNER_TEMP/mac_webview_probe"
+          check_webview iphoneos arm64-apple-ios15.0 "$engine/ios/Flutter.xcframework/ios-arm64" -typecheck
+          check_webview iphonesimulator arm64-apple-ios15.0-simulator "$engine/ios/Flutter.xcframework"/ios-*-simulator -typecheck
           xcrun swiftc -typecheck -swift-version 5 macos/Runner/DohProxyCertHandler.swift
           for sdk in iphoneos iphonesimulator; do
             target=arm64-apple-ios15.0

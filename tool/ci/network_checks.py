@@ -13,12 +13,14 @@ CONFIG = json.loads(Path(__file__).with_suffix('.json').read_text())
 
 
 def plan(paths, all_platforms=False):
+    paths = [p for p in paths if not p.startswith(('linux/packaging/', 'tool/ci/distribution_checks.'))]
     ci = any(p.startswith(('tool/ci/', '.github/workflows/network-')) for p in paths)
     core = any(p.startswith('core/') for p in paths)
     dart = ci or any(p.startswith(('lib/', 'test/', 'packages/', '.agents/', 'tool/flutter_patches/', 'tool/bridge/')) or
                      p in ('pubspec.yaml', 'pubspec.lock', 'AGENTS.md', '.gitmodules',
                            'analysis_options.yaml', 'mise.toml', 'tool/cli.dart',
-                           '.github/workflows/native-bridge.yaml', 'tool/flutterw.dart',
+                           '.github/workflows/native-bridge.yaml', '.github/workflows/build.yaml',
+                           'tool/flutterw.dart',
                            'tool/_workspace_cli.dart', 'tool/gen_l10n.dart', 'tool/gen_settings.dart',
                            'tool/project_prep.dart', 'tool/_native_artifacts.dart',
                            'tool/flutter_sdk_patch.dart', 'tool/sync_ide_sdk.dart')

@@ -32,6 +32,9 @@ on:
       - 'ios/Podfile'
       - 'macos/Runner/NetCoreLibraryHost.swift'
       - 'scripts/ci/flatpak/build_app.sh'
+      - 'scripts/ci/windows/ensure_unzip.ps1'
+      - 'scripts/ci/android/build.sh'
+      - 'scripts/ci/ios/build.sh'
       - 'test/architecture/native_exports_test.dart'
       - 'tool/bridge/**'
       - 'tool/ci/bridge_mobile.json'
@@ -47,6 +50,7 @@ on:
       - 'tool/project_tasks.dart'
       - 'tool/project_prep.dart'
       - 'mise.toml'
+      - 'tool/ci/versions.mjs'
       - '.github/workflows/build.yaml'
       - '.github/workflows/native-bridge.yaml'
   push:
@@ -77,7 +81,12 @@ jobs:
           sdk: '3.14.3'
       - name: 检查 Android 正式应用的 JNI 初始化和 iOS Runner 链接设置
         run: dart tool/bridge/check_hosts.dart
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - &versions
+        id: versions
+        run: node tool/ci/versions.mjs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.versions.outputs.rust }}
       - &bridge_tools
         name: 缓存桥接生成工具
         uses: actions/cache@v4
@@ -124,7 +133,10 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: '3.14.3'
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - *versions
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.versions.outputs.rust }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -136,6 +148,7 @@ jobs:
       - uses: ilammy/setup-nasm@v1
         if: runner.os == 'Windows'
       - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
           "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
@@ -170,10 +183,12 @@ jobs:
           cargo test --locked --release -p fluxdo_net --lib -- \
             ffi:: host_callback:: log:: tasks:: core::tests:: | tee "$RUNNER_TEMP/ffi-tests.log"
           grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/ffi-tests.log"
+      - if: runner.os == 'Windows'
+        run: ./scripts/ci/windows/ensure_unzip.ps1
       - &flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ steps.versions.outputs.flutter }}
           cache: true
       # 新检出只有桥接工具的依赖，先准备 flutterw 导入的应用依赖。
       - &prepare_core_tests
@@ -226,8 +241,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - *versions
+      - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: ${{ steps.versions.outputs.rust }}
           targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
@@ -237,8 +254,8 @@ jobs:
       - uses: actions/setup-java@v4
         if: matrix.platform == 'android'
         with:
-          distribution: temurin
-          java-version: '21'
+          distribution: ${{ steps.versions.outputs.distribution }}
+          java-version: ${{ steps.versions.outputs.java }}
       - uses: android-actions/setup-android@v3
         if: matrix.platform == 'android'
         with:
@@ -272,7 +289,8 @@ jobs:
           RUST_TARGETS: ${{ matrix.targets }}
         run: |
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
-          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export LIBCLANG_PATH
           command -v cmake || brew install cmake
           # 两个目标的构建脚本共用源码树里的证书，依次构建以免首次生成时竞争。
           IFS=, read -ra targets <<< "$RUST_TARGETS"
@@ -304,8 +322,10 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: '3.14.3'
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - *versions
+      - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: ${{ steps.versions.outputs.rust }}
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:

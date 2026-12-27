@@ -4,46 +4,110 @@ on:
   workflow_dispatch:
   push:
     branches: [dev, main]
-    paths:
-      - scripts/ci/*distribution_manifests.py
-      - scripts/ci/publish_release.py
-      - scripts/ci/test_publish_release.py
-      - .github/workflows/distribution-checks.yaml
-      - .github/workflows/build.yaml
-      - macos/Podfile
-      - macos/Podfile.lock
-      - scripts/ci/macos/setup_signing.sh
-      - scripts/ci/macos/test_setup_signing.py
-      - scripts/ci/macos/setup_package_auth.sh
-      - scripts/ci/macos/xcrun
-      - scripts/ci/macos/test_package_auth.py
+    paths: &distribution-paths
+      - '.github/workflows/build.yaml'
+      - '.github/workflows/cliff-dryrun.yaml'
+      - '.github/workflows/distribution-checks.yaml'
+      - '.github/release_template.md'
+      - '.github/cliff-*'
+      - 'cliff.toml'
+      - 'release_telegram.py'
+      - 'altstore/**'
+      - 'scripts/ci/**'
+      - 'tool/ci/*.mjs'
+      - 'mise.toml'
+      - 'linux/**'
+      - 'flatpak/**'
+      - 'packages/fluxdo_webview/linux/**'
+      - 'macos/Podfile*'
+      - 'windows/setup.iss'
   pull_request:
-    paths:
-      - scripts/ci/*distribution_manifests.py
-      - scripts/ci/publish_release.py
-      - scripts/ci/test_publish_release.py
-      - .github/workflows/distribution-checks.yaml
-      - .github/workflows/build.yaml
-      - macos/Podfile
-      - macos/Podfile.lock
-      - scripts/ci/macos/setup_signing.sh
-      - scripts/ci/macos/test_setup_signing.py
-      - scripts/ci/macos/setup_package_auth.sh
-      - scripts/ci/macos/xcrun
-      - scripts/ci/macos/test_package_auth.py
+    paths: *distribution-paths
 
 permissions:
   contents: read
 
+# PR 总是比较整条分支，推送只比较本次差异，不能取消不同平台的前一次检查。
+concurrency:
+  group: distribution-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      publication: ${{ steps.plan.outputs.publication }}
+      linux: ${{ steps.plan.outputs.linux }}
+      webview: ${{ steps.plan.outputs.webview }}
+      flatpak: ${{ steps.plan.outputs.flatpak }}
+      macos: ${{ steps.plan.outputs.macos }}
+      manifests: ${{ steps.plan.outputs.manifests }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      flutter: ${{ steps.plan.outputs.flutter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tool/ci/distribution_checks.test.mjs
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node tool/ci/distribution_checks.mjs
+
   release-publication:
+    needs: changes
+    if: needs.changes.outputs.publication == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test release publication
-        run: python3 -m unittest discover -s scripts/ci -p test_publish_release.py
+      - run: python3 -m unittest discover -s scripts/ci
+
+  linux-packages:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci/linux/install_dependencies.sh test
+      - run: python3 -m unittest discover -s scripts/ci/linux
+
+  linux-webview:
+    needs: changes
+    if: needs.changes.outputs.webview == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci/linux/install_dependencies.sh webview
+      - name: 检查 WebKitGTK 滚动与关页释放
+        working-directory: packages/fluxdo_webview/linux
+        run: |
+          export GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
+          pkg-config --cflags --libs webkitgtk-6.0 > "$RUNNER_TEMP/webkit.flags"
+          c++ -std=c++17 test/lifetime.cc surface.cc -o "$RUNNER_TEMP/lifetime" "@$RUNNER_TEMP/webkit.flags"
+          dbus-run-session -- xvfb-run -a "$RUNNER_TEMP/lifetime"
+
+  flatpak:
+    needs: changes
+    if: needs.changes.outputs.flatpak == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查 Flatpak 清单和离线插件路径
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak-builder
+          flatpak-builder --show-manifest flatpak/com.github.lingyan000.fluxdo.yml > /dev/null
+          python3 -m unittest discover -s scripts/ci/flatpak
 
   macos-packages:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     strategy:
@@ -60,7 +124,7 @@ jobs:
           python3 scripts/ci/macos/test_package_auth.py
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - name: Prepare isolated signing keychain
         env:
@@ -83,10 +147,11 @@ jobs:
           test -f build/macos/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
 
   manifests:
+    needs: changes
+    if: needs.changes.outputs.manifests == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -94,9 +159,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install schema validation dependencies
+        if: runner.os == 'Windows'
         run: python -m pip install PyYAML==6.0.3 jsonschema==4.25.1
-      - name: Check generation and official schemas using fixtures
-        run: python scripts/ci/check_distribution_manifests.py --output "${{ runner.temp }}/distribution-fixtures"
+      - name: 用测试包检查当前平台清单
+        run: python scripts/ci/check_distribution_manifests.py --platform "${{ runner.os }}" --output "${{ runner.temp }}/distribution-fixtures"
       - name: Load Homebrew Cask
         if: runner.os == 'macOS'
         env:
@@ -105,25 +171,9 @@ jobs:
         run: |
           ruby -c "$CASK_FILE"
           brew ruby -r cask/cask_loader -e 'cask = Cask::CaskLoader::FromContentLoader.new(File.read(ARGV.fetch(0))).load(config: nil); abort "Unexpected Cask" unless cask.token == "fluxdo" && cask.version.to_s == "1.0.0"; puts "Cask DSL valid"' "$CASK_FILE"
-      - name: Set up WinGet
+      - name: Validate WinGet manifests
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v1.29.380 --repo microsoft/winget-cli --pattern Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle --dir "$env:RUNNER_TEMP/winget"
-          if ($LASTEXITCODE -ne 0) { throw "WinGet download failed" }
-          $bundle = "$env:RUNNER_TEMP/winget/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle"
-          $unpacked = "$env:RUNNER_TEMP/winget/bundle"
-          [System.IO.Compression.ZipFile]::ExtractToDirectory($bundle, $unpacked)
-          $packages = @(Get-ChildItem "$unpacked/*_x64.msix")
-          if ($packages.Count -ne 1) { throw "Expected one x64 WinGet package" }
-          [System.IO.Compression.ZipFile]::ExtractToDirectory($packages[0].FullName, "$env:RUNNER_TEMP/winget/cli")
-          & "$env:RUNNER_TEMP/winget/cli/winget.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "WinGet startup failed" }
-      - name: Validate WinGet manifests
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          & "$env:RUNNER_TEMP/winget/cli/winget.exe" validate --manifest "${{ runner.temp }}/distribution-fixtures/winget/manifests/l/Lingyan000/FluxDO/1.0.0"
-          if ($LASTEXITCODE -ne 0) { throw "WinGet manifest validation failed" }
+        run: ./scripts/ci/windows/check_manifests.ps1
