@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from urllib.request import urlopen
 import zipfile
 
 from release import MACOS, installers
@@ -60,8 +59,10 @@ def check_winget(directory, hashes):
     for path in directory.rglob("*.yaml"):
         text = path.read_text()
         schema_url = text.splitlines()[0].split("$schema=", 1)[1]
-        with urlopen(schema_url, timeout=30) as response:
-            schema = json.load(response)
+        # 官方短链和重定向目标偶有 503。仅重试下载，清单校验失败直接报错。
+        schema = json.loads(subprocess.check_output([
+            "curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "30", "--", schema_url,
+        ]))
         manifest = yaml.safe_load(text)
         jsonschema.validate(manifest, schema)
         if manifest["PackageVersion"] != "1.0.0":

@@ -62,7 +62,6 @@ jobs:
           path: tools
           persist-credentials: false
       - run: ./app/scripts/ci/windows/ensure_unzip.ps1
-          }
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ needs.changes.outputs.flutter }}
@@ -178,7 +177,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - run: ./scripts/ci/windows/ensure_unzip.ps1
-          }
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ needs.changes.outputs.flutter }}

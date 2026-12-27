@@ -10,6 +10,29 @@ void main() {
   final jobs = workflow['jobs'] as YamlMap;
   final publish = jobs['publish'];
 
+  test('工作流的跨行命令显式使用块标量，避免 YAML 把下一行拼进脚本参数', () {
+    final violations = <String>[];
+    for (final file in Directory(
+      '.github/workflows',
+    ).listSync().whereType<File>()) {
+      if (!RegExp(r'\.ya?ml$').hasMatch(file.path)) continue;
+      final config = loadYaml(file.readAsStringSync()) as YamlMap;
+      for (final job in (config['jobs'] as YamlMap).values) {
+        for (final step in (job['steps'] as YamlList?) ?? const []) {
+          final run = (step as YamlMap).nodes['run'];
+          if (run is YamlScalar &&
+              run.style == ScalarStyle.PLAIN &&
+              run.span.start.line != run.span.end.line) {
+            violations.add(
+              '${file.path}:${run.span.start.line + 1} ${run.value}',
+            );
+          }
+        }
+      }
+    }
+    expect(violations, isEmpty, reason: '多行命令请使用 run: | 或 run: >');
+  });
+
   test('所有安装包任务都必须成功后才能发布', () {
     final producers = <String>[];
     for (final job in jobs.keys.cast<String>()) {

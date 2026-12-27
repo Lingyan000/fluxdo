@@ -84,6 +84,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/ci/linux/install_dependencies.sh webview
+      - name: 检查 WebKitGTK 沙箱环境
+        run: |
+          # Ubuntu 24.04 默认限制用户命名空间。只在需要时加载发行版的 Bubblewrap 策略。
+          if ! bwrap --unshare-user --ro-bind / / -- /bin/true 2>/dev/null; then
+            sudo apparmor_parser --add /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            bwrap --unshare-user --ro-bind / / -- /bin/true
+          fi
       - name: 检查 WebKitGTK 滚动与关页释放
         working-directory: packages/fluxdo_webview/linux
         run: |

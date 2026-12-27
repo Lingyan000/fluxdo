@@ -187,7 +187,6 @@ jobs:
           cache-on-failure: true
       - uses: ilammy/setup-nasm@v1
       - run: ./scripts/ci/windows/ensure_unzip.ps1
-          }
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ steps.versions.outputs.flutter }}

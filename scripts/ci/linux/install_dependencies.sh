@@ -12,7 +12,7 @@ case "$1" in
       wayland-protocols libxkbcommon-dev libpixman-1-dev libdrm-dev file)
     ;;
   test) packages=("${packaging[@]}" "${aur[@]}" libgtk-3-0t64 libwebkitgtk-6.0-4 libmpv2) ;;
-  webview) packages=(g++ pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth) ;;
+  webview) packages=(g++ pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth apparmor-profiles) ;;
   manifests) packages=("${aur[@]}") ;;
   *) echo "用法: $0 build|test|webview|manifests" >&2; exit 2 ;;
 esac

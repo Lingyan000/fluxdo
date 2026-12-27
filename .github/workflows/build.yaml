@@ -231,7 +231,6 @@ jobs:
     steps:
       - *checkout
       - run: ./scripts/ci/windows/ensure_unzip.ps1
-          }
       - *flutter
       - *dependencies
       - *rust
