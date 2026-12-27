@@ -16,6 +16,12 @@ cmake_policy(SET CMP0063 NEW)
 # Load bundled libraries from the lib/ directory relative to the binary.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
 
+# 在插件配置前固定默认安装目录，避免子项目改写安装前缀。
+set(BUILD_BUNDLE_DIR "${PROJECT_BINARY_DIR}/bundle")
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "Flutter bundle" FORCE)
+endif()
+
 # Root filesystem for cross-building.
 if(FLUTTER_TARGET_PLATFORM_SYSROOT)
   set(CMAKE_SYSROOT ${FLUTTER_TARGET_PLATFORM_SYSROOT})
@@ -80,9 +86,16 @@ set_target_properties(${BINARY_NAME}
 )
 
 
-# Generated plugin build rules, which manage building the plugins and adding
-# them to the application.
+# 不链接 media_kit 的可选分配器，避免配置阶段额外下载源码。
+set(MIMALLOC_USE_STATIC_LIBS OFF CACHE BOOL "Use system allocator")
 include(flutter/generated_plugins.cmake)
+
+# Flutter 按文件复制插件，CMake 不会替它们改写构建目录中的 RUNPATH。
+# 同目录的插件相互依赖，安装后应从库所在目录解析。
+foreach(plugin IN LISTS FLUTTER_PLUGIN_LIST)
+  set_target_properties(${plugin}_plugin PROPERTIES
+    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "$ORIGIN")
+endforeach()
 
 # quickjs_engine 0.1.1 的 linux 头用了 FLUTTER_PLUGIN_EXPORT 却没带
 # 标准的 #ifdef FLUTTER_PLUGIN_IMPL 宏定义块(上游漏抄插件模板),
@@ -97,13 +110,6 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_PLUGIN_EXPORT=")
 
 
 # === Installation ===
-# By default, "installing" just makes a relocatable bundle in the build
-# directory.
-set(BUILD_BUNDLE_DIR "${PROJECT_BINARY_DIR}/bundle")
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-  set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "..." FORCE)
-endif()
-
 # Start with a clean build bundle directory every time.
 install(CODE "
   file(REMOVE_RECURSE \"${BUILD_BUNDLE_DIR}/\")
@@ -112,6 +118,9 @@ install(CODE "
 set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
 set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}/lib")
 
+# 插件子目录的安装规则早于上面的清理操作，网页进程需要在这里随主程序一起安装。
+install(TARGETS fluxdo_webview_helper RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec"
+  COMPONENT Runtime)
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 
@@ -165,6 +174,11 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/fluxdo.desktop"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications"
   COMPONENT Runtime)
 
+# 原生系统包声明 ffmpeg 依赖，Flatpak 在清单中单独提供。
+if("$ENV{FLUXDO_SYSTEM_FFMPEG}" STREQUAL "1")
+  return()
+endif()
+
 # === 媒体压缩:随包分发 ffmpeg(构建期下载,开发机缓存一次)===
 # 系统未装 ffmpeg 的用户开箱可用;Dart 侧随包版优先、系统 PATH 兜底。
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -187,10 +201,7 @@ if(NOT EXISTS "${FFMPEG_CACHE_BIN}")
   list(GET FFMPEG_DL_STATUS 0 FFMPEG_DL_CODE)
   if(NOT FFMPEG_DL_CODE EQUAL 0)
     file(REMOVE "${FFMPEG_CACHE_BIN}.part")
-    # 可选组件,不挡构建(离线打包环境如 Flatpak 沙箱禁网):产物不含
-    # 随包 ffmpeg,运行时回落系统 PATH(发行版 ffmpeg / Flatpak 的
-    # org.freedesktop.Platform.ffmpeg-full 扩展);离线构建要带上的话,
-    # 在源准备阶段把文件放到下面的缓存路径即可(存在即跳过下载)。
+    # 可选组件不阻塞构建，下载失败后运行时从 PATH 查找 ffmpeg。
     message(WARNING "bundled ffmpeg download failed (${FFMPEG_DL_STATUS}). "
       "Build continues WITHOUT bundled ffmpeg (runtime falls back to system "
       "PATH). To include it, pre-place the file at ${FFMPEG_CACHE_BIN} "

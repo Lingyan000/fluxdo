@@ -11,6 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  wayland_native_view: 0.0.6
 
 dev_dependencies:
   flutter_test:

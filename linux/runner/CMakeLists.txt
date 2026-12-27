@@ -20,8 +20,12 @@ apply_standard_settings(${BINARY_NAME})
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
-# Add dependency libraries. Add any application-specific dependencies here.
+# Flutter 导出部分 _Unwind_* 符号。与系统库混用会让插件本可捕获的
+# C++ 异常直接终止进程，例如无声卡时音量插件初始化失败。
+target_link_options(${BINARY_NAME} PRIVATE "LINKER:--push-state,--no-as-needed,-lgcc_s,--pop-state")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::EGL)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

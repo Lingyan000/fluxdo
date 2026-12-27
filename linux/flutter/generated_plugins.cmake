@@ -12,7 +12,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
   flutter_avif_linux
   flutter_secure_storage_linux
   flutter_timezone
-  fluxdo_webview
   irondash_engine_context
   media_kit_libs_linux
   quickjs_engine
@@ -21,6 +20,8 @@ list(APPEND FLUTTER_PLUGIN_LIST
   url_launcher_linux
   volume_controller
   media_kit_video
+  wayland_native_view
+  fluxdo_webview
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

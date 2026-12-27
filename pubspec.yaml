@@ -257,6 +257,12 @@ dependency_overrides:
   # 静态 WebP 复用动图包的内容识别结果，按正文布局限制解码尺寸。
   native_animated_image:
     path: .tooling/patched_packages/native_animated_image
+  # Linux 内嵌网页复用合成器，保持 Flutter 纹理入口在关页时有效。
+  wayland_native_view:
+    path: .tooling/patched_packages/wayland_native_view
+  # Linux 子引擎关闭后不得终止主窗口正在使用的 EGL 连接。
+  desktop_multi_window:
+    path: .tooling/patched_packages/desktop_multi_window
 dev_dependencies:
   flutter_test:
     sdk: flutter

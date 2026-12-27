@@ -1,25 +1,16 @@
 app-id: com.github.lingyan000.fluxdo
 runtime: org.gnome.Platform
-runtime-version: '48'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 sdk-extensions:
-  - org.freedesktop.Sdk.Extension.llvm20
+  - org.freedesktop.Sdk.Extension.llvm22
 command: fluxdo
 separate-locales: false
 build-options:
-  append-path: /usr/lib/sdk/llvm20/bin
-  prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
-# 视频播放(media_kit → dlopen libmpv.so.2)的编解码依赖:runtime 自带的
-# ffmpeg 只含自由编解码器,ffmpeg-full 扩展在 /app/lib/ffmpeg 提供全量
-# (H.264/HEVC 等),add-ld-path 让其优先于 runtime 同名库。未安装扩展时
-# 回落 runtime ffmpeg,仅编解码器覆盖面变窄,不影响启动。
-add-extensions:
-  org.freedesktop.Platform.ffmpeg-full:
-    version: '24.08'
-    directory: lib/ffmpeg
-    add-ld-path: .
-cleanup-commands:
-  - mkdir -p ${FLATPAK_DEST}/lib/ffmpeg
+  append-path: /usr/lib/sdk/llvm22/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+  env:
+    FLUXDO_SYSTEM_FFMPEG: '1'
 finish-args:
   - --share=network
   - --share=ipc
@@ -33,25 +24,8 @@ finish-args:
   - --filesystem=xdg-download:rw
   - --filesystem=xdg-documents:rw
 modules:
-  - name: wpe-layer
-    buildsystem: simple
-    build-commands:
-      - |
-        set -eu
-        for dir in bin include lib libexec share; do
-          if [ -e "${dir}" ]; then
-            cp -a "${dir}" /app/
-          fi
-        done
-    sources:
-      - type: archive
-        path: stage/wpe-layer/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-
   # === libmpv 链(视频播放,media_kit 运行期 dlopen libmpv.so.2)===
-  # GNOME runtime 不带 libmpv,自建最小集:libass + libplacebo 是 mpv
-  # 硬依赖,ffmpeg 用 runtime 自带的(全量编解码由 ffmpeg-full 扩展在
-  # 运行期补,见顶部 add-extensions)。版本组合取自 Celluloid flathub
-  # 清单(mpv 0.41 + libplacebo 7.360.1 + libass 0.17.5,已验证兼容)。
+  # GNOME 运行时提供 FFmpeg 库并管理 codecs-extra 扩展，仅补充 libmpv 和构建依赖。
   - name: libass
     config-opts:
       - --disable-static
@@ -103,12 +77,9 @@ modules:
       - install -Dm644 source-tree/linux/runner/com.github.lingyan000.fluxdo.xml /app/share/mime/packages/com.github.lingyan000.fluxdo.xml
       - install -Dm644 source-tree/flatpak/com.github.lingyan000.fluxdo.metainfo.xml /app/share/metainfo/com.github.lingyan000.fluxdo.metainfo.xml
       - install -Dm644 source-tree/flatpak/icons/com.github.lingyan000.fluxdo.png /app/share/icons/hicolor/512x512/apps/com.github.lingyan000.fluxdo.png
-      # 媒体压缩:静态 ffmpeg 进 /app/bin(PATH),app 运行时按 PATH 查找。
-      # 沙箱构建阶段禁网,CMake 的构建期下载会跳过(WARNING),CLI 由
-      # 本 source 在源准备阶段(允许联网+sha256 校验)提供。
+      # 媒体压缩通过 PATH 查找命令行工具，离线构建使用预下载并校验的版本。
       - install -Dm755 ffmpeg-linux-x64 /app/bin/ffmpeg
       - rm -rf /app/include /app/lib/pkgconfig /app/share/pkgconfig /app/share/aclocal
-      - rm -f /app/bin/unifdef /app/bin/woff2_compress /app/bin/woff2_decompress
     sources:
       - type: dir
         path: stage/source-tree

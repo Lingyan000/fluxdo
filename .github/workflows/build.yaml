@@ -369,8 +369,8 @@ jobs:
           workspaces: core
           key: flatpak
 
-      - name: Test offline Rust toolchain staging
-        run: python3 scripts/ci/flatpak/test_stage_rust_toolchain.py
+      - name: Test offline Flatpak staging
+        run: python3 -m unittest discover -s scripts/ci/flatpak
 
       - name: Prepare Flatpak source tree
         env:
@@ -385,95 +385,12 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  ensure_flatpak_wpe_layer:
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
-      options: --privileged
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Read WPE layer version
-        id: layer
-        run: |
-          version="$(tr -d '\r\n' < flatpak/wpe-layer.version)"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Try downloading prebuilt WPE layer
-        id: fetch
-        run: |
-          mkdir -p dist
-          asset="fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst"
-          base_url="https://github.com/${{ github.repository }}/releases/download/flatpak-wpe-layer-${{ steps.layer.outputs.version }}"
-          if curl -fsIL "${base_url}/${asset}" > /dev/null; then
-            curl -fL "${base_url}/${asset}" -o "dist/${asset}"
-            curl -fL "${base_url}/${asset}.sha256" -o "dist/${asset}.sha256"
-            (
-              cd dist
-              sha256sum -c "${asset}.sha256"
-            )
-            echo "hit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "hit=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build WPE layer on cache miss
-        if: steps.fetch.outputs.hit != 'true'
-        run: |
-          flatpak --system remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          xvfb-run --auto-servernum flatpak-builder \
-            --repo=repo \
-            --disable-rofiles-fuse \
-            --install-deps-from=flathub \
-            --force-clean \
-            --default-branch=stable \
-            --arch=x86_64 \
-            --ccache \
-            --verbose \
-            flatpak_wpe_layer \
-            flatpak/com.github.lingyan000.fluxdo.wpe-layer.yml
-          bash scripts/ci/flatpak/package_wpe_layer.sh \
-            flatpak_wpe_layer \
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-
-      - name: Publish WPE layer release on cache miss
-        if: steps.fetch.outputs.hit != 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: flatpak-wpe-layer-${{ steps.layer.outputs.version }}
-          name: Flatpak WPE Layer ${{ steps.layer.outputs.version }}
-          body: |
-            Prebuilt Flatpak WPE dependency layer for Fluxdo.
-          prerelease: true
-          make_latest: false
-          files: |
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst.sha256
-          fail_on_unmatched_files: true
-          overwrite_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload WPE layer workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: flatpak-wpe-layer-current
-          path: |
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst
-            dist/fluxdo-flatpak-wpe-layer-gnome48-x86_64.tar.zst.sha256
-          if-no-files-found: error
-          overwrite: true
-
   flatpak_package:
     needs:
       - flatpak_prepare_sources
-      - ensure_flatpak_wpe_layer
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
       - name: Checkout
@@ -485,12 +402,6 @@ jobs:
           name: flatpak-source-tree-internal
           path: .artifacts/flatpak
 
-      - name: Download WPE layer artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: flatpak-wpe-layer-current
-          path: flatpak/stage/wpe-layer
-
       - name: Extract Flatpak source tree
         run: |
           echo "解包前:" && df -h /
@@ -499,7 +410,7 @@ jobs:
           tar -xzf .artifacts/flatpak/fluxdo-flatpak-source-tree.tar.gz -C flatpak/stage/source-tree
           rm -rf .artifacts/flatpak
           ls -la flatpak/stage/source-tree
-          du -sh flatpak/stage/source-tree flatpak/stage/wpe-layer || true
+          du -sh flatpak/stage/source-tree || true
           echo "解包并清理源包后:" && df -h /
 
       - name: Build Flatpak bundle

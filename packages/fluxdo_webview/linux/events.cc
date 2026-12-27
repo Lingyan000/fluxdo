@@ -3,15 +3,16 @@
 namespace flux {
 namespace {
 Value headers(SoupMessageHeaders* values) {
-  auto map = fl_value_new_map();
+  GVariantDict map;
+  g_variant_dict_init(&map, nullptr);
   if (values)
     soup_message_headers_foreach(
         values,
         [](const char* key, const char* value, gpointer m) {
-          put(static_cast<Value>(m), key, str(value));
+          g_variant_dict_insert_value(static_cast<GVariantDict*>(m), key, str(value).get());
         },
-        map);
-  return map;
+        &map);
+  return own(g_variant_dict_end(&map));
 }
 
 Value request(WebKitNavigationAction* action) {
@@ -37,48 +38,25 @@ void resolve(WebKitPolicyDecision* decision, bool allow, bool display) {
 }  // namespace
 
 void Page::emit(const char* event, Value data) {
-  g_autoptr(FlValue) args = data;
-  if (!closed_) fl_method_channel_invoke_method(channel_, event, args, nullptr, nullptr, nullptr);
+  if (!closed_) engine_.channel.send(id_, event, data);
 }
 
-// WebKit 在等待导航或脚本答复时会保留页面。关闭、超时和正常返回共用同一个出口。
+// WebKit 会保留等待答复的页面。关闭、通道超时和正常返回共用同一个出口。
 void Page::decide(const char* event, Value data, Decision done) {
-  g_autoptr(FlValue) args = data;
   if (closed_) return done(nullptr);
-  auto id = g_timeout_add_seconds(
-      60,
-      [](gpointer p) -> gboolean {
-        static_cast<Page*>(p)->answer(g_source_get_id(g_main_current_source()), nullptr);
-        return G_SOURCE_REMOVE;
-      },
-      this);
+  unsigned id = ++serial_;
   pending_.emplace(id, std::move(done));
-  struct Ticket {
-    std::weak_ptr<Page> page;
-    guint id;
-  };
-  fl_method_channel_invoke_method(
-      channel_, event, args, cancel_,
-      [](GObject* source, GAsyncResult* result, gpointer data) {
-        std::unique_ptr<Ticket> ticket(static_cast<Ticket*>(data));
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(FL_METHOD_CHANNEL(source), result, nullptr);
-        if (auto page = ticket->page.lock()) {
-          auto* value =
-              response && FL_IS_METHOD_SUCCESS_RESPONSE(response)
-                  ? fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response))
-                  : nullptr;
-          page->answer(ticket->id, value);
-        }
+  engine_.channel.send(
+      id_, event, data,
+      [weak = weak_from_this(), id](Value value, const char*) {
+        if (auto page = weak.lock()) page->answer(id, value);
       },
-      new Ticket{weak_from_this(), id});
+      cancel_);
 }
 
 void Page::answer(unsigned id, Value value) {
   auto entry = pending_.extract(id);
-  if (entry.empty()) return;
-  g_source_remove(id);
-  entry.mapped()(value);
+  if (!entry.empty()) entry.mapped()(value);
 }
 
 gboolean Page::message(JSCValue* value, WebKitScriptMessageReply* reply) {
@@ -94,7 +72,7 @@ gboolean Page::message(JSCValue* value, WebKitScriptMessageReply* reply) {
   auto context = hold(jsc_value_get_context(value));
   webkit_script_message_reply_ref(reply);
   decide("message", data, [reply, context](Value result) {
-    g_autoptr(JSCValue) value = is(result, FL_VALUE_TYPE_STRING)
+    g_autoptr(JSCValue) value = is(result, G_VARIANT_TYPE_STRING)
                                     ? jsc_value_new_string(context.get(), text(result))
                                     : jsc_value_new_null(context.get());
     webkit_script_message_reply_return_value(reply, value);
@@ -152,8 +130,7 @@ void Page::download(WebKitDownload* download) {
 
 WebKitWebView* Page::window(WebKitNavigationAction* action) {
   if (!flag(options_, "popup") || !flag(options_, "windows")) return nullptr;
-  auto popup = std::make_unique<Popup>(id_, engine_.textures);
-  if (!popup->surface->create(nullptr, nullptr, web())) return nullptr;
+  auto popup = std::make_unique<Popup>(id_, web());
   auto* child = popup->surface->web;
   // WebKit 同步索取子视图。暂停首次导航，等新宿主安装脚本并完成接管。
   g_signal_connect(child, "decide-policy",
@@ -179,12 +156,20 @@ WebKitWebView* Page::window(WebKitNavigationAction* action) {
         return G_SOURCE_REMOVE;
       },
       new Expiry{&engine_, id}, [](gpointer p) { delete static_cast<Expiry*>(p); });
-  engine_.popups.emplace(id, std::move(popup));
   auto args = request(action);
   put(args, "windowId", num(id));
-  decide("popup", args, [this, id](Value result) {
-    if (!flag(result)) engine_.popups.erase(id);
-  });
+  // GTK 4 提前映射关联视图时可能丢掉 window.open 的首次导航。
+  // 等待 WebKit 完成子窗口初始化，期间首次策略请求仍由 Popup 暂存。
+  popup->show = [this, id, args] {
+    decide("popup", args, [this, id](Value result) {
+      if (!flag(result)) engine_.popups.erase(id);
+    });
+  };
+  g_signal_connect(child, "ready-to-show", G_CALLBACK(+[](WebKitWebView*, Popup* pending) {
+                     if (auto show = std::exchange(pending->show, {})) show();
+                   }),
+                   popup.get());
+  engine_.popups.emplace(id, std::move(popup));
   // create 信号已处理返回值的引用。额外持有一次会让每个弹出窗口残留。
   return child;
 }
@@ -200,7 +185,7 @@ gboolean Page::trust(const char* uri, GTlsCertificate* certificate) {
   int port = g_uri_get_port(parsed);
   auto data = object({{"host", str(host.c_str())},
                       {"port", num(port > 0 ? port : 443)},
-                      {"certificate", fl_value_new_uint8_list(der->data, der->len)}});
+                      {"certificate", bytes(der->data, der->len)}});
   decide("trust", data,
          [this, host, cert = hold(certificate), url = std::string(uri),
           issued = navigation_](Value result) {
@@ -242,6 +227,47 @@ void Page::eventError(const char* uri, GError* cause) {
 void Page::matches() {
   emit("found",
        object({{"index", num(findIndex_)}, {"count", num(findCount_)}, {"done", boolean(true)}}));
+}
+
+// 由 Flutter 所在的 GTK 3 窗口显示原生对话框，网页进程中不运行嵌套事件循环。
+gboolean Page::dialog(WebKitScriptDialog* request) {
+  auto type = webkit_script_dialog_get_dialog_type(request);
+  bool prompt = type == WEBKIT_SCRIPT_DIALOG_PROMPT;
+  auto data = object(
+      {{"message", str(webkit_script_dialog_get_message(request))},
+       {"url", str(webkit_web_view_get_uri(web()))},
+       {"alert", boolean(type == WEBKIT_SCRIPT_DIALOG_ALERT)},
+       {"prompt", boolean(prompt)},
+       {"initial", str(prompt ? webkit_script_dialog_prompt_get_default_text(request) : "")}});
+  webkit_script_dialog_ref(request);
+  decide("dialog", data, [request, type](Value value) {
+    if (type == WEBKIT_SCRIPT_DIALOG_PROMPT && is(value, G_VARIANT_TYPE_STRING))
+      webkit_script_dialog_prompt_set_text(request, text(value));
+    if (type == WEBKIT_SCRIPT_DIALOG_CONFIRM || type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM)
+      webkit_script_dialog_confirm_set_confirmed(request, flag(value));
+    webkit_script_dialog_close(request);
+    webkit_script_dialog_unref(request);
+  });
+  return TRUE;
+}
+
+gboolean Page::chooseFiles(WebKitFileChooserRequest* request) {
+  std::vector<Value> types;
+  for (auto p = webkit_file_chooser_request_get_mime_types(request); p && *p; ++p)
+    types.push_back(str(*p));
+  auto data =
+      object({{"multiple", boolean(webkit_file_chooser_request_get_select_multiple(request))},
+              {"types", array(types)},
+              {"confirm", get(options_, "confirmLabel")},
+              {"cancel", get(options_, "cancelLabel")}});
+  decide("files", data, [request = hold(request)](Value value) {
+    if (!count(value)) return webkit_file_chooser_request_cancel(request.get());
+    std::vector<const char*> paths;
+    for (size_t i = 0; i < count(value); ++i) paths.push_back(text(at(value, i)));
+    paths.push_back(nullptr);
+    webkit_file_chooser_request_select_files(request.get(), paths.data());
+  });
+  return TRUE;
 }
 
 void Page::listen() {
@@ -296,17 +322,29 @@ void Page::listen() {
      [](WebKitWebView*, const char* uri, GTlsCertificate* cert, GTlsCertificateFlags, Page* self) {
        return self->trust(uri, cert);
      });
+  if (flag(options_, "noMenu")) {
+    on(view, "context-menu",
+       [](WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult*, Page*) -> gboolean {
+         return TRUE;
+       });
+  }
   on(view, "permission-request",
      [](WebKitWebView*, WebKitPermissionRequest* request, Page*) -> gboolean {
        webkit_permission_request_deny(request);
        return TRUE;
      });
+  on(view, "script-dialog",
+     [](WebKitWebView*, WebKitScriptDialog* request, Page* self) { return self->dialog(request); });
+  on(view, "run-file-chooser", [](WebKitWebView*, WebKitFileChooserRequest* request, Page* self) {
+    return self->chooseFiles(request);
+  });
   on(view, "create", [](WebKitWebView*, WebKitNavigationAction* action, Page* self) {
     return self->window(action);
   });
   on(view, "close", [](WebKitWebView*, Page* self) { self->emit("closed"); });
   on(view, "web-process-terminated",
      [](WebKitWebView*, WebKitWebProcessTerminationReason, Page* self) {
+       self->emit("dismiss");
        ++self->navigation_;
        self->document_.clear();
        self->emit("terminated");

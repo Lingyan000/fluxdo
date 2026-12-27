@@ -109,17 +109,15 @@ class _DesktopViewState extends State<_DesktopView> {
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    final modifiers = _modifiers;
+    final scan = kUsbHidToEvdev[event.physicalKey.usbHidUsage & 0xffff];
+    if (scan == null) return KeyEventResult.ignored;
     _send('key', {
       'type': event is KeyUpEvent
           ? 1
           : event is KeyRepeatEvent
           ? 2
           : 0,
-      'code': getX11Keysym(event.logicalKey, event.character),
-      'scan': usbHidToX11Keycode(event.physicalKey.usbHidUsage & 0xffff),
-      'modifiers': modifiers,
-      'text': modifiers & 9 == 0 ? event.character : null,
+      'scan': scan,
     });
     return KeyEventResult.handled;
   }

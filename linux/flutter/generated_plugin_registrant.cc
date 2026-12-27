@@ -15,7 +15,6 @@
 #include <flutter_avif_linux/flutter_avif_linux_plugin.h>
 #include <flutter_secure_storage_linux/flutter_secure_storage_linux_plugin.h>
 #include <flutter_timezone/flutter_timezone_plugin.h>
-#include <fluxdo_webview/fluxdo_webview_plugin.h>
 #include <irondash_engine_context/irondash_engine_context_plugin.h>
 #include <media_kit_libs_linux/media_kit_libs_linux_plugin.h>
 #include <quickjs_engine/quickjs_engine_plugin.h>
@@ -24,6 +23,8 @@
 #include <url_launcher_linux/url_launcher_plugin.h>
 #include <volume_controller/volume_controller_plugin.h>
 #include <media_kit_video/media_kit_video_plugin.h>
+#include <wayland_native_view/wayland_native_view_plugin.h>
+#include <fluxdo_webview/fluxdo_webview_plugin.h>
 
 void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) app_links_linux_registrar =
@@ -53,9 +54,6 @@ void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) flutter_timezone_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "FlutterTimezonePlugin");
   flutter_timezone_plugin_register_with_registrar(flutter_timezone_registrar);
-  g_autoptr(FlPluginRegistrar) fluxdo_webview_registrar =
-      fl_plugin_registry_get_registrar_for_plugin(registry, "FluxdoWebviewPlugin");
-  fluxdo_webview_plugin_register_with_registrar(fluxdo_webview_registrar);
   g_autoptr(FlPluginRegistrar) irondash_engine_context_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "IrondashEngineContextPlugin");
   irondash_engine_context_plugin_register_with_registrar(irondash_engine_context_registrar);
@@ -80,4 +78,10 @@ void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) media_kit_video_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "MediaKitVideoPlugin");
   media_kit_video_plugin_register_with_registrar(media_kit_video_registrar);
+  g_autoptr(FlPluginRegistrar) wayland_native_view_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(registry, "WaylandNativeViewPlugin");
+  wayland_native_view_plugin_register_with_registrar(wayland_native_view_registrar);
+  g_autoptr(FlPluginRegistrar) fluxdo_webview_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(registry, "FluxdoWebviewPlugin");
+  fluxdo_webview_plugin_register_with_registrar(fluxdo_webview_registrar);
 }

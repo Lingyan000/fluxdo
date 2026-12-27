@@ -1,8 +1,8 @@
-#include "../surface.h"
+#include "../plugin.h"
 
-#include <gtk/gtk.h>
+#include <tuple>
 
-// 每次都要等网页完成加载。在 WPEPlatform 上，未显示第一帧就关页无法覆盖帧缓冲的生命周期。
+// 在 GTK 4 进程中跟踪真实对象。先等渲染两帧，避免只覆盖尚未绘制的空白窗口。
 namespace {
 template <class Condition>
 bool waitFor(Condition done) {
@@ -19,37 +19,45 @@ void watch(void* object, int& alive) {
   g_object_weak_ref(
       G_OBJECT(object), [](gpointer data, GObject*) { --*static_cast<int*>(data); }, &alive);
 }
+
+constexpr char kDocument[] = R"HTML(<!doctype html>
+<style>html{overscroll-behavior:none!important}body{height:1800px}</style>
+<script>
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  document.title = getComputedStyle(document.documentElement).overscrollBehavior || "unsupported";
+}));
+</script>)HTML";
 }  // namespace
 
-int main(int argc, char** argv) {
-  gtk_init(&argc, &argv);
+int main() {
+  gtk_init();
   static int alive = 0;
-  for (int i = 0; i < 3; ++i) {
-    bool loaded = false, painted = true;
+  const auto version = std::tuple{webkit_get_major_version(), webkit_get_minor_version(),
+                                  webkit_get_micro_version()};
+  const bool affected = version >= std::tuple{2u, 48u, 2u} && version < std::tuple{2u, 53u, 90u};
+  for (bool disable : {false, true, true, false}) {
     {
-      g_autoptr(WebKitWebContext) context = webkit_web_context_new();
       g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
-      flux::Surface surface(nullptr);
-      if (!surface.create(context, session)) g_error("创建测试网页失败");
-      watch(context, alive);
+      flux::Surface surface(session);
+      surface.attach(gdk_display_get_default());
+      surface.resize(640, 480);
+      surface.configureOverscroll(disable);
+      webkit_settings_set_hardware_acceleration_policy(webkit_web_view_get_settings(surface.web),
+                                                       WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+      watch(session, alive);
+      watch(surface.window, alive);
       watch(surface.web, alive);
-      g_signal_connect(surface.web, "load-changed",
-                       G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, bool* done) {
-                         *done = event == WEBKIT_LOAD_FINISHED;
-                       }),
-                       &loaded);
-#ifdef HAVE_WPE_PLATFORM
-      auto* view = webkit_web_view_get_wpe_view(surface.web);
-      watch(view, alive);
-      watch(wpe_view_get_display(view), alive);
-      painted = false;
-      g_signal_connect(view, "buffer-rendered",
-                       G_CALLBACK(+[](WPEView*, WPEBuffer*, bool* done) { *done = true; }),
-                       &painted);
-#endif
       surface.active(true);
-      webkit_web_view_load_html(surface.web, "<body style='background:green'>test</body>", nullptr);
-      if (!waitFor([&] { return loaded && painted; })) g_error("网页未完成加载或绘制");
+      webkit_web_view_load_html(surface.web, kDocument, nullptr);
+      if (!waitFor([&] { return webkit_web_view_get_title(surface.web) != nullptr; }))
+        g_error("网页未完成绘制");
+      auto* title = webkit_web_view_get_title(surface.web);
+      if (version >= std::tuple{2u, 48u, 2u} &&
+          g_strcmp0(title, disable && affected ? "auto" : "none"))
+        g_error("网页边缘滚动规则异常，实际为 %s", title);
+      flux::Surface pending(nullptr, surface.web);
+      watch(pending.web, alive);
+      surface.active(false);
     }
     if (!waitFor([] { return !alive; })) {
       g_printerr("关页后仍有 %d 个原生对象未释放\n", alive);

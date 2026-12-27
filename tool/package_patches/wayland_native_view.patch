@@ -1,0 +1,354 @@
+# package: wayland_native_view
+# base-version: 0.0.6
+# description: 暴露嵌入合成器的原生接口，随显示器缩放更新客户区，允许安全复用纹理入口。
+
+diff --git a/linux/CMakeLists.txt b/linux/CMakeLists.txt
+--- a/linux/CMakeLists.txt
++++ b/linux/CMakeLists.txt
+@@ -29,7 +29,10 @@
+ set(WNV_PROTOCOL_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/protocols")
+ file(MAKE_DIRECTORY "${WNV_PROTOCOL_GEN_DIR}")
+ 
++pkg_check_modules(WNV_PROTOCOLS_PC REQUIRED wayland-protocols>=1.31)
++pkg_get_variable(WNV_SYSTEM_PROTOCOLS wayland-protocols pkgdatadir)
+ set(WNV_PROTOCOLS
++  fractional-scale-v1
+   xdg-shell
+   linux-dmabuf-v1
+   xdg-decoration-unstable-v1
+@@ -42,6 +45,9 @@
+ set(WNV_PROTOCOL_SOURCES "")
+ foreach(proto ${WNV_PROTOCOLS})
+   set(xml "${WNV_PROTOCOL_DIR}/${proto}.xml")
++  if(proto STREQUAL "fractional-scale-v1")
++    set(xml "${WNV_SYSTEM_PROTOCOLS}/staging/fractional-scale/fractional-scale-v1.xml")
++  endif()
+   set(header "${WNV_PROTOCOL_GEN_DIR}/${proto}-server-protocol.h")
+   set(code "${WNV_PROTOCOL_GEN_DIR}/${proto}-protocol.c")
+   add_custom_command(
+@@ -84,7 +90,8 @@
+ target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
+ 
+ target_include_directories(${PLUGIN_NAME} INTERFACE
+-  "${CMAKE_CURRENT_SOURCE_DIR}/include")
++  "${CMAKE_CURRENT_SOURCE_DIR}/include"
++  "${CMAKE_CURRENT_SOURCE_DIR}")
+ target_include_directories(${PLUGIN_NAME} PRIVATE
+   "${CMAKE_CURRENT_SOURCE_DIR}"
+   "${WNV_PROTOCOL_GEN_DIR}")
+diff --git a/linux/wnv_compositor.h b/linux/wnv_compositor.h
+--- a/linux/wnv_compositor.h
++++ b/linux/wnv_compositor.h
+@@ -78,7 +78,7 @@
+ enum class TouchPhase { kDown = 0, kMove = 1, kUp = 2, kCancel = 3 };
+ 
+ // All calls run on the GTK main thread; only RenderBridge crosses to the render thread.
+-class Compositor {
++class __attribute__((visibility("default"))) Compositor {
+  public:
+   static std::unique_ptr<Compositor> Create(const CompositorConfig& config,
+                                            CompositorCallbacks callbacks,
+diff --git a/linux/wnv_compositor.cc b/linux/wnv_compositor.cc
+--- a/linux/wnv_compositor.cc
++++ b/linux/wnv_compositor.cc
+@@ -12,6 +12,7 @@
+ #include <cstring>
+ 
+ #include "wnv_internal.h"
++#include "fractional-scale-v1-server-protocol.h"
+ 
+ namespace wnv {
+ 
+@@ -686,9 +687,37 @@
+   if (version >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(output);
+ }
+ 
++static void DestroyScale(wl_client*, wl_resource* resource) {
++  wl_resource_destroy(resource);
++}
++
++static void SendScale(wl_resource* resource, double dpr) {
++  wp_fractional_scale_v1_send_preferred_scale(resource, std::max(1L, std::lround(dpr * 120)));
++}
++
++static void GetScale(wl_client* client, wl_resource* manager, uint32_t id, wl_resource*) {
++  auto* comp = static_cast<CompositorImpl*>(wl_resource_get_user_data(manager));
++  auto* scale = wl_resource_create(client, &wp_fractional_scale_v1_interface, 1, id);
++  if (!scale) return wl_client_post_no_memory(client);
++  static const struct wp_fractional_scale_v1_interface ops = {DestroyScale};
++  wl_resource_set_implementation(scale, &ops, comp, [](wl_resource* r) {
++    wl_list_remove(wl_resource_get_link(r));
++  });
++  wl_list_insert(&comp->fractional_scales, wl_resource_get_link(scale));
++  SendScale(scale, comp->dpr);
++}
++
++static void BindScale(wl_client* client, void* data, uint32_t, uint32_t id) {
++  auto* manager = wl_resource_create(client, &wp_fractional_scale_manager_v1_interface, 1, id);
++  if (!manager) return wl_client_post_no_memory(client);
++  static const struct wp_fractional_scale_manager_v1_interface ops = {DestroyScale, GetScale};
++  wl_resource_set_implementation(manager, &ops, data, nullptr);
++}
++
+ void CompositorImpl::BroadcastOutputInfo() {
+   wl_resource* r;
+   wl_resource_for_each(r, &output_resources) { SendOutputInfo(r); }
++  wl_resource_for_each(r, &fractional_scales) { SendScale(r, dpr); }
+   for (Surface* s : surfaces) {
+     if (wl_resource_get_version(s->resource) >=
+         WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION) {
+@@ -847,6 +876,11 @@
+     *error = "failed to create wl_data_device_manager";
+     return false;
+   }
++  wl_list_init(&fractional_scales);
++  if (!wl_global_create(display, &wp_fractional_scale_manager_v1_interface, 1, this, BindScale)) {
++    *error = "fractional scale registration failed";
++    return false;
++  }
+   if (!InitViewporter()) {
+     *error = "failed to create wp_viewporter";
+     return false;
+diff --git a/linux/wnv_internal.h b/linux/wnv_internal.h
+--- a/linux/wnv_internal.h
++++ b/linux/wnv_internal.h
+@@ -285,6 +285,7 @@
+   std::vector<XdgSurface*> toplevels;  // bottom to top
+   std::vector<XdgSurface*> popups;     // bottom to top
+   wl_list output_resources;
++  wl_list fractional_scales;
+   wl_list frame_callbacks;
+   std::vector<DmabufBuffer*> pending_releases;
+ 
+diff --git a/linux/wnv_renderer.cc b/linux/wnv_renderer.cc
+--- a/linux/wnv_renderer.cc
++++ b/linux/wnv_renderer.cc
+@@ -66,33 +66,37 @@
+   return shader;
+ }
+ 
+-// Imported names of finalized textures, deleted by the next Populate in their Flutter context.
+-std::mutex g_orphans_mu;
+-std::vector<std::pair<EGLContext, GLuint>> g_orphans;
++}  // namespace
+ 
+-void DeleteOrphans(EGLContext current) {
+-  std::vector<GLuint> names;
+-  {
+-    std::lock_guard<std::mutex> lock(g_orphans_mu);
+-    auto keep = g_orphans.begin();
+-    for (const auto& orphan : g_orphans) {
+-      if (orphan.first == current) names.push_back(orphan.second);
+-      else *keep++ = orphan;
++// EGL 上下文地址可能被后续引擎复用。只允许同一注册表的纹理代为清理，
++// 引擎退出时随上下文一起丢弃尚未处理的编号。
++struct PendingDeletes {
++  std::mutex mutex;
++  std::vector<std::pair<EGLContext, GLuint>> names;
++
++  void Drain(EGLContext current) {
++    std::vector<GLuint> removed;
++    {
++      std::lock_guard<std::mutex> lock(mutex);
++      auto keep = names.begin();
++      for (const auto& item : names) {
++        if (item.first == current) removed.push_back(item.second);
++        else *keep++ = item;
++      }
++      names.erase(keep, names.end());
+     }
+-    g_orphans.erase(keep, g_orphans.end());
++    if (!removed.empty()) glDeleteTextures(static_cast<GLsizei>(removed.size()), removed.data());
+   }
+-  if (!names.empty()) glDeleteTextures(static_cast<GLsizei>(names.size()), names.data());
+-}
+-
+-}  // namespace
++};
+ 
+ // Composites on its own thread and EGL context, which shares no objects with Flutter's. Outputs
+ // rotate between shown, ready and free, reach Flutter as EGLImages and are fenced both ways.
+ class Renderer {
+  public:
+   // Unthreaded renderers are driven by calling RenderPending() (tests).
+-  explicit Renderer(std::shared_ptr<RenderBridge> bridge, bool threaded = true)
+-      : bridge_(std::move(bridge)), threaded_(threaded) {}
++  explicit Renderer(std::shared_ptr<RenderBridge> bridge, bool threaded = true,
++                    std::shared_ptr<PendingDeletes> pending = std::make_shared<PendingDeletes>())
++      : bridge_(std::move(bridge)), pending_(std::move(pending)), threaded_(threaded) {}
+   ~Renderer();
+ 
+   // Raster thread, with Flutter's context current.
+@@ -139,6 +143,7 @@
+   void ReleaseImports();
+ 
+   std::shared_ptr<RenderBridge> bridge_;
++  std::shared_ptr<PendingDeletes> pending_;
+   const bool threaded_;
+   // Set once by EnsureContext before the render thread starts.
+   EGLDisplay display_ = EGL_NO_DISPLAY;
+@@ -736,8 +741,8 @@
+     glDeleteTextures(static_cast<GLsizei>(names.size()), names.data());
+     return;
+   }
+-  std::lock_guard<std::mutex> lock(g_orphans_mu);
+-  for (GLuint name : names) g_orphans.emplace_back(flutter_, name);
++  std::lock_guard<std::mutex> lock(pending_->mutex);
++  for (GLuint name : names) pending_->names.emplace_back(flutter_, name);
+ }
+ 
+ gboolean Renderer::Populate(uint32_t* target, uint32_t* name, uint32_t* width,
+@@ -776,7 +781,7 @@
+       Fail();
+     }
+   }
+-  DeleteOrphans(current);
++  pending_->Drain(current);
+ 
+   const EglProcs& egl = GetEglProcs();
+   const bool fences =
+@@ -854,9 +859,16 @@
+ 
+ }  // namespace wnv
+ 
++struct WnvTextureState {
++  std::shared_ptr<wnv::Renderer> renderer;
++  std::shared_ptr<wnv::PendingDeletes> pending;
++};
++
+ struct _WnvTexture {
+   FlTextureGL parent_instance;
+-  wnv::Renderer* renderer;
++  EGLContext context;
++  GLuint blank;
++  WnvTextureState* state;
+ };
+ 
+ G_DEFINE_TYPE(WnvTexture, wnv_texture, fl_texture_gl_get_type())
+@@ -865,13 +877,42 @@
+                                      uint32_t* name, uint32_t* width,
+                                      uint32_t* height, GError** error) {
+   WnvTexture* self = WNV_TEXTURE(texture);
+-  return self->renderer->Populate(target, name, width, height, error);
++  // 注销纹理与 Flutter 绘制并发。一次绘制持有自己的渲染器，换页后丢弃迟到的帧。
++  auto renderer = std::atomic_load(&self->state->renderer);
++  if (renderer) {
++    if (!renderer->Populate(target, name, width, height, error)) return FALSE;
++    if (renderer == std::atomic_load(&self->state->renderer)) return TRUE;
++  }
++  // 正常关页也可能遇到最后一次取帧。Flutter 在 FALSE 路径会读取 GError，
++  // 这里返回透明像素，避免将上一页的纹理或空错误交给引擎。
++  const EGLContext current = eglGetCurrentContext();
++  if (current == EGL_NO_CONTEXT) {
++    g_set_error_literal(error, g_quark_from_static_string("wayland_native_view"), 1, "no EGL context");
++    return FALSE;
++  }
++  self->state->pending->Drain(current);
++  if (!self->blank || self->context != current) {
++    GLint bound = 0;
++    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
++    glGenTextures(1, &self->blank);
++    glBindTexture(GL_TEXTURE_2D, self->blank);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    const uint32_t zero = 0;
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &zero);
++    glBindTexture(GL_TEXTURE_2D, bound);
++    self->context = current;
++  }
++  *target = GL_TEXTURE_2D;
++  *name = self->blank;
++  *width = *height = 1;
++  return TRUE;
+ }
+ 
+ static void wnv_texture_finalize(GObject* object) {
+   WnvTexture* self = WNV_TEXTURE(object);
+-  delete self->renderer;
+-  self->renderer = nullptr;
++  delete self->state;
++  self->state = nullptr;
+   G_OBJECT_CLASS(wnv_texture_parent_class)->finalize(object);
+ }
+ 
+@@ -880,10 +921,29 @@
+   G_OBJECT_CLASS(klass)->finalize = wnv_texture_finalize;
+ }
+ 
+-static void wnv_texture_init(WnvTexture* self) {}
++static void wnv_texture_init(WnvTexture* self) {
++  self->state = new WnvTextureState();
++}
+ 
+-WnvTexture* wnv_texture_new(std::shared_ptr<wnv::RenderBridge> bridge) {
++void wnv_texture_set_bridge(WnvTexture* self, std::shared_ptr<wnv::RenderBridge> bridge) {
++  auto renderer = bridge
++      ? std::make_shared<wnv::Renderer>(std::move(bridge), true, self->state->pending)
++      : nullptr;
++  std::atomic_store(&self->state->renderer, std::move(renderer));
++}
++
++WnvTexture* wnv_texture_new(std::shared_ptr<wnv::RenderBridge> bridge,
++                            FlTextureRegistrar* registrar) {
++  using Queue = std::shared_ptr<wnv::PendingDeletes>;
++  constexpr char key[] = "wnv-pending-deletes";
++  auto* queue = static_cast<Queue*>(g_object_get_data(G_OBJECT(registrar), key));
++  if (!queue) {
++    queue = new Queue(std::make_shared<wnv::PendingDeletes>());
++    g_object_set_data_full(G_OBJECT(registrar), key, queue,
++                           [](gpointer p) { delete static_cast<Queue*>(p); });
++  }
+   auto* self = WNV_TEXTURE(g_object_new(wnv_texture_get_type(), nullptr));
+-  self->renderer = new wnv::Renderer(std::move(bridge));
++  self->state->pending = *queue;
++  wnv_texture_set_bridge(self, std::move(bridge));
+   return self;
+ }
+diff --git a/linux/wnv_renderer.h b/linux/wnv_renderer.h
+--- a/linux/wnv_renderer.h
++++ b/linux/wnv_renderer.h
+@@ -15,6 +15,12 @@
+ 
+ G_END_DECLS
+ 
+-WnvTexture* wnv_texture_new(std::shared_ptr<wnv::RenderBridge> bridge);
++__attribute__((visibility("default")))
++WnvTexture* wnv_texture_new(std::shared_ptr<wnv::RenderBridge> bridge,
++                            FlTextureRegistrar* registrar);
++__attribute__((visibility("default")))
++void wnv_texture_set_bridge(WnvTexture* texture, std::shared_ptr<wnv::RenderBridge> bridge);
++__attribute__((visibility("default")))
++FlValue* wnv_input_method_environment();
+ 
+ #endif  // WAYLAND_NATIVE_VIEW_WNV_RENDERER_H_
+diff --git a/linux/wayland_native_view_plugin.cc b/linux/wayland_native_view_plugin.cc
+--- a/linux/wayland_native_view_plugin.cc
++++ b/linux/wayland_native_view_plugin.cc
+@@ -366,7 +366,7 @@
+ // Clients in the nest cannot reach the host's input method through the desktop's text-input
+ // protocol, so GTK and Qt must talk to it over D-Bus. When the host left the toolkit to pick
+ // (unset, or "wayland"), this names the running framework's module for clients.
+-static FlValue* InputMethodEnvironment() {
++FlValue* wnv_input_method_environment() {
+   FlValue* env = fl_value_new_map();
+   auto toolkit_default = [](const char* variable) {
+     const char* value = g_getenv(variable);
+@@ -436,7 +436,8 @@
+     return FL_METHOD_RESPONSE(
+         fl_method_error_response_new("create_failed", error.c_str(), nullptr));
+   }
+-  entry->texture = FL_TEXTURE(wnv_texture_new(entry->compositor->bridge()));
++  entry->texture = FL_TEXTURE(
++      wnv_texture_new(entry->compositor->bridge(), self->texture_registrar));
+   if (!fl_texture_registrar_register_texture(self->texture_registrar, entry->texture)) {
+     g_clear_object(&entry->texture);
+     return FL_METHOD_RESPONSE(fl_method_error_response_new(
+@@ -454,7 +455,7 @@
+                            fl_value_new_string(entry->compositor->socket_path().c_str()));
+   fl_value_set_string_take(result, "dmabuf",
+                            fl_value_new_bool(entry->compositor->dmabuf_enabled()));
+-  fl_value_set_string_take(result, "inputMethodEnvironment", InputMethodEnvironment());
++  fl_value_set_string_take(result, "inputMethodEnvironment", wnv_input_method_environment());
+   LiveViews()[view_id] = raw;
+   (*self->views)[view_id] = std::move(entry);
+   if (raw->share_clipboard) {

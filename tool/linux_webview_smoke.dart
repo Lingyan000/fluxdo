@@ -4,17 +4,208 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart' hide Cookie;
+import 'package:material_ui/material_ui.dart';
 
 void require(bool value, String message) {
   if (!value) throw StateError(message);
 }
 
+// 从真实页面读回结果，避免只验证发给平台的参数，漏掉重复缩放或滚轮增益。
+Future<void> checkViewport(GlobalKey key, WebViewController controller) async {
+  final context = key.currentContext!;
+  final box = context.findRenderObject()! as RenderBox;
+  final ratio = View.of(context).devicePixelRatio;
+  final point = box.localToGlobal(box.size.center(Offset.zero));
+  final now = Stopwatch()..start();
+  final viewport = await controller.evaluateJavascript(
+    source: '[innerWidth,innerHeight,devicePixelRatio]',
+  ) as List;
+  require(
+    (viewport[0] - box.size.width).abs() <= 1 &&
+        (viewport[1] - box.size.height).abs() <= 1 &&
+        (viewport[2] - ratio).abs() < 0.01,
+    'Viewport mismatch $viewport for ${box.size} at $ratio',
+  );
+  void send(PointerEvent e) => GestureBinding.instance.handlePointerEvent(e);
+  const mouse = ui.PointerDeviceKind.mouse;
+  send(PointerHoverEvent(kind: mouse, position: point, timeStamp: now.elapsed));
+  send(
+    PointerDownEvent(
+      pointer: 710,
+      kind: mouse,
+      position: point,
+      timeStamp: now.elapsed,
+      buttons: kPrimaryMouseButton,
+    ),
+  );
+  send(
+    PointerUpEvent(
+      pointer: 710,
+      kind: mouse,
+      position: point,
+      timeStamp: now.elapsed,
+    ),
+  );
+  send(
+    PointerScrollEvent(
+      kind: mouse,
+      position: point,
+      timeStamp: now.elapsed,
+      scrollDelta: const Offset(32, 53),
+    ),
+  );
+  final limit = now.elapsed + const Duration(seconds: 3);
+  List? observed;
+  do {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    observed = await controller.evaluateJavascript(
+      source: '[window.hit, ...window.wheel, scrollX, scrollY]',
+    ) as List?;
+    if (observed != null && observed.length == 5 && observed.last == 53) break;
+  } while (now.elapsed < limit);
+  // Wayland 连续轴最小单位为 1/256，事件允许一个刻度的舍入，实际位移必须精确。
+  require(
+    observed != null &&
+        observed.length == 5 &&
+        observed.first == true &&
+        (observed[1] - 32).abs() <= 2.5 / 256 &&
+        (observed[2] - 53).abs() <= 2.5 / 256 &&
+        observed[3] == 32 &&
+        observed[4] == 53,
+    'Unexpected click or wheel result $observed',
+  );
+  require(
+    (await controller.getFrameRevision() ?? 0) > 0,
+    'No frames presented',
+  );
+  for (final format in [CompressFormat.png, CompressFormat.jpeg]) {
+    final bytes = await controller.takeScreenshot(
+      screenshotConfiguration: ScreenshotConfiguration(
+        rect: const Rect.fromLTWH(20, 20, 100, 50),
+        snapshotWidth: 80,
+        compressFormat: format,
+      ),
+    );
+    require(bytes != null && bytes.isNotEmpty, 'Empty $format snapshot');
+    final codec = await ui.instantiateImageCodec(bytes!);
+    final frame = await codec.getNextFrame();
+    try {
+      require(
+        frame.image.width == 80 && frame.image.height == 40,
+        'Wrong $format snapshot size',
+      );
+    } finally {
+      frame.image.dispose();
+      codec.dispose();
+    }
+  }
+}
+
+// 交替验证播放动画时直接关窗，以及先关闭网页再销毁 Flutter 引擎。
+Future<void> runChild(WindowController window) async {
+  const controls = MethodChannel('com.fluxdo/mini_app_window_controls');
+  final url = Uri.parse(window.arguments);
+  final session = url.fragment == 'close-page' ? WebViewKeepAlive() : null;
+  final loaded = Completer<WebViewController>();
+  try {
+    await controls.invokeMethod<void>('show');
+    runApp(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: WebView(
+          config: WebViewConfig(
+            keepAlive: session,
+            initialData: WebViewDocument(
+              baseUrl: url.removeFragment(),
+              data: '''<!doctype html><body><script>
+                requestAnimationFrame(function paint(t) {
+                  document.body.style.backgroundColor = 'hsl(' + t + ',80%,50%)';
+                  requestAnimationFrame(paint);
+                });
+              </script>''',
+            ),
+            onLoadStop: (c, _) {
+              if (!loaded.isCompleted) loaded.complete(c);
+            },
+          ),
+        ),
+      ),
+    );
+    final page = await loaded.future.timeout(const Duration(seconds: 10));
+    for (var i = 0; i < 100; i++) {
+      if ((await page.getFrameRevision() ?? 0) > 2) {
+        await page.evaluateJavascript(
+          source:
+              'document.cookie = "childSmoke=${window.windowId}; path=/; Secure"',
+        );
+        if (session != null) {
+          runApp(const SizedBox.shrink());
+          await WidgetsBinding.instance.endOfFrame;
+          await session.close();
+        }
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+  } finally {
+    await controls.invokeMethod<void>('close');
+  }
+}
+
+Future<void> checkChildWindows(Uri url, WebViewController main) async {
+  // 比较相同窗口数下的共享画面缓冲区，避免把进程堆的空闲内存算成泄漏。
+  int buffers() =>
+      File('/proc/self/maps')
+          .readAsLinesSync(encoding: latin1)
+          .where((line) => line.contains('/memfd:gdk-wayland'))
+          .length;
+  final rounds = int.parse(Platform.environment['FLUXDO_SMOKE_WINDOWS'] ?? '4');
+  require(rounds > 0, 'FLUXDO_SMOKE_WINDOWS must be positive');
+  final before = buffers();
+  for (var round = 0; round < rounds; round++) {
+    final page = round.isOdd ? url.replace(fragment: 'close-page') : url;
+    final child = await WindowController.create(
+      WindowConfiguration(arguments: page.toString()),
+    );
+    final timer = Stopwatch()..start();
+    while ((await WindowController.getAll()).any(
+      (w) => w.windowId == child.windowId,
+    )) {
+      require(timer.elapsed.inSeconds < 15, 'Child window did not close');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    require(
+      await main.evaluateJavascript(
+            source: 'document.cookie.includes("childSmoke=${child.windowId}")',
+          ) ==
+          true,
+      'Child did not render or the shared session was lost',
+    );
+  }
+  // 允许主窗口在换帧时多持有一块缓冲区，等最后一个窗口完成异步销毁。
+  final timer = Stopwatch()..start();
+  var after = buffers();
+  while (after > before + 1 && timer.elapsed.inSeconds < 3) {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    after = buffers();
+  }
+  stdout.writeln('SMOKE windows=$rounds shared buffers=$before -> $after');
+  require(after <= before + 1, 'Shared window buffers accumulated');
+  await CookieManager.instance().deleteCookie(url: url, name: 'childSmoke');
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final window = await WindowController.fromCurrentEngine();
+  if (window.arguments.isNotEmpty) return runChild(window);
+  await window.show();
   runApp(
     const MaterialApp(
       home: Scaffold(body: Center(child: Text('Linux WebView validation'))),
@@ -190,6 +381,8 @@ Future<void> main() async {
     );
     checks.add('Native CookieManager reads JavaScript cookie');
     final visibleLoaded = Completer<void>();
+    final viewport = GlobalKey();
+    final childId = Completer<int>();
     final retained = WebViewKeepAlive();
     final frameResponses = <String>[];
     final blockedNavigation = Completer<void>();
@@ -198,7 +391,18 @@ Future<void> main() async {
       MaterialApp(
         home: Scaffold(
           body: WebView(
+            key: viewport,
             config: WebViewConfig(
+              initialSettings: WebViewOptions(
+                disallowOverScroll: true,
+                supportMultipleWindows: true,
+                javaScriptCanOpenWindowsAutomatically: true,
+              ),
+              onCreateWindow: (_, action) async {
+                if (childId.isCompleted) return false;
+                childId.complete(action.windowId);
+                return true;
+              },
               keepAlive: retained,
               onWebViewCreated: (controller) async {
                 visibleController = controller;
@@ -211,7 +415,17 @@ addEventListener('message', event => {
   if (event.origin === location.origin) frameMessages.push(event.data);
 });
 </script>
+<style>
+html{overscroll-behavior:none!important}
+body{width:300vw;height:300vh}
+#target{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1}
+</style>
 <body>Retained mini app host
+<button id="target" onclick="window.hit = true">Center</button>
+<script>
+window.wheel = [];
+addEventListener('wheel', event => { window.wheel = [event.deltaX, event.deltaY]; });
+</script>
 <iframe src="/frame-unnamed"></iframe>
 <iframe name="named-frame" src="/frame-redirect"></iframe>
 <a id="leave" href="/outside">Leave host</a></body>''',
@@ -224,8 +438,7 @@ addEventListener('message', event => {
                   }
                 }
               },
-              // Match the Linux runner: WPE only identifies the frame accurately
-              // at response time, including unnamed and redirected iframes.
+              // WebKitGTK 到响应阶段才准确标识主框架，覆盖无名和重定向的 iframe。
               shouldOverrideUrlLoading: (_, action) async =>
                   {
                     'https',
@@ -272,7 +485,7 @@ addEventListener('message', event => {
     require(
       frameResponses.contains('/frame-unnamed') &&
           frameResponses.contains('/frame-redirected'),
-      'WPE response callback misclassified an iframe: $frameResponses',
+      'WebKitGTK response callback misclassified an iframe: $frameResponses',
     );
     final frameMessages = jsonDecode(
       await visibleController!.evaluateJavascript(
@@ -320,6 +533,41 @@ addEventListener('message', event => {
     );
     checks.add(
       'Main-frame navigation is cancelled without blocking iframe navigation',
+    );
+    // 子窗口在原生侧同步创建。接管前暂停首次请求，确保宿主能收到首次提交。
+    await visibleController!.evaluateJavascript(
+      source: "window.open('/popup', '_blank'); true",
+    );
+    final childReady = Completer<void>();
+    final child = WebViewPlatform.instance.background(
+      WebViewConfig(
+        windowId: await childId.future.timeout(const Duration(seconds: 10)),
+        onLoadStop: (_, uri) {
+          if (uri?.path == '/popup' && !childReady.isCompleted) {
+            childReady.complete();
+          }
+        },
+      ),
+    );
+    try {
+      await child.start();
+      await childReady.future.timeout(const Duration(seconds: 10));
+      require(
+        await child.controller!.evaluateJavascript(source: '!!window.opener') ==
+            true,
+        'Popup lost its opener',
+      );
+    } finally {
+      await child.close();
+    }
+    checks.add(
+      'Related window keeps its opener and delivers the first navigation',
+    );
+    await checkViewport(viewport, visibleController!);
+    checks.add('Viewport, pointer, wheel and PNG/JPEG snapshots');
+    await checkChildWindows(url, visibleController!);
+    checks.add(
+      'Independent windows close during animation and retain shared cookies',
     );
     await visibleController!.evaluateJavascript(
       source: 'window.retainedValue = 73',

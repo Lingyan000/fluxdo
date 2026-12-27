@@ -91,6 +91,7 @@ mkdir -p "${SOURCE_TREE_ROOT}"
 rsync -a --delete \
   --exclude '.artifacts/' \
   --exclude '.dart_tool/' \
+  --exclude '/.tooling/reviews/' \
   --exclude '.flatpak-builder/' \
   --exclude '.git/' \
   --exclude '.pub-cache/' \

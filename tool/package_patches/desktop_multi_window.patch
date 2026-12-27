@@ -1,0 +1,105 @@
+# package: desktop_multi_window
+# base-version: 0.3.1
+# description: Linux 多窗口隔离 Flutter 的显示连接，防止关闭子窗口时终止主窗口的 EGL 资源。
+
+diff --git a/linux/multi_window_manager.cc b/linux/multi_window_manager.cc
+--- a/linux/multi_window_manager.cc
++++ b/linux/multi_window_manager.cc
+@@ -3,6 +3,7 @@
+ #include <iomanip>
+ #include <random>
+ #include <sstream>
++#include <vector>
+ 
+ #include "desktop_multi_window_plugin_internal.h"
+ #include "flutter_window.h"
+@@ -36,6 +37,24 @@
+ 
+ WindowCreatedCallback _g_window_created_callback = nullptr;
+ 
++// 每个 Flutter 引擎退出时都会终止自己的 EGLDisplay。并发窗口必须分别连接
++// 同一个桌面，关闭后只复用显示连接，不能在两个引擎之间复用图形上下文。
++std::vector<GdkDisplay*> idle_displays;
++
++GdkDisplay* AcquireDisplay(GdkDisplay* parent) {
++  if (idle_displays.empty()) return gdk_display_open(gdk_display_get_name(parent));
++  auto* display = idle_displays.back();
++  idle_displays.pop_back();
++  return display;
++}
++
++void ReleaseDisplay(gpointer display, GObject*) {
++  g_idle_add_full(G_PRIORITY_LOW, [](gpointer data) -> gboolean {
++    idle_displays.push_back(GDK_DISPLAY(data));
++    return G_SOURCE_REMOVE;
++  }, display, nullptr);
++}
++
+ }  // namespace
+ 
+ // static
+@@ -52,9 +71,14 @@
+   WindowConfiguration config = WindowConfiguration::FromFlValue(args);
+   std::string window_id = GenerateWindowId();
+ 
++  auto* parent = gdk_display_get_default();
++  auto* display = AcquireDisplay(parent);
++  if (!display) return {};
++
+   // Create GTK window
+   GtkApplication* app = GTK_APPLICATION(g_application_get_default());
+   GtkWindow* window = GTK_WINDOW(gtk_application_window_new(app));
++  gtk_window_set_screen(window, gdk_display_get_default_screen(display));
+   gtk_application_add_window(app, window);
+ 
+   gboolean use_header_bar = TRUE;
+@@ -99,7 +123,13 @@
+       project, const_cast<char**>(entrypoint_args));
+ 
+   // Create Flutter view
++  // FlEngine 在构造时从默认连接创建 EGLDisplay，只在这个调用期间切换。
++  auto* manager = gdk_display_manager_get();
++  gdk_gl_context_clear_current();
++  gdk_display_manager_set_default_display(manager, display);
+   auto fl_view = fl_view_new(project);
++  gdk_display_manager_set_default_display(manager, parent);
++  g_object_weak_ref(G_OBJECT(fl_view_get_engine(fl_view)), ReleaseDisplay, display);
+   gtk_widget_show(GTK_WIDGET(fl_view));
+   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(fl_view));
+ 
+diff --git a/linux/desktop_multi_window_plugin.cc b/linux/desktop_multi_window_plugin.cc
+--- a/linux/desktop_multi_window_plugin.cc
++++ b/linux/desktop_multi_window_plugin.cc
+@@ -60,6 +60,11 @@
+   if (strcmp(method, "createWindow") == 0) {
+     auto* args = fl_method_call_get_args(method_call);
+     auto window_id = MultiWindowManager::Instance()->Create(args);
++    if (window_id.empty()) {
++      fl_method_call_respond_error(method_call, "DISPLAY_UNAVAILABLE",
++                                   "无法建立独立窗口的显示连接", nullptr, nullptr);
++      return;
++    }
+     response = FL_METHOD_RESPONSE(
+         fl_method_success_response_new(fl_value_new_string(window_id.c_str())));
+   } else if (strcmp(method, "getWindowDefinition") == 0) {
+diff --git a/linux/window_channel_plugin.cc b/linux/window_channel_plugin.cc
+--- a/linux/window_channel_plugin.cc
++++ b/linux/window_channel_plugin.cc
+@@ -275,7 +275,7 @@
+         fl_method_call_respond_success(method_call, nullptr, nullptr);
+         break;
+       case RegistrationOutcome::kLimitReached: {
+-        g_autofree gchar* error_msg;
++        g_autofree gchar* error_msg = nullptr;
+         if (mode == ChannelMode::kUnidirectional) {
+           error_msg = g_strdup_printf(
+               "channel %s already registered in unidirectional mode",
+@@ -334,7 +334,7 @@
+       window_channel_plugin_invoke_method(target, channel_name, args,
+                                          method_call);
+     } else {
+-      g_autofree gchar* error_msg;
++      g_autofree gchar* error_msg = nullptr;
+       if (ChannelRegistry::GetInstance().HasRegistrations(channel_name)) {
+         error_msg = g_strdup_printf(
+             "channel %s not accessible from this engine (may be bidirectional "

@@ -319,7 +319,7 @@ class NetworkSettingsService {
   }
 
   /// 当前平台是否支持仅对主站域名启用零 MITM 的本地 TCP 隧道。
-  /// Windows 已有独立 H3 校准环境；Linux WPE WebKit 默认不启用 H3。
+  /// Windows 使用独立的 H3 校准环境，Linux 使用 WebKitGTK 的会话代理。
   static bool get supportsWebViewSiteTunnel =>
       Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 

@@ -9,21 +9,6 @@ import sys
 from pathlib import Path
 
 
-def resolve_plugin_target(source_tree_root: Path, plugin_path: str) -> Path:
-    pub_cache_marker = "/.pub-cache/"
-    packages_marker = "/packages/"
-
-    if pub_cache_marker in plugin_path:
-        suffix = plugin_path.split(pub_cache_marker, 1)[1]
-        return source_tree_root / ".pub-cache" / suffix
-
-    if packages_marker in plugin_path:
-        suffix = plugin_path.split(packages_marker, 1)[1]
-        return source_tree_root / "packages" / suffix
-
-    raise SystemExit(f"unsupported linux plugin path outside staged tree: {plugin_path}")
-
-
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: rebuild_linux_plugin_symlinks.py <source-tree-root>", file=sys.stderr)
@@ -45,8 +30,11 @@ def main() -> int:
 
     for plugin in linux_plugins:
         name = plugin["name"]
-        target = resolve_plugin_target(source_tree_root, plugin["path"]).resolve()
-        if not target.exists():
+        # 上一步已将缓存、工作区和补丁包统一迁到暂存树，避免再次猜测原始路径。
+        target = Path(plugin["path"]).resolve()
+        if not target.is_relative_to(source_tree_root):
+            raise SystemExit(f"linux plugin target outside staged tree for {name}: {target}")
+        if not target.is_dir():
             raise SystemExit(f"linux plugin target does not exist for {name}: {target}")
 
         link_path = symlink_dir / name

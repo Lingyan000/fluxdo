@@ -32,7 +32,7 @@ import 'webview_operation_guard.dart';
 /// 可绕过 Cloudflare Bot Management 等基于指纹的检测。
 ///
 /// 全平台支持：Android (Chrome WebView)、iOS/macOS (WKWebView)、
-/// Windows (WebView2)、Linux (WPE WebKit)。
+/// Windows (WebView2)、Linux (WebKitGTK)。
 class WebViewHttpAdapter implements HttpClientAdapter {
   WebViewHttpAdapter({SiteWebViewRuntime? runtime})
     : _runtime = runtime ?? SiteWebViewRuntime.instance;

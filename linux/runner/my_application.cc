@@ -3,6 +3,7 @@
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
+#include <EGL/egl.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
@@ -15,6 +16,43 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// 子窗口的最后一帧可能仍由 Flutter 的绘制线程持有。把最后一次释放交给
+// GTK 主线程，避免在绘制线程中等待自己退出。
+static void release_view(gpointer main_thread, GObject* view, gboolean last) {
+  if (!last) return;
+  if (g_thread_self() == main_thread) {
+    gdk_gl_context_clear_current();
+    g_object_remove_toggle_ref(view, release_view, main_thread);
+  } else {
+    g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer) -> gboolean { return G_SOURCE_REMOVE; },
+                    g_object_ref(view), g_object_unref);
+  }
+}
+
+static void watch_flutter_view(FlView* view, bool secondary) {
+  auto* window = gtk_widget_get_toplevel(GTK_WIDGET(view));
+  if (secondary) {
+    g_signal_connect_object(window, "destroy", G_CALLBACK(+[](GtkWidget*, FlView* view) {
+      g_object_add_toggle_ref(G_OBJECT(view), release_view, g_thread_self());
+    }), view, GConnectFlags(0));
+  }
+#ifdef GDK_WINDOWING_X11
+  // Flutter 销毁渲染资源时可能在主线程留下 EGL 上下文。GTK 在 X11 上
+  // 通过 GLX 绘制，两者不能同时在该线程上绑定。
+  if (GDK_IS_X11_DISPLAY(gtk_widget_get_display(window))) {
+    g_signal_connect_object(gtk_widget_get_frame_clock(window), "before-paint",
+      G_CALLBACK(+[](GdkFrameClock*, GtkWindow*) {
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT) eglReleaseThread();
+      }), window, GConnectFlags(0));
+  }
+#endif
+  // Flutter 主动退出时会先解绑所有窗口。应用结束前停止仍存活的引擎，
+  // 避免退出主循环后绘制线程继续访问正在释放的图形资源。
+  g_signal_connect_object(g_application_get_default(), "shutdown",
+                          G_CALLBACK(g_object_run_dispose), fl_view_get_engine(view),
+                          G_CONNECT_SWAPPED);
+}
 
 static void focus_flutter_view(GtkWindow* window, GtkWidget* view) {
   if (window == nullptr || view == nullptr) {
@@ -164,9 +202,11 @@ static void my_application_activate(GApplication* application) {
   g_signal_connect(
       view, "button-press-event", G_CALLBACK(on_view_button_press_event), window);
 
+  watch_flutter_view(view, false);
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   RegisterPluginFiles(view, window);
   desktop_multi_window_plugin_set_window_created_callback([](FlPluginRegistry* registry) {
+    watch_flutter_view(FL_VIEW(registry), true);
     fl_register_plugins(registry);
     g_autoptr(FlPluginRegistrar) registrar = fl_plugin_registry_get_registrar_for_plugin(
         registry, "FluxdoMiniAppWindowControls");

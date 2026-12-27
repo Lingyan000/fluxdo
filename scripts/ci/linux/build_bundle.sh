@@ -44,7 +44,11 @@ ${SUDO} pacman -S --noconfirm --needed \
   pkgconf \
   python \
   wayland \
-  wpewebkit \
+  wayland-protocols \
+  libxkbcommon \
+  pixman \
+  libdrm \
+  webkitgtk-6.0 \
   xz
 
 if [[ ! -x "${HOME}/.cargo/bin/rustup" ]]; then
@@ -87,10 +91,7 @@ bash "${SCRIPT_DIR}/patch_plugins.sh"
 dart tool/project_tasks.dart native:prepare linux --release
 
 echo "==> Building Linux bundle"
-CC=gcc CXX=g++ flutter build linux --release
-
-echo "==> Bundling WPE runtime libraries"
-bash "${SCRIPT_DIR}/bundle_runtime_libs.sh" "build/linux/x64/release/bundle"
+CC=clang CXX=clang++ flutter build linux --release
 
 echo "==> Verifying bundle dependencies"
 bash "${SCRIPT_DIR}/check_bundle.sh" "build/linux/x64/release/bundle"

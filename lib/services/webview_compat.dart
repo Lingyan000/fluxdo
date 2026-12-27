@@ -25,7 +25,7 @@ enum WebViewCompat {
         return AppConstants.readSafariProductVersion();
       case TargetPlatform.linux:
       case TargetPlatform.fuchsia:
-        // WPE WebKit 的版本与 Safari 产品版本不能直接对应。
+        // WebKitGTK 的版本与 Safari 产品版本不能直接对应。
         return null;
     }
   }

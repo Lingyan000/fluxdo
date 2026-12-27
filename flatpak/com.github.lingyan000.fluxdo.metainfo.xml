@@ -4,10 +4,10 @@
   <name>FluxDO</name>
   <summary>Linux.do client built with Flutter</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>GPL-3.0-only</project_license>
   <launchable type="desktop-id">com.github.lingyan000.fluxdo.desktop</launchable>
   <description>
-    <p>FluxDO is a Flutter-based Linux.do desktop client packaged for Flatpak distribution.</p>
+    <p>FluxDO is an unofficial desktop client for the Linux.do community. Read topics, write replies and follow notifications from your desktop.</p>
   </description>
   <url type="homepage">https://github.com/Lingyan000/fluxdo</url>
   <url type="bugtracker">https://github.com/Lingyan000/fluxdo/issues</url>

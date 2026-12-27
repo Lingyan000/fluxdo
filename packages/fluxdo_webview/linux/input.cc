@@ -1,126 +1,194 @@
-#include "surface.h"
+#include "host.h"
+
+#include <gio/gunixoutputstream.h>
+#include <unistd.h>
 
 namespace flux {
 namespace {
-// Flutter 的次键是右键，WPE 按左中右排列。
-unsigned mouseButton(int bits) {
-  return bits & 1 ? 1 : bits & 2 ? 3 : bits & 4 ? 2 : bits & 8 ? 4 : bits & 16 ? 5 : 0;
+// 纹理在 Flutter 栅格线程上仍可能被借用。注册表保留稳定入口，关页即释放实际渲染器。
+constexpr char kSlots[] = "fluxdo-webview-textures";
+constexpr char kUsed[] = "fluxdo-webview-attached";
+
+const std::vector<std::string> kTextTypes = {"text/plain;charset=utf-8", "UTF8_STRING",
+                                             "text/plain"};
+
+void sendText(GtkClipboard*, const gchar* text, gpointer data) {
+  g_autoptr(GOutputStream) stream = G_OUTPUT_STREAM(data);
+  if (!text || !*text) return;
+  auto* bytes = g_bytes_new(text, strlen(text));
+  g_output_stream_write_all_async(
+      stream, g_bytes_get_data(bytes, nullptr), g_bytes_get_size(bytes), G_PRIORITY_DEFAULT,
+      nullptr,
+      [](GObject* source, GAsyncResult* result, gpointer data) {
+        g_output_stream_write_all_finish(G_OUTPUT_STREAM(source), result, nullptr, nullptr);
+        g_bytes_unref(static_cast<GBytes*>(data));
+      },
+      bytes);
+}
+
+double axis(double delta) {
+  // Wayland 一格为 10，Flutter 一格为 53。WebKit 将连续轴值乘 2.5，轴精度为 1/256。
+  return std::copysign(std::ceil(std::abs(delta) * 256 / 2.5) / 256, -delta) * 53 / 10;
 }
 }  // namespace
 
-void Surface::input(const std::string& op, Value args) {
-  if (op == "bounds") {
-    auto extent = [&](const char* key) {
-      return std::clamp(static_cast<int>(std::lround(number(args, key))), 1, 16384);
-    };
-    return resize(extent("width"), extent("height"), std::clamp(number(args, "scale"), 0.5, 8.0));
+bool Output::open(std::string* reason) {
+  wnv::CompositorCallbacks callbacks;
+  callbacks.frame_available = [this] {
+    if (owner) owner->frame();
+  };
+  callbacks.cursor = [this](auto* cursor) {
+    if (owner) owner->cursor(cursor);
+  };
+  callbacks.selection = [this](const auto& types) {
+    if (owner) owner->selection(types);
+  };
+  compositor = wnv::Compositor::Create({}, std::move(callbacks), reason);
+  return compositor != nullptr;
+}
+
+int64_t Tab::attach() {
+  auto* registrar = engine.textures;
+  auto* pool = static_cast<GPtrArray*>(g_object_get_data(G_OBJECT(registrar), kSlots));
+  if (!pool) {
+    pool = g_ptr_array_new_with_free_func(g_object_unref);
+    g_object_set_data_full(G_OBJECT(registrar), kSlots, pool,
+                           [](gpointer p) { g_ptr_array_unref(static_cast<GPtrArray*>(p)); });
   }
-  if (!active_) return;
-  if (op == "focus") {
-    if (!flag(args)) buttons_ = 0;
-#ifdef HAVE_WPE_PLATFORM
-    if (flag(args))
-      wpe_view_focus_in(view_);
-    else
-      wpe_view_focus_out(view_);
-#else
-    if (flag(args))
-      wpe_view_backend_add_activity_state(view_, wpe_view_activity_state_focused);
-    else
-      wpe_view_backend_remove_activity_state(view_, wpe_view_activity_state_focused);
-#endif
+  for (guint i = 0; i < pool->len; ++i) {
+    auto* slot = static_cast<WnvTexture*>(g_ptr_array_index(pool, i));
+    if (g_object_get_data(G_OBJECT(slot), kUsed)) continue;
+    texture = slot;
+    wnv_texture_set_bridge(texture, output->compositor->bridge());
+    break;
+  }
+  if (!texture) {
+    texture = wnv_texture_new(output->compositor->bridge(), registrar);
+    if (!fl_texture_registrar_register_texture(registrar, FL_TEXTURE(texture))) {
+      g_clear_object(&texture);
+      return -1;
+    }
+    g_ptr_array_add(pool, texture);
+  }
+  g_object_set_data(G_OBJECT(texture), kUsed, this);
+  return fl_texture_get_id(FL_TEXTURE(texture));
+}
+
+void Tab::detach(bool shutdown) {
+  if (!output) return;
+  output->owner = nullptr;
+  focus(false);
+  output->compositor->SetInputEnabled(false);
+  g_autoptr(GObject) window = G_OBJECT(g_weak_ref_get(&parent));
+  if (window) g_signal_handlers_disconnect_by_data(window, this);
+  if (clipboard) g_signal_handlers_disconnect_by_data(clipboard, this);
+  if (!texture) return;
+  wnv_texture_set_bridge(texture, nullptr);
+  g_object_set_data(G_OBJECT(texture), kUsed, nullptr);
+  // 引擎先停止渲染，再释放消息处理器。此时不能再通知已销毁的引擎刷新纹理。
+  if (!shutdown)
+    fl_texture_registrar_mark_texture_frame_available(engine.textures, FL_TEXTURE(texture));
+  texture = nullptr;
+}
+
+void Tab::frame() {
+  if (!texture || !mapped || !active) return;
+  ++revision;
+  fl_texture_registrar_mark_texture_frame_available(engine.textures, FL_TEXTURE(texture));
+}
+
+void Tab::cursor(const wnv::CursorImage* image) {
+  if (!texture || !active) return;
+  using Kind = wnv::CursorImage::Kind;
+  const char* name = !image                         ? "default"
+                     : image->kind == Kind::kHidden ? "none"
+                                                    : image->name.c_str();
+  g_autoptr(FlValue) value = str(name);
+  fl_method_channel_invoke_method(channel, "cursor", value, cancel, nullptr, nullptr);
+}
+
+void Tab::bindWindow() {
+  g_autoptr(FlView) view = static_cast<FlView*>(g_weak_ref_get(&engine.view));
+  if (!view) return;
+  auto* window = gtk_widget_get_toplevel(GTK_WIDGET(view));
+  if (!GTK_IS_WINDOW(window)) return;
+  g_weak_ref_set(&parent, window);
+  g_signal_connect(window, "notify::is-active",
+                   G_CALLBACK(+[](GtkWindow* window, GParamSpec*, Tab* self) {
+                     self->output->compositor->SetHostActive(gtk_window_is_active(window));
+                   }),
+                   this);
+  output->compositor->SetHostActive(true);
+  clipboard = gtk_widget_get_clipboard(window, GDK_SELECTION_CLIPBOARD);
+  g_signal_connect(clipboard, "owner-change",
+                   G_CALLBACK(+[](GtkClipboard*, GdkEventOwnerChange*, Tab* self) {
+                     if (self->focused) self->offerSelection();
+                   }),
+                   this);
+}
+
+void Tab::focus(bool value) {
+  if (focused == value) return;
+  focused = value;
+  output->compositor->SetFocus(focused, {});
+  offerSelection();
+}
+
+void Tab::offerSelection() {
+  if (!focused || !clipboard) return output->compositor->SetHostSelection({}, nullptr);
+  // 粘贴时才读取宿主文本。非焦点页面和无界面的验证页面不会同步剪贴板。
+  output->compositor->SetHostSelection(kTextTypes, [clipboard = clipboard](const auto&, int fd) {
+    gtk_clipboard_request_text(clipboard, sendText, g_unix_output_stream_new(fd, TRUE));
+  });
+}
+
+void Tab::selection(const std::vector<std::string>& types) {
+  if (!focused || !clipboard) return;
+  for (const auto& mime : kTextTypes) {
+    if (std::find(types.begin(), types.end(), mime) == types.end()) continue;
+    output->compositor->ReadSelection(
+        mime, [weak = std::weak_ptr<Output>(output), token = id](bool ok, std::string text) {
+          auto slot = weak.lock();
+          auto* tab = slot ? slot->owner : nullptr;
+          if (!ok || !tab || tab->id != token || !tab->focused || text.empty()) return;
+          if (g_utf8_validate(text.data(), text.size(), nullptr))
+            gtk_clipboard_set_text(tab->clipboard, text.data(), text.size());
+        });
+    break;
+  }
+}
+
+void Tab::input(const std::string& method, Value args) {
+  if (method == "focus") return focus(flag(args));
+  auto& view = *output->compositor;
+  uint32_t time = g_get_monotonic_time() / 1000;
+  if (method == "key") {
+    int scan = integer(get(args, "scan"));
+    int type = integer(get(args, "type"));
+    // 按键重复由 Wayland 的键盘设置驱动。
+    if (scan > 0 && type != 2) view.KeyEvent(scan, type == 0, time);
     return;
   }
-  uint32_t time = g_get_monotonic_time() / 1000;
-  auto bits = static_cast<unsigned>(integer(get(args, "modifiers")));
-  int key = integer(get(args, "code")), scan = integer(get(args, "scan"));
-  bool keyUp = integer(get(args, "type")) == 1;
-  std::string type = text(args, "type");
-  bool down = type == "down", up = type == "up" || type == "cancel";
-  bool touch = is(get(args, "id"), FL_VALUE_TYPE_INT);
-  int id = integer(get(args, "id"));
-  unsigned button = mouseButton(integer(get(args, "button")));
-  unsigned mask = button && !touch ? 1u << (button - 1) : 0;
-  if (down) buttons_ |= mask;
-#ifdef HAVE_WPE_PLATFORM
   double x = number(args, "x"), y = number(args, "y");
-  auto mods = static_cast<WPEModifiers>(bits | (buttons_ << 8));
-  auto send = [&](WPEEvent* event) {
-    if (!event) return;
-    wpe_view_event(view_, event);
-    wpe_event_unref(event);
-  };
-  if (op == "key") {
-    send(wpe_event_keyboard_new(keyUp ? WPE_EVENT_KEYBOARD_KEY_UP : WPE_EVENT_KEYBOARD_KEY_DOWN,
-                                view_, WPE_INPUT_SOURCE_KEYBOARD, time, mods, scan, key));
-  } else if (op == "wheel") {
-    send(wpe_event_scroll_new(view_, WPE_INPUT_SOURCE_MOUSE, time, mods, number(args, "dx"),
-                              number(args, "dy"), TRUE, FALSE, x, y));
-  } else if (touch) {
-    auto phase = down               ? WPE_EVENT_TOUCH_DOWN
-                 : type == "cancel" ? WPE_EVENT_TOUCH_CANCEL
-                 : up               ? WPE_EVENT_TOUCH_UP
-                                    : WPE_EVENT_TOUCH_MOVE;
-    send(wpe_event_touch_new(phase, view_, WPE_INPUT_SOURCE_TOUCHSCREEN, time, mods, id, x, y));
-  } else {
-    auto phase = type == "leave"   ? WPE_EVENT_POINTER_LEAVE
-                 : type == "enter" ? WPE_EVENT_POINTER_ENTER
-                                   : WPE_EVENT_POINTER_MOVE;
-    send(wpe_event_pointer_move_new(phase, view_, WPE_INPUT_SOURCE_MOUSE, time, mods, x, y, 0, 0));
-    if (button && (down || up))
-      send(wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, view_,
-                                        WPE_INPUT_SOURCE_MOUSE, time, mods, button, x, y,
-                                        down ? integer(get(args, "count")) : 0));
+  if (method == "wheel")
+    return view.ScrollEvent(x, y, axis(number(args, "dx")), axis(number(args, "dy")), time,
+                            wnv::ScrollSource::kContinuous, false);
+  std::string type = text(args, "type");
+  if (is(get(args, "id"), FL_VALUE_TYPE_INT)) {
+    using Phase = wnv::TouchPhase;
+    auto phase = type == "down"     ? Phase::kDown
+                 : type == "cancel" ? Phase::kCancel
+                 : type == "up"     ? Phase::kUp
+                                    : Phase::kMove;
+    return view.TouchEvent(phase, integer(get(args, "id")), x, y, time);
   }
-#else
-  int x = std::lround(number(args, "x") * scale_), y = std::lround(number(args, "y") * scale_);
-  auto mods = bits | (buttons_ << 20);
-  if (op == "key") {
-    wpe_input_keyboard_event event{time, static_cast<unsigned>(key), static_cast<unsigned>(scan),
-                                   !keyUp, mods};
-    wpe_view_backend_dispatch_keyboard_event(view_, &event);
-  } else if (op == "wheel") {
-    wpe_input_axis_2d_event event{};
-    event.base = {static_cast<wpe_input_axis_event_type>(wpe_input_axis_event_type_motion_smooth |
-                                                         wpe_input_axis_event_type_mask_2d),
-                  time,
-                  x,
-                  y,
-                  0,
-                  0,
-                  mods};
-    event.x_axis = number(args, "dx") * scale_;
-    event.y_axis = number(args, "dy") * scale_;
-    wpe_view_backend_dispatch_axis_event(view_, &event.base);
-  } else if (touch) {
-    auto phase = down ? wpe_input_touch_event_type_down
-                 : up ? wpe_input_touch_event_type_up
-                      : wpe_input_touch_event_type_motion;
-    auto it =
-        std::find_if(touches_.begin(), touches_.end(), [id](const auto& p) { return p.id == id; });
-    if (it == touches_.end()) {
-      if (!down) return;
-      touches_.push_back({});
-      it = touches_.end() - 1;
-    }
-    *it = {phase, time, id, x, y};
-    wpe_input_touch_event event{touches_.data(), touches_.size(), phase, id, time, mods};
-    wpe_view_backend_dispatch_touch_event(view_, &event);
-    if (up)
-      touches_.erase(it);
-    else
-      it->type = wpe_input_touch_event_type_null;
-  } else {
-    wpe_input_pointer_event event{wpe_input_pointer_event_type_motion, time, x, y, 0, 0, mods};
-    wpe_view_backend_dispatch_pointer_event(view_, &event);
-    if (button && (down || up)) {
-      event.type = wpe_input_pointer_event_type_button;
-      event.button = button;
-      event.state = down;
-      wpe_view_backend_dispatch_pointer_event(view_, &event);
-    }
-  }
-#endif
-  if (up) buttons_ &= ~mask;
+  using Phase = wnv::PointerPhase;
+  auto phase = type == "down"     ? Phase::kDown
+               : type == "up"     ? Phase::kUp
+               : type == "cancel" ? Phase::kCancel
+               : type == "leave"  ? Phase::kLeave
+                                  : Phase::kMove;
+  auto buttons = phase == Phase::kUp || phase == Phase::kCancel ? 0 : integer(get(args, "button"));
+  view.PointerEvent(phase, x, y, buttons, time);
 }
 }  // namespace flux

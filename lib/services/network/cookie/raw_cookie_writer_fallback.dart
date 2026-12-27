@@ -8,7 +8,7 @@ import '../../windows_webview_environment_service.dart';
 import 'cookie_full_info.dart';
 
 /// Windows 通过指定环境的 WebView2 CookieManager 访问同一份存储。
-/// Linux 通过 WPE WebKit 读取 SoupCookie，按名称、域名和路径精确删除。
+/// Linux 通过 WebKitGTK 读取 SoupCookie，按名称、域名和路径精确删除。
 /// 桌面端页面中的 Cookie 变化仍需在加载结束时主动同步。
 class RawCookieWriterFallback {
   RawCookieWriterFallback._();

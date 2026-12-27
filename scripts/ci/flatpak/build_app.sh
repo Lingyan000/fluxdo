@@ -20,24 +20,12 @@ export CONTINUOUS_INTEGRATION=true
 export FLUTTER_ROOT="${SOURCE_TREE_ROOT}/flutter-sdk"
 export XDG_CONFIG_HOME="${HOME}/.config"
 
-LLVM_SDK_BIN=""
-LLVM_SDK_LIB=""
-if [[ -d "/usr/lib/sdk/llvm20/bin" ]]; then
-  LLVM_SDK_BIN="/usr/lib/sdk/llvm20/bin"
-fi
-if [[ -d "/usr/lib/sdk/llvm20/lib" ]]; then
-  LLVM_SDK_LIB="/usr/lib/sdk/llvm20/lib"
-fi
-
 RUST_SDK_ROOT="${SOURCE_TREE_ROOT}/rust-sdk"
 if [[ ! -x "${RUST_SDK_ROOT}/bin/rustc" || ! -x "${RUST_SDK_ROOT}/bin/cargo" ]]; then
   echo "Missing staged Rust toolchain; rerun prepare_source_tree.sh" >&2
   exit 1
 fi
-export PATH="${CARGO_HOME}/bin:${RUST_SDK_ROOT}/bin:${FLUTTER_ROOT}/bin:${FLUTTER_ROOT}/bin/cache/dart-sdk/bin${LLVM_SDK_BIN:+:${LLVM_SDK_BIN}}:${PATH}"
-if [[ -n "${LLVM_SDK_LIB}" ]]; then
-  export LD_LIBRARY_PATH="${LLVM_SDK_LIB}:${LD_LIBRARY_PATH:-}"
-fi
+export PATH="${CARGO_HOME}/bin:${RUST_SDK_ROOT}/bin:${FLUTTER_ROOT}/bin:${FLUTTER_ROOT}/bin/cache/dart-sdk/bin:${PATH}"
 
 rustc --version
 cargo --version
@@ -239,4 +227,5 @@ CC="${LINUX_CC}" CXX="${LINUX_CXX}" cmake \
 ninja -C build/linux/x64/release install
 
 cp -a build/linux/x64/release/bundle/. "${INSTALL_ROOT}/"
+bash scripts/ci/linux/check_bundle.sh "${INSTALL_ROOT}" --webview-only
 dart tool/bridge/check_exports.dart linux x86_64 "${INSTALL_ROOT}/native/libfluxdo_core.so"
