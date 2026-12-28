@@ -4,7 +4,8 @@
 //! - TLS 握手（0x16）→ 指纹采样端点（[`crate::probe`]），WebView 直接访问
 //!   `https://localhost:<端口>/fluxdo-probe`；
 //! - `CONNECT host:port` → WebView 的代理请求。DoH / 代理模式下走镜像 MITM
-//!   （[`crate::mirror`]），CF 验证域走隧道直连（MITM 会被 Turnstile 识破）；
+//!   （[`crate::mirror`]），明文 WebSocket 单独校验握手，CF 验证域走隧道直连；
+//! - `GET http://…` / `GET ws://…` → 仅代理模式接受明文 WebSocket 升级；
 //! - `GET /__fluxdo/template` → 宿主查询模板状态。
 //!
 //! dio 的请求**不走**这里，它经 FFI 直接进 [`crate::client`]，不占回环 socket。
@@ -38,6 +39,8 @@ use crate::error::{NetError, Result};
 use crate::mirror::{FingerprintTemplates, MirrorRelay};
 use crate::probe::{ProbeEndpoint, TLS_HANDSHAKE_RECORD};
 use crate::tasks::TaskGroup;
+
+mod websocket;
 
 /// 宿主查询模板状态的路径。
 const TEMPLATE_STATUS_PATH: &str = "/__fluxdo/template";
@@ -608,6 +611,28 @@ impl Listener {
         };
         let (method, target) = (method.to_owned(), target.to_owned());
 
+        if method == "GET"
+            && let Some(address) = websocket::absolute_target(&target)
+        {
+            let connector = {
+                let routes = self.routes.read();
+                routes.mirror.as_ref().map(|_| routes.connector.clone())
+            };
+            if let Some(connector) = connector {
+                let (cancel, guard) = self.register_active_tunnel(&address.host.to_string());
+                return websocket::serve(
+                    (reader, writer),
+                    Some(request_line_bytes),
+                    connector,
+                    address.port,
+                    &guard,
+                    &cancel,
+                    head_deadline,
+                )
+                .await;
+            }
+        }
+
         match method.as_str() {
             "CONNECT" => {
                 self.handle_connect(reader, writer, &target, head_deadline, total_header_bytes)
@@ -619,6 +644,7 @@ impl Listener {
                     head_deadline,
                     self.tasks.token(),
                     total_header_bytes,
+                    None,
                 )
                 .await?;
                 let templates = self.routes.read().probe.templates().clone();
@@ -672,6 +698,7 @@ impl Listener {
             head_deadline,
             &tunnel_cancel,
             initial_header_bytes,
+            None,
         )
         .await?;
         if tokio::time::Instant::now() >= head_deadline {
@@ -722,7 +749,7 @@ impl Listener {
             )
             .await?;
             // 保留 BufReader 中已预读但尚未消费的隧道首段字节，一字节不丢。
-            let mut client = reunite(reader, writer)?;
+            let mut client = reunite(reader, writer, Vec::new())?;
             // 进入双向复制阶段后彻底撤掉首包计时器，绝不误杀长轮询、SSE 或静默 WebSocket。
             tokio::select! {
                 biased;
@@ -738,14 +765,40 @@ impl Listener {
 
         let mirror = mirror.expect("mirror present when not tunnelling");
         info!("CONNECT (mirror) {host}:{port}");
-        // 先回 200：镜像要先看到 WebView 的 ClientHello 才能决定怎么连上游
+        // 先回 200，再根据 WebView 发来的 TLS 握手或明文 WebSocket 升级选择转发方式。
         write_all_bounded(
             &mut writer,
             b"HTTP/1.1 200 Connection Established\r\n\r\n",
             &tunnel_cancel,
         )
         .await?;
-        let client = reunite(reader, writer)?;
+        // WebKit 等也会为明文 ws:// 建立 CONNECT。此时隧道内先发 GET，
+        // TLS 和明文都可能使用非默认端口，按首字节分流且不消费预读数据。
+        let started = tokio::time::Instant::now();
+        let deadline = started + self.handshake_header_timeout;
+        let first = tokio::select! {
+            biased;
+            () = tunnel_cancel.cancelled() => return Ok(()),
+            result = tokio::time::timeout_at(deadline, reader.fill_buf()) =>
+                result.map_err(|_| NetError::Timeout)??.first().copied(),
+        };
+        match first {
+            None => return Ok(()),
+            Some(b'G') => {
+                return websocket::serve(
+                    (reader, writer),
+                    None,
+                    connector,
+                    port,
+                    &guard,
+                    &tunnel_cancel,
+                    deadline,
+                )
+                .await;
+            }
+            _ => {}
+        }
+        let client = reunite(reader, writer, Vec::new())?;
         let guard = Arc::new(guard);
         let on_edge = {
             let guard = guard.clone();
@@ -760,7 +813,7 @@ impl Listener {
                 info!("CONNECT (mirror) closed by reset/shutdown: {host}:{port}");
                 Ok(())
             }
-            res = mirror.serve_tracked(client, connector, host.clone(), port, on_edge) => res,
+            res = mirror.serve_tracked(client, connector, host.clone(), port, started, on_edge) => res,
         }
     }
 }
@@ -836,6 +889,7 @@ async fn read_headers_until_empty<R: AsyncBufRead + Unpin>(
     deadline: tokio::time::Instant,
     cancel: &CancellationToken,
     mut total_bytes: usize,
+    mut capture: Option<&mut Vec<u8>>,
 ) -> Result<()> {
     let mut header_count = 0usize;
     loop {
@@ -856,6 +910,9 @@ async fn read_headers_until_empty<R: AsyncBufRead + Unpin>(
             }
         };
         total_bytes += line.len();
+        if let Some(buffer) = &mut capture {
+            buffer.extend_from_slice(&line);
+        }
         if line == b"\r\n" || line == b"\n" {
             if tokio::time::Instant::now() >= deadline {
                 return Err(NetError::Timeout);
@@ -887,17 +944,18 @@ async fn write_all_bounded<W: AsyncWrite + Unpin>(
     }
 }
 
-/// 把拆开的读写两半拼回单个流，并带上 BufReader 已经读进缓冲、尚未消费的字节。
+/// 拼回单个流，先回放指定的请求头，再回放 BufReader 已经预读、尚未消费的字节。
 fn reunite(
     reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
     writer: tokio::net::tcp::OwnedWriteHalf,
+    mut prefix: Vec<u8>,
 ) -> Result<PrefixedStream<TcpStream>> {
-    let buffered = reader.buffer().to_vec();
+    prefix.extend_from_slice(reader.buffer());
     let stream = reader
         .into_inner()
         .reunite(writer)
         .map_err(|_| NetError::Proxy("Failed to reunite TCP stream halves".to_owned()))?;
-    Ok(PrefixedStream::new(stream, buffered))
+    Ok(PrefixedStream::new(stream, prefix))
 }
 
 fn normalize_tunnel_host(host: &str) -> String {
@@ -1757,7 +1815,7 @@ mod tests {
         };
         let deadline = tokio::time::Instant::now() + Duration::from_millis(40);
         let cancel = CancellationToken::new();
-        let outcome = read_headers_until_empty(&mut reader, deadline, &cancel, 0).await;
+        let outcome = read_headers_until_empty(&mut reader, deadline, &cancel, 0, None).await;
         assert!(
             matches!(outcome, Err(NetError::Timeout)),
             "读头中途挂起跨过 deadline 后即便剩余完整头已就绪也必须返回 Timeout，实得: {outcome:?}"

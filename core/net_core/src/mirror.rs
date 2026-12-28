@@ -26,20 +26,27 @@ use rama::{
     Layer, Service, ServiceInput,
     extensions::ExtensionsRef,
     http::{
-        Request,
+        HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Version, header,
+        headers::{Connection, HeaderMapExt, Upgrade},
+        io::upgrade::Upgraded,
+        layer::upgrade::mitm::HttpUpgradeMitmRelayLayer,
+        matcher::UpgradeTokenMatcher,
+        proto::ext::Protocol,
         proto::h2::{
             PseudoHeaderOrder,
             frame::{EarlyFrame, EarlyFrameCapture, StreamDependency},
         },
         proxy::mitm::{DefaultErrorResponse, HttpMitmRelay},
     },
-    io::BridgeIo,
-    layer::{ArcLayer, ConsumeErrLayer, consume_err},
+    io::{BridgeIo, Io},
+    layer::{ArcLayer, ConsumeErrLayer, MapOutputLayer},
+    matcher::{Matcher, match_fn, service::MatcherServicePair},
     net::{
         address::{Host, HostWithPort},
         client::ConnectorTarget,
     },
     rt::Executor,
+    service::service_fn,
     tls::{
         SecureTransport,
         boring::{
@@ -54,7 +61,7 @@ use rama::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
@@ -1741,17 +1748,144 @@ where
 
 type CertIssuer = CachedBoringMitmCertIssuer<InMemoryBoringMitmCertIssuer>;
 type SendFuture<'a, T> = Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
-type MirrorMiddleware = (
-    ConsumeErrLayer<consume_err::Trace, consume_err::StaticOutput<DefaultErrorResponse>>,
-    CaptureLayer,
-    ArcLayer,
-);
+
+fn has_websocket_upgrade(headers: &HeaderMap) -> bool {
+    headers
+        .typed_get::<Upgrade>()
+        .is_some_and(|h| h.is_websocket())
+        && headers
+            .typed_get::<Connection>()
+            .is_some_and(|h| h.contains_upgrade())
+}
+
+pub(crate) fn is_websocket_request<B>(request: &Request<B>) -> bool {
+    match request.version() {
+        Version::HTTP_11 => {
+            request.method() == Method::GET && has_websocket_upgrade(request.headers())
+        }
+        Version::HTTP_2 => UpgradeTokenMatcher::new(Protocol::WEBSOCKET).matches(None, request),
+        _ => false,
+    }
+}
+
+fn is_websocket_response(response: &Response) -> bool {
+    match response.version() {
+        Version::HTTP_11 => {
+            response.status() == StatusCode::SWITCHING_PROTOCOLS
+                && has_websocket_upgrade(response.headers())
+        }
+        Version::HTTP_2 => response.status().is_success(),
+        _ => false,
+    }
+}
+
+enum HttpMode {
+    Tls(Option<CaptureLayer>),
+    PlainWebSocket,
+}
+
+pub(crate) fn relay_plain_websocket(
+    client: BoxStream,
+    upstream: BoxStream,
+) -> SendFuture<'static, Result<()>> {
+    Box::pin(async move {
+        let bridge = BridgeIo(ServiceInput::new(client), ServiceInput::new(upstream));
+        relay_http(bridge, HttpMode::PlainWebSocket)
+            .await
+            .map_err(|e| NetError::Proxy(format!("WebSocket relay: {e}")))
+    })
+}
+
+/// WebSocket 不保留无限期的 TCP 半关闭。正常连接可以一直空闲，只有一端 EOF
+/// 才限时等待反向的关闭帧和 TLS close_notify，避免页面退出后静默源站占用名额。
+async fn forward_websocket(
+    BridgeIo(client, server): BridgeIo<Upgraded, Upgraded>,
+) -> io::Result<()> {
+    const CLOSE_GRACE: Duration = Duration::from_millis(500);
+    async fn pump(
+        mut reader: impl AsyncRead + Unpin,
+        mut writer: impl AsyncWrite + Unpin,
+    ) -> io::Result<()> {
+        tokio::io::copy(&mut reader, &mut writer).await?;
+        let _ = tokio::time::timeout(CLOSE_GRACE, writer.shutdown()).await;
+        Ok(())
+    }
+
+    let (client_read, client_write) = tokio::io::split(client);
+    let (server_read, server_write) = tokio::io::split(server);
+    let mut upload = std::pin::pin!(pump(client_read, server_write));
+    let mut download = std::pin::pin!(pump(server_read, client_write));
+    let remaining = tokio::select! {
+        result = &mut upload => { result?; download },
+        result = &mut download => { result?; upload },
+    };
+    tokio::time::timeout(CLOSE_GRACE, remaining)
+        .await
+        .unwrap_or(Ok(()))
+}
+
+async fn relay_http<I, E>(
+    bridge: BridgeIo<I, E>,
+    mode: HttpMode,
+) -> std::result::Result<(), rama::error::BoxError>
+where
+    I: Io + Unpin + ExtensionsRef,
+    E: Io + Unpin + ExtensionsRef,
+{
+    // Rama 在独立任务中接管两端升级流，HTTP/1 返回 101 后 serve 就可能结束。
+    // 每个桥持有一个接收端，最后一个退出才释放 CONNECT 登记和并发名额；
+    // 反过来，切网或停机丢弃本 future 时，发送端关闭，所有桥立即停止。
+    let (owner, session) = watch::channel(());
+    let forward = service_fn(move |streams: BridgeIo<Upgraded, Upgraded>| {
+        let mut session = session.clone();
+        async move {
+            tokio::select! {
+                biased;
+                _ = session.changed() => Ok(()),
+                result = forward_websocket(streams) => result,
+            }
+        }
+    });
+    let websocket = HttpUpgradeMitmRelayLayer::new(
+        Executor::new(),
+        MatcherServicePair::new(
+            match_fn(is_websocket_request::<rama::http::Body>),
+            MatcherServicePair::new(match_fn(is_websocket_response), forward),
+        ),
+    );
+    // 明文入口只授权了一次握手。上游拒绝时保留原响应，禁止后续普通 HTTP 复用连接。
+    let single_upgrade = matches!(mode, HttpMode::PlainWebSocket).then(|| {
+        MapOutputLayer::new(|mut response: Response| {
+            if !is_websocket_response(&response) {
+                response
+                    .headers_mut()
+                    .insert(header::CONNECTION, HeaderValue::from_static("close"));
+            }
+            response
+        })
+    });
+    let capture = match mode {
+        HttpMode::Tls(capture) => capture,
+        HttpMode::PlainWebSocket => None,
+    };
+    let http = HttpMitmRelay::new(Executor::new()).with_http_middleware((
+        single_upgrade,
+        ConsumeErrLayer::trace_as_debug().with_response(DefaultErrorResponse::new()),
+        capture,
+        websocket,
+        ArcLayer::new(),
+    ));
+    // 在具体借用期内擦除 rama 的服务 future，供监听任务跨线程调度。
+    let serve: SendFuture<'_, _> = Box::pin(http.serve(bridge));
+    let result = serve.await;
+    drop(http);
+    owner.closed().await;
+    result
+}
 
 /// WebView MITM 的镜像出口。
 pub struct MirrorRelay {
     tls: TlsMitmRelay<CertIssuer>,
-    /// 非浏览器连接（如 DoH 模式下经代理的 Dart IO）：只转发，不污染模板
-    http_plain: HttpMitmRelay,
     templates: Arc<FingerprintTemplates>,
     #[cfg(test)]
     test_insecure_egress: bool,
@@ -1773,7 +1907,6 @@ impl MirrorRelay {
         let (crt, key) = crate::cert::parse_mitm_ca(ca_cert_pem, ca_key_pem)?;
         Ok(Self {
             tls: TlsMitmRelay::new_cached_in_memory(crt, key),
-            http_plain: HttpMitmRelay::new(Executor::new()),
             templates,
             #[cfg(test)]
             test_insecure_egress: false,
@@ -1784,17 +1917,6 @@ impl MirrorRelay {
     pub(crate) fn with_test_insecure_egress(mut self) -> Self {
         self.test_insecure_egress = true;
         self
-    }
-
-    fn http_with_capture(&self, hello_epoch: u64) -> HttpMitmRelay<MirrorMiddleware> {
-        HttpMitmRelay::new(Executor::new()).with_http_middleware((
-            ConsumeErrLayer::trace_as_debug().with_response(DefaultErrorResponse::new()),
-            CaptureLayer {
-                templates: self.templates.clone(),
-                hello_epoch,
-            },
-            ArcLayer::new(),
-        ))
     }
 
     /// 镜像一条已建立 CONNECT 隧道的连接：`ingress` 为 WebView 侧，上游由 `connector` 选址连接。
@@ -1811,7 +1933,9 @@ impl MirrorRelay {
     where
         I: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        self.serve_tracked(ingress, connector, host, port, |_| {})
+        self.serve_tracked(
+            ingress, connector, host, port, tokio::time::Instant::now(), |_| {},
+        )
     }
 
     pub(crate) fn serve_tracked<I>(
@@ -1820,6 +1944,7 @@ impl MirrorRelay {
         connector: Arc<EgressConnector>,
         host: String,
         port: u16,
+        started: tokio::time::Instant,
         on_edge: impl FnOnce(crate::edge_select::SelectedEdge) + Send + 'static,
     ) -> SendFuture<'static, Result<()>>
     where
@@ -1829,7 +1954,7 @@ impl MirrorRelay {
         // 擦除入站类型：重试循环与 relay 的 future 叠在泛型上时，编译器无法证明 Send
         let ingress: BoxStream = Box::new(ingress);
         Box::pin(async move {
-            this.serve_owned(ingress, connector, host, port, on_edge)
+            this.serve_owned(ingress, connector, host, port, started, on_edge)
                 .await
         })
     }
@@ -1840,15 +1965,20 @@ impl MirrorRelay {
         connector: Arc<EgressConnector>,
         host: String,
         port: u16,
+        started: tokio::time::Instant,
         on_edge: impl FnOnce(crate::edge_select::SelectedEdge) + Send,
     ) -> Result<()> {
         let server_host: Host = host
             .parse()
             .map_err(|e| NetError::Proxy(format!("Invalid host {host}: {e}")))?;
 
+        // 首字节分流和 ClientHello 共用原有的握手时间预算。
+        let remaining = PEEK_TIMEOUT
+            .checked_sub(started.elapsed())
+            .ok_or(NetError::Timeout)?;
         let peek: SendFuture<'_, _> = Box::pin(peek_client_hello_from_input(
             ServiceInput::new(ingress),
-            Some(PEEK_TIMEOUT),
+            Some(remaining),
         ));
         let (ingress, hello) = peek.await?;
         let hello = hello.ok_or_else(|| {
@@ -2009,11 +2139,12 @@ impl MirrorRelay {
 
         // TLS 建立后 HTTP 层的结束多为客户端主动关闭（预连接、页面离开），只记调试日志。
         // 装箱成 `dyn Future + Send`，在具体生命周期上检查 Send（同 connect_with_handshake）
-        let http_capture = hello_epoch.map(|epoch| self.http_with_capture(epoch));
-        let relay: SendFuture<'_, _> = match &http_capture {
-            Some(http) => Box::pin(http.serve(tls_bridge)),
-            None => Box::pin(self.http_plain.serve(tls_bridge)),
-        };
+        // 非浏览器连接（如经代理的 Dart IO）只转发，不污染指纹模板。
+        let capture = hello_epoch.map(|hello_epoch| CaptureLayer {
+            templates: self.templates.clone(),
+            hello_epoch,
+        });
+        let relay: SendFuture<'_, _> = Box::pin(relay_http(tls_bridge, HttpMode::Tls(capture)));
         let relayed = relay.await;
         if let Err(e) = relayed {
             debug!("Mirror HTTP relay for {host} ended: {e}");
