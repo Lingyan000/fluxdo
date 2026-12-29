@@ -10,7 +10,7 @@
 library;
 
 import 'package:app_icons/app_icons.dart';
-
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
@@ -207,7 +207,13 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
           !widget.initial!.public ||
           widget.initial!.chartType != 'bar' ||
           widget.initial!.close != null);
-  String? _error;
+  final _firstOptionFocus = FocusNode();
+  final _minFocus = FocusNode();
+  final _maxFocus = FocusNode();
+  final _stepFocus = FocusNode();
+  final _groupsFocus = FocusNode();
+  // 首次提交后才显示错误。选项数和范围会相互影响，任一编辑都重新检查。
+  Map<FocusNode, String>? _errors;
 
   late final TextEditingController _title = TextEditingController(
     text: widget.initial?.title ?? '',
@@ -234,6 +240,11 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
 
   @override
   void dispose() {
+    _firstOptionFocus.dispose();
+    _minFocus.dispose();
+    _maxFocus.dispose();
+    _stepFocus.dispose();
+    _groupsFocus.dispose();
     _groups.dispose();
     _title.dispose();
     for (final c in _options) {
@@ -254,7 +265,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
   void _onTypeChanged(String type) {
     setState(() {
       _type = type;
-      _error = null;
+      _errors = null;
       if (type == kPollTypeMultiple) {
         _min.text = '1';
         _max.text = '${_validOptions.length.clamp(2, 999)}';
@@ -266,58 +277,79 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
     });
   }
 
-  /// 校验并组装结果;失败置 _error 返回 null(对齐官方
-  /// minNumOfOptionsValidation / minMaxValueValidation)。
-  PollSpec? _validate() {
+  Set<String> get _groupNames => _groups.text
+      .split(RegExp(r'[,，]'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toSet();
+
+  /// 按控件显示顺序收集问题，提交时只定位到第一个。
+  Map<FocusNode, String> _validate() {
+    final l = context.l10n;
+    final errors = <FocusNode, String>{};
     final min = int.tryParse(_min.text.trim());
     final max = int.tryParse(_max.text.trim());
     final step = int.tryParse(_step.text.trim());
-    final options = _validOptions;
-    final groups = _groups.text
-        .split(RegExp(r'[,，]'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toSet();
-    if (groups.any((g) => RegExp(r'[\s\[\]="]').hasMatch(g))) {
-      _error = context.l10n.editor_invalidElement;
-      return null;
+    final count = _validOptions.length;
+    if (_type != kPollTypeNumber && count == 0) {
+      errors[_firstOptionFocus] = l.editor_pollMissingOption;
     }
-
-    if (_type != kPollTypeNumber && options.isEmpty) {
-      _error = '至少需要 1 个选项';
-      return null;
-    }
-    if (_type == kPollTypeMultiple) {
-      if (min == null ||
-          max == null ||
-          min < 1 ||
-          min > max ||
-          max > options.length) {
-        _error = '需满足 1 ≤ 最少 ≤ 最多 ≤ 选项数(${options.length})';
-        return null;
+    if (_type == kPollTypeMultiple && count > 0) {
+      if (min == null || min < 1) {
+        errors[_minFocus] = l.editor_pollPositiveNumber;
+      } else if (min > count) {
+        errors[_minFocus] = l.editor_pollChoiceLimit(count);
+      }
+      if (max == null || max < 1) {
+        errors[_maxFocus] = l.editor_pollPositiveNumber;
+      } else if (max > count) {
+        errors[_maxFocus] = l.editor_pollChoiceLimit(count);
+      } else if (min != null && min <= count && max < min) {
+        errors[_maxFocus] = l.editor_pollInvalidRange(min);
       }
     }
     if (_type == kPollTypeNumber) {
-      if (min == null || max == null || step == null || min < 0 || max < min) {
-        _error = '需满足最小值 ≤ 最大值';
-        return null;
+      if (min == null || min < 0) {
+        errors[_minFocus] = l.editor_pollNonNegativeNumber;
       }
-      if (step < 1) {
-        _error = '步长至少为 1';
-        return null;
+      if (max == null || max < 0) {
+        errors[_maxFocus] = l.editor_pollNonNegativeNumber;
+      } else if (min != null && min >= 0 && max < min) {
+        errors[_maxFocus] = l.editor_pollInvalidRange(min);
       }
-      if ((max - min + 1) / step < 2) {
-        _error = '范围除以步长至少要产生 2 个选项';
-        return null;
+      if (step == null || step < 1) {
+        errors[_stepFocus] = l.editor_pollPositiveNumber;
+      } else if (min != null &&
+          max != null &&
+          errors.isEmpty &&
+          (max - min + 1) / step < 2) {
+        errors[_stepFocus] = l.editor_pollInvalidStep;
       }
     }
+    if (_groupNames.any((g) => RegExp(r'[\s\[\]="]').hasMatch(g))) {
+      errors[_groupsFocus] = l.editor_pollInvalidGroups;
+    }
+    return errors;
+  }
+
+  void _revalidate(String _) {
+    if (_errors == null) return;
+    final next = _validate();
+    if (!mapEquals(_errors, next)) setState(() => _errors = next);
+  }
+
+  PollSpec _spec() {
+    final min = int.tryParse(_min.text.trim());
+    final max = int.tryParse(_max.text.trim());
+    final step = int.tryParse(_step.text.trim());
+    final groups = _groupNames;
     return PollSpec(
       type: _type,
       results: _results,
       public: _public,
       chartType: _chartType,
       title: _title.text,
-      options: options,
+      options: _validOptions,
       min: _type == kPollTypeRanked
           ? widget.initial?.min
           : _type == kPollTypeRegular
@@ -343,12 +375,24 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
   }
 
   void _submit() {
-    final spec = _validate();
-    if (spec == null) {
-      setState(() {});
+    final errors = _validate();
+    if (errors.isNotEmpty) {
+      final first = errors.keys.first;
+      setState(() {
+        _errors = errors;
+        if (first == _groupsFocus) _showAdvanced = true;
+      });
+      if (first.context != null) {
+        fluxFocusInvalidField(first);
+      } else {
+        // 高级区刚刚展开，群组输入框要等到下一帧才挂载。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) fluxFocusInvalidField(first);
+        });
+      }
       return;
     }
-    Navigator.of(context).pop(spec);
+    Navigator.of(context).pop(_spec());
   }
 
   Future<void> _pickClose() async {
@@ -391,20 +435,67 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
 
   String get _closeLabel {
     final c = _close;
-    if (c == null) return '不自动关闭';
-    return '${c.year}-${c.month.toString().padLeft(2, '0')}-'
-        '${c.day.toString().padLeft(2, '0')} '
-        '${c.hour.toString().padLeft(2, '0')}:'
-        '${c.minute.toString().padLeft(2, '0')}';
+    if (c == null) return context.l10n.editor_pollNoClose;
+    return '${TimeUtils.formatIsoDate(c)} ${TimeUtils.formatClockTime(c)}';
   }
 
-  Widget _numField(TextEditingController c, String label) {
-    return Expanded(
-      child: FluxTextField(
-        controller: c,
-        keyboardType: TextInputType.number,
-        decoration: FluxInputDecoration(labelText: label, isDense: true),
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    FocusNode? focus,
+    bool numeric = false,
+  }) {
+    return FluxTextField(
+      controller: controller,
+      focusNode: focus,
+      keyboardType: numeric ? TextInputType.number : null,
+      onChanged: controller == _title ? null : _revalidate,
+      decoration: FluxInputDecoration(
+        floatingLabelBehavior: FluxLabelBehavior.inside,
+        labelText: label,
+        isDense: true,
+        errorText: _errors?[focus],
+        errorMaxLines: 6,
       ),
+    );
+  }
+
+  Widget _limits(bool isNumber) {
+    final l = context.l10n;
+    final fields = [
+      _field(
+        _min,
+        isNumber ? l.editor_pollMinimum : l.editor_pollMinChoices,
+        focus: _minFocus,
+        numeric: true,
+      ),
+      _field(
+        _max,
+        isNumber ? l.editor_pollMaximum : l.editor_pollMaxChoices,
+        focus: _maxFocus,
+        numeric: true,
+      ),
+      if (isNumber)
+        _field(_step, l.editor_pollStep, focus: _stepFocus, numeric: true),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 空间不足时整行排列，避免错误文字挤成单字列。
+        final width =
+            (constraints.maxWidth - 8 * (fields.length - 1)) / fields.length;
+        if (width < MediaQuery.textScalerOf(context).scale(14) * 7) {
+          return Column(
+            spacing: 8,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: fields,
+          );
+        }
+        return Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final field in fields) Expanded(child: field)],
+        );
+      },
     );
   }
 
@@ -414,7 +505,9 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
     final l10n = context.l10n;
     final isNumber = _type == kPollTypeNumber;
     return FluxAlertDialog(
-      title: Text(widget.initial == null ? '创建投票' : '编辑投票'),
+      title: Text(
+        widget.initial == null ? l10n.editor_pollCreate : l10n.editor_pollEdit,
+      ),
       content: SizedBox(
         width: 360,
         child: SingleChildScrollView(
@@ -449,75 +542,53 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 },
               ),
               const SizedBox(height: 12),
-              FluxTextField(
-                controller: _title,
-                decoration: FluxInputDecoration(
-                  labelText: '标题(可空)',
-                  isDense: true,
-                ),
-              ),
+              _field(_title, l10n.editor_pollTitle),
               const SizedBox(height: 12),
               if (!isNumber) ...[
                 for (var i = 0; i < _options.length; i++)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
-                          child: FluxTextField(
-                            controller: _options[i],
-                            decoration: FluxInputDecoration(
-                              labelText: '选项 ${i + 1}',
-                              isDense: true,
-                            ),
+                          child: _field(
+                            _options[i],
+                            l10n.editor_pollOption(i + 1),
+                            focus: i == 0 ? _firstOptionFocus : null,
                           ),
                         ),
                         FluxIconButton(
-                          label: '删除选项',
+                          label: l10n.editor_pollDeleteOption,
                           icon: AppIcon(AppIcons.close, size: 16),
                           onPressed: _options.length <= 1
                               ? null
-                              : () => setState(
-                                  () => _options.removeAt(i).dispose(),
-                                ),
+                              : () => setState(() {
+                                  _options.removeAt(i).dispose();
+                                  if (_errors != null) _errors = _validate();
+                                }),
                         ),
                       ],
                     ),
                   ),
                 Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   child: FluxButton(
                     variant: FluxButtonVariant.plain,
                     icon: AppIcon(AppIcons.add, size: 16),
-                    child: const Text('添加选项'),
+                    child: Text(l10n.editor_pollAddOption),
                     onPressed: () =>
                         setState(() => _options.add(TextEditingController())),
                   ),
                 ),
               ],
-              if (_type == kPollTypeMultiple)
+              if (_type == kPollTypeMultiple || isNumber)
                 Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Row(
-                    children: [
-                      _numField(_min, '至少选'),
-                      const SizedBox(width: 8),
-                      _numField(_max, '至多选'),
-                    ],
-                  ),
-                ),
-              if (isNumber)
-                Row(
-                  children: [
-                    _numField(_min, '最小值'),
-                    const SizedBox(width: 8),
-                    _numField(_max, '最大值'),
-                    const SizedBox(width: 8),
-                    _numField(_step, '步长'),
-                  ],
+                  padding: EdgeInsets.only(top: isNumber ? 0 : 4),
+                  child: _limits(isNumber),
                 ),
               const SizedBox(height: 4),
-              // 高级选项折叠区(仿官方 showAdvanced)
+              // 高级选项折叠区
               FluxPressable(
                 onTap: () => setState(() => _showAdvanced = !_showAdvanced),
                 child: Padding(
@@ -532,11 +603,13 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                         color: scheme.onSurfaceVariant,
                       ),
                       const SizedBox(width: 4),
-                      Text(
-                        '高级选项',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: scheme.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          l10n.editor_pollAdvanced,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],
@@ -550,13 +623,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                   contentPadding: EdgeInsets.zero,
                   onChanged: (v) => setState(() => _dynamic = v),
                 ),
-                FluxTextField(
-                  controller: _groups,
-                  decoration: FluxInputDecoration(
-                    labelText: context.l10n.editor_pollGroups,
-                    isDense: true,
-                  ),
-                ),
+                _field(_groups, l10n.editor_pollGroups, focus: _groupsFocus),
                 const SizedBox(height: 12),
                 FluxDropdownFormField<String>(
                   initialValue: _results,
@@ -585,30 +652,40 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 FluxSwitchRow(
                   value: _public,
                   onChanged: (v) => setState(() => _public = v),
-                  title: const Text('公开投票人', style: TextStyle(fontSize: 14)),
+                  title: Text(
+                    l10n.editor_pollPublicVoters,
+                    style: const TextStyle(fontSize: 14),
+                  ),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
                 if (!isNumber)
-                  Row(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
                       Text(
-                        '图表',
+                        l10n.codeBlock_chart,
                         style: TextStyle(
                           fontSize: 13,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(width: 10),
                       FluxChoiceChip(
-                        label: const Text('柱状', style: TextStyle(fontSize: 12)),
+                        label: Text(
+                          l10n.editor_pollBarChart,
+                          style: const TextStyle(fontSize: 12),
+                        ),
                         selected: _chartType == 'bar',
                         density: FluxDensity.compact,
                         onSelected: (_) => setState(() => _chartType = 'bar'),
                       ),
-                      const SizedBox(width: 6),
                       FluxChoiceChip(
-                        label: const Text('饼图', style: TextStyle(fontSize: 12)),
+                        label: Text(
+                          l10n.editor_pollPieChart,
+                          style: const TextStyle(fontSize: 12),
+                        ),
                         selected: _chartType == 'pie',
                         density: FluxDensity.compact,
                         onSelected: (_) => setState(() => _chartType = 'pie'),
@@ -628,34 +705,32 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                     ),
                     if (_close != null)
                       FluxIconButton(
-                        label: '清除自动关闭',
+                        label: l10n.editor_pollClearClose,
                         icon: AppIcon(AppIcons.close, size: 16),
                         onPressed: () => setState(() => _close = null),
                       ),
                   ],
                 ),
               ],
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(fontSize: 12, color: scheme.error),
-                  ),
-                ),
             ],
           ),
         ),
       ),
       actions: [
-        FluxButton(
-          variant: FluxButtonVariant.plain,
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+        FluxDialogAction.cancel(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(l10n.common_cancel),
+          ),
         ),
         FluxButton(
           onPressed: _submit,
-          child: Text(widget.initial == null ? '插入' : '应用'),
+          child: Text(
+            widget.initial == null
+                ? l10n.composer_toolsInsert
+                : l10n.composer_toolsApply,
+          ),
         ),
       ],
     );

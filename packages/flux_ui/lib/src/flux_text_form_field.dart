@@ -2,7 +2,32 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'flux_input_decoration.dart';
+import 'flux_motion.dart';
 import 'flux_text_field.dart';
+import 'motion.dart';
+
+/// 提交失败时聚焦首个错误项。等提示完成布局后再让整个输入框可见，
+/// 避免只滚到光标、把下方的错误文字留在键盘或弹窗操作区后面。
+void fluxFocusInvalidField(FocusNode node) {
+  if (node.context == null || !node.canRequestFocus) return;
+  node.requestFocus();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final context = node.context;
+    if (context == null || !context.mounted || !node.hasFocus) return;
+    BuildContext target = context;
+    context.visitAncestorElements((element) {
+      if (element.widget is! FluxTextField) return true;
+      target = element;
+      return false;
+    });
+    target.findRenderObject()?.showOnScreen(
+      duration: isReducedMotionEnabled(target)
+          ? Duration.zero
+          : FluxMotion.controlDuration,
+      curve: FluxMotion.controlCurve,
+    );
+  });
+}
 
 /// 表单拥有初始值。外部控制器的程序化编辑同步到校验，输入和重置各通知一次。
 class FluxTextFormField extends FormField<String> {
