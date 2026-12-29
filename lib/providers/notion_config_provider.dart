@@ -26,25 +26,20 @@ final notionConfigProvider =
         repo: repo,
         accountIdResolver: () => ref.read(currentUsernameProvider.future),
       );
-      ref.listen<AsyncValue<String?>>(
-        currentUsernameProvider,
-        (prev, next) {
-          final id = next.asData?.value;
-          if (id != null && id.isNotEmpty) {
-            notifier.onAccountIdResolved(id);
-          }
-        },
-        fireImmediately: true,
-      );
+      ref.listen<AsyncValue<String?>>(currentUsernameProvider, (prev, next) {
+        final id = next.asData?.value;
+        if (id != null && id.isNotEmpty) {
+          notifier.onAccountIdResolved(id);
+        }
+      }, fireImmediately: true);
       return notifier;
     });
 
 class NotionConfigNotifier extends StateNotifier<NotionConfig> {
   NotionConfigNotifier({
-    required NotionConfigRepository repo,
+    required this._repo,
     required Future<String?> Function() accountIdResolver,
-  }) : _repo = repo,
-       _resolveAccountId = accountIdResolver,
+  }) : _resolveAccountId = accountIdResolver,
        super(const NotionConfig());
 
   final NotionConfigRepository _repo;
@@ -77,12 +72,14 @@ class NotionConfigNotifier extends StateNotifier<NotionConfig> {
     return _accountId;
   }
 
-  Future<void> update(NotionConfig config) async {
+  /// 只有当前账号的配置成功写入且已发布时，编辑页才能结束本次提交。
+  Future<bool> update(NotionConfig config) async {
     final accountId = await _ensureAccountId();
-    if (accountId == null) return;
+    if (accountId == null) return false;
     await _repo.write(accountId, config);
-    if (!mounted) return;
+    if (!mounted || accountId != _accountId) return false;
     state = config;
+    return true;
   }
 
   Future<void> clear() async {

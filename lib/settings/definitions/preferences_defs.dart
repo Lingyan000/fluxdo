@@ -23,6 +23,7 @@ import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/blocked_user_filter.dart';
 import '../../utils/platform_utils.dart';
+import '../../widgets/common/adaptive_text_edit.dart';
 import '../../widgets/settings/settings_tiles.dart';
 import '../../widgets/ai/ai_model_select_sheet.dart';
 import '../../providers/sticker_provider.dart';
@@ -340,13 +341,10 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           // 即时渲染(ir)是富文本编辑器的模式,源码编辑器无显形概念
           enabledWhen: (ref) => ref.watch(preferencesProvider).useRichComposer,
         ),
-        ActionModel(
+        CustomModel(
           id: 'stickerSource',
           title: l10n.preferences_stickerSource,
-          icon: AppIcons.note,
-          getDynamicSubtitle: (ref) =>
-              ref.watch(stickerMarketServiceProvider).baseUrl,
-          onTap: (context, ref) => _showStickerBaseUrlDialog(context, ref),
+          builder: (context, ref) => const _StickerSourceSetting(),
         ),
         SwitchModel(
           id: 'stickerThumbnailProxy',
@@ -1087,61 +1085,61 @@ class _EntryChipsEditorState extends State<_EntryChipsEditor> {
   }
 }
 
-void _showStickerBaseUrlDialog(BuildContext context, WidgetRef ref) {
-  final service = ref.read(stickerMarketServiceProvider);
-  final controller = TextEditingController(text: service.baseUrl);
+class _StickerSourceSetting extends ConsumerStatefulWidget {
+  const _StickerSourceSetting();
 
-  showAppDialog(
-    context: context,
-    builder: (dialogContext) => FluxAlertDialog(
-      scrollable: true,
-      title: Text(context.l10n.preferences_stickerSource),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FluxTextField(
-            controller: controller,
-            decoration: FluxInputDecoration(
-              hintText: context.l10n.preferences_enterUrl,
-            ),
-            keyboardType: TextInputType.url,
-            autofocus: true,
+  @override
+  ConsumerState<_StickerSourceSetting> createState() =>
+      _StickerSourceSettingState();
+}
+
+class _StickerSourceSettingState extends ConsumerState<_StickerSourceSetting> {
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final service = ref.watch(stickerMarketServiceProvider);
+    return AdaptiveTextEdit(
+      label: l.preferences_stickerSource,
+      initialValue: service.baseUrl,
+      keyboardType: TextInputType.url,
+      hintText: l.preferences_enterUrl,
+      resetLabel: l.common_restoreDefault,
+      resetValue: StickerMarketService.defaultBaseUrl,
+      onSaved: (_) => setState(() {}),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      validator: (text) {
+        final url = Uri.tryParse(text.trim());
+        if (url == null ||
+            (url.scheme != 'https' && url.scheme != 'http') ||
+            url.host.isEmpty ||
+            url.host.contains('%20')) {
+          return l.editor_invalidLinkUrl;
+        }
+        return null;
+      },
+      onSave: (text) async {
+        final url = text.trim().replaceFirst(RegExp(r'/+$'), '');
+        if (url == service.baseUrl) return true;
+        if (url == StickerMarketService.defaultBaseUrl) {
+          await service.resetBaseUrl();
+        } else {
+          await service.setBaseUrl(url);
+        }
+        if (!context.mounted) return true;
+        // 切换来源只更新市场内容，保留用户的订阅和收藏。
+        ref.invalidate(marketGroupsProvider);
+        ref.invalidate(marketTopicsProvider);
+        ref.invalidate(stickerGroupDetailProvider);
+        return true;
+      },
+      builder: (edit, editor) =>
+          editor ??
+          SettingsActionTile(
+            title: l.preferences_stickerSource,
+            value: service.baseUrl,
+            trailing: AppIcon(AppIcons.pen, size: 18),
+            onTap: edit,
           ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FluxButton(
-              variant: FluxButtonVariant.plain,
-              onPressed: () {
-                controller.text = StickerMarketService.defaultBaseUrl;
-              },
-              child: Text(context.l10n.common_restoreDefault),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        FluxButton(
-          variant: FluxButtonVariant.plain,
-          onPressed: () => Navigator.pop(dialogContext),
-          child: Text(context.l10n.common_cancel),
-        ),
-        FluxButton(
-          onPressed: () async {
-            final url = controller.text.trim();
-            if (url.isNotEmpty) {
-              await service.setBaseUrl(url);
-              // 换了站点，市场分页/分类/详情全部作废（setBaseUrl 已清网络缓存）。
-              // 订阅列表与其元信息是用户数据，不跟着清。
-              ref.invalidate(marketGroupsProvider);
-              ref.invalidate(marketTopicsProvider);
-              ref.invalidate(stickerGroupDetailProvider);
-            }
-            if (dialogContext.mounted) Navigator.pop(dialogContext);
-          },
-          child: Text(context.l10n.common_confirm),
-        ),
-      ],
-    ),
-  ).then((_) => controller.dispose());
+    );
+  }
 }

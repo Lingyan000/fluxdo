@@ -716,7 +716,9 @@ class _PreferenceControlState extends State<PreferenceControl> {
             helperMaxLines: 3,
             alignLabelWithHint: true,
             filled: false,
-            floatingLabelBehavior: FluxLabelBehavior.always,
+            floatingLabelBehavior: field.kind == ForumPreferenceKind.text
+                ? FluxLabelBehavior.inside
+                : FluxLabelBehavior.always,
             contentPadding: const EdgeInsets.symmetric(vertical: 12),
           ).withoutBorder(),
           minLines: field.kind == ForumPreferenceKind.multiline ? 4 : 1,

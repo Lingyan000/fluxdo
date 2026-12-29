@@ -297,6 +297,7 @@ class _CustomThemeEditorPageState
           FluxTextField(
             controller: _name,
             decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: l10n.appearance_customThemeName,
             ),
           ),

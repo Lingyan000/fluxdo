@@ -1,4 +1,5 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart' show TextInputAction;
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -127,6 +128,10 @@ class LdcRewardConfigTile extends ConsumerWidget {
 
     showAppDialog(
       context: context,
+      onDisposed: () {
+        clientIdController.dispose();
+        clientSecretController.dispose();
+      },
       builder: (ctx) => FluxAlertDialog(
         title: Text(context.l10n.reward_configDialogTitle),
         content: SingleChildScrollView(
@@ -157,7 +162,10 @@ class LdcRewardConfigTile extends ConsumerWidget {
               const SizedBox(height: 16),
               FluxTextField(
                 controller: clientIdController,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
                 decoration: const FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: 'Client ID',
                   isDense: true,
                 ),
@@ -166,7 +174,10 @@ class LdcRewardConfigTile extends ConsumerWidget {
               FluxTextField(
                 controller: clientSecretController,
                 obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
                 decoration: const FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: 'Client Secret',
                   isDense: true,
                 ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart'
@@ -7,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../widgets/settings/settings_connection_button.dart';
 import '../widgets/settings/settings_presentation.dart';
 import '../widgets/settings/settings_section_header.dart';
 import '../widgets/settings/settings_segment_row.dart';
@@ -31,6 +34,8 @@ class NotionSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
+  final _form = GlobalKey<FormState>();
+  final _tokenField = GlobalKey<FormFieldState<String>>();
   final _tokenController = TextEditingController();
   final _databaseIdController = TextEditingController();
   bool _obscureToken = true;
@@ -38,35 +43,68 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   bool _scanning = false;
   bool _initialized = false;
   bool _editing = false;
+  bool _saved = false;
+  Timer? _collapse;
+  String? _error;
   bool? _needsUpgrade; // null = 未检测;true/false = 检测结果
   bool _upgrading = false;
   List<NotionAccessibleObject>? _scannedObjects;
 
+  bool get _busy => !_initialized || _testing || _scanning || _upgrading;
+
   @override
   void dispose() {
+    _collapse?.cancel();
     _tokenController.dispose();
     _databaseIdController.dispose();
     super.dispose();
   }
 
-  void _ensureInitialFromConfig(NotionConfig cfg) {
-    // 不再用一次性 _initialized 标记 —— 那会让 username 还在 loading 时
-    // 同步进空 cfg 后再也不更新。改为:只要 controller 还是空 + cfg 有值
-    // 就同步一次。这样首次 build 拿到的是空 cfg(controller 也空,不冲突),
-    // notifier 异步加载完成后 cfg 变为有值,本方法被再次调用时把值灌入。
-    // 用户主动清空 controller 想抹掉配置时不会被回填(因为对应 cfg 也会被 clear)。
-    if (_tokenController.text.isEmpty &&
-        (cfg.integrationToken ?? '').isNotEmpty) {
-      _tokenController.text = cfg.integrationToken!;
+  @override
+  void initState() {
+    super.initState();
+    _loadConfig();
+  }
+
+  Future<void> _loadConfig() async {
+    await ref.read(notionConfigProvider.notifier).ensureLoaded();
+    if (!mounted) return;
+    final cfg = ref.read(notionConfigProvider);
+    if (!cfg.isComplete) _fillFromConfig(cfg);
+    setState(() => _initialized = true);
+    if (cfg.isComplete) _checkUpgrade(cfg);
+  }
+
+  // 只在开始编辑时写入一次。清空令牌或数据库地址也属于有效草稿。
+  void _fillFromConfig(NotionConfig cfg) {
+    _tokenController.text = cfg.integrationToken ?? '';
+    _databaseIdController.text = cfg.databaseId ?? '';
+    _obscureToken = true;
+  }
+
+  bool _validateToken() {
+    final field = _tokenField.currentState!;
+    if (field.validate()) return true;
+    revealSettingsError(field);
+    return false;
+  }
+
+  String? _validateId(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return context.l10n.settings_requiredField;
     }
-    if (_databaseIdController.text.isEmpty &&
-        (cfg.databaseId ?? '').isNotEmpty) {
-      _databaseIdController.text = cfg.databaseId!;
-    }
-    if (!_initialized && cfg.isComplete) {
-      _initialized = true;
-      _checkUpgrade(cfg);
-    }
+    return extractNotionIdFromInput(value) == null
+        ? context.l10n.notion_invalidId
+        : null;
+  }
+
+  void _resetFeedback() {
+    if (!_saved && _error == null) return;
+    _collapse?.cancel();
+    setState(() {
+      _saved = false;
+      _error = null;
+    });
   }
 
   Future<void> _checkUpgrade(NotionConfig cfg) async {
@@ -100,46 +138,59 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   }
 
   Future<void> _saveAndTest() async {
+    if (_busy || _saved || !validateSettingsForm(_form.currentState!)) return;
     final token = _tokenController.text.trim();
-    final rawDb = _databaseIdController.text.trim();
-    final dbId = extractNotionIdFromInput(rawDb) ?? rawDb;
-    if (token.isEmpty || dbId.isEmpty) {
-      ToastService.showError(S.current.notion_fillTokenAndDb);
-      return;
-    }
-    _databaseIdController.text = dbId;
-    setState(() => _testing = true);
+    final dbId = extractNotionIdFromInput(_databaseIdController.text)!;
+    setState(() {
+      _testing = true;
+      _editing = true;
+      _error = null;
+    });
     try {
       final svc = NotionSyncService(
         config: NotionConfig(integrationToken: token, databaseId: dbId),
       );
       final title = await svc.testConnection();
-      // 自动为老库增量补齐书签字段（失败不阻塞绑定）
+      if (!mounted) return;
+      // 自动为老库增量补齐书签字段（失败不阻塞绑定）。
       try {
         await svc.upgradeDatabase();
       } catch (_) {}
-      NotionBookmarkBackend.clearSchemaCache(dbId);
-      await ref
-          .read(notionConfigProvider.notifier)
-          .update(
-            ref
-                .read(notionConfigProvider)
-                .copyWith(integrationToken: token, databaseId: dbId),
-          );
       if (!mounted) return;
-      setState(() => _needsUpgrade = false);
+      NotionBookmarkBackend.clearSchemaCache(dbId);
+      final next = ref
+          .read(notionConfigProvider)
+          .copyWith(integrationToken: token, databaseId: dbId);
+      final saved = await ref.read(notionConfigProvider.notifier).update(next);
+      if (!mounted) return;
+      if (!saved) {
+        _error = context.l10n.settings_saveFailed;
+        return;
+      }
+      _databaseIdController.text = dbId;
+      _needsUpgrade = false;
+      _saved = true;
       ToastService.showSuccess(S.current.notion_testOk(title));
     } on NotionApiException catch (e) {
-      ToastService.showError(S.current.notion_testFailed(e.message));
+      _error = S.current.notion_testFailed(e.message);
     } catch (e) {
-      ToastService.showError(S.current.notion_testFailed(e.toString()));
+      _error = S.current.notion_testFailed(e.toString());
     } finally {
       if (mounted) setState(() => _testing = false);
     }
+    if (!mounted || !_saved) return;
+    // 成功态先在原位显示，用户马上继续修改时保留新的草稿。
+    _collapse = Timer(const Duration(seconds: 1), () {
+      setState(() {
+        _editing = false;
+        _saved = false;
+      });
+    });
   }
 
   Future<void> _detectTokenFromClipboard() async {
     final data = await Clipboard.getData('text/plain');
+    if (!mounted || _busy) return;
     final text = data?.text?.trim() ?? '';
     final match = RegExp(r'(?:ntn_|secret_)[A-Za-z0-9_-]{16,}')
         .firstMatch(text);
@@ -148,17 +199,12 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
       return;
     }
     _tokenController.text = match.group(0)!;
-    if (mounted) {
-      await _scanAccessibleResources();
-    }
+    await _scanAccessibleResources();
   }
 
   Future<void> _scanAccessibleResources() async {
+    if (_busy || !_validateToken()) return;
     final token = _tokenController.text.trim();
-    if (token.isEmpty) {
-      ToastService.showError(S.current.notion_tokenRequired);
-      return;
-    }
     setState(() {
       _scanning = true;
       _scannedObjects = null;
@@ -181,19 +227,14 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   }
 
   Future<void> _bindDatabaseDirectly(String dbId) async {
+    if (_busy) return;
     _databaseIdController.text = dbId;
     await _saveAndTest();
-    if (mounted && ref.read(notionConfigProvider).isComplete) {
-      setState(() => _editing = false);
-    }
   }
 
   Future<void> _createDatabaseInParentPage(String parentPageId) async {
+    if (_busy || !_validateToken()) return;
     final token = _tokenController.text.trim();
-    if (token.isEmpty) {
-      ToastService.showError(S.current.notion_tokenRequired);
-      return;
-    }
     setState(() => _testing = true);
     try {
       final client = NotionClient(token);
@@ -203,26 +244,27 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
       );
       final dbId = created['id'] as String?;
       if (dbId == null) throw NotionApiException('No id in response');
-      _databaseIdController.text = dbId;
       if (!mounted) return;
-      ToastService.showSuccess(S.current.notion_databaseCreated);
-      await _saveAndTest();
-      if (mounted && ref.read(notionConfigProvider).isComplete) {
-        setState(() => _editing = false);
-      }
+      _databaseIdController.text = dbId;
     } on NotionApiException catch (e) {
       ToastService.showError(S.current.notion_dbCreateFailed(e.message));
+      return;
     } catch (e) {
       ToastService.showError(S.current.notion_dbCreateFailed(e.toString()));
+      return;
     } finally {
       if (mounted) setState(() => _testing = false);
     }
+    if (mounted) await _saveAndTest();
   }
 
   Future<void> _disconnect() async {
     NotionBookmarkBackend.clearSchemaCache();
     await ref.read(notionConfigProvider.notifier).clear();
     if (!mounted) return;
+    _form.currentState?.reset();
+    _resetFeedback();
+    _scannedObjects = null;
     _tokenController.clear();
     _databaseIdController.clear();
     ToastService.show(S.current.notion_disconnected);
@@ -234,20 +276,15 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   }
 
   Future<void> _createTemplateDatabase() async {
-    final token = _tokenController.text.trim();
-    if (token.isEmpty) {
-      ToastService.showError(S.current.notion_tokenRequired);
-      return;
-    }
-    final rawParent = await _askParentPageId();
-    if (rawParent == null || rawParent.isEmpty) return;
-    final parentId = extractNotionIdFromInput(rawParent) ?? rawParent;
+    if (_busy || !_validateToken()) return;
+    final parentId = await _askParentPageId();
+    if (!mounted || parentId == null) return;
     await _createDatabaseInParentPage(parentId);
   }
 
   Future<String?> _askParentPageId() async {
-    final controller = TextEditingController();
-    final result = await showInteractionDialog<String>(
+    final field = GlobalKey<FormFieldState<String>>();
+    return showInteractionDialog<String>(
       context: context,
       builder: (ctx) => FluxAlertDialog(
         scrollable: true,
@@ -261,11 +298,14 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
               style: FluxTheme.of(ctx).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            FluxTextField(
-              controller: controller,
+            FluxTextFormField(
+              key: field,
+              validator: _validateId,
+              autovalidateMode: AutovalidateMode.onUserInteractionIfError,
               autofocus: true,
-              decoration: const FluxInputDecoration(
-                labelText: 'Parent Page ID',
+              decoration: FluxInputDecoration(
+                floatingLabelBehavior: FluxLabelBehavior.inside,
+                labelText: ctx.l10n.notion_parentPageId,
                 hintText: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
               ),
             ),
@@ -278,21 +318,24 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
             child: Text(S.current.common_cancel),
           ),
           FluxButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            onPressed: () {
+              if (!field.currentState!.validate()) return;
+              Navigator.pop(
+                ctx,
+                extractNotionIdFromInput(field.currentState!.value!),
+              );
+            },
             child: Text(S.current.common_confirm),
           ),
         ],
       ),
     );
-    controller.dispose();
-    return result;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final cfg = ref.watch(notionConfigProvider);
-    _ensureInitialFromConfig(cfg);
     // 已完整配置且没有点"编辑"时,把步骤折叠成一行徽标。
     final showSteps = !cfg.isComplete || _editing;
     final inset = SettingsPresentation.pageInsetOf(context);
@@ -305,14 +348,17 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           FluxButton(
             variant: FluxButtonVariant.plain,
             icon: AppIcon(AppIcons.linkOff, size: 16),
-            onPressed: _testing ? null : _disconnect,
+            onPressed: _busy ? null : _disconnect,
             child: Text(context.l10n.notion_disconnect),
           ),
       ],
-      scrollBody: (topInset) => ListView(
+      scrollBody: (topInset) => SettingsConnectionForm(
+        maxWidth: SettingsPresentation.defaultContentWidthOf(context),
+        formKey: _form,
+        onChanged: _resetFeedback,
         padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 32),
         children: [
-          if (cfg.isComplete && _needsUpgrade == true) ...[
+          if (!showSteps && _needsUpgrade == true) ...[
             _UpgradeBanner(
               upgrading: _upgrading,
               onUpgrade: () => _doUpgrade(cfg),
@@ -321,10 +367,17 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           ],
 
           if (!showSteps) ...[
-            _ConfiguredBanner(onEdit: () => setState(() => _editing = true)),
+            _ConfiguredBanner(
+              onEdit: _busy
+                  ? null
+                  : () {
+                      _fillFromConfig(cfg);
+                      setState(() => _editing = true);
+                    },
+            ),
             const SizedBox(height: 12),
             FluxButton(
-              onPressed: _testing
+              onPressed: _busy
                   ? null
                   : () async {
                       setState(() => _testing = true);
@@ -368,9 +421,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
               index: 1,
               title: context.l10n.notion_step1Title,
               body: context.l10n.notion_step1Body,
-              done:
-                  cfg.integrationToken != null &&
-                  cfg.integrationToken!.isNotEmpty,
+              done: _saved,
               children: [
                 const SizedBox(height: 8),
                 Wrap(
@@ -389,9 +440,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                     FluxButton(
                       variant: FluxButtonVariant.tonal,
                       icon: AppIcon(AppIcons.clipboardGo, size: 16),
-                      onPressed: (_testing || _scanning)
-                          ? null
-                          : _detectTokenFromClipboard,
+                      onPressed: _busy ? null : _detectTokenFromClipboard,
                       style: FluxButtonStyle.fixed(
                         density: FluxDensity.compact,
                       ),
@@ -402,12 +451,24 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                FluxTextField(
+                FluxTextFormField(
+                  key: _tokenField,
+                  enabled: !_busy,
                   controller: _tokenController,
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? context.l10n.notion_tokenRequired
+                      : null,
+                  onChanged: (_) {
+                    if (_scannedObjects != null) {
+                      setState(() => _scannedObjects = null);
+                    }
+                  },
+                  textInputAction: TextInputAction.next,
                   obscureText: _obscureToken,
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: FluxInputDecoration(
+                    floatingLabelBehavior: FluxLabelBehavior.inside,
                     labelText: context.l10n.notion_tokenSection,
                     hintText: 'ntn_ / secret_xxxxxxxxxxxxxxxx',
                     suffixIcon: FluxIconButton(
@@ -433,7 +494,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
               index: 2,
               title: context.l10n.notion_step2Title,
               body: context.l10n.notion_step2Body,
-              done: cfg.databaseId != null && cfg.databaseId!.isNotEmpty,
+              done: _saved,
               children: [
                 const SizedBox(height: 10),
                 Wrap(
@@ -452,9 +513,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                               ),
                             )
                           : AppIcon(AppIcons.magnifier, size: 16),
-                      onPressed: (_testing || _scanning)
-                          ? null
-                          : _scanAccessibleResources,
+                      onPressed: _busy ? null : _scanAccessibleResources,
                       style: FluxButtonStyle.fixed(
                         density: FluxDensity.compact,
                       ),
@@ -463,7 +522,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                     FluxButton(
                       variant: FluxButtonVariant.outlined,
                       icon: AppIcon(AppIcons.assistant, size: 16),
-                      onPressed: _testing ? null : _createTemplateDatabase,
+                      onPressed: _busy ? null : _createTemplateDatabase,
                       style: FluxButtonStyle.fixed(
                         density: FluxDensity.compact,
                       ),
@@ -476,11 +535,15 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   ..._buildScannedPickers(theme, _scannedObjects!),
                 ],
                 const SizedBox(height: 12),
-                FluxTextField(
+                FluxTextFormField(
+                  enabled: !_busy,
                   controller: _databaseIdController,
+                  validator: _validateId,
+                  onFieldSubmitted: (_) => _saveAndTest(),
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: FluxInputDecoration(
+                    floatingLabelBehavior: FluxLabelBehavior.inside,
                     labelText: context.l10n.notion_databaseSection,
                     hintText: context.l10n.cloudBookmark_pasteUrlOrId,
                     suffixIcon: FluxIconButton(
@@ -488,6 +551,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                       icon: AppIcon(AppIcons.clipboard, size: 18),
                       onPressed: () async {
                         final data = await Clipboard.getData('text/plain');
+                        if (!mounted || _busy) return;
                         final text = data?.text?.trim();
                         if (text != null && text.isNotEmpty) {
                           _databaseIdController.text =
@@ -505,38 +569,19 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
               index: 3,
               title: context.l10n.notion_step3Title,
               body: context.l10n.notion_step3Body,
-              done: cfg.isComplete && !_editing,
+              done: _saved,
               children: [
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
-                  child: FluxButton(
-                    icon: _testing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: FluxCircularProgress(
-                              size: 36,
-                              strokeWidth: 2,
-                              color: FluxSwatches.white,
-                            ),
-                          )
-                        : AppIcon(AppIcons.checkCircle, size: 18),
-                    onPressed: _testing
-                        ? null
-                        : () async {
-                            await _saveAndTest();
-                            if (mounted &&
-                                ref.read(notionConfigProvider).isComplete) {
-                              setState(() => _editing = false);
-                            }
-                          },
-                    style: FluxButtonStyle.fixed(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: Text(context.l10n.notion_saveAndTest),
+                  child: SettingsConnectionButton(
+                    testing: _testing,
+                    saved: _saved,
+                    onPressed: _busy || _saved ? null : _saveAndTest,
                   ),
                 ),
+                if (_error case final message?)
+                  SettingsConnectionError(message),
               ],
             ),
           ],
@@ -552,22 +597,26 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   description:
                       context.l10n.cloudBookmark_followOfficialBookmarkDesc,
                   value: cfg.autoSyncOnBookmark,
-                  onChanged: (v) {
-                    ref
-                        .read(notionConfigProvider.notifier)
-                        .update(cfg.copyWith(autoSyncOnBookmark: v));
-                  },
+                  onChanged: _busy
+                      ? null
+                      : (v) {
+                          ref
+                              .read(notionConfigProvider.notifier)
+                              .update(cfg.copyWith(autoSyncOnBookmark: v));
+                        },
                 ),
                 SettingsSwitchTile(
                   title: context.l10n.cloudBookmark_syncContentOnBookmark,
                   description:
                       context.l10n.cloudBookmark_syncContentOnBookmarkDesc,
                   value: cfg.syncContentOnBookmark,
-                  onChanged: (v) {
-                    ref
-                        .read(notionConfigProvider.notifier)
-                        .update(cfg.copyWith(syncContentOnBookmark: v));
-                  },
+                  onChanged: _busy
+                      ? null
+                      : (v) {
+                          ref
+                              .read(notionConfigProvider.notifier)
+                              .update(cfg.copyWith(syncContentOnBookmark: v));
+                        },
                 ),
                 SettingsSegmentRow(
                   label: context.l10n.notion_syncScope,
@@ -587,9 +636,11 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                       ),
                     ],
                     selected: cfg.syncScope,
-                    onSelected: (scope) => ref
-                        .read(notionConfigProvider.notifier)
-                        .update(cfg.copyWith(syncScope: scope)),
+                    onSelected: _busy
+                        ? null
+                        : (scope) => ref
+                              .read(notionConfigProvider.notifier)
+                              .update(cfg.copyWith(syncScope: scope)),
                   ),
                 ),
               ],
@@ -633,7 +684,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   size: 16,
                 ),
                 label: Text(db.title),
-                onPressed: _testing ? null : () => _bindDatabaseDirectly(db.id),
+                onPressed: _busy ? null : () => _bindDatabaseDirectly(db.id),
               ),
           ],
         ),
@@ -655,7 +706,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
               FluxActionChip(
                 avatar: AppIcon(AppIcons.plusCircle, size: 16),
                 label: Text(page.title),
-                onPressed: _testing
+                onPressed: _busy
                     ? null
                     : () => _createDatabaseInParentPage(page.id),
               ),
@@ -749,7 +800,7 @@ class _UpgradeBanner extends StatelessWidget {
 class _ConfiguredBanner extends StatelessWidget {
   const _ConfiguredBanner({required this.onEdit});
 
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {

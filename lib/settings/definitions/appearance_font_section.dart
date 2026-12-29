@@ -349,6 +349,7 @@ class _FontSourceSheetState extends ConsumerState<_FontSourceSheet> {
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     decoration: FluxInputDecoration(
+                      floatingLabelBehavior: FluxLabelBehavior.inside,
                       labelText: l10n.appearance_fontSourceCustom,
                       helperText: l10n.appearance_fontSourceCustomHint,
                       helperMaxLines: 2,

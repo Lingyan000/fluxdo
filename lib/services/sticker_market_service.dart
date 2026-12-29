@@ -116,15 +116,23 @@ class StickerMarketService {
   String get baseUrl => _prefs.getString(_baseUrlKey) ?? defaultBaseUrl;
 
   /// 设置 baseUrl，同时清除全部缓存
-  Future<void> setBaseUrl(String url) async {
-    final trimmed = url.trim().replaceAll(RegExp(r'/+$'), '');
-    await _prefs.setString(_baseUrlKey, trimmed);
-    await _clearAllCache();
-  }
+  Future<void> setBaseUrl(String url) =>
+      _writeBaseUrl(url.trim().replaceAll(RegExp(r'/+$'), ''));
 
   /// 恢复默认 baseUrl
-  Future<void> resetBaseUrl() async {
-    await _prefs.remove(_baseUrlKey);
+  Future<void> resetBaseUrl() => _writeBaseUrl(null);
+
+  Future<void> _writeBaseUrl(String? value) async {
+    try {
+      final saved = value == null
+          ? await _prefs.remove(_baseUrlKey)
+          : await _prefs.setString(_baseUrlKey, value);
+      if (!saved) throw Exception('保存表情包数据源失败');
+    } on Exception {
+      // SharedPreferences 先更新内存。写入失败后重新读取，避免重试时误判地址未变。
+      await _prefs.reload();
+      rethrow;
+    }
     await _clearAllCache();
   }
 

@@ -25,6 +25,8 @@
   "notion_disconnected": "Disconnected from Notion",
   "notion_fillTokenAndDb": "Please fill in both Token and Database ID",
   "notion_tokenRequired": "Please fill in the Integration Token first",
+  "notion_parentPageId": "Parent page ID",
+  "notion_invalidId": "Paste a Notion URL or a valid 32-character ID",
   "notion_testOk": "Connected: {name}",
   "notion_testFailed": "Connection failed: {error}",
   "notion_databaseCreated": "Database created and Database ID filled in",

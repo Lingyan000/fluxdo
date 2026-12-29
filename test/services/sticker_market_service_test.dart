@@ -7,6 +7,30 @@ import 'package:fluxdo/services/sticker_market_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _RejectedAddressStore extends Fake implements SharedPreferences {
+  String? address = 'https://original.example.org';
+  @override
+  bool? getBool(String key) => null;
+  @override
+  String? getString(String key) => address;
+  @override
+  Future<bool> setString(String key, String value) async {
+    address = value;
+    return false;
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    address = null;
+    return false;
+  }
+
+  @override
+  Future<void> reload() async {
+    address = 'https://original.example.org';
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -34,6 +58,22 @@ void main() {
   }
 
   group('市场地址', () {
+    test('保存或重置失败仍使用原地址，保留来源缓存', () async {
+      final service = StickerMarketService(
+        _RejectedAddressStore(),
+        cacheDirectory: () async => cacheDir,
+      );
+      final original = service.baseUrl;
+      await expectLater(
+        service.setBaseUrl('https://new.example.org'),
+        throwsException,
+      );
+      expect(service.baseUrl, original);
+      await expectLater(service.resetBaseUrl(), throwsException);
+      expect(service.baseUrl, original);
+      expect(await cacheDir.exists(), isTrue);
+    });
+
     test('设置后能读回(清缓存不能连地址一起删)', () async {
       final service = await newService(_RecordingAdapter());
 

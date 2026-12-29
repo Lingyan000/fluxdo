@@ -30,6 +30,8 @@
   "notion_disconnected": "已断开 Notion",
   "notion_fillTokenAndDb": "请填写 Token 和 Database ID",
   "notion_tokenRequired": "请先填写 Integration Token",
+  "notion_parentPageId": "父页面 ID",
+  "notion_invalidId": "请粘贴 Notion 链接或有效的 32 位 ID",
   "notion_testOk": "连接成功:{name}",
   "@notion_testOk": {
     "placeholders": {

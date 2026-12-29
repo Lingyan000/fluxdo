@@ -30,6 +30,8 @@
   "notion_disconnected": "已斷開 Notion",
   "notion_fillTokenAndDb": "請填寫 Token 同 Database ID",
   "notion_tokenRequired": "請先填寫 Integration Token",
+  "notion_parentPageId": "上層頁面 ID",
+  "notion_invalidId": "請貼上 Notion 連結或有效的 32 位 ID",
   "notion_testOk": "連接成功:{name}",
   "@notion_testOk": {
     "placeholders": {
