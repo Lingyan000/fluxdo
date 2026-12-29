@@ -308,7 +308,7 @@ abstract final class EditorGlyph {
       ..moveTo(7.41, 12.36)
       ..lineTo(11.42, 12.36),
   );
-  static final clipboard = IconGlyph.figure(
+  static IconGlyph _clipboard({Path? detail}) => IconGlyph.figure(
     Path()
       ..moveTo(8.25, 4.35)
       ..lineTo(6.67, 4.35)
@@ -320,12 +320,15 @@ abstract final class EditorGlyph {
       ..lineTo(19.88, 6.9)
       ..quadraticBezierTo(19.88, 4.35, 17.33, 4.35)
       ..lineTo(15.75, 4.35),
+    line: _box(8.25, 2.23, 15.75, 6.48, 1.95),
+    detail: detail,
+  );
+  static final clipboard = _clipboard(
     detail: Path()
       ..moveTo(8.45, 11.27)
       ..lineTo(15.55, 11.27)
       ..moveTo(8.45, 15.55)
       ..lineTo(13.6, 15.55),
-    line: _box(8.25, 2.23, 15.75, 6.48, 1.95),
   );
   static final poll = IconGlyph.figure(
     _box(2.87, 2.87, 21.13, 21.13, 3.92),

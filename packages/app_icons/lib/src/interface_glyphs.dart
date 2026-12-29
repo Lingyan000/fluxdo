@@ -135,7 +135,7 @@ abstract final class InterfaceGlyph {
       ..lineTo(13.82, 3.8),
     width: 1.8,
   );
-  static final openInNew = IconGlyph.figure(
+  static final openInNew = SettingsGlyph._crossingArrow(
     Path()
       ..moveTo(10.8, 3.69)
       ..lineTo(6.58, 3.69)
@@ -145,16 +145,13 @@ abstract final class InterfaceGlyph {
       ..lineTo(16.93, 20.8)
       ..quadraticBezierTo(20.31, 20.8, 20.31, 17.42)
       ..lineTo(20.31, 13.2),
-    line: _openArrow,
-    reveal: _openArrow,
+    const [
+      (Offset(13.74, 3.18), Offset(20.82, 3.18)),
+      (Offset(20.82, 3.18), Offset(20.82, 10.26)),
+      (Offset(20.55, 3.45), Offset(10.28, 13.72)),
+    ],
     width: 1.74,
   );
-  static final _openArrow = Path()
-    ..moveTo(13.74, 3.18)
-    ..lineTo(20.82, 3.18)
-    ..lineTo(20.82, 10.26)
-    ..moveTo(20.55, 3.45)
-    ..lineTo(10.28, 13.72);
   static final _page = _box(7.45, 7.46, 21, 21.45, 3);
   static final _backPage = Path()
     ..moveTo(3.01, 15.43)
@@ -363,9 +360,9 @@ abstract final class InterfaceGlyph {
   );
 
   // 账号、通知和空状态
-  static final mention = IconGlyph.figure(
-    _disc(12, 11.86, 4.19),
-    line: Path()
+  // @ 的内圈是字符的一部分，选中时仍需保留字腔。
+  static final mention = IconGlyph.symbol(
+    _disc(12, 11.86, 4.19)
       ..moveTo(16.19, 7.67)
       ..lineTo(16.19, 13.54)
       ..cubicTo(16.19, 17.26, 21.47, 16.22, 21.47, 11.78)
@@ -374,8 +371,7 @@ abstract final class InterfaceGlyph {
       ..cubicTo(2.53, 18.73, 9.04, 23.51, 15.97, 20.55),
     width: 1.71,
   );
-  static final _head = _disc(9.31, 7.33, 4.18);
-  static final _user = Path.from(_head)
+  static final _user = _disc(9.31, 7.33, 4.18)
     ..moveTo(2.23, 20.26)
     ..cubicTo(2.23, 12.67, 16.39, 12.67, 16.39, 20.26);
   static IconGlyph _userAction(Path mark) =>
@@ -393,15 +389,10 @@ abstract final class InterfaceGlyph {
       ..lineTo(18.25, 12.74)
       ..lineTo(22.42, 8.49),
   );
-  // 关注动态共用人像，右肩给实心气泡和回箭头留出空间。
-  static final _shoulder = Path()
-    ..moveTo(2.23, 20.26)
-    ..cubicTo(2.23, 15.97, 6.85, 14.10, 11.02, 14.80);
-  static final followedUserTopic = IconGlyph.figure(
-    _head,
-    line: _shoulder,
-    width: 1.78,
-    solid: Path()
+  // 关注动态和用户搜索沿用完整人像，仅在右肩与角标相交时留白。
+  static final _userBody = IconGlyph.figure(_user, width: 1.78);
+  static final followedUserTopic = _userBody.withBadge(
+    Path()
       ..moveTo(13.11, 13.61)
       ..quadraticBezierTo(13.11, 11.49, 15.23, 11.49)
       ..lineTo(20.34, 11.49)
@@ -414,12 +405,17 @@ abstract final class InterfaceGlyph {
       ..lineTo(14.62, 19.03)
       ..quadraticBezierTo(13.11, 18.87, 13.11, 16.99)
       ..close(),
+    cutout: Path()
+      ..moveTo(12.01, 13.61)
+      ..lineTo(12.01, 16.99)
+      ..quadraticBezierTo(12.01, 19.15, 13.52, 19.85)
+      ..lineTo(13.52, 22)
+      ..lineTo(20, 22)
+      ..lineTo(20, 13.61)
+      ..close(),
   );
-  static final followedUserReply = IconGlyph.figure(
-    _head,
-    line: _shoulder,
-    width: 1.78,
-    solid: Path()
+  static final followedUserReply = _userBody.withBadge(
+    Path()
       ..moveTo(12.63, 15.05)
       ..lineTo(17.18, 11.04)
       ..quadraticBezierTo(17.8, 10.54, 17.8, 11.35)
@@ -432,6 +428,14 @@ abstract final class InterfaceGlyph {
       ..lineTo(12.63, 15.64)
       ..quadraticBezierTo(12.3, 15.34, 12.63, 15.05)
       ..close(),
+    cutout: Path()
+      ..moveTo(18, 8.85)
+      ..lineTo(11.89, 14.23)
+      ..quadraticBezierTo(10.84, 15.34, 11.89, 16.46)
+      ..lineTo(14.5, 18.68)
+      ..lineTo(14.5, 22)
+      ..lineTo(18, 22)
+      ..close(),
   );
   static final ignoreUser = NavigationGlyph.profile.withBadge(
     _disc(18.19, 17.45, 4.54)
@@ -439,39 +443,41 @@ abstract final class InterfaceGlyph {
       ..addPath(_box(15.62, 16.73, 20.76, 18.17, .72), Offset.zero),
     cutout: _disc(18.19, 17.45, 5.71),
   );
+  // 只在实心笑脸上沿加号的笔画留空，保留右眼上方的面部。
   static final react =
-      IconGlyph.figure(
-        Path()
-          ..moveTo(13.21, 2.67)
-          ..cubicTo(7.57, 1.93, 2.51, 6.29, 2.51, 12.02)
-          ..cubicTo(2.51, 17.24, 6.76, 21.49, 12, 21.49)
-          ..cubicTo(17.39, 21.49, 21.94, 17.04, 21.48, 11.24),
+      IconGlyph._(
+        null,
+        line: Path()
+          ..addArc(const Rect.fromLTRB(2.3, 3.6, 20.4, 21.7), -.21, 5.13),
+        fillShape: _disc(11.35, 12.65, 9.89),
+        stroke: 1.68,
+        selectedLineWeight: 1.68,
+        inside: 1.68,
         detail: Path()
-          ..moveTo(8.12, 14.26)
-          ..quadraticBezierTo(12, 18.88, 15.88, 14.26),
-        inlay: _group([_disc(8.73, 10.37, 1.07), _disc(15.27, 10.37, 1.07)]),
-      ).withBadge(
-        Path()
-          ..moveTo(15.72, 5.54)
-          ..lineTo(21.98, 5.54)
-          ..moveTo(18.85, 2.41)
-          ..lineTo(18.85, 8.67),
-        cutout: _disc(18.85, 5.54, 4.98),
-        width: 1.68,
+          ..moveTo(7.68, 14.7)
+          ..cubicTo(9.53, 17.47, 13.17, 17.47, 15.02, 14.7),
+        inlay: _group([_disc(8.22, 10.88, 1.12), _disc(14.48, 10.88, 1.12)]),
+      ).withStrokeBadge(
+        const [
+          (Offset(16.5, 4.7), Offset(22.3, 4.7)),
+          (Offset(19.4, 1.8), Offset(19.4, 7.6)),
+        ],
+        cutout: _disc(19.4, 4.7, 5.02),
+        width: 1.74,
       );
   static final unread = NavigationGlyph.notification.withDot(
     const Offset(18.29, 5.46),
     radius: 2.88,
   );
-  static final notificationNewTopic = NavigationGlyph.notification.withBadge(
-    Path()
-      ..moveTo(16.3, 5.48)
-      ..lineTo(22.34, 5.48)
-      ..moveTo(19.32, 2.46)
-      ..lineTo(19.32, 8.5),
-    cutout: _disc(19.32, 5.48, 4.98),
-    width: 1.68,
-  );
+  static final notificationNewTopic = NavigationGlyph.notification
+      .withStrokeBadge(
+        const [
+          (Offset(16.3, 5.48), Offset(22.34, 5.48)),
+          (Offset(19.32, 2.46), Offset(19.32, 8.5)),
+        ],
+        cutout: _disc(19.32, 5.48, 4.98),
+        width: 1.68,
+      );
   static final inbox = IconGlyph.figure(
     Path()
       ..moveTo(2.51, 12.64)
@@ -515,7 +521,13 @@ abstract final class InterfaceGlyph {
       ..lineTo(10.39, 13.52),
     width: 1.75,
   );
-  static final visibilityOff = SettingsGlyph.preview.slashed(inset: 4.38);
+  // 用两道闭合轮廓限定虹膜的宽度，避免小尺寸下描边离散化吞掉斜线两侧的瞳孔。
+  static final visibilityOff = IconGlyph.figure(
+    SettingsGlyph.preview._shape!,
+    inlay: _disc(12, 12, 4.96)
+      ..fillType = PathFillType.evenOdd
+      ..addPath(_disc(12, 12, 3.28), Offset.zero),
+  ).slashed(inset: 4.38);
   static final notificationOff = NavigationGlyph.notification.slashed(
     inset: 3.54,
   );
@@ -569,44 +581,40 @@ abstract final class InterfaceGlyph {
     null,
     line: _signal,
     lineWeight: 1.81,
-    selectedLineWeight: 1.81,
-    fillShape: Path()
-      ..moveTo(2.59, 9.14)
-      ..cubicTo(7.84, 4.25, 16.16, 4.25, 21.41, 9.14)
-      ..lineTo(19.77, 10.91)
-      ..cubicTo(15.34, 7.07, 8.66, 7.07, 4.23, 10.91)
-      ..close()
-      ..moveTo(6.16, 13.12)
-      ..cubicTo(9.43, 10.13, 14.57, 10.13, 17.84, 13.12)
-      ..lineTo(16.22, 14.86)
-      ..cubicTo(13.82, 12.87, 10.18, 12.87, 7.78, 14.86)
-      ..close(),
+    selectedLineWeight: 2.95,
     solid: _disc(12, 17.68, 1.61),
   );
   static final wifiOff = wifi.slashed(inset: 4.21);
   static final cloudOff = SettingsGlyph.cloud.slashed(inset: 4.29);
-  static final timeout = IconGlyph.figure(
-    Path()..addArc(const Rect.fromLTRB(2.43, 2.96, 20.29, 20.82), 1.21, 4.89),
-    detail: Path()
-      ..moveTo(11.36, 6.87)
-      ..lineTo(11.36, 11.89)
-      ..lineTo(14.48, 13.81),
-    line: Path()
-      ..moveTo(19.39, 13.92)
-      ..lineTo(19.39, 17.12),
+  static final _timeoutArc = Path()
+    ..addArc(const Rect.fromLTRB(2.43, 2.96, 20.29, 20.82), 1.21, 4.89);
+  static final _timeoutMark = Path()
+    ..moveTo(19.39, 13.92)
+    ..lineTo(19.39, 17.12);
+  static final _timeoutHands = Path()
+    ..moveTo(11.36, 6.87)
+    ..lineTo(11.36, 11.89)
+    ..lineTo(14.48, 13.81);
+  static final timeout = IconGlyph._(
+    null,
+    stroke: 1.68,
+    selectedLineWeight: 1.68,
+    inside: 1.68,
+    outline: _group([_timeoutArc, _timeoutMark, _timeoutHands]),
+    line: _group([_timeoutArc, _timeoutMark]),
+    fillShape: Path.combine(
+      ui.PathOperation.difference,
+      _disc(11.36, 11.89, 9.77),
+      IconGlyph._strokeGap(const [
+        (Offset(19.39, 13.92), Offset(19.39, 17.12)),
+      ], 1.68),
+    ),
+    detail: _timeoutHands,
     solid: _disc(19.39, 20.47, 1.13),
   );
 
   // 文件与媒体
-  static final upload = SettingsGlyph._transfer(
-    Path()
-      ..moveTo(12, 15.15)
-      ..lineTo(12, 2.84)
-      ..moveTo(6.56, 8.34)
-      ..lineTo(12, 2.84)
-      ..lineTo(17.44, 8.34),
-    width: 1.73,
-  );
+  static final upload = SettingsGlyph._transfer(down: false);
   // 右下四个间隙和三段短弧各占 18°，完成后圆环在原位闭合。
   static const _downloadStep = math.pi / 10;
   static final downloading = IconGlyph._(
@@ -661,50 +669,51 @@ abstract final class InterfaceGlyph {
           ..lineTo(3.89, 18.46)
           ..quadraticBezierTo(3.89, 21.35, 6.78, 21.35)
           ..lineTo(11.19, 21.35),
+        filledCorner: const Offset(20.11, 21.35),
         detail: Path()
           ..moveTo(13.43, 2.85)
           ..lineTo(13.43, 7.18)
           ..quadraticBezierTo(13.43, 9.36, 15.61, 9.36)
           ..lineTo(19.93, 9.36),
-      ).withBadge(
-        Path()
-          ..moveTo(14.36, 14.42)
-          ..lineTo(20.82, 14.42)
-          ..lineTo(20.82, 20.88)
-          ..moveTo(20.82, 14.42)
-          ..lineTo(14.14, 21.1),
+      ).withStrokeBadge(
+        const [
+          (Offset(14.36, 14.42), Offset(20.82, 14.42)),
+          (Offset(20.82, 14.42), Offset(20.82, 20.88)),
+          (Offset(20.82, 14.42), Offset(14.14, 21.1)),
+        ],
+        trimCorner: true,
         cutout: _box(12.31, 12.26, 24, 24, 2.16),
         width: 1.68,
       );
+  // 文件和文件夹都先闭合主体，再沿角标裁出两态共用的断口。
   static final newFile =
       IconGlyph.figure(
         Path()
-          ..moveTo(20.05, 10.27)
+          ..moveTo(20.05, 21.35)
           ..lineTo(20.05, 5.5)
           ..quadraticBezierTo(20.05, 2.65, 17.2, 2.65)
           ..lineTo(6.8, 2.65)
           ..quadraticBezierTo(3.95, 2.65, 3.95, 5.5)
           ..lineTo(3.95, 18.5)
           ..quadraticBezierTo(3.95, 21.35, 6.8, 21.35)
-          ..lineTo(11.46, 21.35),
+          ..close(),
         detail: Path()
           ..moveTo(8.04, 7.69)
           ..lineTo(15.96, 7.69)
           ..moveTo(8.04, 12.22)
           ..lineTo(11.71, 12.22),
-      ).withBadge(
-        Path()
-          ..moveTo(17.95, 13.61)
-          ..lineTo(17.95, 21.55)
-          ..moveTo(13.98, 17.58)
-          ..lineTo(21.92, 17.58),
-        cutout: _box(12.32, 11.83, 24, 24, 2.18),
+      ).withStrokeBadge(
+        const [
+          (Offset(17.95, 13.61), Offset(17.95, 21.55)),
+          (Offset(13.98, 17.58), Offset(21.92, 17.58)),
+        ],
+        trimCorner: true,
         width: 1.68,
       );
   static final moveFile =
       IconGlyph.figure(
         Path()
-          ..moveTo(21.37, 10.59)
+          ..moveTo(21.37, 20.28)
           ..lineTo(21.37, 9.04)
           ..quadraticBezierTo(21.37, 6.62, 18.95, 6.62)
           ..lineTo(12.54, 6.62)
@@ -713,15 +722,14 @@ abstract final class InterfaceGlyph {
           ..quadraticBezierTo(2.63, 3.72, 2.63, 6.56)
           ..lineTo(2.63, 17.46)
           ..quadraticBezierTo(2.63, 20.28, 5.47, 20.28)
-          ..lineTo(10.43, 20.28),
-      ).withBadge(
-        Path()
-          ..moveTo(12.74, 16.36)
-          ..lineTo(21.65, 16.36)
-          ..moveTo(17.94, 12.65)
-          ..lineTo(21.65, 16.36)
-          ..lineTo(17.94, 20.07),
-        cutout: _box(11.39, 11.3, 24, 24, 1.82),
+          ..close(),
+      ).withStrokeBadge(
+        const [
+          (Offset(12.74, 16.36), Offset(21.65, 16.36)),
+          (Offset(17.94, 12.65), Offset(21.65, 16.36)),
+          (Offset(21.65, 16.36), Offset(17.94, 20.07)),
+        ],
+        trimCorner: true,
         width: 1.68,
       );
   static final gallery = IconGlyph.figure(
@@ -737,8 +745,18 @@ abstract final class InterfaceGlyph {
       ..lineTo(21.4, 17.22),
     inlay: _disc(8.26, 11.17, 1.32),
   );
+  // 裂缝从相框上沿贯通到下沿。山峰与裂缝分开，填充后仍能识别图片。
   static final imageBroken = IconGlyph.figure(
-    SettingsGlyph._photoFrame(broken: true),
+    SettingsGlyph.photo._shape!,
+    detail: Path()
+      ..moveTo(2.94, 17.36)
+      ..lineTo(6.65, 13.65)
+      ..quadraticBezierTo(7.4, 12.9, 8.15, 13.65)
+      ..lineTo(10.67, 16.17)
+      ..moveTo(16.4, 3.42)
+      ..lineTo(13.8, 10.51)
+      ..lineTo(17.04, 11.93)
+      ..lineTo(12.64, 20.58),
     inlay: SettingsGlyph._photoSun,
   );
   static final camera = IconGlyph.figure(

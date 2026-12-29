@@ -84,24 +84,7 @@ abstract final class NavigationGlyph {
     stroke: 1.7,
   );
 
-  // 表盘保持开口，选中时只加粗箭头和指针。
-  static final history = IconGlyph._(
-    null,
-    line: Path()
-      ..moveTo(3.59, 8.38)
-      ..cubicTo(5.03, 5.08, 8.31, 2.81, 12.13, 2.81)
-      ..cubicTo(17.26, 2.81, 21.41, 6.96, 21.41, 12.09)
-      ..cubicTo(21.41, 17.22, 17.26, 21.37, 12.13, 21.37)
-      ..cubicTo(7.17, 21.37, 3.12, 17.48, 2.86, 12.58)
-      ..moveTo(3.59, 4.22)
-      ..lineTo(3.59, 8.38)
-      ..lineTo(7.75, 8.38)
-      ..moveTo(12.13, 7.33)
-      ..lineTo(12.13, 12.09)
-      ..lineTo(15.73, 14.2),
-    lineWeight: 1.64,
-    selectedLineWeight: 2.14,
-  );
+  static final history = _clockWithArrow(clockwise: false);
 
   // 折角纸张与私信的信封区分开，折痕和两行文字共用镂空处理。
   static final draft = IconGlyph._(
@@ -163,18 +146,6 @@ abstract final class NavigationGlyph {
       ..lineTo(12.85, 12.59),
     stroke: 1.57,
     inside: 1.44,
-  );
-
-  static final followingFeed = IconGlyph._(
-    _disc(5.95, 18.05, 1.96),
-    line: Path()
-      ..moveTo(4.22, 10.24)
-      ..cubicTo(9.48, 10.24, 13.76, 14.52, 13.76, 19.78)
-      ..moveTo(4.22, 3.8)
-      ..cubicTo(13.04, 3.8, 20.2, 10.96, 20.2, 19.78),
-    stroke: 1.68,
-    lineWeight: 1.78,
-    selectedLineWeight: 2.35,
   );
 
   static final notification = _bell();

@@ -70,8 +70,8 @@ abstract final class ContentGlyph {
     stroke: 1.6,
   );
 
-  // 舷窗和外轮廓组成同一条奇偶路径。线框与填充均透出按钮自己的底色。
-  static final boost = IconGlyph._(
+  // 舷窗始终透出背景，机身与两侧尾翼之间的接缝随填色镂空。
+  static final boost = IconGlyph.figure(
     Path()
       ..fillType = PathFillType.evenOdd
       ..moveTo(5.92, 13.29)
@@ -86,14 +86,15 @@ abstract final class ContentGlyph {
       ..lineTo(10.71, 18.08)
       ..close()
       ..addOval(const Rect.fromLTRB(13.11, 6.81, 17.19, 10.89)),
-    line: Path()
+    detail: Path()
       ..moveTo(5.92, 13.29)
       ..quadraticBezierTo(7.07, 10.9, 8.75, 8.88)
       ..moveTo(15.12, 15.25)
-      ..quadraticBezierTo(13.10, 16.93, 10.71, 18.08)
+      ..quadraticBezierTo(13.10, 16.93, 10.71, 18.08),
+    line: Path()
       ..moveTo(6.39, 17.61)
       ..lineTo(3.1, 20.9),
-    stroke: 1.6,
+    width: 1.6,
   );
 
   static final moreHoriz = IconGlyph.outline(

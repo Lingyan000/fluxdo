@@ -251,9 +251,7 @@ abstract final class AppIcons {
   static final draft = AppCustomIcon(NavigationGlyph.draft.painter);
   static final mail = AppCustomIcon(NavigationGlyph.mail.painter);
   static final chat = AppCustomIcon(NavigationGlyph.chat.painter);
-  static final followingFeed = AppCustomIcon(
-    NavigationGlyph.followingFeed.painter,
-  );
+  static final followingFeed = feed;
   static final notification = AppCustomIcon(
     NavigationGlyph.notification.painter,
   );

@@ -13,15 +13,23 @@ abstract final class EditingGlyph {
     inside: 1.74,
   );
 
-  static final addPhoto = SettingsGlyph.photo.withBadge(
-    Path()
-      ..moveTo(14.84, 5.19)
-      ..lineTo(22.08, 5.19)
-      ..moveTo(18.46, 1.57)
-      ..lineTo(18.46, 8.81),
-    cutout: _box(12.84, -1, 25, 8.91, 1),
-    width: 1.76,
+  // 两态共用较低的右峰，为角标留出空间。相框与太阳沿用普通照片。
+  static final _markedPhoto = IconGlyph.figure(
+    SettingsGlyph.photo._shape!,
+    inlay: SettingsGlyph._photoSun,
+    detail: Path()
+      ..moveTo(2.95, 18.49)
+      ..lineTo(7.28, 14.1)
+      ..quadraticBezierTo(8.38, 13, 9.47, 14.09)
+      ..lineTo(11.52, 16.12)
+      ..lineTo(15.9, 13.65)
+      ..quadraticBezierTo(17.07, 13, 18.1, 13.88)
+      ..lineTo(21.37, 16.64),
   );
+  static final addPhoto = _markedPhoto.withStrokeBadge(const [
+    (Offset(14.84, 5.19), Offset(22.08, 5.19)),
+    (Offset(18.46, 1.57), Offset(18.46, 8.81)),
+  ], width: 1.76);
 
   static final alignCenter = IconGlyph.outline(
     Path()
@@ -86,16 +94,12 @@ abstract final class EditingGlyph {
       ..moveTo(21.51, 6.52)
       ..lineTo(21.51, 17.48),
   );
-  static final clipboardGo = EditorGlyph.clipboard.withBadge(
-    Path()
-      ..moveTo(12.06, 17.52)
-      ..lineTo(21.87, 17.52)
-      ..moveTo(18.03, 13.68)
-      ..lineTo(21.87, 17.52)
-      ..lineTo(18.03, 21.36),
-    cutout: _box(10.05, 12.63, 25, 25, 1.25),
-    width: 1.78,
-  );
+  // 两态共用箭头轮廓留白，保留剪贴板的第二行和箭杆下方的底边。
+  static final clipboardGo = EditorGlyph.clipboard.withStrokeBadge(const [
+    (Offset(14.92, 18.6), Offset(21.87, 18.6)),
+    (Offset(18.65, 15.38), Offset(21.87, 18.6)),
+    (Offset(21.87, 18.6), Offset(18.65, 21.82)),
+  ], width: 1.78);
 
   static final colorPicker = IconGlyph.figure(
     Path()
@@ -265,17 +269,11 @@ abstract final class EditingGlyph {
     width: 1.88,
   );
 
-  // 相框右上角伸出箭头，山峰和太阳仍与普通照片保持相同位置。
-  static final imageSize = SettingsGlyph.photo.withBadge(
-    Path()
-      ..moveTo(13.61, 10.35)
-      ..lineTo(21.36, 2.6)
-      ..moveTo(15.61, 2.6)
-      ..lineTo(21.36, 2.6)
-      ..lineTo(21.36, 8.35),
-    cutout: _box(11.68, -1, 25, 10.29, 1.5),
-    width: 1.72,
-  );
+  static final imageSize = _markedPhoto.withStrokeBadge(const [
+    (Offset(13.61, 10.35), Offset(21.36, 2.6)),
+    (Offset(15.61, 2.6), Offset(21.36, 2.6)),
+    (Offset(21.36, 2.6), Offset(21.36, 8.35)),
+  ], width: 1.72);
   static final magicWand = IconGlyph.figure(
     Path()
       ..moveTo(3.12, 17.88)
@@ -379,14 +377,22 @@ abstract final class EditingGlyph {
       ..quadraticBezierTo(16.63, 12.78, 16.63, 14.39)
       ..lineTo(16.63, 20.59),
   );
-  static final scissors = IconGlyph.figure(
-    _group([_disc(5.97, 6.33, 3.1), _disc(5.97, 17.67, 3.1)]),
-    line: Path()
+  // 只加厚指环，选中动画中间帧也保留两个通透的指孔。
+  static Path _fingerRings(double radius) =>
+      _group([_disc(5.97, 6.33, radius), _disc(5.97, 17.67, radius)]);
+
+  static final scissors = IconGlyph._(
+    null,
+    line: _fingerRings(3.1)
       ..moveTo(8.24, 8.44)
       ..lineTo(20.81, 20.12)
       ..moveTo(8.24, 15.56)
       ..lineTo(20.81, 3.88),
-    width: 1.75,
+    fillShape: _fingerRings(3.1)
+      ..fillType = PathFillType.evenOdd
+      ..addPath(_fingerRings(1.47), Offset.zero),
+    stroke: 1.75,
+    selectedLineWeight: 1.75,
   );
   static final space = IconGlyph.outline(
     Path()

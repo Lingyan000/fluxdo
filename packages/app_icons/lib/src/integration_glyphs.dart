@@ -1,5 +1,34 @@
 part of 'icon_painters.dart';
 
+// 更新与历史只翻转回转箭头和表盘的缺口，指针始终朝向右下。
+IconGlyph _clockWithArrow({required bool clockwise}) {
+  const width = 1.68;
+  const end = Offset(16.32, 6.88);
+  const radius = 2.42;
+  final arrow = Path()
+    ..addArc(const Rect.fromLTRB(2.34, 2.34, 21.66, 21.66), .19, 5.54)
+    ..moveTo(end.dx, end.dy)
+    ..lineTo(20.26, end.dy)
+    ..lineTo(20.26, 2.73);
+  final dial = Path.combine(
+    ui.PathOperation.difference,
+    _disc(12, 12, 6.85),
+    _box(end.dx - radius, end.dy - radius, 24, end.dy + radius, radius),
+  );
+  return IconGlyph._(
+    null,
+    line: clockwise ? arrow : MediaGlyph._mirror(arrow),
+    fillShape: clockwise ? dial : MediaGlyph._mirror(dial),
+    detail: Path()
+      ..moveTo(12, 8.68)
+      ..lineTo(12, 12)
+      ..lineTo(14.79, 13.63),
+    stroke: width,
+    selectedLineWeight: width,
+    inside: width,
+  );
+}
+
 /// 元宇宙、设备与支付。相同设备和服务在不同入口共用主体。
 abstract final class IntegrationGlyph {
   // 插件的外凸卡榫与内凹槽分居两侧，填充后仍可从剪影辨认。
@@ -42,28 +71,36 @@ abstract final class IntegrationGlyph {
       ..lineTo(12, 21.2),
   );
 
-  static final _powerLine = Path()
-    ..moveTo(12, 2.75)
-    ..lineTo(12, 11.55);
-  static final power = IconGlyph.figure(
-    Path()..addArc(
-      const Rect.fromLTRB(3.7, 4.62, 20.3, 21.22),
-      -.96,
-      math.pi + 1.92,
-    ),
-    line: _powerLine,
-    reveal: _powerLine,
+  // 电源是开口符号，保留顶部缺口和竖杆的原始线宽。
+  static final power = IconGlyph.outline(
+    Path()
+      ..addArc(
+        const Rect.fromLTRB(3.7, 4.62, 20.3, 21.22),
+        -.96,
+        math.pi + 1.92,
+      )
+      ..moveTo(12, 2.75)
+      ..lineTo(12, 11.55),
     width: 1.8,
   );
 
-  static final cloudDownload = SettingsGlyph._crossingArrow(
-    SettingsGlyph._cloud,
-    Path()
+  // 箭尖穿过云底开口。只给云身填色，箭杆和箭尖两侧始终透出背景。
+  static final cloudDownload = IconGlyph._(
+    null,
+    line: Path.from(SettingsGlyph._cloud)
       ..moveTo(12, 10.7)
       ..lineTo(12, 20.82)
       ..moveTo(8.27, 17.09)
       ..lineTo(12, 20.82)
       ..lineTo(15.73, 17.09),
+    fillShape: Path.combine(
+      ui.PathOperation.difference,
+      SettingsGlyph._cloud,
+      _box(10, 8.7, 14, 20, 2)
+        ..addRRect(RRect.fromLTRBXY(6.42, 15.21, 17.58, 21, 1.88, 1.88)),
+    ),
+    stroke: 1.68,
+    selectedLineWeight: 1.68,
   );
   static final cloudDone = IconGlyph.figure(
     SettingsGlyph.cloud._shape!,
@@ -78,19 +115,7 @@ abstract final class IntegrationGlyph {
       ..lineTo(12, 12.28),
     solid: _disc(12, 15.49, 1.04),
   );
-  static final _updateArrow = Path()
-    ..moveTo(14.85, 8.1)
-    ..lineTo(20, 8.1)
-    ..lineTo(20, 2.95);
-  static final update = IconGlyph.figure(
-    Path()..addArc(const Rect.fromLTRB(3.1, 3.1, 20.9, 20.9), .25, 5.58),
-    line: _updateArrow,
-    reveal: _updateArrow,
-    detail: Path()
-      ..moveTo(12, 8.39)
-      ..lineTo(12, 12)
-      ..lineTo(15.2, 13.94),
-  );
+  static final update = _clockWithArrow(clockwise: true);
 
   // 手机上的动作和状态沿用设置页的机身、底线和边距。
   static final _phone = SettingsGlyph.phone._shape!;

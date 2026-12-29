@@ -133,13 +133,12 @@ abstract final class ControlGlyph {
     solid: _disc(5.73, 3.3, 1.84),
   );
 
-  static final newFolder = SettingsGlyph.folder.withBadge(
-    Path()
-      ..moveTo(14.9, 18.45)
-      ..lineTo(22.1, 18.45)
-      ..moveTo(18.5, 14.85)
-      ..lineTo(18.5, 22.05),
-    cutout: _box(13.05, 13.0, 24, 24, 2.3),
+  static final newFolder = SettingsGlyph.folder.withStrokeBadge(
+    const [
+      (Offset(14.9, 18.45), Offset(22.1, 18.45)),
+      (Offset(18.5, 14.85), Offset(18.5, 22.05)),
+    ],
+    trimCorner: true,
     width: 1.75,
   );
   static final folderOpen = IconGlyph.figure(
@@ -164,16 +163,17 @@ abstract final class ControlGlyph {
       ..quadraticBezierTo(20.75, 6.68, 20.75, 9.07)
       ..lineTo(20.75, 10.54),
   );
-  static final restoreTrash = ContentGlyph.trash.withBadge(
-    Path()
-      ..moveTo(9.19, 12.96)
-      ..lineTo(12, 10.15)
-      ..lineTo(14.81, 12.96)
-      ..moveTo(12, 10.15)
-      ..lineTo(12, 17),
-    cutout: _box(8, 8, 16, 18.7, 1),
-    width: 1.58,
-  );
+  static final restoreTrash = ContentGlyph.trash
+      .withFillDetails(detail: Path())
+      .withStrokeBadge(
+        const [
+          (Offset(9.19, 12.96), Offset(12, 10.15)),
+          (Offset(12, 10.15), Offset(14.81, 12.96)),
+          (Offset(12, 10.15), Offset(12, 17)),
+        ],
+        cutout: _box(8, 8, 16, 18.7, 1),
+        width: 1.58,
+      );
 
   static final tab = IconGlyph.figure(
     SettingsGlyph._browserFrame(),

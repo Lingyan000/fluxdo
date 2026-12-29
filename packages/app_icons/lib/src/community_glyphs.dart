@@ -7,11 +7,11 @@ abstract final class CommunityGlyph {
     const Offset(19.3, 5),
     radius: 3.03,
   );
-  static final chatRead = ContentGlyph.comment.withBadge(
-    Path()
-      ..moveTo(13.96, 17.44)
-      ..lineTo(16.54, 20.02)
-      ..lineTo(22.14, 14.42),
+  static final chatRead = ContentGlyph.comment.withStrokeBadge(
+    const [
+      (Offset(13.96, 17.44), Offset(16.54, 20.02)),
+      (Offset(16.54, 20.02), Offset(22.14, 14.42)),
+    ],
     width: 1.88,
     cutout: _box(11.94, 12.36, 24, 22.14, 3.8),
   );
@@ -100,18 +100,21 @@ abstract final class CommunityGlyph {
   );
 
   static IconGlyph _groupAction({required bool add}) {
-    final mark = Path()
-      ..moveTo(15.98, 17.84)
-      ..lineTo(22.24, 17.84);
-    if (add) {
-      mark
-        ..moveTo(19.11, 14.71)
-        ..lineTo(19.11, 20.97);
-    }
+    const width = 1.77;
+    // 角标取代后排人物的肩膀，前排人物的肩线只沿角标笔画留白。
+    final segments = [
+      (const Offset(15.98, 17.84), const Offset(22.24, 17.84)),
+      if (add) (const Offset(19.11, 14.71), const Offset(19.11, 20.97)),
+    ];
     return SettingsGlyph.people.withBadge(
-      mark,
+      IconGlyph._segments(segments),
       cutout: _box(14, 12.93, 24, 23, 2.46),
-      width: 1.77,
+      filledCutout: Path.combine(
+        ui.PathOperation.union,
+        IconGlyph._strokeGap(segments, width),
+        _box(16.6, 13, 24, 23, 1),
+      ),
+      width: width,
     );
   }
 
@@ -121,9 +124,15 @@ abstract final class CommunityGlyph {
   static Path _lens() => _disc(16.96, 14.82, 3.48)
     ..moveTo(19.45, 17.31)
     ..lineTo(22.06, 19.92);
-  static final searchUser = IconGlyph.figure(
-    InterfaceGlyph._head,
-    line: _group([InterfaceGlyph._shoulder, _lens()]),
+  static final searchUser = InterfaceGlyph._userBody.withBadge(
+    _lens(),
+    // 镜片下方延伸到肩线末端，避免留下孤立的圆头。
+    cutout: Path.combine(
+      ui.PathOperation.union,
+      _disc(16.96, 14.82, 3.48 + 1.68 / 2 + IconGlyph._markGap),
+      _box(14, 17, 20, 22, 1),
+    ),
+    width: 1.68,
   );
   static final searchList = IconGlyph.figure(
     _lens(),
@@ -155,7 +164,38 @@ abstract final class CommunityGlyph {
       ..cubicTo(8.66, 14.66, 15.34, 14.66, 15.81, 17.83),
     width: 1.59,
   );
-  static final unassignUser = assignUser.slashed(inset: 2.93);
+
+  // 板身与人像一起左移，给右下方的减号角标留出完整的圆弧。
+  static final unassignUser =
+      IconGlyph.figure(
+        Path()
+          ..moveTo(7.43, 4.05)
+          ..lineTo(5.8, 4.05)
+          ..quadraticBezierTo(3.33, 4.05, 3.33, 6.52)
+          ..lineTo(3.33, 18.65)
+          ..quadraticBezierTo(3.33, 21.12, 5.8, 21.12)
+          ..lineTo(15.7, 21.12)
+          ..quadraticBezierTo(18.17, 21.12, 18.17, 18.65)
+          ..lineTo(18.17, 6.52)
+          ..quadraticBezierTo(18.17, 4.05, 15.7, 4.05)
+          ..lineTo(14.07, 4.05),
+        line: _box(7.43, 2.29, 14.07, 5.81, 1.35),
+        inlay: _disc(10.75, 10.5, 2.1)
+          ..moveTo(6.98, 17.1)
+          ..cubicTo(7.6, 13.1, 13.9, 13.1, 14.52, 17.1)
+          ..quadraticBezierTo(14.64, 17.65, 14.02, 17.65)
+          ..lineTo(7.48, 17.65)
+          ..quadraticBezierTo(6.86, 17.65, 6.98, 17.1)
+          ..close(),
+        width: 1.64,
+      ).withBadge(
+        Path.combine(
+          ui.PathOperation.difference,
+          _disc(19.13, 18.48, 3.84),
+          _box(16.84, 17.8, 21.42, 19.16, .68),
+        ),
+        cutout: _disc(19.13, 18.48, 4.98),
+      );
   static final idCard = IconGlyph.figure(
     _box(2.29, 4.75, 21.71, 19.25, 2.4),
     detail: _disc(8.28, 10.12, 1.95)
@@ -200,28 +240,17 @@ abstract final class CommunityGlyph {
     ]),
     stroke: 1.62,
   );
+  // 入口和动态页共用信号源，选中时仅填充圆点。
   static final feed = IconGlyph._(
-    null,
+    _disc(5.95, 18.05, 1.96),
     line: Path()
-      ..moveTo(3.89, 3.64)
-      ..cubicTo(12.99, 3.64, 20.36, 11.01, 20.36, 20.11)
-      ..moveTo(3.89, 10.01)
-      ..cubicTo(9.47, 10.01, 13.99, 14.53, 13.99, 20.11),
-    // 用向内收拢的弧带保留波纹间隙。
-    fillShape: Path()
-      ..moveTo(3.89, 3.64)
-      ..cubicTo(12.99, 3.64, 20.36, 11.01, 20.36, 20.11)
-      ..lineTo(17.68, 20.11)
-      ..cubicTo(17.68, 12.5, 11.5, 6.32, 3.89, 6.32)
-      ..close()
-      ..moveTo(3.89, 10.01)
-      ..cubicTo(9.47, 10.01, 13.99, 14.53, 13.99, 20.11)
-      ..lineTo(11.31, 20.11)
-      ..cubicTo(11.31, 16.02, 7.98, 12.69, 3.89, 12.69)
-      ..close(),
-    solid: _disc(5.45, 18.55, 2.31),
-    lineWeight: 2.03,
-    selectedLineWeight: 2.03,
+      ..moveTo(4.22, 10.24)
+      ..cubicTo(9.48, 10.24, 13.76, 14.52, 13.76, 19.78)
+      ..moveTo(4.22, 3.8)
+      ..cubicTo(13.04, 3.8, 20.2, 10.96, 20.2, 19.78),
+    stroke: 1.68,
+    lineWeight: 1.78,
+    selectedLineWeight: 1.78,
   );
 
   static final cake = IconGlyph.figure(
@@ -357,8 +386,8 @@ abstract final class CommunityGlyph {
     stroke: 1.67,
   );
 
-  // 投票列表同时显示支持和反对，沿用列表的上下方向。
-  static final votes = IconGlyph.figure(
+  // 两个方向标都是开放折线，选中时也不封口。
+  static final votes = IconGlyph.outline(
     Path()
       ..moveTo(3.01, 8.36)
       ..lineTo(6.66, 4.71)

@@ -1,7 +1,7 @@
 // 自绘图标的画布与线宽见 docs/icon-guidelines.md §画法与尺寸。
 // 画笔按实际尺寸缩放路径，strokeWidth 以 AppIcon 传入的默认值 2.0 为基准。
 import 'dart:math' as math;
-import 'dart:ui' as ui show PathOperation;
+import 'dart:ui' as ui show Gradient, PathOperation;
 
 import 'package:flutter/widgets.dart';
 
@@ -139,14 +139,14 @@ class ContentActionsPainter extends _BaseGlyphPainter {
   static final _shape =
       IconGlyph.figure(
         Path()
-          ..moveTo(8, 21)
+          ..moveTo(20, 21)
           ..lineTo(6.5, 21)
           ..quadraticBezierTo(4, 21, 4, 18.5)
           ..lineTo(4, 5.5)
           ..quadraticBezierTo(4, 3, 6.5, 3)
           ..lineTo(17.5, 3)
           ..quadraticBezierTo(20, 3, 20, 5.5)
-          ..lineTo(20, 12.5),
+          ..close(),
         detail: Path()
           ..moveTo(7.5, 8)
           ..lineTo(16.5, 8)
@@ -160,7 +160,7 @@ class ContentActionsPainter extends _BaseGlyphPainter {
               ..moveTo(x, 19.5)
               ..lineTo(x, 19.5),
         ]),
-        cutout: _box(9.25, 17.22, 24, 24, 1.98),
+        cutout: _box(9.3, 17.3, 24, 24, 2.2),
         width: 2.2,
       );
 }

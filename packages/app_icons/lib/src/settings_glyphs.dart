@@ -188,7 +188,7 @@ abstract final class SettingsGlyph {
     inside: 1.43,
   );
 
-  static final traffic = IconGlyph.figure(
+  static final traffic = IconGlyph.outline(
     Path()
       ..moveTo(7.62, 20.88)
       ..lineTo(7.62, 3.12)
@@ -342,23 +342,13 @@ abstract final class SettingsGlyph {
       ..lineTo(18.7, 20.05),
   );
 
-  static final pending = IconGlyph.figure(
-    _group([_box(7.99, 2.5, 15.02, 6.13, 1.45), _disc(16.77, 16.62, 4.92)]),
-    line: Path()
-      ..moveTo(8, 4.27)
-      ..lineTo(6.11, 4.27)
-      ..quadraticBezierTo(3.51, 4.27, 3.51, 6.93)
-      ..lineTo(3.51, 18.13)
-      ..quadraticBezierTo(3.51, 20.73, 6.11, 20.73)
-      ..lineTo(9.27, 20.73)
-      ..moveTo(15, 4.27)
-      ..lineTo(16.87, 4.27)
-      ..quadraticBezierTo(19.48, 4.27, 19.48, 6.93)
-      ..lineTo(19.48, 8.79),
-    detail: Path()
+  // 只填板身，按钟面外沿留白。指针和时钟外圈始终同位。
+  static final pending = EditorGlyph._clipboard().withBadge(
+    _disc(16.77, 16.62, 4.92)
       ..moveTo(16.77, 14.3)
       ..lineTo(16.77, 16.62)
       ..lineTo(18.28, 17.7),
+    cutout: _disc(16.77, 16.62, 4.92 + 1.57 / 2 + IconGlyph._markGap),
     width: 1.57,
   );
 
@@ -424,9 +414,21 @@ abstract final class SettingsGlyph {
     );
   }
 
-  // 箭头穿过开口时，外侧保留实线，落在主体内的部分透出背景。
-  static IconGlyph _crossingArrow(Path body, Path arrow) =>
-      IconGlyph.figure(body, line: arrow, reveal: arrow);
+  // 穿过开口的箭头始终用实线，主体填色沿三段笔画各退让一圈。
+  static IconGlyph _crossingArrow(
+    Path body,
+    List<(Offset, Offset)> segments, {
+    double width = 1.68,
+  }) {
+    final gap = IconGlyph._strokeGap(segments, width);
+    return IconGlyph._(
+      null,
+      line: _group([body, IconGlyph._segments(segments)]),
+      fillShape: Path.combine(ui.PathOperation.difference, body, gap),
+      stroke: width,
+      selectedLineWeight: width,
+    );
+  }
 
   static final exportHistory = _crossingArrow(
     Path()
@@ -438,41 +440,45 @@ abstract final class SettingsGlyph {
       ..lineTo(16.3, 21)
       ..quadraticBezierTo(19.54, 21, 19.54, 17.74)
       ..lineTo(19.54, 15.93),
-    Path()
-      ..moveTo(11, 13)
-      ..lineTo(21.02, 2.98)
-      ..moveTo(13.55, 2.98)
-      ..lineTo(21.02, 2.98)
-      ..lineTo(21.02, 10.45),
+    const [
+      (Offset(11, 13), Offset(21.02, 2.98)),
+      (Offset(13.55, 2.98), Offset(21.02, 2.98)),
+      (Offset(21.02, 2.98), Offset(21.02, 10.45)),
+    ],
   );
 
-  // 上传和下载只填到托盘圆角的起点，箭尖与托盘之间留空。
+  // 上传和下载共用带凹口的托盘，选中时只填托盘，箭头保持线宽。
   static final _transferTray = Path()
-    ..moveTo(3.16, 17.86)
-    ..quadraticBezierTo(3.16, 20.94, 6.21, 20.94)
-    ..lineTo(17.79, 20.94)
-    ..quadraticBezierTo(20.84, 20.94, 20.84, 17.86);
-  static final _transferSides = Path()
-    ..moveTo(3.16, 14.91)
-    ..lineTo(3.16, 17.86)
-    ..moveTo(20.84, 17.86)
-    ..lineTo(20.84, 14.91);
+    ..moveTo(3.13, 14.48)
+    ..lineTo(8.28, 14.48)
+    ..cubicTo(8.9, 14.48, 9.08, 14.58, 9.24, 15.03)
+    ..cubicTo(10.12, 17.78, 13.88, 17.78, 14.76, 15.03)
+    ..cubicTo(14.92, 14.58, 15.1, 14.48, 15.72, 14.48)
+    ..lineTo(20.87, 14.48)
+    ..lineTo(20.87, 18.58)
+    ..quadraticBezierTo(20.87, 20.95, 18.5, 20.95)
+    ..lineTo(5.5, 20.95)
+    ..quadraticBezierTo(3.13, 20.95, 3.13, 18.58)
+    ..close();
 
-  static IconGlyph _transfer(Path arrow, {double width = 1.68}) =>
-      IconGlyph.figure(
-        _group([arrow, _transferTray]),
-        line: _transferSides,
-        width: width,
-      );
+  static IconGlyph _transfer({required bool down}) {
+    const top = 2.78;
+    const bottom = 12.55;
+    final tip = down ? bottom : top;
+    final base = down ? 8.5 : 6.96;
+    final half = (tip - base).abs();
+    return IconGlyph.figure(
+      _transferTray,
+      line: Path()
+        ..moveTo(12, down ? top : bottom)
+        ..lineTo(12, tip)
+        ..moveTo(12 - half, base)
+        ..lineTo(12, tip)
+        ..lineTo(12 + half, base),
+    );
+  }
 
-  static final download = _transfer(
-    Path()
-      ..moveTo(12, 2.84)
-      ..lineTo(12, 15.15)
-      ..moveTo(6.98, 10.23)
-      ..lineTo(12, 15.25)
-      ..lineTo(17.02, 10.23),
-  );
+  static final download = _transfer(down: true);
 
   static final assistant = IconGlyph.figure(
     _spark(10.17, 13.58, 7.93),
@@ -495,12 +501,11 @@ abstract final class SettingsGlyph {
       ..lineTo(3.05, 17.7)
       ..quadraticBezierTo(3.05, 20.77, 6.12, 20.77)
       ..lineTo(11.44, 20.77),
-    Path()
-      ..moveTo(9.41, 12)
-      ..lineTo(21.08, 12)
-      ..moveTo(16.62, 7.54)
-      ..lineTo(21.08, 12)
-      ..lineTo(16.62, 16.46),
+    const [
+      (Offset(9.41, 12), Offset(21.08, 12)),
+      (Offset(16.62, 7.54), Offset(21.08, 12)),
+      (Offset(21.08, 12), Offset(16.62, 16.46)),
+    ],
   );
 
   // 阅读、界面与手势
@@ -569,13 +574,12 @@ abstract final class SettingsGlyph {
       ..close(),
     solid: _spark(16.4, 7.54, 4.89),
   );
-  static final corner = IconGlyph.figure(
+  static final corner = IconGlyph.outline(
     Path()
       ..moveTo(3.21, 3.21)
       ..lineTo(11.62, 3.21)
       ..cubicTo(17.44, 3.21, 20.79, 6.56, 20.79, 12.38)
-      ..lineTo(20.79, 20.79),
-    line: Path()
+      ..lineTo(20.79, 20.79)
       ..moveTo(3.21, 8.55)
       ..lineTo(3.21, 10.72)
       ..moveTo(3.21, 14.81)
@@ -606,31 +610,20 @@ abstract final class SettingsGlyph {
       )
       ..close(),
   );
-  // 保留相框的四个圆角，破图只在上下两条直边留出断口。
-  static Path _photoFrame({bool broken = false}) {
+  static Path _photoFrame() {
     const corner = Radius.circular(3.51);
-    final frame = Path()
+    return Path()
       ..moveTo(10.67, 3.56)
       ..lineTo(6.14, 3.56)
       ..arcToPoint(const Offset(2.63, 7.07), radius: corner, clockwise: false)
       ..lineTo(2.63, 16.93)
-      ..arcToPoint(const Offset(6.14, 20.44), radius: corner, clockwise: false);
-    if (broken) {
-      frame
-        ..lineTo(9.83, 20.44)
-        ..lineTo(14.75, 12.28)
-        ..lineTo(11.44, 11.82)
-        ..lineTo(15.52, 3.56)
-        ..moveTo(14.68, 20.44);
-    }
-    frame
+      ..arcToPoint(const Offset(6.14, 20.44), radius: corner, clockwise: false)
       ..lineTo(17.86, 20.44)
       ..arcToPoint(const Offset(21.37, 16.93), radius: corner, clockwise: false)
       ..lineTo(21.37, 7.07)
       ..arcToPoint(const Offset(17.86, 3.56), radius: corner, clockwise: false)
-      ..lineTo(15.52, 3.56);
-    if (!broken) frame.close();
-    return frame;
+      ..lineTo(15.52, 3.56)
+      ..close();
   }
 
   static final _photoSun = _disc(8.15, 8.84, 1.78);
@@ -895,15 +888,11 @@ abstract final class SettingsGlyph {
     ..cubicTo(5.87, 1.58, 17.63, 1.13, 18.24, 9.67)
     ..cubicTo(23.7, 10.39, 23.48, 18.51, 17.86, 18.51);
   static final cloud = IconGlyph.figure(Path.from(_cloud)..close());
-  static final cloudUpload = _crossingArrow(
-    _cloud,
-    Path()
-      ..moveTo(12, 20.82)
-      ..lineTo(12, 10.7)
-      ..moveTo(8.27, 14.43)
-      ..lineTo(12, 10.7)
-      ..lineTo(15.73, 14.43),
-  );
+  static final cloudUpload = _crossingArrow(_cloud, const [
+    (Offset(12, 20.82), Offset(12, 10.7)),
+    (Offset(8.27, 14.43), Offset(12, 10.7)),
+    (Offset(12, 10.7), Offset(15.73, 14.43)),
+  ]);
   static final diagnose = IconGlyph.figure(
     _disc(10.44, 10.44, 7.75),
     line: Path()
@@ -1036,12 +1025,11 @@ abstract final class SettingsGlyph {
       ..lineTo(20.95, 17.7)
       ..quadraticBezierTo(20.95, 20.77, 17.88, 20.77)
       ..lineTo(12.56, 20.77),
-    Path()
-      ..moveTo(2.92, 12)
-      ..lineTo(14.59, 12)
-      ..moveTo(10.13, 7.54)
-      ..lineTo(14.59, 12)
-      ..lineTo(10.13, 16.46),
+    const [
+      (Offset(2.92, 12), Offset(14.59, 12)),
+      (Offset(10.13, 7.54), Offset(14.59, 12)),
+      (Offset(14.59, 12), Offset(10.13, 16.46)),
+    ],
   );
   static final _qrCenters = _group([
     _disc(6.5, 6.5, 1.04),

@@ -28,6 +28,22 @@ void main() {
     expect(() => IconGlyph.symbol(closed), returnsNormally);
   });
 
+  testWidgets('提及符号在切换选中状态时始终保留内圈', (tester) async {
+    await tester.runAsync(() async {
+      for (final size in [16, 22, 24, 66]) {
+        final outline = await alpha(AppIcons.mention, 0, size);
+        final center = (size ~/ 2) * size + size ~/ 2;
+        expect(outline[center], 0);
+        expect(outline, contains(greaterThan(160)));
+        for (final fill in [.5, 1.0]) {
+          final selected = await alpha(AppIcons.mention, fill, size);
+          expect(selected[center], 0, reason: '尺寸 $size，选中进度 $fill');
+          expect(selected, outline);
+        }
+      }
+    });
+  });
+
   testWidgets('图形、派生标记和独立画笔在同色下均有填充变化', (tester) async {
     expect(AppIcons.smileyOutline, same(AppIcons.smile));
     await tester.runAsync(() async {
@@ -64,6 +80,45 @@ void main() {
     });
   });
 
+  testWidgets('线框转实心时，勾画、文字和孔洞不会整片消失', (tester) async {
+    await tester.runAsync(() async {
+      for (final (name, icon) in [
+        ('勾选', AppIcons.checkCircle),
+        ('帮助', AppIcons.help),
+        ('网络', AppIcons.network),
+        ('日历', AppIcons.calendar),
+        ('笑脸', AppIcons.smile),
+        ('剪贴板', AppIcons.clipboardGo),
+        ('新建文件', AppIcons.newFile),
+        ('内容操作', AppIcons.contentActions),
+        ('添加图片', AppIcons.addPhoto),
+        ('图片尺寸', AppIcons.imageSize),
+      ]) {
+        for (final size in [20, 24, 48]) {
+          final outline = await alpha(icon, 0, size);
+          final filled = await alpha(icon, 1, size);
+          // 20px 图标的细线常落在两个像素之间，纳入覆盖率超过一半的内纹。
+          final detail = [
+            for (int i = 0; i < outline.length; i++)
+              if (outline[i] > 135 && filled[i] < 120) i,
+          ];
+          expect(detail, isNotEmpty, reason: '$name，尺寸 $size');
+          for (final progress in [.35, .45, .5, .55, .65]) {
+            final frame = await alpha(icon, progress, size);
+            final visible = detail.where(
+              (i) => (frame[i] - 255 * progress).abs() > 48,
+            );
+            expect(
+              visible.length,
+              greaterThan(detail.length * .5),
+              reason: '$name，尺寸 $size，填充进度 $progress',
+            );
+          }
+        }
+      }
+    });
+  });
+
   testWidgets('实心细节随选中进度镂空，独立的控件状态不受影响', (tester) async {
     await tester.runAsync(() async {
       final outline = await alpha(AppIcons.tag, 0, 24);
@@ -72,7 +127,7 @@ void main() {
       const eyelet = 8 * 24 + 8;
       const body = 12 * 24 + 12;
       expect(outline[eyelet], greaterThan(220));
-      expect(partial[eyelet], inInclusiveRange(100, 155));
+      expect((partial[eyelet] - partial[body]).abs(), greaterThan(85));
       expect(filled[eyelet], lessThan(35));
       expect(outline[body], 0);
       expect(partial[body], inInclusiveRange(100, 155));
