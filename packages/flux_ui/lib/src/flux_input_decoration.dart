@@ -4,7 +4,14 @@ import 'flux_input_border.dart';
 import 'flux_theme.dart';
 import 'flux_theme_extension.dart';
 
-enum FluxLabelBehavior { auto, always, never }
+enum FluxLabelBehavior {
+  auto,
+  always,
+  never,
+
+  /// 单行表单的标签始终留在框内。有值时缩至上方，有示例时聚焦即让位。
+  inside,
+}
 
 /// 各状态边框随主题成组变化。输入框、下拉框和搜索容器共用。
 @immutable

@@ -17,10 +17,12 @@ class _ShortcutTextFieldHost extends ConsumerStatefulWidget {
   const _ShortcutTextFieldHost({
     required this.kind,
     required this.onClose,
+    this.body,
     this.onNext,
   });
 
   final _RegistrationKind kind;
+  final Widget? body;
   final VoidCallback onClose;
   final VoidCallback? onNext;
 
@@ -91,7 +93,9 @@ class _ShortcutTextFieldHostState
 
   @override
   Widget build(BuildContext context) {
-    return const FluxScaffold(body: FluxTextField(autofocus: true));
+    return FluxScaffold(
+      body: widget.body ?? const FluxTextField(autofocus: true),
+    );
   }
 }
 
@@ -99,6 +103,7 @@ Future<void> _pumpShortcutHost(
   WidgetTester tester, {
   required _RegistrationKind kind,
   required VoidCallback onClose,
+  Widget? body,
   VoidCallback? onNext,
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -115,6 +120,7 @@ Future<void> _pumpShortcutHost(
           home: _ShortcutTextFieldHost(
             kind: kind,
             onClose: onClose,
+            body: body,
             onNext: onNext,
           ),
         ),
@@ -127,6 +133,29 @@ Future<void> _pumpShortcutHost(
 void main() {
   setUp(() => PlatformUtils.debugDesktopOverride = true);
   tearDown(() => PlatformUtils.debugDesktopOverride = null);
+
+  testWidgets('原位编辑时 Esc 只退出编辑，不触发外层快捷键', (tester) async {
+    var pageCloses = 0;
+    var cancels = 0;
+    await _pumpShortcutHost(
+      tester,
+      kind: _RegistrationKind.detailScope,
+      onClose: () => pageCloses++,
+      body: FluxInlineTextEditor(
+        initialValue: '旧名称',
+        label: '名称',
+        saveLabel: '保存',
+        cancelLabel: '取消',
+        onSave: (_) async => true,
+        onClose: () => cancels++,
+      ),
+    );
+    await tester.enterText(find.byType(EditableText), '未保存');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(cancels, 1);
+    expect(pageCloses, 0);
+  });
 
   testWidgets('搜索页文本框聚焦时 Esc 仍关闭搜索页', (tester) async {
     var closeCalls = 0;

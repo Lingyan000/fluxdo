@@ -2,6 +2,7 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart' show LocalEscapeGuard;
 import 'package:fluxdo_render/editor.dart' show FluxdoEditor;
 
 import '../models/shortcut_binding.dart';
@@ -18,28 +19,9 @@ import 'esc_fallback_observer.dart';
 import 'notification/notification_quick_panel.dart';
 import 'shortcut_help_overlay.dart';
 
+export 'package:flux_ui/flux_ui.dart' show LocalEscapeGuard;
+
 enum _ShortcutSurfaceDispatch { pass, handled, blocked }
-
-/// 局部 Escape 消费守卫：包裹拥有独立 Esc 关闭语义的子树（如编辑器的补全浮层、
-/// 链接工具条、对象选中态、代码块/表格编辑态）。
-///
-/// 桌面端 [KeyboardShortcutHandler] 挂在 `HardwareKeyboard` 级别，触发早于
-/// `Focus.onKeyEvent`。当当前焦点位于本守卫子树内且 [canHandle] 返回 true 时，
-/// 全局快捷键放行本次 `Escape`，交由焦点管线内到外单次消费，避免一次 Esc 直接
-/// 关掉整个页面或触发双重消费。
-class LocalEscapeGuard extends StatelessWidget {
-  const LocalEscapeGuard({
-    super.key,
-    required this.canHandle,
-    required this.child,
-  });
-
-  final bool Function() canHandle;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => child;
-}
 
 /// 全局键盘快捷键处理器
 ///

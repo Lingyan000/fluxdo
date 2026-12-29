@@ -61,12 +61,20 @@ class FluxInputDecorator extends StatelessWidget {
         : fill;
     final labelText = d.labelText;
     final hasLabel = labelText != null && labelText.isNotEmpty;
+    final behavior =
+        d.floatingLabelBehavior == FluxLabelBehavior.inside &&
+            (expands || multiline)
+        ? FluxLabelBehavior.auto
+        : d.floatingLabelBehavior;
+    final inside = hasLabel && behavior == FluxLabelBehavior.inside;
     final floatLabel =
         hasLabel &&
-        switch (d.floatingLabelBehavior) {
+        switch (behavior) {
           FluxLabelBehavior.always => true,
           FluxLabelBehavior.auto => isFocused || !isEmpty,
           FluxLabelBehavior.never => false,
+          FluxLabelBehavior.inside =>
+            !isEmpty || (isFocused && (d.hintText?.isNotEmpty ?? false)),
         };
     final inlineLabel = hasLabel && !floatLabel && isEmpty;
     final font = style ?? theme.text.rowTitle;
@@ -112,6 +120,39 @@ class FluxInputDecorator extends StatelessWidget {
           ),
         );
     final showHint = isEmpty && !inlineLabel && d.hintText != null;
+    // 框内标签沿用主题的静止文字色。聚焦由光标、描边提示，保留错误和禁用色。
+    final labelStyle = WidgetStateProperty.resolveAs<TextStyle?>(
+      d.floatingLabelStyle,
+      inside
+          ? (states.toSet()
+              ..remove(WidgetState.focused)
+              ..remove(WidgetState.hovered))
+          : states,
+    );
+    final labelColor = !d.enabled
+        ? colors.disabled
+        : d.errorText != null
+        ? colors.danger
+        : isFocused && !inside
+        ? colors.selected
+        : colors.secondary;
+    final input = Stack(
+      alignment: AlignmentDirectional(-1, align),
+      fit: expands ? StackFit.expand : StackFit.loose,
+      children: [
+        SizedBox(width: double.infinity, child: child),
+        if (showHint)
+          IgnorePointer(
+            child: Text(
+              d.hintText!,
+              style: font.copyWith(color: colors.secondary).merge(d.hintStyle),
+              textAlign: textAlign,
+              maxLines: d.hintMaxLines ?? (multiline ? null : 1),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+    );
     final row = ConstrainedBox(
       constraints: BoxConstraints(
         minHeight: dense ? 0 : theme.density.minTarget,
@@ -131,25 +172,22 @@ class FluxInputDecorator extends StatelessWidget {
                 d.suffixText == null ? padEnd : FluxSpacing.small,
                 pad.bottom,
               ),
-              child: Stack(
-                alignment: AlignmentDirectional(-1, align),
-                fit: expands ? StackFit.expand : StackFit.loose,
-                children: [
-                  SizedBox(width: double.infinity, child: child),
-                  if (showHint)
-                    IgnorePointer(
-                      child: Text(
-                        d.hintText!,
-                        style: font
-                            .copyWith(color: colors.secondary)
-                            .merge(d.hintStyle),
-                        textAlign: textAlign,
-                        maxLines: d.hintMaxLines ?? (multiline ? null : 1),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
+              child: inside
+                  ? _InsideLabel(
+                      text: labelText,
+                      raised: floatLabel,
+                      padding: pad,
+                      style: font
+                          .copyWith(
+                            fontSize: 17,
+                            height: 1.25,
+                            fontWeight: FontWeight.w500,
+                            color: labelColor,
+                          )
+                          .merge(labelStyle),
+                      child: input,
+                    )
+                  : input,
             ),
           ),
           // 尾缀属于内容，末端留白应在计数或单位之后。
@@ -168,18 +206,7 @@ class FluxInputDecorator extends StatelessWidget {
         ],
       ),
     );
-    final labelStyle = WidgetStateProperty.resolveAs<TextStyle?>(
-      d.floatingLabelStyle,
-      states,
-    );
-    final labelColor = !d.enabled
-        ? colors.disabled
-        : d.errorText != null
-        ? colors.danger
-        : isFocused
-        ? colors.selected
-        : colors.secondary;
-    final label = hasLabel
+    final label = hasLabel && !inside
         ? IgnorePointer(
             child: Opacity(
               opacity: floatLabel || inlineLabel ? 1 : 0,
@@ -205,8 +232,8 @@ class FluxInputDecorator extends StatelessWidget {
       body: body,
       label: label,
     );
-    final panel = !hasLabel || isReducedMotionEnabled(context)
-        ? field(floatLabel ? 1 : 0, row)
+    final panel = label == null || isReducedMotionEnabled(context)
+        ? field(floatLabel && !inside ? 1 : 0, row)
         : TweenAnimationBuilder<double>(
             duration: FluxMotion.controlDuration,
             curve: FluxMotion.controlCurve,
@@ -251,6 +278,68 @@ class FluxInputDecorator extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 标签、正文共用前后缀之间的宽度。只移动文字，前后缀和外框不随输入跳动。
+class _InsideLabel extends StatelessWidget {
+  const _InsideLabel({
+    required this.text,
+    required this.raised,
+    required this.padding,
+    required this.style,
+    required this.child,
+  });
+
+  final String text;
+  final bool raised;
+  final EdgeInsets padding;
+  final TextStyle style;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final shift = MediaQuery.textScalerOf(context).scale(8);
+    // 放大字体时给上下两行同时留出空间，空值和有值共用相同高度。
+    final room = shift + FluxSpacing.small;
+    return Padding(
+      padding: EdgeInsets.only(
+        top: math.max(0, room - padding.top),
+        bottom: math.max(0, room - padding.bottom),
+      ),
+      child: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          IgnorePointer(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: raised ? 1.0 : 0.0),
+              curve: FluxMotion.controlCurve,
+              duration: isReducedMotionEnabled(context)
+                  ? Duration.zero
+                  : FluxMotion.controlDuration,
+              builder: (context, t, label) => Transform.translate(
+                offset: Offset(0, -shift * t),
+                child: Transform.scale(
+                  alignment: AlignmentDirectional.topStart,
+                  scale: lerpDouble(1, 10 / 17, t)!,
+                  child: label,
+                ),
+              ),
+              child: Text(
+                text,
+                style: style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          Transform.translate(
+            offset: Offset(0, raised ? shift : 0),
+            child: child,
+          ),
+        ],
+      ),
     );
   }
 }

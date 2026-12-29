@@ -38,7 +38,117 @@ Widget host(
 );
 
 void main() {
+  testWidgets('框内标签只在输入后缩小，聚焦不染色，清空后回到原位', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    const resting = Color(0xff768192);
+    const accent = Color(0xff3460e5);
+    const error = Color(0xffc93721);
+    const disabled = Color(0xff969799);
+    Widget field({bool enabled = true, String? errorText}) => host(
+      FluxTextField(
+        controller: controller,
+        enabled: enabled,
+        decoration: FluxInputDecoration(
+          floatingLabelBehavior: FluxLabelBehavior.inside,
+          labelText: '用户名',
+          errorText: errorText,
+          floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+            (states) => TextStyle(
+              color: states.contains(WidgetState.disabled)
+                  ? disabled
+                  : states.contains(WidgetState.error)
+                  ? error
+                  : states.contains(WidgetState.focused)
+                  ? accent
+                  : resting,
+            ),
+          ),
+        ),
+      ),
+    );
+    final label = find.text('用户名');
+    final editor = find.byType(EditableText);
+    final surface = find.byType(FluxTextField);
+    Color? labelColor() => tester.widget<Text>(label).style?.color;
+    await tester.pumpWidget(field());
+    final initial = tester.getRect(label);
+    final bounds = tester.getRect(surface);
+    final state = tester.state<EditableTextState>(editor);
+    expect(labelColor(), resting);
+    await tester.tap(editor);
+    await tester.pumpAndSettle();
+    expect(labelColor(), resting);
+    expect(tester.getRect(label), initial);
+    controller.value = const TextEditingValue(
+      text: 'moon',
+      selection: TextSelection.collapsed(offset: 4),
+      composing: TextRange(start: 0, end: 4),
+    );
+    await tester.pumpAndSettle();
+    final raised = tester.getRect(label);
+    expect(raised.height / initial.height, closeTo(10 / 17, .01));
+    expect(raised.top, greaterThan(bounds.top));
+    expect(raised.bottom, lessThanOrEqualTo(tester.getTopLeft(editor).dy));
+    expect(tester.getRect(surface), bounds);
+    expect(labelColor(), resting);
+    expect(tester.state<EditableTextState>(editor), same(state));
+    expect(controller.value.composing, const TextRange(start: 0, end: 4));
+    controller.clear();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(label), initial);
+    await tester.pumpWidget(field(errorText: '不能为空'));
+    expect(labelColor(), error);
+    await tester.pumpWidget(field(enabled: false));
+    expect(labelColor(), disabled);
+  });
+
   for (final direction in TextDirection.values) {
+    testWidgets('框内标签给示例和尾部按钮留出空间，减弱动态时立即就位 $direction', (tester) async {
+      const suffix = ValueKey('toggle');
+      await tester.pumpWidget(
+        host(
+          MediaQuery(
+            data: const MediaQueryData(
+              textScaler: TextScaler.linear(1.6),
+              disableAnimations: true,
+            ),
+            child: const FluxTextField(
+              decoration: FluxInputDecoration(
+                floatingLabelBehavior: FluxLabelBehavior.inside,
+                labelText: '地址',
+                hintText: 'https://',
+                suffixIcon: SizedBox.square(key: suffix, dimension: 20),
+              ),
+            ),
+          ),
+          direction: direction,
+          width: 270,
+        ),
+      );
+      final field = find.byType(FluxTextField);
+      final label = find.text('地址');
+      final bounds = tester.getRect(field);
+      final icon = tester.getRect(find.byKey(suffix));
+      expect(find.text('https://'), findsNothing);
+      // 标签忽略指针，验证在其文本范围按下时能命中下方的编辑器。
+      await tester.tapAt(tester.getCenter(label));
+      await tester.pump();
+      final raised = tester.getRect(label);
+      final hint = tester.getRect(find.text('https://'));
+      expect(tester.getRect(field), bounds);
+      expect(raised.top, greaterThan(bounds.top));
+      expect(raised.bottom, lessThanOrEqualTo(hint.top));
+      expect(hint.bottom, lessThan(bounds.bottom));
+      expect(raised.overlaps(icon), isFalse);
+      expect(tester.getRect(find.byKey(suffix)), icon);
+      if (direction == TextDirection.ltr) {
+        expect(raised.left, closeTo(hint.left, .1));
+      } else {
+        expect(raised.right, closeTo(hint.right, .1));
+      }
+    });
+
     testWidgets('搜索栏起始留白可唤起输入，图标间距随方向翻转 $direction', (tester) async {
       const icon = ValueKey('searchIcon');
       await tester.pumpWidget(
