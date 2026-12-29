@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show TapDragDownDetails;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -124,6 +125,13 @@ class _InputGestures extends TextSelectionGestureDetectorBuilder {
   final _FieldState owner;
 
   @override
+  void onTapDown(TapDragDownDetails details) {
+    super.onTapDown(details);
+    // 从触摸切到鼠标时，点在原光标处也要收起手柄。
+    if (!shouldShowSelectionHandles) owner._showHandles(false);
+  }
+
+  @override
   void onSecondaryTapDown(TapDownDetails details) {
     super.onSecondaryTapDown(details);
     // 右击已有选区时 Flutter 会沿用原选区，不一定触发 onSelectionChanged。
@@ -234,8 +242,12 @@ class _FieldState extends State<FluxTextField>
   }
 
   void _onSelection(TextSelection selection, SelectionChangedCause? cause) {
+    // 桌面聚焦时自动全选没有手势来源。保留已有触摸手柄，不凭空创建。
     final visible =
         _gestures.shouldShowSelectionHandles &&
+        (cause != null ||
+            _handles ||
+            !FluxTheme.of(context).platform.isDesktopPlatform) &&
         cause != SelectionChangedCause.keyboard &&
         cause != SelectionChangedCause.stylusHandwriting &&
         (!widget.readOnly || !selection.isCollapsed) &&
