@@ -1,7 +1,9 @@
 /// Callout 属性对话框:headerMarkdown 组装 + 对话框交互返回 spec。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -38,11 +40,11 @@ void main() {
 
   testWidgets('对话框:改类型/标题/折叠态后确定返回 spec', (tester) async {
     CalloutSpec? result;
-    await tester.pumpWidget(await _scoped(MaterialApp(
-      home: Scaffold(
+    await tester.pumpWidget(await _scoped(AppWindow(
+      home: FluxScaffold(
         body: Builder(
           builder: (ctx) => Center(
-            child: ElevatedButton(
+            child: FluxButton(
               onPressed: () async {
                 result = await showCalloutEditDialog(ctx);
               },
@@ -55,9 +57,9 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'warning'));
+    await tester.tap(find.widgetWithText(FluxChoiceChip, 'warning'));
     await tester.pump();
-    await tester.enterText(find.byType(TextField), '注意事项');
+    await tester.enterText(find.byType(FluxTextField), '注意事项');
     await tester.tap(find.text('可折叠'));
     await tester.pump();
     await tester.tap(find.text('确定'));
@@ -72,11 +74,11 @@ void main() {
 
   testWidgets('清单外自定义类型保留为候选且默认选中', (tester) async {
     CalloutSpec? result;
-    await tester.pumpWidget(await _scoped(MaterialApp(
-      home: Scaffold(
+    await tester.pumpWidget(await _scoped(AppWindow(
+      home: FluxScaffold(
         body: Builder(
           builder: (ctx) => Center(
-            child: ElevatedButton(
+            child: FluxButton(
               onPressed: () async {
                 result = await showCalloutEditDialog(ctx,
                     type: 'mycustom', title: 'T', foldable: false);
@@ -90,7 +92,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     final chip = tester
-        .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'mycustom'));
+        .widget<FluxChoiceChip>(find.widgetWithText(FluxChoiceChip, 'mycustom'));
     expect(chip.selected, isTrue);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();

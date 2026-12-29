@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 节日图案：按 24×24 栅格设计的线稿，描边粗细与 Material Symbols 一致，
 /// 颜色取主题（描边强调色、浅色填充、点缀第三色），明暗主题下都协调。
@@ -25,7 +26,7 @@ class FestivalMotif extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(

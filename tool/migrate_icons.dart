@@ -12,7 +12,7 @@
 //   delete_outline → delete、error_outline → error、info_outline → info ……
 //
 // import 处理：若文件含 `Icons.` 且没有 material_symbols_icons import，
-//   在第一个 `import 'package:material_ui/material_ui.dart';` 之后追加。
+//   在第一个 `import 'package:flutter/widgets.dart';` 之后追加。
 //
 // 用法：
 //   dart run tool/migrate_icons.dart            # dry-run，仅打印影响面
@@ -21,7 +21,7 @@
 
 import 'dart:io';
 
-const _materialImport = "import 'package:material_ui/material_ui.dart';";
+const _widgetsImport = "import 'package:flutter/widgets.dart';";
 const _symbolsImport =
     "import 'package:material_symbols_icons/symbols.dart';";
 
@@ -119,11 +119,11 @@ void main(List<String> args) async {
 
     if (newSrc == src) continue;
 
-    // 注入 import（在第一个 material.dart import 之后）
+    // 注入 import（在第一个 widgets.dart import 之后）
     if (!newSrc.contains('material_symbols_icons/symbols.dart')) {
-      final idx = newSrc.indexOf(_materialImport);
+      final idx = newSrc.indexOf(_widgetsImport);
       if (idx >= 0) {
-        final insertAt = idx + _materialImport.length;
+        final insertAt = idx + _widgetsImport.length;
         newSrc =
             '${newSrc.substring(0, insertAt)}\n$_symbolsImport${newSrc.substring(insertAt)}';
       } else {

@@ -1,8 +1,9 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/apk_update_provider.dart';
@@ -73,7 +74,7 @@ void main() {
   testWidgets('启用安装会话，系统报告成功前不会把下载结束当作更新完成', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     await tester.runAsync(() async {
@@ -103,7 +104,7 @@ void main() {
   testWidgets('安装失败保留系统错误信息并结束状态流，允许用户重试', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     await tester.runAsync(() async {
@@ -128,7 +129,7 @@ void main() {
   testWidgets('正在执行和安装失败使用不同的状态码', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     await tester.runAsync(() async {
@@ -147,7 +148,7 @@ void main() {
   testWidgets('取消下载会通知原生停止，取消后不会报告安装完成', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     await tester.runAsync(() async {
@@ -167,7 +168,7 @@ void main() {
   testWidgets('取消 Dart 订阅会释放原生事件通道', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     await tester.runAsync(() async {
@@ -183,7 +184,7 @@ void main() {
   testWidgets('ApkAsset 自带 sha256 时直接透传给原生且不额外请求校验文件', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     const digest =
@@ -251,7 +252,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const SizedBox()),
       ),
     );
     await tester.runAsync(() async {

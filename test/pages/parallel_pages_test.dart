@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/pages/search_page.dart';
 import 'package:fluxdo/pages/settings_page.dart';
 
 Widget _layoutProbe(Size size) {
-  return MaterialApp(
+  return AppWindow(
     home: MediaQuery(
       data: MediaQueryData(size: size),
       child: Builder(

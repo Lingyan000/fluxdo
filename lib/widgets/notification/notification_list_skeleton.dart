@@ -1,17 +1,27 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../common/skeleton.dart';
 import '../user/activity_card_layout.dart';
 
 /// 通知列表骨架屏（快捷面板、通知弹窗），与 NotificationItem 同构
 class NotificationListSkeleton extends StatelessWidget {
-  const NotificationListSkeleton({super.key});
+  const NotificationListSkeleton({
+    super.key,
+    this.controller,
+    this.topInset = 0,
+  });
+
+  final ScrollController? controller;
+  final double topInset;
 
   @override
   Widget build(BuildContext context) {
     return Skeleton(
       child: ListView.builder(
-        padding: EdgeInsets.zero,
+        controller: controller,
+        primary: false,
+        padding: EdgeInsets.only(top: topInset),
         itemCount: 10,
         itemBuilder: (context, index) => const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -51,7 +61,7 @@ class _NotificationContentSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final baseFontSize = theme.textTheme.bodyMedium!.fontSize!;
     final metaHeight = scaler.scale(baseFontSize - 1) * 1.4;

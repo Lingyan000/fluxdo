@@ -3,7 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,11 +50,11 @@ void main() {
         child: ProviderScope(
           overrides: [topicTrackingStateProvider.overrideWith(_Tracking.new)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               debugShowCheckedModeBanner: false,
-              theme: ThemeData(fontFamily: preview.isEmpty ? null : 'MiSans'),
+              theme: FluxThemeData.standard(fontFamily: preview.isEmpty ? null : 'MiSans'),
               navigatorKey: navigatorKey,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: Padding(
                   padding: const EdgeInsets.only(top: 60, left: 16),
                   child: Align(
@@ -88,7 +89,9 @@ void main() {
     final title = find.descendant(of: entry, matching: find.byType(Text)).first;
     final arrow = find.descendant(
       of: entry,
-      matching: find.byType(AnimatedRotation),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is AppIcon && widget.icon == AppIcons.unfold,
+      ),
     );
 
     Future<int> titlePixels([String? name]) async =>
@@ -127,20 +130,21 @@ void main() {
           }
         }))!;
 
+    final restingColor = tester.widget<AppIcon>(arrow).color;
     final restingPixels = await titlePixels('rest');
     expect(restingPixels, greaterThan(0));
     await tester.tap(entry);
     await tester.pumpAndSettle();
     expect(await titlePixels('open'), greaterThanOrEqualTo(restingPixels));
-    expect(tester.widget<AnimatedRotation>(arrow).turns, .5);
-    await tester.tap(find.byType(ExpandablePopupMenuEntry<Object>));
+    expect(tester.widget<AppIcon>(arrow).color, isNot(restingColor));
+    await tester.tap(find.byType(FluxSubmenuEntry<Object>));
     await tester.pumpAndSettle();
     expect(await titlePixels('submenu'), greaterThanOrEqualTo(restingPixels));
     await tester.tap(find.text(TopicSortOrder.likes.label));
     await tester.pump();
     expect(order, TopicSortOrder.likes);
     expect(calls, 1);
-    expect(tester.widget<AnimatedRotation>(arrow).turns, 0);
+    expect(tester.widget<AppIcon>(arrow).color, restingColor);
     for (var elapsed = 0; elapsed <= 272; elapsed += 16) {
       expect(
         await titlePixels('close-${elapsed.toString().padLeft(3, '0')}'),
@@ -164,7 +168,7 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(await titlePixels(), restingPixels);
-    expect(tester.widget<AnimatedRotation>(arrow).turns, 0);
+    expect(tester.widget<AppIcon>(arrow).color, restingColor);
     expect(calls, 1);
     expect(tester.takeException(), isNull);
     debugDisableShadows = originalShadows;

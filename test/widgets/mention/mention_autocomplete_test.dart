@@ -1,6 +1,8 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/mention_user.dart';
 import 'package:fluxdo/widgets/mention/mention_autocomplete.dart';
@@ -15,17 +17,16 @@ void main() {
       final focus = FocusNode();
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context)
                   .copyWith(textScaler: TextScaler.linear(scale)),
               child: child!,
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Center(
                 child: SizedBox(
                   width: 360,
@@ -45,7 +46,7 @@ void main() {
                         MentionGroup(name: 'staff', fullName: '社区团队'),
                       ],
                     ),
-                    child: TextField(
+                    child: FluxTextField(
                       controller: controller,
                       focusNode: focus,
                       maxLines: 3,
@@ -57,7 +58,7 @@ void main() {
           ),
         ),
       );
-      await tester.enterText(find.byType(TextField), '@');
+      await tester.enterText(find.byType(FluxTextField), '@');
       await tester.pump(const Duration(milliseconds: 10));
       await tester.pumpAndSettle();
       final list = find.byType(MentionCandidateList);
@@ -69,7 +70,7 @@ void main() {
 
       void expectVisible(String text) {
         final row = find
-            .ancestor(of: find.text(text), matching: find.byType(InkWell))
+            .ancestor(of: find.text(text), matching: find.byType(FluxPressable))
             .first;
         final rect = tester.getRect(row);
         final viewport = tester.getRect(list);
@@ -102,7 +103,7 @@ void main() {
       expect(controller.text, '@user_0 ');
       expect(list, findsNothing);
 
-      await tester.enterText(find.byType(TextField), '@s');
+      await tester.enterText(find.byType(FluxTextField), '@s');
       await tester.pump(const Duration(milliseconds: 10));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -177,12 +178,11 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: Center(
               child: SizedBox(
                 width: 360,
@@ -202,7 +202,7 @@ void main() {
                       ],
                     );
                   },
-                  child: TextField(
+                  child: FluxTextField(
                     controller: controller,
                     focusNode: focus,
                     maxLines: 3,
@@ -216,7 +216,7 @@ void main() {
     );
 
     // 1. 中文昵称触发搜索
-    await tester.enterText(find.byType(TextField), '@张三');
+    await tester.enterText(find.byType(FluxTextField), '@张三');
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pumpAndSettle();
     expect(queriedTerms, contains('张三'));
@@ -228,23 +228,23 @@ void main() {
     expect(controller.text, '@zhangsan ');
     queriedTerms.clear();
 
-    await tester.enterText(find.byType(TextField), '@zhangsan 你好');
+    await tester.enterText(find.byType(FluxTextField), '@zhangsan 你好');
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pumpAndSettle();
     expect(queriedTerms, isEmpty);
     expect(find.byType(MentionCandidateList), findsNothing);
 
     // 3. 活跃会话内输入带空格昵称 @John → @John  → @John D
-    await tester.enterText(find.byType(TextField), '@John');
+    await tester.enterText(find.byType(FluxTextField), '@John');
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pumpAndSettle();
     expect(queriedTerms.last, 'John');
 
-    await tester.enterText(find.byType(TextField), '@John ');
+    await tester.enterText(find.byType(FluxTextField), '@John ');
     await tester.pump(const Duration(milliseconds: 20));
     expect(find.byType(MentionCandidateList), findsNothing);
 
-    await tester.enterText(find.byType(TextField), '@John D');
+    await tester.enterText(find.byType(FluxTextField), '@John D');
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pumpAndSettle();
     expect(queriedTerms.last, 'John D');

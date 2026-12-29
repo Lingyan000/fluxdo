@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'font_awesome_helper.dart';
 
@@ -47,6 +48,6 @@ class TagIconList {
     if (clean.length == 6) {
       return Color(int.parse('0xFF$clean'));
     }
-    return Colors.grey;
+    return FluxSwatches.grey;
   }
 }

@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -101,8 +103,7 @@ Future<void> _pumpDialog(
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        child: AppWindow(
           supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
@@ -110,8 +111,9 @@ Future<void> _pumpDialog(
             child: child!,
           ),
           home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
+            builder: (context) => FluxScaffold(
+              body: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => open(context),
                 child: const Text('打开'),
               ),

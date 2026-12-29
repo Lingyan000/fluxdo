@@ -4,19 +4,22 @@ import 'dart:ui' as ui;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+
+import '../../helpers/button_group_finder.dart';
 
 const _items = [
-  M3eButtonGroupItem(
+  FluxButtonGroupItem(
     value: 0,
     label: Text('发现应用'),
     icon: Icon(Symbols.explore_rounded),
   ),
-  M3eButtonGroupItem(
+  FluxButtonGroupItem(
     value: 1,
     label: Text('已收藏'),
     icon: Icon(Symbols.bookmark_rounded),
@@ -29,7 +32,7 @@ void main() {
     bool reduced = false,
     TextDirection direction = TextDirection.ltr,
     double scale = 1,
-  }) => MaterialApp(
+  }) => AppWindow(
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(
         disableAnimations: reduced,
@@ -37,19 +40,17 @@ void main() {
       ),
       child: Directionality(textDirection: direction, child: child!),
     ),
-    home: Scaffold(body: Center(child: child)),
+    home: FluxScaffold(body: Center(child: child)),
   );
 
-  Finder buttons() => find.descendant(
-    of: find.byType(M3eButtonGroup<int>),
-    matching: find.byType(Material),
-  );
+  Finder buttons() => buttonGroupSurfaces(find.byType(FluxButtonGroup<int>));
 
   Future<void> dragControlInPager(
     WidgetTester tester,
     Widget control,
-    Finder target,
-  ) async {
+    Finder target, {
+    bool allowPageDrag = false,
+  }) async {
     tester.view.gestureSettings = ui.GestureSettings(
       physicalTouchSlop: 8 * tester.view.devicePixelRatio,
     );
@@ -71,8 +72,9 @@ void main() {
     await drag.moveBy(const Offset(-5, 0));
     await drag.moveBy(const Offset(-6, 0));
     await drag.moveBy(const Offset(-40, 0));
+    if (allowPageDrag) await drag.moveBy(const Offset(-80, 0));
     await tester.pump();
-    expect(pages.page, 0);
+    expect(pages.page, allowPageDrag ? greaterThan(0) : equals(0));
     await drag.up();
     await tester.pumpAndSettle();
     expect(pages.page, 0);
@@ -82,22 +84,24 @@ void main() {
     final changes = <bool>[];
     await dragControlInPager(
       tester,
-      M3eSwitch(value: true, onChanged: changes.add),
-      find.byType(M3eSwitch),
+      FluxSwitch(value: true, onChanged: changes.add),
+      find.byType(FluxSwitch),
     );
     expect(changes, [false]);
   });
 
-  testWidgets('小触摸阈值下慢拖固定按钮组取消点选并保留当前页', (tester) async {
+  testWidgets('小触摸阈值下慢拖固定按钮组交给分页，短拖回落后仍可点选', (tester) async {
     final selections = <int>[];
     await dragControlInPager(
       tester,
-      M3eButtonGroup<int>(
+      FluxButtonGroup<int>.connected(
+        minTargetHeight: 0,
         items: _items,
         selected: 0,
         onSelected: selections.add,
       ),
       find.text('已收藏'),
+      allowPageDrag: true,
     );
     expect(selections, isEmpty);
     await tester.tap(find.text('已收藏'));
@@ -116,8 +120,9 @@ void main() {
           children: [
             const SizedBox(height: 80),
             Center(
-              child: M3eElasticPress(
-                child: FilledButton.tonal(
+              child: FluxElasticPress(
+                child: FluxButton(
+                  variant: FluxButtonVariant.tonal,
                   onPressed: () => taps++,
                   onLongPress: () => holds++,
                   child: const Text('Action'),
@@ -148,7 +153,7 @@ void main() {
     expect([taps, holds], [1, 1]);
   });
 
-  testWidgets('联排按钮选中时渐变颜色与圆角，按压只改变绘制尺寸，取消后复原', (tester) async {
+  testWidgets('联排按钮选中时渐变颜色与圆角，按压只收内角，取消后复原', (tester) async {
     var selected = 0;
     var calls = 0;
     await tester.pumpWidget(
@@ -156,7 +161,8 @@ void main() {
         StatefulBuilder(
           builder: (context, update) => SizedBox(
             width: 358,
-            child: M3eButtonGroup<int>(
+            child: FluxButtonGroup<int>.connected(
+              minTargetHeight: 0,
               items: _items,
               selected: selected,
               onSelected: (value) => update(() {
@@ -168,7 +174,7 @@ void main() {
         ),
       ),
     );
-    final originalSize = tester.getSize(find.byType(M3eButtonGroup<int>));
+    final originalSize = tester.getSize(find.byType(FluxButtonGroup<int>));
     expect(originalSize.height, lessThanOrEqualTo(42));
     final before = tester.getRect(buttons().last);
     final neighbor = tester.getRect(buttons().first);
@@ -177,31 +183,36 @@ void main() {
     );
     await tester.pump(kPressTimeout);
     await tester.pump(const Duration(milliseconds: 160));
-    expect(tester.getRect(buttons().last).width, greaterThan(before.width));
+    expect(tester.getRect(buttons().last), before);
+    final pressed = buttonGroupDecoration(tester, buttons().last);
+    final corners = (pressed.shape as RoundedSuperellipseBorder).borderRadius
+        .resolve(TextDirection.ltr);
+    expect(corners.topLeft.x, inInclusiveRange(4, 5));
+    expect(corners.topRight.x, 24);
     expect(tester.getRect(buttons().first), neighbor);
-    expect(tester.getSize(find.byType(M3eButtonGroup<int>)), originalSize);
+    expect(tester.getSize(find.byType(FluxButtonGroup<int>)), originalSize);
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(calls, 0);
     expect(tester.getRect(buttons().last).width, closeTo(before.width, .05));
 
-    final initial = tester.widget<Material>(buttons().last).color!;
+    final initial = buttonGroupDecoration(tester, buttons().last).color!;
     await tester.tap(find.text('已收藏'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
-    final middle = tester.widget<Material>(buttons().last);
-    final scheme = Theme.of(tester.element(buttons().last)).colorScheme;
+    final middle = buttonGroupDecoration(tester, buttons().last);
+    final scheme = FluxTheme.of(tester.element(buttons().last)).colorScheme;
     expect(middle.color, isNot(initial));
     expect(middle.color, isNot(scheme.primary));
-    final middleShape = middle.shape! as RoundedSuperellipseBorder;
+    final middleShape = middle.shape as RoundedSuperellipseBorder;
     expect(
       middleShape.borderRadius.resolve(TextDirection.ltr).topLeft.x,
       greaterThan(8),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<Material>(buttons().last).color, scheme.primary);
+    expect(buttonGroupDecoration(tester, buttons().last).color, scheme.primary);
     expect(calls, 1);
-    expect(tester.getSize(find.byType(M3eButtonGroup<int>)), originalSize);
+    expect(tester.getSize(find.byType(FluxButtonGroup<int>)), originalSize);
   });
 
   testWidgets('联排按钮保留键盘激活和选中语义，RTL、大字体和关闭动效不溢出', (tester) async {
@@ -212,7 +223,8 @@ void main() {
         StatefulBuilder(
           builder: (context, update) => SizedBox(
             width: 260,
-            child: M3eButtonGroup<int>(
+            child: FluxButtonGroup<int>.connected(
+              minTargetHeight: 0,
               items: _items,
               selected: selected,
               onSelected: (value) => update(() => selected = value),
@@ -240,14 +252,15 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('联排按钮随触摸和鼠标拖动双轴拉伸，反向连续且松开回弹', (tester) async {
+  testWidgets('联排按钮触摸或鼠标拖动时保持原位，反向拖回也不误触', (tester) async {
     for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
       var calls = 0;
       await tester.pumpWidget(
         host(
           SizedBox(
             width: 358,
-            child: M3eButtonGroup<int>(
+            child: FluxButtonGroup<int>.connected(
+              minTargetHeight: 0,
               items: _items,
               selected: 0,
               onSelected: (_) => calls++,
@@ -258,40 +271,25 @@ void main() {
       await tester.pumpAndSettle();
       final rest = tester.getRect(buttons().last);
       final neighbor = tester.getRect(buttons().first);
-      final groupSize = tester.getSize(find.byType(M3eButtonGroup<int>));
+      final groupSize = tester.getSize(find.byType(FluxButtonGroup<int>));
       final gesture = await tester.startGesture(rest.center, kind: kind);
       await tester.pumpAndSettle();
-      final pressed = tester.getRect(buttons().last);
-
-      await gesture.moveBy(const Offset(60, 0));
-      await tester.pumpAndSettle();
-      final right = tester.getRect(buttons().last);
-      expect(right.center.dx, greaterThan(pressed.center.dx + 3));
-      expect(right.width, greaterThan(pressed.width + 2));
-      expect(right.height, closeTo(pressed.height, .05));
-      expect(calls, 0);
-
-      await gesture.moveTo(rest.center + const Offset(-60, 32));
-      await tester.pump();
-      // 改变目标的这一帧不跳位，弹簧延续原来的位置和速度。
-      expect(tester.getRect(buttons().last), right);
-      await tester.pumpAndSettle();
-      final diagonal = tester.getRect(buttons().last);
-      expect(diagonal.center.dx, lessThan(rest.center.dx - 3));
-      expect(diagonal.center.dy, greaterThan(rest.center.dy + 3));
-      expect(diagonal.height, greaterThan(pressed.height + 1));
-
-      await gesture.moveTo(rest.center + const Offset(1000, 1000));
-      await tester.pumpAndSettle();
-      final far = tester.getRect(buttons().last);
-      expect(far.center.dx - rest.center.dx, lessThan(rest.height / 4));
-      expect(far.center.dy - rest.center.dy, lessThan(rest.height / 4));
-      expect(tester.getRect(buttons().first), neighbor);
-      expect(tester.getSize(find.byType(M3eButtonGroup<int>)), groupSize);
-
+      for (final offset in const [
+        Offset(60, 0),
+        Offset(-60, 32),
+        Offset(1000, 1000),
+        Offset.zero,
+      ]) {
+        await gesture.moveTo(rest.center + offset);
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(tester.getRect(buttons().last), rest);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(buttons().last), rest);
+        expect(tester.getRect(buttons().first), neighbor);
+        expect(tester.getSize(find.byType(FluxButtonGroup<int>)), groupSize);
+        expect(calls, 0);
+      }
       await gesture.up();
-      await tester.pump();
-      expect(tester.getRect(buttons().last), far);
       await tester.pumpAndSettle();
       expect(tester.getRect(buttons().last), rest);
       expect(calls, 0);
@@ -304,18 +302,19 @@ void main() {
     }
   });
 
-  testWidgets('三项按钮组逐项拖过邻项时只形变起手按钮，LTR 与 RTL 一致', (tester) async {
+  testWidgets('三项按钮组逐项拖过邻项时均不形变，LTR 与 RTL 一致', (tester) async {
     for (final direction in TextDirection.values) {
       var calls = 0;
       await tester.pumpWidget(
         host(
           SizedBox(
             width: 358,
-            child: M3eButtonGroup<int>(
+            child: FluxButtonGroup<int>.connected(
+              minTargetHeight: 0,
               items: const [
-                M3eButtonGroupItem(value: 0, label: Text('规则')),
-                M3eButtonGroupItem(value: 1, label: Text('全局')),
-                M3eButtonGroupItem(value: 2, label: Text('直连')),
+                FluxButtonGroupItem(value: 0, label: Text('规则')),
+                FluxButtonGroupItem(value: 1, label: Text('全局')),
+                FluxButtonGroupItem(value: 2, label: Text('直连')),
               ],
               selected: 0,
               onSelected: (_) => calls++,
@@ -325,7 +324,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final group = find.byType(M3eButtonGroup<int>);
+      final group = find.byType(FluxButtonGroup<int>);
       final bounds = tester.getRect(group);
       final resting = [
         for (var i = 0; i < 3; i++) tester.getRect(buttons().at(i)),
@@ -338,13 +337,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.getRect(group), bounds);
           for (var i = 0; i < 3; i++) {
-            final actual = tester.getRect(buttons().at(i));
-            if (i == active) {
-              expect(actual.width, greaterThan(resting[i].width));
-              expect(actual.center.dy, greaterThan(resting[i].center.dy));
-            } else {
-              expect(actual, resting[i]);
-            }
+            expect(tester.getRect(buttons().at(i)), resting[i]);
           }
         }
         await gesture.up();
@@ -361,7 +354,7 @@ void main() {
     }
   });
 
-  testWidgets('拖动只跟踪首个主指针，取消及减少动画时复原', (tester) async {
+  testWidgets('多指、鼠标副键和减少动画下拖动保持原位且不误选', (tester) async {
     var calls = 0;
     var reduced = false;
     late StateSetter updateHost;
@@ -372,7 +365,8 @@ void main() {
           return host(
             SizedBox(
               width: 358,
-              child: M3eButtonGroup<int>(
+              child: FluxButtonGroup<int>.connected(
+                minTargetHeight: 0,
                 items: _items,
                 selected: 0,
                 onSelected: (_) => calls++,
@@ -388,13 +382,12 @@ void main() {
     final gesture = await tester.startGesture(rest.center, pointer: 21);
     await gesture.moveBy(const Offset(60, 0));
     await tester.pumpAndSettle();
-    final pulled = tester.getRect(buttons().last);
-    expect(pulled.center.dx, greaterThan(rest.center.dx + 3));
+    expect(tester.getRect(buttons().last), rest);
     final second = await tester.startGesture(rest.center, pointer: 22);
     await second.moveBy(const Offset(-80, -80));
     await second.cancel();
     await tester.pumpAndSettle();
-    expect(tester.getRect(buttons().last), pulled);
+    expect(tester.getRect(buttons().last), rest);
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(tester.getRect(buttons().last), rest);
@@ -428,7 +421,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('按钮拖动独占手势，不触发滚动或选择，区域外仍可滚动', (tester) async {
+  testWidgets('在固定按钮上纵拖可滚动外层列表，松手不选择', (tester) async {
     final scroll = ScrollController();
     addTearDown(scroll.dispose);
     var calls = 0;
@@ -438,7 +431,8 @@ void main() {
           controller: scroll,
           children: [
             const SizedBox(height: 200),
-            M3eButtonGroup<int>(
+            FluxButtonGroup<int>.connected(
+              minTargetHeight: 0,
               items: _items,
               selected: 0,
               onSelected: (_) => calls++,
@@ -455,16 +449,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
     await gesture.moveBy(const Offset(0, -100));
     await tester.pump(const Duration(milliseconds: 16));
-    expect(scroll.offset, 0);
+    expect(scroll.offset, greaterThan(50));
     expect(calls, 0);
     await gesture.up();
     await tester.pumpAndSettle();
     await tester.tap(find.text('已收藏'));
     await tester.pumpAndSettle();
     expect(calls, 1);
-    await tester.dragFrom(const Offset(100, 500), const Offset(0, -100));
-    await tester.pumpAndSettle();
-    expect(scroll.offset, greaterThan(50));
     final removed = await tester.startGesture(
       tester.getCenter(find.text('已收藏')),
     );
@@ -477,18 +468,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('按钮高频拖动不触发父级点击、长按或拖动，只在松手后恢复点击', (tester) async {
+  testWidgets('高频拖动交给父级，不误触按钮或父级点击、长按', (tester) async {
     var selected = 0;
     var parentEvents = 0;
+    var dragUpdates = 0;
     await tester.pumpWidget(
       host(
         GestureDetector(
           onTap: () => parentEvents++,
           onLongPress: () => parentEvents++,
-          onPanUpdate: (_) => parentEvents++,
+          onPanUpdate: (_) => dragUpdates++,
           child: SizedBox(
             width: 358,
-            child: M3eButtonGroup<int>(
+            child: FluxButtonGroup<int>.connected(
+              minTargetHeight: 0,
               items: _items,
               selected: 0,
               onSelected: (_) => selected++,
@@ -507,6 +500,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     await tester.pump(const Duration(milliseconds: 600));
+    expect(dragUpdates, greaterThan(0));
     expect(selected, 0);
     expect(parentEvents, 0);
     await gesture.up();
@@ -526,15 +520,15 @@ void main() {
       host(
         Align(
           alignment: Alignment.bottomRight,
-          child: SwipeDismissiblePopupMenuButton<int>(
-            position: PopupMenuPosition.under,
+          child: FluxMenuButton<int>(
+            position: FluxMenuPosition.under,
             itemBuilder: (_) => [
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 1,
                 onTap: () => tapped++,
                 child: const Text('Newest'),
               ),
-              const PopupMenuItem(
+              const FluxMenuItem(
                 value: 2,
                 enabled: false,
                 child: Text('Disabled'),
@@ -575,16 +569,16 @@ void main() {
     for (final reduced in [false, true]) {
       final navigator = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigator,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
             child: child!,
           ),
-          home: Scaffold(
-            body: SwipeDismissiblePopupMenuButton<int>(
+          home: FluxScaffold(
+            body: FluxMenuButton<int>(
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 1, child: Text('One')),
+                FluxMenuItem(value: 1, child: Text('One')),
               ],
               child: const Text('Open'),
             ),
@@ -623,21 +617,21 @@ void main() {
     final nested = GlobalKey<NavigatorState>();
     var selected = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Row(
             children: [
               Builder(
-                builder: (context) => SwipeDismissiblePopupMenuButton<int>(
+                builder: (context) => FluxMenuButton<int>(
                   menuNavigatorKey: nested,
                   itemBuilder: (_) => const [
-                    ExpandablePopupMenuEntry<int>(
-                      icon: Icons.settings,
+                    FluxSubmenuEntry<int>(
+                      icon: AppIcon(Symbols.settings),
                       label: 'More',
                       children: [
-                        ExpandableMenuChild(
+                        FluxSubmenuItem(
                           value: 7,
-                          icon: Icons.check,
+                          icon: AppIcon(Symbols.check),
                           label: 'Child',
                         ),
                       ],
@@ -650,7 +644,7 @@ void main() {
               Expanded(
                 child: Navigator(
                   key: nested,
-                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  onGenerateRoute: (_) => InteractionPageRoute<void>(
                     builder: (_) => const SizedBox.expand(),
                   ),
                 ),
@@ -671,16 +665,16 @@ void main() {
     expect(nested.currentState!.canPop(), isFalse);
 
     final context = tester.element(find.text('Open'));
-    final result = showSwipeDismissibleMenu<int>(
+    final result = showFluxMenu<int>(
       context: context,
       position: const RelativeRect.fromLTRB(30, 60, 300, 300),
       animationAnchorRect: const Rect.fromLTWH(30, 30, 60, 30),
-      surfaceBuilder: (_, child) => Material(
+      surfaceBuilder: (_, child) => FluxSurface(
         key: const ValueKey('custom-menu-surface'),
-        color: Colors.teal,
+        color: FluxSwatches.teal,
         child: child,
       ),
-      items: const [PopupMenuItem(value: 9, child: Text('Custom'))],
+      items: const [FluxMenuItem(value: 9, child: Text('Custom'))],
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('custom-menu-surface')), findsOneWidget);
@@ -738,7 +732,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: boundary,
-          child: MaterialApp(
+          child: AppWindow(
             debugShowCheckedModeBanner: false,
             builder: (context, child) => Stack(
               children: [
@@ -756,9 +750,9 @@ void main() {
                               height: 14,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: Colors.white.withValues(alpha: .8),
+                                color: FluxSwatches.white.withValues(alpha: .8),
                                 border: Border.all(
-                                  color: Colors.black54,
+                                  color: FluxSwatches.black54,
                                   width: 2,
                                 ),
                               ),
@@ -768,14 +762,14 @@ void main() {
                 ),
               ],
             ),
-            theme: ThemeData(
+            theme: FluxThemeData.standard(
               fontFamily: 'MiSans',
-              colorScheme: ColorScheme.fromSeed(
+              colorScheme: buildSeedPalette(
                 seedColor: const Color(0xff74612c),
                 brightness: brightness,
               ),
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
                 child: StatefulBuilder(
@@ -784,33 +778,35 @@ void main() {
                     children: [
                       Text(
                         '公共组件预览',
-                        style: Theme.of(context).textTheme.headlineSmall,
+                        style: FluxTheme.of(context).textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 24),
                       Text(
                         '联排选择按钮',
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: FluxTheme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 12),
-                      M3eButtonGroup<int>(
+                      FluxButtonGroup<int>.connected(
+                        minTargetHeight: 0,
                         items: _items,
                         selected: selected,
                         onSelected: (value) => update(() => selected = value),
                       ),
                       const SizedBox(height: 20),
-                      M3eButtonGroup<int>(
+                      FluxButtonGroup<int>.connected(
+                        minTargetHeight: 0,
                         items: const [
-                          M3eButtonGroupItem(
+                          FluxButtonGroupItem(
                             value: 0,
                             label: Text('规则'),
                             icon: Icon(Symbols.rule_rounded),
                           ),
-                          M3eButtonGroupItem(
+                          FluxButtonGroupItem(
                             value: 1,
                             label: Text('全局'),
                             icon: Icon(Symbols.language_rounded),
                           ),
-                          M3eButtonGroupItem(
+                          FluxButtonGroupItem(
                             value: 2,
                             label: Text('直连'),
                             icon: Icon(Symbols.adjust_rounded),
@@ -825,42 +821,42 @@ void main() {
                         children: [
                           Text(
                             '下拉菜单',
-                            style: Theme.of(context).textTheme.titleMedium,
+                            style: FluxTheme.of(context).textTheme.titleMedium,
                           ),
-                          SwipeDismissiblePopupMenuButton<int>(
+                          FluxMenuButton<int>(
                             initialValue: 0,
-                            position: PopupMenuPosition.under,
+                            position: FluxMenuPosition.under,
                             shape: RoundedSuperellipseBorder(
                               borderRadius: BorderRadius.circular(16),
                             ),
                             itemBuilder: (_) => const [
-                              CheckedPopupMenuItem(
+                              FluxCheckedMenuItem(
                                 value: 0,
                                 checked: true,
                                 child: Text('最新上线'),
                               ),
-                              CheckedPopupMenuItem(
+                              FluxCheckedMenuItem(
                                 value: 1,
                                 checked: false,
                                 child: Text('最多使用'),
                               ),
-                              CheckedPopupMenuItem(
+                              FluxCheckedMenuItem(
                                 value: 2,
                                 checked: false,
                                 child: Text('评分最高'),
                               ),
-                              ExpandablePopupMenuEntry<int>(
-                                icon: Icons.tune,
+                              FluxSubmenuEntry<int>(
+                                icon: AppIcon(Symbols.tune),
                                 label: '更多排序',
                                 children: [
-                                  ExpandableMenuChild(
+                                  FluxSubmenuItem(
                                     value: 3,
-                                    icon: Icons.favorite_outline,
+                                    icon: AppIcon(Symbols.favorite),
                                     label: '收藏最多',
                                   ),
-                                  ExpandableMenuChild(
+                                  FluxSubmenuItem(
                                     value: 4,
-                                    icon: Icons.update,
+                                    icon: AppIcon(Symbols.update),
                                     label: '最近更新',
                                   ),
                                 ],

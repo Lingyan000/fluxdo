@@ -1,6 +1,7 @@
 import 'dart:collection';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/topic.dart';
@@ -122,7 +123,7 @@ class _PostSignatureBlockState extends ConsumerState<PostSignatureBlock> {
     final signature = post.effectiveSignature;
     if (signature == null) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final preloaded = PreloadedDataService();
     final adaptiveFrameRate = ref.watch(
       preferencesProvider.select(

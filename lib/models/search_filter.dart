@@ -137,12 +137,16 @@ class SearchFilter {
     bool clearStatus = false,
     bool clearDateRange = false,
   }) {
+    // 父路径只属于当前分类。切回顶级分类时，空路径表示不再限定父级。
+    final sameCategory = categoryId == null || categoryId == this.categoryId;
+    final previousParent = sameCategory ? this.parentCategorySlug : null;
     return SearchFilter(
       categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
       categorySlug: clearCategory ? null : (categorySlug ?? this.categorySlug),
       categoryName: clearCategory ? null : (categoryName ?? this.categoryName),
-      parentCategorySlug:
-          clearCategory ? null : (parentCategorySlug ?? this.parentCategorySlug),
+      parentCategorySlug: clearCategory
+          ? null
+          : parentCategorySlug ?? previousParent,
       tags: tags ?? this.tags,
       status: clearStatus ? null : (status ?? this.status),
       beforeDate: clearDateRange ? null : (beforeDate ?? this.beforeDate),

@@ -1,17 +1,11 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:flutter/gestures.dart'
-    show
-        DelayedMultiDragGestureRecognizer,
-        ImmediateMultiDragGestureRecognizer,
-        PointerDeviceKind;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../widgets/layout/navigation_preview_slots.dart';
 import '../widgets/settings/settings_presentation.dart';
 import '../widgets/settings/settings_section_header.dart';
-import '../widgets/settings/settings_list_style.dart';
 import '../l10n/s.dart';
 import '../navigation/nav_action_bus.dart';
 import '../navigation/nav_entry.dart';
@@ -26,20 +20,7 @@ import '../settings/settings_renderer.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/responsive.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
-
-/// 底栏设置页
-///
-/// 布局：
-/// - 顶部：真实底栏样式的预览，支持水平拖动排序（首页锁定第 0 位）
-/// - 中部：可添加的候选池（点 + 加入）
-/// - 底部：手势分组（复用 [SettingsRenderer] 渲染 bottom_nav_defs 的 ActionModel）
-///
-/// 约束：2 ≤ 已启用数量 ≤ 上限；locked entry（home、profile）不可移除。
-///
-/// 上限按屏幕宽度自适应,不再是写死的 5——手机底栏是横向 `NavigationBar`,
-/// 塞太多图标会被越挤越窄;平板/桌面走的是竖排 `NavigationRail`,横向
-/// 空间宽裕,没必要卡在手机的上限,直接放开到全部已注册入口数。
+/// 入口布局与外观共用实时预览。首页固定在首位，其他必备入口可移动。
 class BottomNavSettingsPage extends ConsumerStatefulWidget {
   final String? highlightId;
 
@@ -72,6 +53,8 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   }
 
   late List<String> _enabledIds;
+  String _selectedId = NavEntryIds.home;
+  String? _dragging;
 
   @override
   void initState() {
@@ -85,15 +68,7 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   }
 
   void _scrollToHighlight() {
-    final key = _itemKeys[_highlightedId];
-    if (key?.currentContext != null) {
-      Scrollable.ensureVisible(
-        key!.currentContext!,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-        alignment: 0.3,
-      );
-    }
+    SettingsPresentation.revealItem(_itemKeys[_highlightedId]?.currentContext);
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _highlightedId = null);
     });
@@ -140,14 +115,14 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   }
 
   void _onReorder(int oldIndex, int newIndex) {
-    // 首页锁 0 位
-    if (_enabledIds[oldIndex] == NavEntryIds.home) return;
-    if (newIndex == 0) newIndex = 1;
+    if (oldIndex == 0 || newIndex == 0) return;
     setState(() {
       final item = _enabledIds.removeAt(oldIndex);
       _enabledIds.insert(newIndex, item);
+      _selectedId = item;
+      _dragging = null;
     });
-    _persist();
+    if (oldIndex != newIndex) _persist();
   }
 
   Future<void> _addEntry(NavEntry entry) async {
@@ -155,7 +130,10 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
       ToastService.showInfo(S.current.bottomNav_editorMaxReached(_maxCount));
       return;
     }
-    setState(() => _enabledIds.add(entry.id));
+    setState(() {
+      _enabledIds.add(entry.id);
+      _selectedId = entry.id;
+    });
     await _persist();
   }
 
@@ -165,22 +143,27 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
       ToastService.showInfo(S.current.bottomNav_editorMinReached(_minCount));
       return;
     }
-    setState(() => _enabledIds.remove(entry.id));
+    setState(() {
+      final index = _enabledIds.indexOf(entry.id);
+      _enabledIds.removeAt(index);
+      _selectedId = _enabledIds[index.clamp(0, _enabledIds.length - 1)];
+    });
     await _persist();
   }
 
   Future<void> _restoreDefault() async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(ctx.l10n.bottomNav_editorRestoreDefault),
         content: Text(ctx.l10n.bottomNav_editorRestoreDefaultConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(ctx.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(ctx.l10n.common_confirm),
           ),
@@ -190,6 +173,7 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
     if (confirmed != true || !mounted) return;
     setState(() {
       _enabledIds = NavEntryRegistry.defaultBottomNavIds();
+      _selectedId = NavEntryIds.home;
     });
     await _persist();
   }
@@ -197,7 +181,7 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final user = ref.watch(currentUserProvider).value;
 
     final registered = ref.watch(navEntriesProvider);
@@ -221,75 +205,76 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
         .whereType<NavEntry>()
         .toList();
     final available = all.where((e) => !_enabledIds.contains(e.id)).toList();
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
+    final groups = buildBottomNavGroups(context);
 
-    final page = Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: l10n.bottomNav_title,
-        actions: [
-          SettingsPresentation.restoreAction(
-            context,
-            label: l10n.bottomNav_editorRestoreDefault,
-            onPressed: _restoreDefault,
-          ),
-          const SettingsListStyleButton(),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+    return SettingsScaffold(
+      title: l10n.bottomNav_title,
+      actions: [
+        SettingsPresentation.restoreAction(
+          context,
+          label: l10n.bottomNav_editorRestoreDefault,
+          onPressed: _restoreDefault,
+        ),
+      ],
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.only(top: topInset + 12, bottom: 12),
         // 搜索定位目标(手势分组)在页尾,懒加载不挂载会导致 ensureVisible
         // 拿不到 context;带 highlightId 时强制全量布局(与 SettingsGroupPage 同策)
         scrollCacheExtent: widget.highlightId != null
             ? const ScrollCacheExtent.pixels(double.maxFinite)
             : null,
         children: [
-          _SectionHeader(
-            title: l10n.bottomNav_editorTitle,
-            subtitle: l10n.bottomNav_editorPreviewHint,
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: _PreviewBar(
-              entries: enabled,
-              minCount: _minCount,
-              onReorder: _onReorder,
-              onRemove: _removeEntry,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-            child: Text(
-              l10n.bottomNav_editorEnabledHint(
+          _PreviewBar(
+            inset: inset,
+            count: Text(
+              '${enabled.length} / $_maxCount',
+              semanticsLabel: l10n.bottomNav_editorEnabledHint(
                 enabled.length,
                 _minCount,
                 _maxCount,
               ),
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+                color: theme.colors.secondary,
               ),
             ),
+            entries: enabled,
+            selectedId: _selectedId,
+            draggedId: _dragging,
+            onDragChanged: (id) {
+              if (mounted) setState(() => _dragging = id);
+            },
+            onSelect: (id) => setState(() => _selectedId = id),
+            onReorder: _onReorder,
+            onRemove: _removeEntry,
           ),
-          const SizedBox(height: 20),
-          _SectionHeader(
-            title: l10n.bottomNav_editorAvailable,
-            subtitle: available.isEmpty
-                ? l10n.bottomNav_editorEmptyAvailable
-                : null,
+          SizedBox(height: gap),
+          _PreferenceGroup(
+            group: groups.first,
+            itemKeys: _itemKeys,
+            highlightedId: _highlightedId,
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+            child: SettingsSectionHeader(title: l10n.bottomNav_editorAvailable),
           ),
           if (available.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              padding: EdgeInsets.symmetric(
+                horizontal: inset + FluxSpacing.medium,
+              ),
               child: Text(
                 l10n.bottomNav_editorEmptyAvailable,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: theme.colors.secondary,
                 ),
               ),
-            )
-          else
+            ),
+          if (available.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SegmentedCardGroup(
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              child: FluxListGroup(
                 children: [
                   for (final entry in available)
                     _AvailableTile(
@@ -303,9 +288,9 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
                 ],
               ),
             ),
-          const SizedBox(height: 20),
-          for (final group in buildBottomNavGroups(context))
-            _GestureGroup(
+          SizedBox(height: gap),
+          for (final group in groups.skip(1))
+            _PreferenceGroup(
               group: group,
               itemKeys: _itemKeys,
               highlightedId: _highlightedId,
@@ -313,272 +298,171 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
         ],
       ),
     );
-    return SettingsListBody(child: page);
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, this.subtitle});
-  final String title;
-  final String? subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w500,
-              color: theme.colorScheme.onSurface,
-            ),
-          ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 2),
-            Text(
-              subtitle!,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// 水平 ReorderableListView 模拟底栏样式
-class _PreviewBar extends StatelessWidget {
+/// 预览只编辑本地入口顺序，不派发真实导航、快捷动作或未读请求。
+class _PreviewBar extends ConsumerWidget {
   const _PreviewBar({
+    required this.inset,
+    required this.count,
     required this.entries,
-    required this.minCount,
+    required this.selectedId,
+    required this.draggedId,
+    required this.onDragChanged,
+    required this.onSelect,
     required this.onReorder,
     required this.onRemove,
   });
 
+  final double inset;
+  final Widget count;
   final List<NavEntry> entries;
-  final int minCount;
-  final void Function(int, int) onReorder;
-  final void Function(NavEntry) onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      height: 108,
-      decoration: ShapeDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(20),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ReorderableListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        buildDefaultDragHandles: false,
-        onReorderItem: onReorder,
-        onReorderStart: (_) => HapticFeedback.mediumImpact(),
-        onReorderEnd: (_) => HapticFeedback.selectionClick(),
-        itemCount: entries.length,
-        proxyDecorator: (child, index, anim) {
-          return AnimatedBuilder(
-            animation: anim,
-            builder: (ctx, c) {
-              final lift = Curves.easeOut.transform(anim.value);
-              return Transform.scale(
-                scale: 1.0 + 0.08 * lift,
-                child: Material(
-                  color: Colors.transparent,
-                  elevation: 12 * lift,
-                  shadowColor: Colors.black.withValues(alpha: 0.4),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(20),
-                  ),
-                  child: c,
-                ),
-              );
-            },
-            child: child,
-          );
-        },
-        itemBuilder: (ctx, i) {
-          final e = entries[i];
-          final canRemove = !e.locked && entries.length > minCount;
-          return _PreviewItem(
-            key: ValueKey('preview-${e.id}'),
-            entry: e,
-            index: i,
-            canDrag: e.id != NavEntryIds.home,
-            canRemove: canRemove,
-            onRemove: () => onRemove(e),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _PreviewItem extends ConsumerWidget {
-  const _PreviewItem({
-    required super.key,
-    required this.entry,
-    required this.index,
-    required this.canDrag,
-    required this.canRemove,
-    required this.onRemove,
-  });
-
-  final NavEntry entry;
-  final int index;
-  final bool canDrag;
-  final bool canRemove;
-  final VoidCallback onRemove;
+  final String selectedId;
+  final String? draggedId;
+  final ValueChanged<String?> onDragChanged;
+  final ValueChanged<String> onSelect;
+  final ReorderCallback onReorder;
+  final ValueChanged<NavEntry> onRemove;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    final l10n = context.l10n;
     final floating = ref.watch(
       preferencesProvider.select((p) => p.bottomNavFloating),
     );
-    final core = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: SizedBox(
-        width: 84,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.center,
-                children: [
-                  Container(
-                    width: 64,
-                    height: 36,
-                    decoration: ShapeDecoration(
-                      color: theme.colorScheme.secondaryContainer,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(18),
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: IconTheme.merge(
-                      data: IconThemeData(
-                        fill: floating ? 0 : 1,
-                        size: 22,
-                        color: theme.colorScheme.onSecondaryContainer,
-                      ),
-                      child: entry.baseIcon,
-                    ),
-                  ),
-                  if (canRemove)
-                    Positioned(
-                      top: -6,
-                      right: 0,
-                      child: InkResponse(
-                        onTap: onRemove,
-                        radius: 16,
-                        child: Container(
-                          width: 20,
-                          height: 20,
-                          decoration: ShapeDecoration(
-                            color: theme.colorScheme.errorContainer,
-                            shape: context.shapes.circle(
-                              side: BorderSide(
-                                color: theme.colorScheme.surface,
-                                width: 1.5,
-                              ),
-                            ),
-                          ),
-                          child: AppIcon(
-                            AppIcons.close,
-                            size: 12,
-                            color: theme.colorScheme.onErrorContainer,
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (entry.locked)
-                    Positioned(
-                      top: -4,
-                      right: 0,
-                      child: AppIcon(
-                        AppIcons.topicClosed,
-                        size: 14,
-                        color: theme.colorScheme.onSurfaceVariant.withValues(
-                          alpha: 0.55,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                entry.label(context),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall,
-              ),
-            ],
+    final labelMode = ref.watch(
+      preferencesProvider.select((p) => p.bottomNavLabelMode),
+    );
+    // 拖动时只改变栏内预览，松手后再更新下方操作，取消则保留原来的选中项。
+    final dragging = draggedId != null;
+    final selected = entries.firstWhere((e) => e.id == selectedId);
+    final previewId = draggedId ?? selectedId;
+    final selectedIndex = entries.indexWhere((e) => e.id == previewId);
+    Widget bar({bool scrollable = false}) => FluxNavigationBar(
+      floating: floating,
+      labelMode: labelMode,
+      selectedIndex: selectedIndex,
+      showIndicator: !dragging,
+      onDestinationSelected: (index) {
+        if (!dragging) onSelect(entries[index].id);
+      },
+      destinations: [
+        for (final entry in entries)
+          FluxDestination(
+            id: entry.id,
+            label: entry.label(context),
+            icon: IconTheme.merge(
+              data: IconThemeData(fill: entry.id == previewId ? 1 : 0),
+              child: entry.baseIcon,
+            ),
           ),
-        ),
+      ],
+      destinationLayoutBuilder: (context, items) => NavigationPreviewSlots(
+        ids: [for (final entry in entries) entry.id],
+        scrollable: scrollable,
+        onDragChanged: onDragChanged,
+        onReorder: onReorder,
+        children: items,
       ),
     );
-
-    if (canDrag) {
-      // 按指针类型分流手感（见 _PointerAwareDragStartListener）；
-      // 只有首页固定在第一位。
-      return _PointerAwareDragStartListener(
-        key: key,
-        index: index,
-        child: core,
-      );
-    }
-    // 首页固定项：不包拖动监听，但仍需要有 Key
-    return KeyedSubtree(key: key, child: core);
-  }
-}
-
-/// 按指针类型分流的拖拽监听：鼠标/触控板按下即拖（桌面手感），触屏
-/// 长按进入拖拽。触屏若也即按即拖，手指落在预览条上就无法滚动页面
-/// （拖拽识别器会立刻抢占滚动手势）。
-class _PointerAwareDragStartListener extends StatelessWidget {
-  const _PointerAwareDragStartListener({
-    super.key,
-    required this.index,
-    required this.child,
-  });
-
-  final int index;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (event) {
-        final list = SliverReorderableList.maybeOf(context);
-        if (list == null) return;
-        final recognizer = switch (event.kind) {
-          PointerDeviceKind.mouse || PointerDeviceKind.trackpad =>
-            ImmediateMultiDragGestureRecognizer(debugOwner: this),
-          _ => DelayedMultiDragGestureRecognizer(debugOwner: this),
-        };
-        list.startItemDragReorder(
-          index: index,
-          event: event,
-          recognizer: recognizer
-            ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
-        );
-      },
-      child: child,
+    final hintStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colors.secondary,
+    );
+    final showHint = selected.id == NavEntryIds.home;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(
+            bottom: floating ? 0 : FluxNavigationBar.floatingMargin.bottom,
+          ),
+          child: MediaQuery.removePadding(
+            context: context,
+            removeLeft: true,
+            removeTop: true,
+            removeRight: true,
+            removeBottom: true,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 在窄窗中打开来自宽屏的配置时保留全部入口和触控宽度。
+                final width =
+                    entries.length * FluxSpacing.touchTarget +
+                    (floating
+                        ? FluxNavigationBar.floatingMargin.horizontal + 12
+                        : 0);
+                if (width <= constraints.maxWidth) return bar();
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  child: SizedBox(width: width, child: bar(scrollable: true)),
+                );
+              },
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: inset + FluxSpacing.medium),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: FluxSpacing.touchTarget,
+            ),
+            // 为多行提示保留空间，切换入口时下方设置保持原位。
+            child: Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [
+                Visibility(
+                  visible: showHint,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: Row(
+                    spacing: FluxSpacing.small,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.bottomNav_editorPreviewHint,
+                          style: hintStyle,
+                        ),
+                      ),
+                      count,
+                    ],
+                  ),
+                ),
+                if (!showHint)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          selected.label(context),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                      if (selected.locked)
+                        Expanded(
+                          child: Text(
+                            l10n.bottomNav_editorLockedHint,
+                            textAlign: TextAlign.end,
+                            style: hintStyle,
+                          ),
+                        )
+                      else
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
+                          icon: AppIcon(AppIcons.minusCircle, size: 18),
+                          onPressed: dragging ? null : () => onRemove(selected),
+                          child: Text(l10n.common_remove),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -598,8 +482,8 @@ class _AvailableTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
+    final theme = FluxTheme.of(context);
+    return FluxListRow(
       leading: IconTheme.merge(
         data: const IconThemeData(fill: 0),
         child: entry.baseIcon,
@@ -615,7 +499,7 @@ class _AvailableTile extends StatelessWidget {
           : entry.description == null
           ? null
           : Text(entry.description!(context)),
-      trailing: IconButton(
+      trailing: FluxIconButton(
         icon: AppIcon(
           AppIcons.plusCircle,
           color: canAdd
@@ -632,8 +516,8 @@ class _AvailableTile extends StatelessWidget {
 /// 设置分组：读取 [buildBottomNavGroups] 的 SettingsGroup，
 /// 用 SettingsRenderer 渲染 items（先按可见性过滤，避免隐藏项零高占位
 /// 顶掉分段卡片组尾的大圆角）
-class _GestureGroup extends ConsumerWidget {
-  const _GestureGroup({
+class _PreferenceGroup extends ConsumerWidget {
+  const _PreferenceGroup({
     required this.group,
     required this.itemKeys,
     required this.highlightedId,
@@ -644,22 +528,32 @@ class _GestureGroup extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 隐藏项（如依赖前置开关的条目）不进卡片组，否则零高占位会顶掉
-    // 组尾的大圆角（SegmentedCardGroup 按位置分配圆角）
+    // 组尾的大圆角（FluxListGroup 按位置分配圆角）
     final visibleItems = group.items
         .where((item) => item.isVisible(ref))
         .toList();
+    if (visibleItems.isEmpty) return const SizedBox.shrink();
+    final inset = SettingsPresentation.pageInsetOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
-          child: SettingsSectionHeader(title: group.title, icon: group.icon),
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            0,
+            inset,
+            group.trailing == null ? 8 : 0,
+          ),
+          child: SettingsSectionHeader(
+            title: group.title,
+            trailing: group.trailing,
+          ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SegmentedCardGroup(
+          padding: EdgeInsets.symmetric(horizontal: inset),
+          child: FluxListGroup(
             children: [
               for (final item in visibleItems)
                 AnimatedContainer(
@@ -669,13 +563,13 @@ class _GestureGroup extends ConsumerWidget {
                       ? theme.colorScheme.primaryContainer.withValues(
                           alpha: 0.4,
                         )
-                      : Colors.transparent,
+                      : FluxSwatches.transparent,
                   child: SettingsRenderer(model: item),
                 ),
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        SizedBox(height: SettingsPresentation.groupGapOf(context)),
       ],
     );
   }

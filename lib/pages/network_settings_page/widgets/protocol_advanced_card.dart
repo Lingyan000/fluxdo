@@ -1,5 +1,5 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/cf_challenge_service.dart';
@@ -63,10 +63,10 @@ class IpPreferenceCard extends StatelessWidget {
           id: 'ipPreference',
           icon: AppIcons.network,
           title: l10n.networkSettings_ipProtocol,
-          subtitle: switch (settings.ipPreference) {
-            IpPreference.auto => l10n.networkSettings_ipAutoDesc,
-            IpPreference.preferIpv4 => l10n.networkSettings_ipV4Desc,
-            IpPreference.preferIpv6 => l10n.networkSettings_ipV6Desc,
+          optionHelp: {
+            IpPreference.auto: l10n.networkSettings_ipAutoDesc,
+            IpPreference.preferIpv4: l10n.networkSettings_ipV4Desc,
+            IpPreference.preferIpv6: l10n.networkSettings_ipV6Desc,
           },
           options: {
             IpPreference.auto: l10n.networkSettings_ipAuto,

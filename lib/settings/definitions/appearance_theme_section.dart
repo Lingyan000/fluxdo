@@ -5,7 +5,7 @@ part of 'appearance_defs.dart';
 // ══════════════════════════════════════════════════════════════════
 
 /// 画廊卡片的缩略图配色（与 AppearanceWarmup 预热同源）。
-ColorScheme _galleryScheme(
+FluxPalette _galleryScheme(
   ThemeSpec spec,
   ThemeState state,
   Brightness brightness,
@@ -57,7 +57,7 @@ class _ThemeLivePreview extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final shapes = context.shapes;
     final state = ref.watch(themeProvider);
@@ -94,7 +94,7 @@ class _ThemeLivePreview extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Tooltip(
+                      FluxTooltip(
                         message: _themeFullName(
                           context,
                           state.effectiveColorSpec,
@@ -130,7 +130,7 @@ class _ThemeLivePreview extends ConsumerWidget {
                           ),
                         ),
                         child: Text(
-                          'final theme = Theme.of(context);',
+                          'final t = FluxTheme.of(context);',
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontFamily:
                                 mono != null &&
@@ -163,7 +163,7 @@ class _MiniScreen extends StatelessWidget {
     required this.cornerRadius,
   });
 
-  final ColorScheme scheme;
+  final FluxPalette scheme;
 
   /// 缩略图内元素的圆角风格（外框是设备轮廓，不随风格变化）。
   final UiShapes shapes;
@@ -210,7 +210,7 @@ class _MiniScreen extends StatelessWidget {
 class _MiniHomePainter extends CustomPainter {
   _MiniHomePainter(this.scheme, this.shapes, this.style);
 
-  final ColorScheme scheme;
+  final FluxPalette scheme;
   final UiShapes shapes;
   final ThemeStyle style;
 
@@ -509,9 +509,7 @@ class _ThemeGallery extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final themeState = ref.watch(themeProvider);
     final current = themeState.themeSpec;
-    final brightness = Theme.of(context).brightness;
-    final textTheme = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
+    final brightness = FluxTheme.of(context).brightness;
 
     // 每个族取一张代表卡：当前主题所在族用当前主题，其余取族内第一个
     final cardsByGroup = <ThemeGroup, List<ThemeSpec>>{};
@@ -525,8 +523,8 @@ class _ThemeGallery extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxWidth = constraints.maxWidth;
-        final columns = math.max(3, (maxWidth / 112).floor());
-        const spacing = 12.0;
+        const spacing = _AppearancePreviewRow.gap;
+        final columns = _AppearancePreviewRow.columnsFor(maxWidth);
         final itemWidth = (maxWidth - (columns - 1) * spacing) / columns;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -535,30 +533,22 @@ class _ThemeGallery extends ConsumerWidget {
               // 「我的主题」即使为空也显示：承载新建与导入入口
               if (cardsByGroup[group] != null ||
                   group == ThemeGroup.custom) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 10),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _groupName(context, group),
-                          style: textTheme.titleSmall?.copyWith(
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      if (group == ThemeGroup.custom)
-                        TextButton.icon(
+                SettingsSectionHeader(
+                  title: _groupName(context, group),
+                  wrapActions: true,
+                  trailing: group == ThemeGroup.custom
+                      ? FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: () =>
                               _importThemeFromClipboard(context, ref),
                           icon: AppIcon(AppIcons.clipboard),
-                          label: Text(
+                          child: Text(
                             context.l10n.appearance_customThemeImport,
                           ),
-                        ),
-                    ],
-                  ),
+                        )
+                      : null,
                 ),
+                if (group != ThemeGroup.custom) const SizedBox(height: 8),
                 Wrap(
                   spacing: spacing,
                   runSpacing: spacing,
@@ -581,7 +571,8 @@ class _ThemeGallery extends ConsumerWidget {
                       _NewThemeCard(width: itemWidth),
                   ],
                 ),
-                const SizedBox(height: 8),
+                if (group != _groups.last)
+                  SizedBox(height: SettingsPresentation.groupGapOf(context)),
               ],
           ],
         );
@@ -593,7 +584,7 @@ class _ThemeGallery extends ConsumerWidget {
 class _ThemeCard extends StatelessWidget {
   const _ThemeCard({
     super.key,
-    required this.width,
+    this.width,
     required this.name,
     required this.scheme,
     required this.shapes,
@@ -604,10 +595,10 @@ class _ThemeCard extends StatelessWidget {
     this.previewHeight,
   });
 
-  final double width;
+  final double? width;
   final double? previewHeight;
   final String name;
-  final ColorScheme scheme;
+  final FluxPalette scheme;
   final UiShapes shapes;
   final ThemeStyle style;
   final bool selected;
@@ -670,9 +661,7 @@ class _FixedThemeOptions extends ConsumerWidget {
     final spec = themeState.themeSpec;
     final family = ThemeRegistry.familyOf(spec);
     final selection = themeState.accentFor(spec);
-    final brightness = Theme.of(context).brightness;
-    final cs = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final brightness = FluxTheme.of(context).brightness;
     final locale = Localizations.localeOf(context);
     final notifier = ref.read(themeProvider.notifier);
     final customAccent = (selection?.startsWith('#') ?? false)
@@ -691,37 +680,29 @@ class _FixedThemeOptions extends ConsumerWidget {
       );
     }
 
-    Widget label(String text) => Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        text,
-        style: textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
-      ),
-    );
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (family.length > 1) ...[
-          label(context.l10n.appearance_themeVariant),
-          M3eButtonGroup<String>(
+          SettingsSectionHeader(title: context.l10n.appearance_themeVariant),
+          const SizedBox(height: 8),
+          FluxSegmentedControl<String>(
+            desktopAlignment: AlignmentDirectional.centerStart,
             key: ValueKey('theme-variants-${spec.familyId}'),
-            scrollable: true,
             selected: spec.id,
             onSelected: notifier.setThemeId,
             items: [
               for (final variant in family)
-                M3eButtonGroupItem(
+                FluxSegment(
                   value: variant.id,
-                  label: Text(
-                    localizedName(variant.variantName, locale, variant.id),
-                  ),
+                  label: localizedName(variant.variantName, locale, variant.id),
                 ),
             ],
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: SettingsPresentation.groupGapOf(context)),
         ],
-        label(context.l10n.appearance_themeAccent),
+        SettingsSectionHeader(title: context.l10n.appearance_themeAccent),
+        const SizedBox(height: 8),
         _AccentPanel(
           children: [
             for (final accent in spec.accents)
@@ -793,9 +774,9 @@ class _AccentDot extends StatelessWidget {
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (box == null || overlay == null) return;
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final l10n = context.l10n;
-    final action = await showMenu<Symbol>(
+    final action = await showFluxMenu<Symbol>(
       context: context,
       position: RelativeRect.fromRect(
         box.localToGlobal(Offset.zero, ancestor: overlay) & box.size,
@@ -803,7 +784,7 @@ class _AccentDot extends StatelessWidget {
       ),
       items: [
         if (onEdit != null)
-          PopupMenuItem(
+          FluxMenuItem(
             value: #edit,
             child: Row(
               children: [
@@ -814,7 +795,7 @@ class _AccentDot extends StatelessWidget {
             ),
           ),
         if (onDelete != null)
-          PopupMenuItem(
+          FluxMenuItem(
             value: #delete,
             child: Row(
               children: [
@@ -841,7 +822,7 @@ class _AccentDot extends StatelessWidget {
       bg: const Color(0xFFFFFFFF),
       fg: const Color(0xFF000000),
     );
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       child: Semantics(
         button: true,
@@ -913,7 +894,7 @@ class _EyedropperBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     return Container(
       width: 18,
       height: 18,
@@ -942,8 +923,8 @@ class _AccentAddButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Tooltip(
+    final cs = FluxTheme.of(context).colorScheme;
+    return FluxTooltip(
       message: tooltip,
       child: SizedBox.square(
         dimension: _AccentDot.size,
@@ -978,13 +959,14 @@ class _AccentPanel extends StatelessWidget {
   static const double _minGap = 6;
 
   // 让色点（而不是外环）与分组内的文字对齐
-  static const double _inset = 16 - (_AccentDot.size - _AccentDot.dot) / 2;
+  static const double _inset =
+      FluxSpacing.medium - (_AccentDot.size - _AccentDot.dot) / 2;
 
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(_inset),
@@ -1031,25 +1013,18 @@ class _ShapeSelector extends ConsumerWidget {
       (null, l10n.appearance_shapeFollow, themePreset),
       for (final p in ShapePreset.values) (p, presetName(p), p),
     ];
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < choices.length; i++) ...[
-            if (i > 0) const SizedBox(width: 12),
-            Expanded(
-              child: _ShapeChoiceCard(
-                label: choices[i].$2,
-                shapes: choices[i].$3.shapes,
-                selected: choices[i].$1 == override,
-                onTap: () => ref
-                    .read(themeProvider.notifier)
-                    .setShapeOverride(choices[i].$1),
-              ),
-            ),
-          ],
-        ],
-      ),
+    return _AppearancePreviewRow(
+      equalHeight: true,
+      children: [
+        for (final choice in choices)
+          _ShapeChoiceCard(
+            label: choice.$2,
+            shapes: choice.$3.shapes,
+            selected: choice.$1 == override,
+            onTap: () =>
+                ref.read(themeProvider.notifier).setShapeOverride(choice.$1),
+          ),
+      ],
     );
   }
 }
@@ -1070,7 +1045,7 @@ class _ShapeChoiceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     return _AppearanceChoiceCard(
       label: label,
       selected: selected,
@@ -1115,14 +1090,14 @@ class _FestivalBanner extends ConsumerWidget {
     final occurrence = ref.watch(themeProvider.select((s) => s.activeFestival));
     if (occurrence == null) return const SizedBox.shrink();
     final l10n = context.l10n;
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final festival = occurrence.festival;
     final name = localizedName(
       festival.name,
       Localizations.localeOf(context),
       festival.id,
     );
-    final until = MaterialLocalizations.of(context)
+    final until = ControlLocalizations.of(context)
         .formatShortMonthDay(occurrence.end);
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -1138,17 +1113,18 @@ class _FestivalBanner extends ConsumerWidget {
           children: [
             EmojiText(
               ':${festival.emoji}:',
-              style: Theme.of(context).textTheme.titleLarge,
+              style: FluxTheme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
                 l10n.appearance_festivalActive(name, until),
-                style: Theme.of(context).textTheme.bodyMedium
+                style: FluxTheme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: cs.onPrimaryContainer),
               ),
             ),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () =>
                   ref.read(themeProvider.notifier).skipCurrentFestival(),
               child: Text(l10n.appearance_festivalSkip),
@@ -1175,7 +1151,7 @@ void _showFestivalDebugPicker(BuildContext context, WidgetRef ref) {
         required Widget leading,
         required String label,
         required String? id,
-      }) => ListTile(
+      }) => FluxListRow(
         leading: SizedBox.square(dimension: 24, child: Center(child: leading)),
         title: Text(label),
         trailing: selected == id

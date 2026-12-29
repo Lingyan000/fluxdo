@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
@@ -29,7 +29,7 @@ Widget _renderCooked(
     child: FluxdoRenderCallbacks.generic(heroTagNamespace: heroTagNamespace)
         .render(
           cookedHtml: post.cooked,
-          baseTextStyle: Theme.of(context).textTheme.bodySmall?.copyWith(
+          baseTextStyle: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
             fontSize: _embeddedFontSize * contentFontScale,
             height: _embeddedLineHeight,
             color: color,
@@ -42,14 +42,14 @@ Widget _renderCooked(
 
 /// 父帖卡:当前帖的上文,点击跳到该楼层。
 ///
-/// 外壳用主题的分段卡片([SegmentedCardItem]),多层父帖自然成组,形态随
+/// 外壳用主题的分段卡片([FluxListItem]),多层父帖自然成组,形态随
 /// 主题的分段 / 描边 / 平铺风格变化;名字前的回复图标与头部回复按钮
 /// 同款同色,表明这是它展开的内容。
 ///
 /// 超长正文收起时只露开头 [foldedLines] 行并渐隐,下方给展开/收起;
 /// 展开状态由调用方持有([unfolded]/[onToggleUnfold]),随快照保留。
 class ParentPostCard extends StatelessWidget {
-  /// 分段卡片组的条目间距,与 [SegmentedCardGroup] 默认值一致
+  /// 分段卡片组的条目间距,与 [FluxListGroup] 默认值一致
   static const double _gap = 3;
 
   final Post post;
@@ -77,21 +77,16 @@ class ParentPostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final avatarUrl = post.getAvatarUrl(size: 48);
 
-    return SegmentedCardItem(
+    return FluxListItem(
       index: index,
       count: count,
       gap: _gap,
-      child: InkWell(
+      child: FluxListAction(
         onTap: onTap,
-        borderRadius: SegmentedCardItem.borderRadiusOf(
-          context,
-          index: index,
-          count: count,
-        ),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -197,7 +192,7 @@ class EmbeddedReplyTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final avatarUrl = post.getAvatarUrl(size: 60);
     return CustomPaint(
       painter: _ReplyRailPainter(
@@ -206,11 +201,11 @@ class EmbeddedReplyTile extends StatelessWidget {
         leading: !first,
         trailingGap: last ? EmbeddedReplyMetrics.railGap : 0,
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
+      child: FluxSurface(
+        color: FluxSwatches.transparent,
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -337,17 +332,17 @@ class EmbeddedReplyCollapseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 与竖线同色的细描边圈,和回复头像同尺寸,读作这串头像的收尾
     final shape = context.shapes.circle(
       side: BorderSide(color: theme.colorScheme.outlineVariant),
     );
-    Widget button = Material(
-      color: Colors.transparent,
+    Widget button = FluxSurface(
+      color: FluxSwatches.transparent,
       shape: shape,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onPressed,
-        customBorder: shape,
+        shape: shape,
         child: SizedBox.square(
           dimension: EmbeddedReplyMetrics.buttonSize,
           child: AppIcon(
@@ -360,7 +355,7 @@ class EmbeddedReplyCollapseButton extends StatelessWidget {
     );
     // 与操作栏一致:触摸端长按气泡几乎不可达,只在桌面端保留悬停提示
     if (PlatformUtils.isDesktop) {
-      button = Tooltip(
+      button = FluxTooltip(
         message: context.l10n.post_collapseReplies,
         child: button,
       );
@@ -401,7 +396,7 @@ class _FoldableContentState extends State<_FoldableContent> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final folded = !widget.unfolded;
     Widget content = _FoldedHeight(
       foldedHeight:
@@ -421,7 +416,7 @@ class _FoldableContentState extends State<_FoldableContent> {
         shaderCallback: (rect) => const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Colors.black, Colors.transparent],
+          colors: [FluxSwatches.black, FluxSwatches.transparent],
           stops: [0.6, 1.0],
         ).createShader(rect),
         blendMode: BlendMode.dstIn,
@@ -433,12 +428,13 @@ class _FoldableContentState extends State<_FoldableContent> {
       children: [
         content,
         if (_overflows)
-          TextButton(
-            style: TextButton.styleFrom(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            style: FluxButtonStyle.fixed(
               padding: EdgeInsets.zero,
               minimumSize: const Size(48, 32),
               alignment: AlignmentDirectional.centerStart,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              target: FluxDensity.compact,
               textStyle: theme.textTheme.labelMedium,
             ),
             onPressed: () {

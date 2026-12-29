@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 
@@ -388,7 +389,7 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final entries = controller.results;
@@ -444,14 +445,14 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                           ),
                         ),
                         Expanded(
-                          child: TextField(
+                          child: FluxTextField(
                             key: const ValueKey('composer-block-search'),
                             controller: controller.search,
                             focusNode: controller.searchFocus,
                             autofocus: controller.autofocusSearch,
                             textAlignVertical: TextAlignVertical.center,
-                            style: Theme.of(context).textTheme.bodyMedium,
-                            decoration: const InputDecoration(
+                            style: FluxTheme.of(context).textTheme.bodyMedium,
+                            decoration: const FluxInputDecoration(
                               hintText: '搜索块类型…',
                               isDense: true,
                               contentPadding: EdgeInsets.symmetric(
@@ -460,13 +461,13 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                             ).withoutBorder(),
                           ),
                         ),
-                        IconButton(
+                        FluxIconButton(
                           key: const ValueKey('composer-block-search-close'),
-                          tooltip: '关闭',
-                          style: IconButton.styleFrom(
+                          label: '关闭',
+                          style: FluxButtonStyle.fixed(
                             minimumSize: const Size.square(48),
                             maximumSize: const Size.square(48),
-                            visualDensity: VisualDensity.standard,
+                            density: FluxDensity.touch,
                           ),
                           icon: AppIcon(AppIcons.close, size: 18),
                           onPressed: () => controller.dismiss(),
@@ -474,98 +475,84 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                       ],
                     ),
                   ),
-                  Divider(
+                  FluxDivider(
                     height: 1,
                     color: colors.outlineVariant.withValues(alpha: .5),
                   ),
                 ],
                 Flexible(
                   fit: FlexFit.loose,
-                  child: ScrollbarTheme(
-                    data: ScrollbarTheme.of(context).copyWith(
-                      thumbColor: WidgetStatePropertyAll(
-                        colors.onSurfaceVariant.withValues(
-                          alpha: isDark ? 0.58 : 0.42,
-                        ),
-                      ),
-                      thickness: const WidgetStatePropertyAll(4.5),
-                      crossAxisMargin: 2,
-                      mainAxisMargin: 4,
-                      radius: context.shapes.radius(4),
+                  child: FluxScrollbar(
+                    thumbColor: colors.onSurfaceVariant.withValues(
+                      alpha: isDark ? 0.58 : 0.42,
                     ),
-                    child: Scrollbar(
-                      controller: _scroll,
-                      thumbVisibility: true,
-                      child: FadingEdgeScrollView(
-                        scrollDirection: Axis.vertical,
-                        fadeLeft: false,
-                        fadeRight: true,
-                        fadePixels: 14,
-                        child: SingleChildScrollView(
-                          controller: _scroll,
-                          key: const ValueKey('composer-block-results'),
-                          padding: const EdgeInsets.fromLTRB(6, 6, 10, 10),
-                          child: entries.isEmpty
-                              ? Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: Text(
-                                    '没有匹配的块类型\n试试“图片”“标题”或“表格”',
-                                    key: const ValueKey(
-                                      'composer-block-empty-results',
-                                    ),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: colors.onSurfaceVariant,
-                                        ),
+                    thickness: 4.5,
+                    crossAxisMargin: 2,
+                    mainAxisMargin: 4,
+                    radius: context.shapes.radius(4),
+                    controller: _scroll,
+                    thumbVisibility: true,
+                    child: FadingEdgeScrollView(
+                      scrollDirection: Axis.vertical,
+                      fadeLeft: false,
+                      fadeRight: true,
+                      fadePixels: 14,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        key: const ValueKey('composer-block-results'),
+                        padding: const EdgeInsets.fromLTRB(6, 6, 10, 10),
+                        child: entries.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Text(
+                                  '没有匹配的块类型\n试试“图片”“标题”或“表格”',
+                                  key: const ValueKey(
+                                    'composer-block-empty-results',
                                   ),
-                                )
-                              : Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    for (
-                                      var i = 0;
-                                      i < entries.length;
-                                      i++
-                                    ) ...[
-                                      if (controller.showSearch &&
-                                          !searching &&
-                                          (i == 0 ||
-                                              entries[i - 1].group !=
-                                                  entries[i].group))
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            10,
-                                            10,
-                                            10,
-                                            4,
-                                          ),
-                                          child: Text(
-                                            entries[i].group,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall
-                                                ?.copyWith(
-                                                  color:
-                                                      colors.onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ),
-                                      _row(context, entries[i], i),
-                                    ],
-                                  ],
+                                  style: FluxTheme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: colors.onSurfaceVariant,
+                                      ),
                                 ),
-                        ),
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (var i = 0; i < entries.length; i++) ...[
+                                    if (controller.showSearch &&
+                                        !searching &&
+                                        (i == 0 ||
+                                            entries[i - 1].group !=
+                                                entries[i].group))
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          10,
+                                          10,
+                                          10,
+                                          4,
+                                        ),
+                                        child: Text(
+                                          entries[i].group,
+                                          style: FluxTheme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ),
+                                    _row(context, entries[i], i),
+                                  ],
+                                ],
+                              ),
                       ),
                     ),
                   ),
                 ),
                 if (PlatformUtils.isDesktop ||
                     constraints.maxHeight >= 320) ...[
-                  Divider(
+                  FluxDivider(
                     key: const ValueKey('composer-block-picker-footer-divider'),
                     height: 1,
                     color: colors.outlineVariant.withValues(
@@ -575,13 +562,13 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
                     child: Text(
-                      switch (Theme.of(context).platform) {
+                      switch (FluxTheme.of(context).platform) {
                         TargetPlatform.android ||
                         TargetPlatform.iOS ||
                         TargetPlatform.fuchsia => '输入名称查找，点选插入',
                         _ => '↑↓ 选择   Enter 确认   Esc 关闭',
                       },
-                      style: Theme.of(context).textTheme.labelSmall
+                      style: FluxTheme.of(context).textTheme.labelSmall
                           ?.copyWith(color: colors.onSurfaceVariant),
                     ),
                   ),
@@ -595,7 +582,7 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
   }
 
   Widget _row(BuildContext context, ComposerBlockChoice item, int index) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final active = index == widget.controller.activeIndex;
     return KeyedSubtree(
       key: _rows.putIfAbsent(item.id, GlobalKey.new),
@@ -603,17 +590,18 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
         onHover: (_) => widget.controller.activate(index),
         child: Semantics(
           selected: active,
-          child: TextButton(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
             key: ValueKey('composer-block-choice-${item.id}'),
-            style: TextButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               alignment: Alignment.centerLeft,
               minimumSize: const Size(0, 48),
-              visualDensity: VisualDensity.standard,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              density: FluxDensity.touch,
+              target: FluxDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               backgroundColor: active
                   ? colors.primary.withValues(alpha: .10)
-                  : Colors.transparent,
+                  : FluxSwatches.transparent,
               foregroundColor: colors.onSurface,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(7),
@@ -644,7 +632,7 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                       if (item.description != null)
                         Text(
                           item.description!,
-                          style: Theme.of(context).textTheme.bodySmall
+                          style: FluxTheme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                     ],

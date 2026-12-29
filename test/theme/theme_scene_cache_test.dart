@@ -1,10 +1,10 @@
 import 'dart:ui' as ui;
 
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/theme/scene/theme_scene.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
-import 'package:material_ui/material_ui.dart';
 
 class _BandCanvas extends TestRecordingCanvas {
   _BandCanvas([this.clip = Rect.largest]);
@@ -64,9 +64,9 @@ void main() {
           textDirection: TextDirection.ltr,
           child: PageBackgroundScope(
             transparentContent: false,
-            backgroundBuilder: (_) => const ThemeSceneBackground(
+            backgroundBuilder: (_) => ThemeSceneBackground(
               scene: ThemeScene.cumulus,
-              scheme: ColorScheme.light(),
+              scheme: FluxPalette.light,
             ),
             child: HomeSceneScope(
               active: true,

@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../widgets/common/app_bottom_sheet.dart';
@@ -28,7 +27,7 @@ class MetaversePermissionList extends StatelessWidget {
     final permissions = manifest.declaredPermissions.toList();
     final cardColor = PageBackgroundScope.contentColor(
       context,
-      Theme.of(context).colorScheme.surfaceContainerLow,
+      FluxTheme.of(context).colorScheme.surfaceContainerLow,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -39,10 +38,10 @@ class MetaversePermissionList extends StatelessWidget {
               manageable
                   ? l.metaverse_managedPermissions
                   : l.metaverse_basicPermissions,
-              style: Theme.of(context).textTheme.titleSmall,
+              style: FluxTheme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 8),
-            SegmentedCardGroup(
+            FluxListGroup(
               color: cardColor,
               children: [
                 for (final permission in permissions.where(
@@ -56,35 +55,35 @@ class MetaversePermissionList extends StatelessWidget {
         if (manifest.networkHosts.isNotEmpty ||
             manifest.linkHosts.isNotEmpty ||
             MetaversePluginPermission.serviceAccount.declaredBy(manifest))
-          SegmentedCardGroup(
+          FluxListGroup(
             color: cardColor,
             children: [
-              ExpansionTile(
-                title: Text(l.metaverse_permissionScopes),
-                children: [
-                  if (manifest.networkHosts.isNotEmpty)
-                    _details(
-                      l.metaverse_permissionNetwork,
-                      manifest.networkHosts,
-                    ),
-                  if (manifest.linkHosts.isNotEmpty)
-                    _details(l.metaverse_permissionLinks, manifest.linkHosts),
-                  if (MetaversePluginPermission.serviceAccount.declaredBy(
-                    manifest,
-                  ))
-                    _details(l.metaverse_permissionAccount, [
-                      for (final callback
-                          in manifest.capabilities.connectCallbacks)
-                        callback.toString(),
-                      for (final credential
-                          in manifest.capabilities.credentials.values)
-                        for (final scope in credential.scopes)
-                          '${scope.methods.join(' / ')} ${scope.origin.origin}${scope.pathPrefix}',
-                      ...manifest.auth.hosts,
-                      if (manifest.webLogin case final login?) login.toString(),
-                    ]),
-                ],
-              ),
+              FluxExpansionRow(
+                  title: Text(l.metaverse_permissionScopes),
+                  children: [
+                    if (manifest.networkHosts.isNotEmpty)
+                      _details(
+                        l.metaverse_permissionNetwork,
+                        manifest.networkHosts,
+                      ),
+                    if (manifest.linkHosts.isNotEmpty)
+                      _details(l.metaverse_permissionLinks, manifest.linkHosts),
+                    if (MetaversePluginPermission.serviceAccount.declaredBy(
+                      manifest,
+                    ))
+                      _details(l.metaverse_permissionAccount, [
+                        for (final callback
+                            in manifest.capabilities.connectCallbacks)
+                          callback.toString(),
+                        for (final credential
+                            in manifest.capabilities.credentials.values)
+                          for (final scope in credential.scopes)
+                            '${scope.methods.join(' / ')} ${scope.origin.origin}${scope.pathPrefix}',
+                        ...manifest.auth.hosts,
+                        if (manifest.webLogin case final login?) login.toString(),
+                      ]),
+                  ],
+                ),
             ],
           ),
       ],
@@ -92,23 +91,23 @@ class MetaversePermissionList extends StatelessWidget {
   }
 
   Widget _details(String label, List<String> items) =>
-      ListTile(title: Text(label), subtitle: SelectableText(items.join('\n')));
+      FluxListRow(title: Text(label), subtitle: FluxSelectableText(items.join('\n')));
 
   Widget _row(BuildContext context, MetaversePluginPermission permission) {
     final (icon, title, note) = _presentation(context, manifest, permission);
     final leading = AppIcon(icon, color: context.emphasis.accent);
     final subtitle = note == null ? null : Text(note);
     if (permission.manageable) {
-      return M3eSwitchListTile(
+      return FluxSwitchRow(
         key: ValueKey(permission),
-        secondary: leading,
+        leading: leading,
         title: Text(title),
         subtitle: subtitle,
         value: !blocked.contains(permission),
         onChanged: busy ? null : (allowed) => onChanged(permission, allowed),
       );
     }
-    return ListTile(
+    return FluxListRow(
       key: ValueKey(permission),
       leading: leading,
       title: Text(title),
@@ -225,7 +224,7 @@ Future<bool> showMetaversePermissionRequest(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
                 for (final p in missing)
                   Builder(
@@ -235,7 +234,7 @@ Future<bool> showMetaversePermissionRequest(
                         manifest,
                         p,
                       );
-                      return ListTile(
+                      return FluxListRow(
                         leading: AppIcon(icon, color: context.emphasis.accent),
                         title: Text(title),
                         subtitle: note == null ? null : Text(note),
@@ -245,11 +244,12 @@ Future<bool> showMetaversePermissionRequest(
               ],
             ),
             const SizedBox(height: 16),
-            FilledButton(
+            FluxButton(
               onPressed: () => Navigator.of(sheet).pop(true),
               child: Text(sheet.l10n.common_allow),
             ),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(sheet).pop(false),
               child: Text(sheet.l10n.common_cancel),
             ),

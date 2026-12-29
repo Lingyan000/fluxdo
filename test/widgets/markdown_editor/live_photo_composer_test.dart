@@ -4,10 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:image/image.dart' as img;
@@ -136,13 +137,12 @@ void main() {
         child: TranslationProvider(
           child: RepaintBoundary(
             key: _capture,
-            child: MaterialApp(
+            child: AppWindow(
               debugShowCheckedModeBanner: false,
               navigatorKey: navigatorKey,
               navigatorObservers: [appRouteObserver],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              theme: ThemeData(
+              theme: FluxThemeData.standard(
                 brightness: dark ? Brightness.dark : Brightness.light,
                 fontFamily: previewDir.isEmpty ? null : 'MiSans',
               ),
@@ -151,8 +151,8 @@ void main() {
                     .copyWith(textScaler: TextScaler.linear(scale)),
                 child: navigator!,
               ),
-              home: Scaffold(
-                appBar: AppBar(title: const Text('Live 图片')),
+              home: FluxScaffold(
+                appBar: FluxPageBar(title: const Text('Live 图片')),
                 body: child,
               ),
             ),
@@ -246,7 +246,7 @@ void main() {
     await drag.cancel();
     await tester.pumpAndSettle();
     expect(
-      find.byType(TextField),
+      find.byType(FluxTextField),
       findsNothing,
       reason: 'Live 预览入口不能显示 HTML 源码编辑框',
     );
@@ -309,7 +309,7 @@ void main() {
       expect(find.byType(LivePhoto), findsOneWidget);
       expect(find.byType(LivePhotoPlayButton), findsOneWidget);
       expect(
-        tester.widget<M3eSwitchListTile>(find.byType(M3eSwitchListTile)).value,
+        tester.widget<FluxSwitchRow>(find.byType(FluxSwitchRow)).value,
         isTrue,
       );
       expect(
@@ -344,7 +344,8 @@ void main() {
       await pump(
         tester,
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               result = await showImageUploadDialog(
                 context,
@@ -369,7 +370,7 @@ void main() {
       );
       await tester.tap(find.text('选择图片'));
       await tester.pumpAndSettle();
-      expect(find.byType(LoadingSpinner), findsNothing);
+      expect(find.byType(FluxSpinner), findsNothing);
       if (!live) {
         await tester.tap(find.text(S.current.livePhoto_uploadAsLive));
         await tester.pumpAndSettle();
@@ -396,7 +397,7 @@ void main() {
           allowMotion: motion == null,
         ),
       );
-      expect(find.byType(M3eSwitchListTile), findsNothing);
+      expect(find.byType(FluxSwitchRow), findsNothing);
       expect(find.byType(LivePhotoPlayButton), findsNothing);
       expect(find.text(S.current.livePhoto_editedStill), findsNothing);
       if (motion != null) {

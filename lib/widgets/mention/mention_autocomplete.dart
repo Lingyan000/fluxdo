@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/mention_user.dart';
 import '../../constants.dart';
@@ -350,7 +350,7 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
   }
 
   Widget _buildOverlay(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 计算显示位置
     var showAbove = false; // 默认向下
@@ -419,7 +419,7 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
           screenHeight - keyboardHeight - padding.bottom - globalBottomY;
 
       final globalTopY = pos.dy + clampedCursorTop;
-      final spaceAbove = globalTopY - padding.top - kToolbarHeight;
+      final spaceAbove = globalTopY - padding.top - FluxPageBar.standardHeight;
 
       final isBottomHalf = (pos.dy + size.height / 2) > (screenHeight / 2);
 
@@ -468,7 +468,7 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
                 color: theme.colorScheme.surfaceContainerHigh,
                 shadows: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.15),
+                    color: FluxSwatches.black.withValues(alpha: 0.15),
                     blurRadius: 8,
                     offset: const Offset(0, 2),
                   ),
@@ -477,8 +477,8 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
                   borderRadius: context.shapes.borderRadius(8),
                 ),
               ),
-              child: Material(
-                color: Colors.transparent,
+              child: FluxSurface(
+                color: FluxSwatches.transparent,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: effectiveMaxHeight),
                   child: _buildContent(theme),
@@ -493,15 +493,15 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     return const SizedBox.shrink(); // Fallback if renderBox is null
   }
 
-  Widget _buildContent(ThemeData theme) {
+  Widget _buildContent(FluxThemeData theme) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // 顶部 Loading 条 (保留旧数据时显示)
         if (_isLoading)
-          M3eLinearProgress(
-            trackColor: Colors.transparent,
+          FluxLinearProgress(
+            trackColor: FluxSwatches.transparent,
             color: theme.colorScheme.primary,
           ),
 
@@ -573,9 +573,9 @@ class _MentionItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(
@@ -597,7 +597,7 @@ class _MentionItemTile extends StatelessWidget {
     );
   }
 
-  Widget _buildAvatar(ThemeData theme) {
+  Widget _buildAvatar(FluxThemeData theme) {
     if (item.isUser) {
       final avatarUrl = item.user?.getAvatarUrl(AppConstants.baseUrl, size: 40);
       if (avatarUrl != null && avatarUrl.isNotEmpty) {
@@ -613,7 +613,7 @@ class _MentionItemTile extends StatelessWidget {
     final initial = item.mentionName.isNotEmpty
         ? item.mentionName[0].toUpperCase()
         : '?';
-    return CircleAvatar(
+    return FluxAvatar(
       radius: 12,
       backgroundColor: item.isGroup
           ? theme.colorScheme.secondaryContainer
@@ -631,7 +631,7 @@ class _MentionItemTile extends StatelessWidget {
     );
   }
 
-  Widget _buildInfo(ThemeData theme) {
+  Widget _buildInfo(FluxThemeData theme) {
     final username = item.mentionName;
     final displayName = item.displayName;
     final showDisplayName = displayName.isNotEmpty && displayName != username;
@@ -661,7 +661,7 @@ class _MentionItemTile extends StatelessWidget {
     );
   }
 
-  Widget _buildGroupBadge(ThemeData theme) {
+  Widget _buildGroupBadge(FluxThemeData theme) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: ShapeDecoration(

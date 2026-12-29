@@ -1,8 +1,7 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../../l10n/s.dart';
 import '../../models/sticker.dart';
@@ -44,7 +43,7 @@ class StickerManageSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final categories = ref.watch(stickerFavoritesProvider);
     final favorites = ref.read(stickerFavoritesProvider.notifier);
     final groups = ref.watch(subscribedStickerGroupsProvider);
@@ -61,7 +60,8 @@ class StickerManageSheet extends ConsumerWidget {
           sliver: SliverToBoxAdapter(
             child: _SectionHeader(
               title: S.current.sticker_favoriteCategories,
-              action: TextButton.icon(
+              action: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () async {
                   final name = await showStickerCategoryNameDialog(
                     context,
@@ -70,7 +70,7 @@ class StickerManageSheet extends ConsumerWidget {
                   if (name != null) await favorites.createCategory(name);
                 },
                 icon: AppIcon(AppIcons.add, size: 18),
-                label: Text(S.current.sticker_newCategory),
+                child: Text(S.current.sticker_newCategory),
               ),
             ),
           ),
@@ -145,8 +145,8 @@ class StickerManageSheet extends ConsumerWidget {
     Animation<double> animation,
   ) => AnimatedBuilder(
     animation: animation,
-    builder: (context, child) => Material(
-      type: MaterialType.transparency,
+    builder: (context, child) => FluxSurface(
+      kind: FluxSurfaceKind.clear,
       elevation: 6 * Curves.easeOut.transform(animation.value),
       child: child,
     ),
@@ -163,7 +163,7 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
       child: Row(
@@ -217,8 +217,8 @@ class _ReorderableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SegmentedCardItem(
+    final theme = FluxTheme.of(context);
+    return FluxListItem(
       index: index,
       count: count,
       outerRadius: StickerManageSheet._outerRadius,
@@ -226,7 +226,7 @@ class _ReorderableRow extends StatelessWidget {
       gap: StickerManageSheet._gap,
       child: ReorderableDelayedDragStartListener(
         index: index,
-        child: ListTile(
+        child: FluxListRow(
           contentPadding: const EdgeInsets.only(left: 12, right: 4),
           leading: leading,
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -274,7 +274,7 @@ class _CategoryRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final notifier = ref.read(stickerFavoritesProvider.notifier);
     final label = stickerFavoriteCategoryLabel(category);
 
@@ -291,7 +291,7 @@ class _CategoryRow extends ConsumerWidget {
       if (category.items.isNotEmpty) {
         final confirmed = await showAppDialog<bool>(
           context: context,
-          builder: (dialogContext) => AlertDialog(
+          builder: (dialogContext) => FluxAlertDialog(
             content: Text(
               S.current.sticker_deleteCategoryConfirm(
                 label,
@@ -299,11 +299,12 @@ class _CategoryRow extends ConsumerWidget {
               ),
             ),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(dialogContext).pop(false),
                 child: Text(S.current.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
                 child: Text(S.current.common_delete),
               ),
@@ -331,16 +332,16 @@ class _CategoryRow extends ConsumerWidget {
       title: label,
       subtitle: S.current.sticker_emojiCount(category.items.length),
       onTap: () => StickerFavoriteCategorySheet.show(context, category.id),
-      trailing: SwipeDismissiblePopupMenuButton<VoidCallback>(
+      trailing: FluxMenuButton<VoidCallback>(
         icon: AppIcon(AppIcons.moreVert),
         onSelected: (action) => action(),
         itemBuilder: (_) => [
           if (!category.isDefault)
-            PopupMenuItem(
+            FluxMenuItem(
               value: rename,
               child: Text(S.current.sticker_renameCategory),
             ),
-          PopupMenuItem(
+          FluxMenuItem(
             value: delete,
             child: Text(
               S.current.sticker_deleteCategory,
@@ -376,10 +377,10 @@ class _GroupRow extends StatelessWidget {
       title: group.name,
       subtitle: S.current.sticker_emojiCount(group.emojiCount),
       onTap: () => StickerGroupPreviewSheet.show(context, group),
-      trailing: IconButton(
-        tooltip: S.current.common_remove,
+      trailing: FluxIconButton(
+        label: S.current.common_remove,
         icon: AppIcon(AppIcons.minusCircle),
-        color: Theme.of(context).colorScheme.error,
+        color: FluxTheme.of(context).colorScheme.error,
         onPressed: onRemove,
       ),
     );

@@ -1,11 +1,12 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import '../widgets/content/code_block_card.dart';
 import '../widgets/media_player/live_photo.dart';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -15,7 +16,6 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:popover/popover.dart';
 import 'package:visibility_detector/visibility_detector.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../constants.dart';
@@ -47,7 +47,6 @@ import '../utils/link_launcher.dart';
 import '../utils/url_helper.dart';
 import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/image_capture_scope.dart';
-import '../widgets/common/image_lift_menu.dart';
 import '../widgets/common/scroll_image_loader.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/post/quote_image_scope.dart';
@@ -356,7 +355,7 @@ class FluxdoRenderCallbacks {
       errorBuilder: (_, _, _) => AppIcon(
         AppIcons.imageBroken,
         size: size,
-        color: Theme.of(ctx).colorScheme.outline,
+        color: FluxTheme.of(ctx).colorScheme.outline,
       ),
     );
     // 动图 emoji 逐帧 markNeedsPaint,不隔离会冒泡到帖子 segment 的
@@ -431,7 +430,7 @@ class FluxdoRenderCallbacks {
           imageUrl: resolvedUrl,
           radius: size / 2,
           fallbackText: username,
-          backgroundColor: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+          backgroundColor: FluxTheme.of(ctx).colorScheme.surfaceContainerHighest,
         );
       };
 
@@ -446,13 +445,13 @@ class FluxdoRenderCallbacks {
             node.latex,
             textStyle: TextStyle(
               fontSize: 16,
-              color: Theme.of(ctx).colorScheme.onSurface,
+              color: FluxTheme.of(ctx).colorScheme.onSurface,
             ),
             onErrorFallback: (_) => Text(
               node.latex,
               style: TextStyle(
                 fontFamily: 'monospace',
-                color: Theme.of(ctx).colorScheme.onSurface
+                color: FluxTheme.of(ctx).colorScheme.onSurface
                     .withValues(alpha: 0.7),
               ),
             ),
@@ -468,13 +467,13 @@ class FluxdoRenderCallbacks {
       node.latex,
       textStyle: TextStyle(
         fontSize: 14,
-        color: Theme.of(ctx).colorScheme.onSurface,
+        color: FluxTheme.of(ctx).colorScheme.onSurface,
       ),
       onErrorFallback: (_) => Text(
         node.latex,
         style: TextStyle(
           fontFamily: 'monospace',
-          color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7),
+          color: FluxTheme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7),
         ),
       ),
     );
@@ -555,7 +554,7 @@ class FluxdoRenderCallbacks {
           errorBuilder: (c, failedUrl, error) =>
               _VideoErrorFallback(url: failedUrl, error: error),
           loadingBuilder: (c, _, child) => Center(
-            child: posterUrl != null ? child : const LoadingSpinner(size: 24),
+            child: posterUrl != null ? child : const FluxSpinner(size: 24),
           ),
         ),
       ),
@@ -565,7 +564,7 @@ class FluxdoRenderCallbacks {
       child: AspectRatio(
         aspectRatio: 16 / 9,
         // 与后续初始化阶段的 loadingBuilder 保持一致。
-        child: Center(child: LoadingSpinner(size: 24)),
+        child: Center(child: FluxSpinner(size: 24)),
       ),
     );
     Widget compatPlayerFor(String src) =>
@@ -597,7 +596,7 @@ class FluxdoRenderCallbacks {
       padding: EdgeInsets.symmetric(vertical: 8),
       child: SizedBox(
         height: 56,
-        child: Center(child: LoadingSpinner(size: 24)),
+        child: Center(child: FluxSpinner(size: 24)),
       ),
     );
     Widget compatPlayerFor(String src) => _withPlayableUrl(
@@ -699,7 +698,7 @@ class FluxdoRenderCallbacks {
     final el = _localDateElementFrom(node);
     return legacy_local_date.buildLocalDateChip(
       context: ctx,
-      theme: Theme.of(ctx),
+      theme: FluxTheme.of(ctx),
       element: el,
       baseFontSize:
           DefaultTextStyle.of(ctx).style.fontSize ??
@@ -739,7 +738,7 @@ class FluxdoRenderCallbacks {
     return legacy_carousel.buildImageCarousel(
       context: ctx,
       nodeId: node.id,
-      theme: Theme.of(ctx),
+      theme: FluxTheme.of(ctx),
       images: gridImages,
       galleryInfo: GalleryInfo.fromImages(galleryUrls),
       linkedImageBuilder: (context, index) {
@@ -775,7 +774,7 @@ class FluxdoRenderCallbacks {
       showPopover(
         context: ctx,
         bodyBuilder: (popCtx) {
-          final theme = Theme.of(popCtx);
+          final theme = FluxTheme.of(popCtx);
           final screenHeight = MediaQuery.of(popCtx).size.height;
           final screenWidth = MediaQuery.of(popCtx).size.width;
           final nested = FluxdoRenderCallbacks.generic(
@@ -793,7 +792,7 @@ class FluxdoRenderCallbacks {
                 cookedHtml: contentHtml,
                 typographySpec: FluxdoTypographySpec.compact,
                 baseTextStyle: FluxdoTypographySpec.compact
-                    .resolveThemedBodyStyle(theme),
+                    .resolveThemedBodyStyle(theme.textTheme.bodyMedium),
                 selectionEnabled: false,
               ),
             ),
@@ -804,12 +803,12 @@ class FluxdoRenderCallbacks {
           arrowStyle: PopoverArrowStyle.triangle,
           arrowHeight: 8,
           arrowWidth: 12,
-          backgroundColor: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-          barrierColor: Colors.transparent,
+          backgroundColor: FluxTheme.of(ctx).colorScheme.surfaceContainerHigh,
+          barrierColor: FluxSwatches.transparent,
           radius: 8,
           shadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.15),
+              color: FluxSwatches.black.withValues(alpha: 0.15),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -835,7 +834,7 @@ class FluxdoRenderCallbacks {
       );
       return legacy_chat.buildChatTranscript(
         context: ctx,
-        theme: Theme.of(ctx),
+        theme: FluxTheme.of(ctx),
         element: el,
         htmlBuilder: (html, textStyle) => nested.render(
           cookedHtml: html,
@@ -941,13 +940,14 @@ class FluxdoRenderCallbacks {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(
+                                child: FluxCircularProgress(
+                                  size: 36,
                                   strokeWidth: 2,
                                 ),
                               )
                             : AppIcon(
                                 AppIcons.imageBroken,
-                                color: Theme.of(context).colorScheme.outline,
+                                color: FluxTheme.of(context).colorScheme.outline,
                                 size: 24,
                               ),
                         failed: !loading,
@@ -981,7 +981,7 @@ class FluxdoRenderCallbacks {
       final el = _lazyVideoElementFrom(node);
       return legacy_video.buildLazyVideo(
         context: ctx,
-        theme: Theme.of(ctx),
+        theme: FluxTheme.of(ctx),
         element: el,
         linkCounts: linkCounts,
       );
@@ -997,7 +997,7 @@ class FluxdoRenderCallbacks {
       final el = _elementFromHtml(node.rawHtml);
       return buildOneboxCard(
         context: ctx,
-        theme: Theme.of(ctx),
+        theme: FluxTheme.of(ctx),
         element: el,
         linkCounts: linkCounts,
       );
@@ -1162,7 +1162,7 @@ class FluxdoRenderCallbacks {
         return legacy_policy.buildPolicy(
           context: ctx,
           nodeId: node.id,
-          theme: Theme.of(ctx),
+          theme: FluxTheme.of(ctx),
           element: el,
           post: post,
           topicId: topicId,
@@ -1183,7 +1183,7 @@ class FluxdoRenderCallbacks {
         return legacy_poll.buildPoll(
           context: ctx,
           nodeId: node.id,
-          theme: Theme.of(ctx),
+          theme: FluxTheme.of(ctx),
           element: el,
           post: post,
         );
@@ -1268,7 +1268,7 @@ class FluxdoRenderCallbacks {
         if (node.rawHtml.isEmpty) return null;
         return legacy_poll.buildPollStaticPreview(
           context: ctx,
-          theme: Theme.of(ctx),
+          theme: FluxTheme.of(ctx),
           element: _elementFromHtml(node.rawHtml),
         );
       },
@@ -1368,7 +1368,7 @@ class FluxdoRenderCallbacks {
         );
         void showMenu(
           BuildContext source,
-          ImageMenuPress press,
+          FluxContextMenuPress press,
           WidgetBuilder preview, {
           String? tag,
         }) {
@@ -1457,7 +1457,7 @@ class FluxdoRenderCallbacks {
                 ? imageZoomCursor
                 : SystemMouseCursors.click,
             hitTestBehavior: HitTestBehavior.deferToChild,
-            child: ImageLiftSource(
+            child: FluxContextMenuSource(
               onShowMenu: (source, press) => showMenu(
                 source,
                 press,
@@ -1483,7 +1483,7 @@ class FluxdoRenderCallbacks {
                     placeholderBuilder: (context) =>
                         ImageCaptureScope.placeholder(
                           context,
-                          const LoadingSpinner(size: 24),
+                          const FluxSpinner(size: 24),
                         ),
                     errorBuilder: ImageCaptureScope.active(lbCtx)
                         ? (context) => ImageCaptureScope.placeholder(
@@ -1783,7 +1783,7 @@ class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final syntax = context.appColors.syntax;
     final baseColor = theme.colorScheme.onSurface;
     final baseStyle = TextStyle(
@@ -1882,7 +1882,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
   /// controller 由 [_MermaidShimmer] 自持:占位被真图/代码态替换即随 State
   /// dispose,不会出图后继续空转产帧(旧版 controller 挂在块 State 上,
   /// 出图后无人 stop,每个已渲染 mermaid 块都是常驻帧生产者)。
-  Widget _buildShimmer(ThemeData theme, {bool withMargin = true}) {
+  Widget _buildShimmer(FluxThemeData theme, {bool withMargin = true}) {
     return _MermaidShimmer(theme: theme, withMargin: withMargin);
   }
 
@@ -1895,7 +1895,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
         child: HighlighterService.instance.buildHighlightView(
           widget.code,
           language: 'mermaid',
-          backgroundColor: Colors.transparent,
+          backgroundColor: FluxSwatches.transparent,
           padding: EdgeInsets.zero,
         ),
       );
@@ -1921,7 +1921,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
               child: HighlighterService.instance.buildHighlightView(
                 widget.code,
                 language: 'mermaid',
-                backgroundColor: Colors.transparent,
+                backgroundColor: FluxSwatches.transparent,
                 padding: const EdgeInsets.all(12),
               ),
             ),
@@ -1931,7 +1931,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
     );
   }
 
-  Widget _buildChartView(ThemeData theme) {
+  Widget _buildChartView(FluxThemeData theme) {
     if (!_shouldLoad) {
       return VisibilityDetector(
         key: Key('mermaid-$_cacheKey'),
@@ -1966,15 +1966,16 @@ class _MermaidBlockState extends State<_MermaidBlock> {
               style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
             ),
             const SizedBox(height: 8),
-            TextButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: retry,
               icon: AppIcon(AppIcons.reload, size: 16),
-              label: Text(S.current.common_retry),
-              style: TextButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                target: FluxDensity.compact,
               ),
+              child: Text(S.current.common_retry),
             ),
           ],
         ),
@@ -1984,12 +1985,12 @@ class _MermaidBlockState extends State<_MermaidBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final screenshotMode = ScreenshotMode.of(context);
     final bgColor = context.appColors.codeBackground;
     final borderColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.3);
-    final thumbColor = (isDark ? Colors.white : Colors.black).withValues(
+    final thumbColor = (isDark ? FluxSwatches.white : FluxSwatches.black).withValues(
       alpha: 0.15,
     );
 
@@ -2013,12 +2014,12 @@ class _MermaidBlockState extends State<_MermaidBlock> {
             ),
             child: Row(
               children: [
-                InkWell(
+                FluxPressable(
                   onTap: () => setState(() {
                     _showCode = !_showCode;
                     _codeView.write(context, widget.nodeId, _showCode);
                   }),
-                  customBorder: RoundedSuperellipseBorder(
+                  shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(4),
                   ),
                   child: Container(
@@ -2064,9 +2065,9 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                 ),
                 const Spacer(),
                 if (!_showCode)
-                  InkWell(
+                  FluxPressable(
                     onTap: () => _diagramKey.currentState?.openViewer(),
-                    customBorder: RoundedSuperellipseBorder(
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(4),
                     ),
                     child: Padding(
@@ -2116,7 +2117,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
 class _MermaidShimmer extends StatefulWidget {
   const _MermaidShimmer({required this.theme, required this.withMargin});
 
-  final ThemeData theme;
+  final FluxThemeData theme;
   final bool withMargin;
 
   @override
@@ -2374,8 +2375,8 @@ class _VideoErrorFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
+    final theme = FluxTheme.of(context);
+    return FluxPressable(
       onTap: () => launchInExternalBrowser(url),
       child: Container(
         alignment: Alignment.center,

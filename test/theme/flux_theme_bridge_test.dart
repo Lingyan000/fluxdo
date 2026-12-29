@@ -1,12 +1,13 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' as render;
 import 'package:fluxdo/utils/dialog_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
-Widget _host(Widget home, {ThemeData? theme}) => MaterialApp(
+Widget _host(Widget home, {FluxThemeData? theme}) => AppWindow(
   theme: theme,
   builder: (_, child) => AppThemeBridge(child: child!),
   home: home,
@@ -15,15 +16,25 @@ Widget _host(Widget home, {ThemeData? theme}) => MaterialApp(
 void main() {
   test('实色控件配对使用宿主主题的前景，墨色控件跟随反色', () {
     for (final scheme in [
-      ThemeData.light().colorScheme,
-      ThemeData.dark().colorScheme,
+      FluxThemeData.standard().colorScheme,
+      FluxThemeData.standard(brightness: Brightness.dark).colorScheme,
     ]) {
-      final regular = UiEmphasis.fallback(scheme).colorsFor(scheme);
+      final regular = FluxEmphasis.fallback(scheme).colorsFor(scheme);
       expect(regular.onAccent, scheme.onPrimary);
       expect(regular.onSelected, scheme.onPrimary);
       expect(regular.tonal, scheme.secondaryContainer);
       expect(regular.onTonal, scheme.onSecondaryContainer);
-      final ink = UiEmphasis(
+      expect(regular.inactiveTrack, scheme.secondaryContainer);
+      expect(regular.progress, scheme.primary);
+      expect(
+        regular.blurTint,
+        scheme.brightness == Brightness.dark
+            ? scheme.surfaceContainer
+            : scheme.surfaceContainerLowest,
+      );
+      expect(regular.inverseSurface, scheme.inverseSurface);
+      expect(regular.onInverseSurface, scheme.onInverseSurface);
+      final ink = FluxEmphasis(
         accent: scheme.onSurface,
         selected: scheme.onSurface,
       ).colorsFor(scheme);
@@ -32,21 +43,58 @@ void main() {
     }
   });
 
-  testWidgets('旧主题的局部配色、形状和字体在消费位置解析', (tester) async {
-    final local = ThemeData(
+  testWidgets('正文跟随就近主题的中间帧，多个段落共用一份快照', (tester) async {
+    FluxThemeData endpoint(double scale, Color color) => FluxThemeData.standard(
+      extensions: [
+        UiShapes(scale: scale),
+        AppColors.material(Brightness.light)
+            .copyWith(render: render.FluxdoRenderPalette(blue: color)),
+      ],
+    );
+    final a = endpoint(1, FluxSwatches.blue);
+    final b = endpoint(.4, FluxSwatches.teal);
+    final mixed = FluxThemeData.lerp(a, b, .25);
+    final frames = <render.RenderThemeData>[];
+    Widget paragraph() => Builder(
+      builder: (context) {
+        frames.add(render.RenderTheme.of(context));
+        return const SizedBox.shrink();
+      },
+    );
+    await tester.pumpWidget(
+      _host(
+        FluxTheme(
+          data: mixed,
+          child: Column(children: [paragraph(), paragraph()]),
+        ),
+        theme: a,
+      ),
+    );
+    final frame = frames.last;
+    expect(frames.first, same(frame));
+    expect(frame.extension<render.FluxdoRenderShapes>()!.resolve(20), 17);
+    expect(
+      frame.extension<render.FluxdoRenderPalette>()!.blue,
+      Color.lerp(FluxSwatches.blue, FluxSwatches.teal, .25),
+    );
+  });
+
+  testWidgets('局部配色、形状和字体在消费位置解析', (tester) async {
+    final local = FluxThemeData.standard(
       brightness: Brightness.dark,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textTheme: const TextTheme(titleMedium: TextStyle(fontSize: 21)),
+      density: FluxDensity.compact,
+      inactiveTrack: FluxSwatches.blueGrey,
+      textTheme: const FluxTypeScale(titleMedium: TextStyle(fontSize: 21)),
       extensions: const [
         UiShapes(scale: 0.2, max: 3),
-        UiEmphasis(accent: Colors.teal, selected: Colors.orange),
+        FluxEmphasis(accent: FluxSwatches.teal, selected: FluxSwatches.orange),
       ],
     );
     await tester.pumpWidget(
       _host(
-        Theme(
+        FluxTheme(
           data: local,
-          child: const AppEmptyState(
+          child: const FluxEmptyState(
             icon: SizedBox(),
             title: '暂无结果',
             message: '稍后再试',
@@ -55,12 +103,15 @@ void main() {
         ),
       ),
     );
-    final context = tester.element(find.byType(AppEmptyState));
+    final context = tester.element(find.byType(FluxEmptyState));
     final theme = FluxTheme.of(context);
     expect(theme.brightness, Brightness.dark);
     expect(theme.density, FluxDensity.compact);
-    expect(theme.colors.accent, Colors.teal);
-    expect(theme.colors.selected, Colors.orange);
+    expect(theme.colors.accent, FluxSwatches.teal);
+    expect(theme.colors.selected, FluxSwatches.orange);
+    expect(theme.colors.inactiveTrack, FluxSwatches.blueGrey);
+    expect(theme.colors.progress, local.colorScheme.primary);
+    expect(theme.colors.page, local.colors.page);
     expect(theme.colors.link, local.colorScheme.primary);
     expect(theme.shapes.resolve(24), 3);
     expect(tester.widget<Text>(find.text('暂无结果')).style?.fontSize, 21);
@@ -74,15 +125,15 @@ void main() {
     final page = Builder(
       builder: (context) {
         final data = FluxTheme.of(context);
-        final theme = Theme.of(context);
+        final theme = FluxTheme.of(context);
         expect(data.brightness, theme.brightness);
         expect(data.colors.surface, theme.colorScheme.surface);
         expect(data.text.body, theme.textTheme.bodyMedium);
         return const SizedBox(key: ValueKey('content'));
       },
     );
-    final light = ThemeData.light();
-    final dark = ThemeData.dark();
+    final light = FluxThemeData.standard();
+    final dark = FluxThemeData.standard(brightness: Brightness.dark);
     Color surface() =>
         FluxTheme.of(tester.element(find.byKey(const ValueKey('content'))))
             .colors
@@ -105,21 +156,21 @@ void main() {
             data: FluxTheme.of(context).copyWith(density: FluxDensity.compact),
             child: const Column(
               children: [
-                M3eSwitch(value: false, onChanged: null),
-                M3eSwitch(
+                FluxSwitch(value: false, onChanged: null),
+                FluxSwitch(
                   value: false,
                   onChanged: null,
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  style: FluxSwitchStyle(density: FluxDensity.touch),
                 ),
               ],
             ),
           ),
         ),
-        theme: ThemeData(materialTapTargetSize: MaterialTapTargetSize.padded),
+        theme: FluxThemeData.standard(density: FluxDensity.touch),
       ),
     );
-    expect(tester.getSize(find.byType(M3eSwitch).first).height, 40);
-    expect(tester.getSize(find.byType(M3eSwitch).last).height, 48);
+    expect(tester.getSize(find.byType(FluxSwitch).first).height, 40);
+    expect(tester.getSize(find.byType(FluxSwitch).last).height, 48);
   });
 
   testWidgets('局部主题跨导航层传给弹窗和变形弹层的 builder', (tester) async {
@@ -142,13 +193,11 @@ void main() {
     for (final open in [
       () => showAppDialog<void>(
         context: source,
-        blur: false,
         suspendDynamicContent: false,
         builder: content,
       ),
       () => showAppGeneralDialog<void>(
         context: source,
-        blur: false,
         suspendDynamicContent: false,
         pageBuilder: (context, _, _) => content(context),
       ),

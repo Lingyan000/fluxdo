@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
@@ -14,10 +15,8 @@ import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 
 import 'ech_settings_card_test.dart' show host;
 
-import '../../helpers/app_icon_finder.dart';
-
 void main() {
-  testWidgets('状态卡收到模板选择通知后立即重建，不保留旧档位', (tester) async {
+  testWidgets('连接详情收到模板选择通知后立即更新，不保留旧档位', (tester) async {
     final settings = NetworkSettingsService.instance;
     final original = settings.current;
     addTearDown(() {
@@ -26,28 +25,33 @@ void main() {
     settings.notifier.value = original.copyWith(fingerprintPreset: 'auto');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(
+          home: const FluxScaffold(
             body: SingleChildScrollView(child: EngineCard()),
           ),
         ),
       ),
     );
     final context = tester.element(find.byType(EngineCard));
-    expect(find.text(context.l10n.fingerprintPreset_auto), findsOneWidget);
+    await tester.tap(find.text(context.l10n.networkMap_title));
+    await tester.pumpAndSettle();
+    final template = find.byKey(const ValueKey('network-detail-core'));
+    Finder selected(String name) =>
+        find.descendant(of: template, matching: find.text(name));
+    expect(selected(context.l10n.fingerprintPreset_auto), findsOneWidget);
     settings.notifier.value = settings.current.copyWith(
       fingerprintPreset: 'android-chrome149',
     );
     await tester.pumpAndSettle();
-    expect(find.text('Android · Chrome 149'), findsOneWidget);
-    expect(find.text(context.l10n.fingerprintPreset_auto), findsNothing);
+    expect(selected('Android · Chrome 149'), findsOneWidget);
+    expect(selected(context.l10n.fingerprintPreset_auto), findsNothing);
     settings.notifier.value = settings.current.copyWith(
       fingerprintPreset: 'auto',
     );
     await tester.pumpAndSettle();
-    expect(find.text(context.l10n.fingerprintPreset_auto), findsOneWidget);
-    expect(find.text('Android · Chrome 149'), findsNothing);
+    expect(selected(context.l10n.fingerprintPreset_auto), findsOneWidget);
+    expect(selected('Android · Chrome 149'), findsNothing);
   });
 
   test('选项与原生模板清单一致，未知旧值回到自动，复制其他设置保留选择', () {
@@ -83,9 +87,10 @@ void main() {
         await tester.pumpWidget(
           host(
             Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () async {
-                  result = await showDialog<String>(
+                  result = await showInteractionDialog<String>(
                     context: context,
                     builder: (_) =>
                         const FingerprintPresetDialog(selected: 'auto'),
@@ -100,7 +105,11 @@ void main() {
         );
         await tester.tap(find.text('open'));
         await tester.pumpAndSettle();
-        expect(findAppIcon(AppIcons.radioButton), findsOneWidget);
+        final choices = tester.widgetList<FluxChoiceRow>(
+          find.byType(FluxChoiceRow),
+        );
+        expect(choices.where((row) => row.selected), hasLength(1));
+        expect(choices.first.selected, isTrue);
         await tester.ensureVisible(find.text('Windows'));
         await tester.tap(find.text('Windows'));
         await tester.pumpAndSettle();
@@ -119,9 +128,10 @@ void main() {
     await tester.pumpWidget(
       host(
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
-              result = await showDialog<String>(
+              result = await showInteractionDialog<String>(
                 context: context,
                 builder: (_) =>
                     const FingerprintPresetDialog(selected: 'ios-safari26'),

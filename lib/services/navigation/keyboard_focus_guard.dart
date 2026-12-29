@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../utils/platform_utils.dart';
 
@@ -57,6 +57,6 @@ class KeyboardFocusGuard extends NavigatorObserver {
 }
 
 /// 全局单例(与 appRouteObserver 同风格):navigatorObservers 是
-/// 在 MaterialApp 的 build 里给的,每次重建都 new 一个会让 Navigator
+/// 在 AppWindow 的 build 里给的,每次重建都 new 一个会让 Navigator
 /// 反复 detach/attach observer。
 final KeyboardFocusGuard keyboardFocusGuard = KeyboardFocusGuard();

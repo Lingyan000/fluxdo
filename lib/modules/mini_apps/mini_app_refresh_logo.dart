@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show PathMetric, VertexMode, Vertices;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// A translucent three-tone rendition of the classic logo. Light flows along
 /// its bands and smoothly around the rim; the silhouette stays still.
@@ -84,7 +85,7 @@ class _MiniAppRefreshLogoState extends State<MiniAppRefreshLogo>
               : widget.refreshing
               ? (_phaseAtRelease + _flow.value) % 1
               : (_finishingPhase ?? _pullPhase(widget.progress)) % 1,
-          colors: Theme.of(context).colorScheme,
+          colors: FluxTheme.of(context).colorScheme,
         ),
       ),
     ),
@@ -94,7 +95,7 @@ class _MiniAppRefreshLogoState extends State<MiniAppRefreshLogo>
 class _PathFlowLogoPainter extends CustomPainter {
   const _PathFlowLogoPainter({required this.phase, required this.colors});
   final double? phase;
-  final ColorScheme colors;
+  final FluxPalette colors;
 
   // assets/logo.svg, normalized from its 1024 viewBox. The selected "airy"
   // treatment distinguishes the three bands by opacity instead of saturation.
@@ -249,7 +250,7 @@ class _PathFlowLogoPainter extends CustomPainter {
     final dark = colors.brightness == Brightness.dark;
     final neutral = dark ? const Color(0xFFE3E5E8) : const Color(0xFF4F555E);
     final upper = neutral.withValues(alpha: dark ? .18 : .20);
-    final middle = Colors.white.withValues(alpha: dark ? .055 : .25);
+    final middle = FluxSwatches.white.withValues(alpha: dark ? .055 : .25);
     final lower = neutral.withValues(alpha: dark ? .29 : .10);
     // Paint the three tones together: separately antialiased translucent
     // rectangles leave a hairline of background along their shared edges.

@@ -4,7 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,7 +31,6 @@ import 'package:fluxdo/widgets/content/collapsed_html_content.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/reaction_emoji.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/activity_card_layout.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/preview_fonts.dart';
@@ -150,13 +150,13 @@ void main() {
           ..clearLiveImages();
       });
       final state = ThemeState(
-        mode: ThemeMode.system,
-        seedColor: Colors.blue,
+        mode: FluxThemeMode.system,
+        seedColor: FluxSwatches.blue,
         themeId: themeId,
       );
       final resolved = ThemeResolver.resolve(
         spec: state.themeSpec,
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
         seed: state.seedColor,
         variant: state.schemeVariant,
@@ -180,7 +180,7 @@ void main() {
             categoryMapProvider.overrideWithValue(AsyncData(categories)),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               theme: captureDir.isEmpty
                   ? theme
@@ -210,7 +210,7 @@ void main() {
               },
               home: RepaintBoundary(
                 key: const ValueKey('capture'),
-                child: Scaffold(
+                child: FluxScaffold(
                   backgroundColor: theme.colorScheme.surface,
                   body: EmbeddedStackScope(
                     stackProvider: selectedTopicProvider,
@@ -397,7 +397,7 @@ void main() {
         );
       }
       expect(
-        find.descendant(of: voteCard, matching: find.byType(Badge)),
+        find.descendant(of: voteCard, matching: find.byType(FluxBadge)),
         findsOneWidget,
       );
       final note = find.descendant(
@@ -511,7 +511,7 @@ void main() {
         ),
       );
       final authorLink = find
-          .ancestor(of: find.text('林间').first, matching: find.byType(InkWell))
+          .ancestor(of: find.text('林间').first, matching: find.byType(FluxPressable))
           .first;
       final authorRect = tester.getRect(authorLink);
       final nameRight = tester.getRect(find.text('林间').first).right;
@@ -523,7 +523,7 @@ void main() {
       final categoryLink = find
           .ancestor(
             of: find.text('开发调优 › 客户端').first,
-            matching: find.byType(InkWell),
+            matching: find.byType(FluxPressable),
           )
           .first;
       expect(tester.getRect(categoryLink).left, contentLeft);
@@ -539,26 +539,26 @@ void main() {
       );
       expect(tester.getRect(replyTitle).left, contentLeft + 21);
       for (final link in [authorLink, categoryLink]) {
-        final ink = tester.widget<InkWell>(link);
+        final ink = tester.widget<FluxPressable>(link);
         expect(
           ink.overlayColor?.resolve({WidgetState.hovered}),
-          Colors.transparent,
+          FluxSwatches.transparent,
         );
         expect(
           ink.overlayColor?.resolve({WidgetState.pressed}),
-          Colors.transparent,
+          FluxSwatches.transparent,
         );
         expect(
           ink.overlayColor?.resolve({WidgetState.focused}),
-          theme.focusColor,
+          theme.colors.foreground.withValues(alpha: .12),
         );
       }
       if (background) {
         expect(
           tester
-              .widget<SegmentedCardItem>(find.byType(SegmentedCardItem).first)
+              .widget<FluxListItem>(find.byType(FluxListItem).first)
               .color,
-          Colors.transparent,
+          FluxSwatches.transparent,
         );
       }
       if (captureDir.isNotEmpty) {

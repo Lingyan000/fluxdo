@@ -12,6 +12,8 @@
     }
   },
   "chat_searchUserHint": "搜尋使用者",
+  "chat_userSearchNoMatchHint": "請確認使用者名稱，或換個關鍵字試試",
+  "chat_userSearchFailed": "暫時無法搜尋",
   "chat_empty": "尚無對話",
   "chat_noMessages": "尚無訊息，說點什麼吧",
   "chat_previewImage": "[圖片]",

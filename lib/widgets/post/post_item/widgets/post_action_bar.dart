@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -39,7 +40,7 @@ class PostActionBar extends StatefulWidget {
   final void Function(String reactionId) onReactionSelected;
   final void Function(String? reactionId) onShowReactionUsers;
   final VoidCallback? onReply;
-  final VoidCallback onShowMoreMenu;
+  final ValueChanged<BuildContext> onShowMoreMenu;
   final VoidCallback onToggleReplies;
   final bool hideRepliesButton;
   final VoidCallback? onAddBoost;
@@ -127,7 +128,10 @@ class _PostActionBarState extends State<PostActionBar>
   ]).animate(_bounce);
 
   late final ReactionPickerController _pickerController =
-      ReactionPickerController(vsync: this, onReactionSelected: _selectReaction);
+      ReactionPickerController(
+        vsync: this,
+        onReactionSelected: _selectReaction,
+      );
 
   /// 按钮里的表情播一遍的触发令牌:选中的表情落地、点赞加上 ❤️ 时递增。
   /// 滚动进出视口重建的按钮令牌为 0,不会无端播放。
@@ -162,7 +166,8 @@ class _PostActionBarState extends State<PostActionBar>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _motionEnabled =
-        !isReducedMotionEnabled(context) && TickerMode.valuesOf(context).enabled;
+        !isReducedMotionEnabled(context) &&
+        TickerMode.valuesOf(context).enabled;
     if (!_motionEnabled && _bounce.isAnimating) _bounce.reset();
     _warmReactionImages();
   }
@@ -210,7 +215,7 @@ class _PostActionBarState extends State<PostActionBar>
       buttonRect: box.localToGlobal(Offset.zero) & box.size,
       reactions: reactions,
       currentUserReaction: widget.currentUserReaction,
-      theme: Theme.of(context),
+      theme: FluxTheme.of(context),
       mode: mode,
     );
     return true;
@@ -239,7 +244,9 @@ class _PostActionBarState extends State<PostActionBar>
         GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
           TapGestureRecognizer.new,
           (instance) {
-            instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+            instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(
+              context,
+            );
             instance.onTap = onTap;
             if (!PlatformUtils.isDesktop) {
               instance.onTapDown = (_) => _setPressed(true);
@@ -255,7 +262,9 @@ class _PostActionBarState extends State<PostActionBar>
               duration: kReactionPickerLongPressDuration,
             ),
             (instance) {
-              instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+              instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(
+                context,
+              );
               instance.onLongPressStart = _handleLongPressStart;
               instance.onLongPressMoveUpdate = (d) =>
                   _pickerController.updateHighlight(d.globalPosition);
@@ -280,7 +289,7 @@ class _PostActionBarState extends State<PostActionBar>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     final leftButton = (widget.post.replyCount > 0 && !widget.hideRepliesButton)
         ? _buildRepliesButton(theme)
@@ -331,7 +340,7 @@ class _PostActionBarState extends State<PostActionBar>
     );
   }
 
-  Widget _buildRepliesButton(ThemeData theme) {
+  Widget _buildRepliesButton(FluxThemeData theme) {
     return ValueListenableBuilder<bool>(
       valueListenable: widget.isLoadingRepliesNotifier,
       builder: (context, isLoadingReplies, _) {
@@ -356,7 +365,7 @@ class _PostActionBarState extends State<PostActionBar>
                     side: BorderSide(
                       color: showReplies
                           ? theme.colorScheme.primary.withValues(alpha: 0.2)
-                          : Colors.transparent,
+                          : FluxSwatches.transparent,
                     ),
                   ),
                 ),
@@ -367,7 +376,7 @@ class _PostActionBarState extends State<PostActionBar>
                       const SizedBox(
                         width: 14,
                         height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     else ...[
                       AppIcon(
@@ -410,7 +419,7 @@ class _PostActionBarState extends State<PostActionBar>
     );
   }
 
-  List<Widget> _buildRightActions(ThemeData theme) {
+  List<Widget> _buildRightActions(FluxThemeData theme) {
     final actions = <Widget>[];
     // 问答话题官方语义:答案帖(非首帖)隐藏点赞与回复(评论代替追问);
     // 问题帖保留点赞,回复语义变「回答」。likes 开关按站点设置
@@ -454,17 +463,20 @@ class _PostActionBarState extends State<PostActionBar>
       }
     }
     actions.add(
-      _iconCircle(
-        theme,
-        icon: AppIcons.moreHoriz,
-        onTap: widget.onShowMoreMenu,
+      Builder(
+        builder: (anchor) => _iconCircle(
+          theme,
+          tooltip: context.l10n.common_more,
+          icon: AppIcons.moreHoriz,
+          onTap: () => widget.onShowMoreMenu(anchor),
+        ),
       ),
     );
     return actions;
   }
 
   Widget _iconCircle(
-    ThemeData theme, {
+    FluxThemeData theme, {
     String? tooltip,
     required AppCustomIcon icon,
     required VoidCallback? onTap,
@@ -491,36 +503,40 @@ class _PostActionBarState extends State<PostActionBar>
       final shape = RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(9999),
       );
-      child = Material(
-        type: MaterialType.transparency,
-        child: InkWell(
+      child = FluxSurface(
+        kind: FluxSurfaceKind.clear,
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: shape,
+          shape: shape,
           child: SizedBox(height: hitSize, width: hitSize, child: glyph),
         ),
       );
     } else {
-      child = GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 36,
-          width: 36,
-          decoration: ShapeDecoration(
-            color: theme.colorScheme.surfaceContainerHighest.withValues(
-              alpha: 0.3,
-            ),
-            shape: context.shapes.circle(),
+      final circle = Container(
+        height: 36,
+        width: 36,
+        decoration: ShapeDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.3,
           ),
-          child: glyph,
+          shape: context.shapes.circle(),
         ),
+        child: glyph,
       );
+      child = PlatformUtils.isDesktop && icon == AppIcons.moreHoriz
+          ? FluxPressable(
+              onTap: onTap,
+              shape: context.shapes.circle(),
+              child: circle,
+            )
+          : GestureDetector(onTap: onTap, child: circle);
     }
     // Tooltip(OverlayPortal + 手势 + MouseRegion)单个构建 ~0.8ms,
     // 且触摸端长按气泡几乎不可达(这些按钮是即时 tap 动作),只在
     // 桌面端保留(hover 提示有真实价值)。楼层挂载路径上每省一点
     // 都直接改善滚动帧预算。
     if (tooltip != null && PlatformUtils.isDesktop) {
-      child = Tooltip(message: tooltip, child: child);
+      child = FluxTooltip(message: tooltip, child: child);
     }
     return child;
   }
@@ -528,7 +544,7 @@ class _PostActionBarState extends State<PostActionBar>
   /// 表情叠叠乐：最多 3 个重叠排列，第一个在最上层。
   /// 描边沿表情自身轮廓（贴纸效果）：把表情染成底色后向四周偏移绘制在底层，
   /// 再叠原图，避免圆形底盘的生硬感。
-  Widget _buildReactionStack(ThemeData theme) {
+  Widget _buildReactionStack(FluxThemeData theme) {
     final shown = widget.reactions.take(3).toList();
     const double size = 16;
     const double step = 11; // 相邻表情的水平偏移
@@ -565,14 +581,12 @@ class _PostActionBarState extends State<PostActionBar>
   ///   滑到表情松手即选，未滑中则停驻后点选
   /// - 点击 like 图标（右半区）→ toggleLike
   /// - 桌面端 hover 300ms → 触发 picker（直接进入选择模式）
-  Widget _buildLikeReactionArea(ThemeData theme) {
+  Widget _buildLikeReactionArea(FluxThemeData theme) {
     final compact = widget.compact;
     final buttonHeight = compact
         ? (PlatformUtils.isDesktop ? 30.0 : 36.0)
         : 36.0;
-    final iconSize = compact
-        ? (PlatformUtils.isDesktop ? 16.0 : 17.5)
-        : 20.0;
+    final iconSize = compact ? (PlatformUtils.isDesktop ? 16.0 : 17.5) : 20.0;
     final compactHorizontalPad = PlatformUtils.isDesktop ? 7.0 : 9.0;
     final reactionStackContent = (widget.reactions.isNotEmpty)
         ? Container(
@@ -687,7 +701,7 @@ class _PostActionBarState extends State<PostActionBar>
                 side: BorderSide(
                   color: widget.currentUserReaction != null
                       ? theme.colorScheme.primary.withValues(alpha: 0.2)
-                      : Colors.transparent,
+                      : FluxSwatches.transparent,
                 ),
               ),
             )

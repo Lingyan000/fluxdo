@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/platform_utils.dart';
@@ -22,7 +22,7 @@ class MiniAppGalleryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l = context.l10n;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 16, 16),
@@ -60,16 +60,18 @@ class MiniAppGalleryHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           if (onRefresh != null)
-            IconButton.filledTonal(
-              tooltip: l.common_refresh,
+            FluxIconButton(
+              variant: FluxButtonVariant.tonal,
+              label: l.common_refresh,
               onPressed: refreshing ? null : onRefresh,
               icon: refreshing
-                  ? const LoadingSpinner(size: 20)
+                  ? const FluxSpinner(size: 20)
                   : AppIcon(AppIcons.reload),
             ),
           if (onClose != null)
-            IconButton.filledTonal(
-              tooltip: l.miniApp_backToCommunity,
+            FluxIconButton(
+              variant: FluxButtonVariant.tonal,
+              label: l.miniApp_backToCommunity,
               onPressed: onClose,
               icon: AppIcon(isLayer ? AppIcons.chevronUp : AppIcons.back),
             ),
@@ -84,7 +86,7 @@ class _GalleryMark extends StatelessWidget {
   const _GalleryMark();
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     return ExcludeSemantics(
       child: SizedBox.square(
         dimension: 28,
@@ -131,7 +133,7 @@ class MiniAppRecentSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scale = MediaQuery.textScalerOf(context);
     double itemWidth(int index) => index == 0
         ? 208 * scale.scale(1).clamp(1.0, 1.35)
@@ -175,7 +177,7 @@ class MiniAppRecentSection extends StatelessWidget {
                 final featured = index == 0;
                 return SizedBox(
                   width: itemWidth(index),
-                  child: SegmentedCardItem(
+                  child: FluxListItem(
                     index: 0,
                     count: 1,
                     outerRadius: 28,
@@ -183,7 +185,7 @@ class MiniAppRecentSection extends StatelessWidget {
                       app: app,
                       prominent: featured,
                       watermark: featured,
-                      child: InkWell(
+                      child: FluxListAction(
                         key: ValueKey('mini-app-recent-${app.id}'),
                         onTap: openingId != null ? null : () => onOpen(app),
                         onSecondaryTap: openingId != null
@@ -213,7 +215,7 @@ class MiniAppRecentSection extends StatelessWidget {
                                         size: featured ? 44 : 40,
                                       ),
                                       if (openingId == app.id)
-                                        const LoadingSpinner(size: 28),
+                                        const FluxSpinner(size: 28),
                                     ],
                                   ),
                                   if (featured)

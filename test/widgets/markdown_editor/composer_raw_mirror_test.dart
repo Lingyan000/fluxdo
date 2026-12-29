@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_raw_mirror.dart';
 import 'package:fluxdo_render/editor.dart';
@@ -78,7 +80,7 @@ void main() {
     expect(externalChanges, 0);
   });
 
-  test('IR 物化增加修订号，但导出基线相同不回写', () {
+  test('IR 移动光标只刷新活跃源缓冲，导出基线相同不回写', () {
     editor.dispose();
     editor = EditorState(
       blocks: [
@@ -94,14 +96,20 @@ void main() {
     install();
     final original = controller.value;
     final revision = editor.docRevision;
+    final visualRevision = editor.irVisualRevision;
     editor.updateSelection(
       const EditorSelection.collapsed(
         EditorPosition(blockId: 'bold', offset: 1),
       ),
     );
-    expect(editor.docRevision, greaterThan(revision));
+    expect(editor.docRevision, revision);
+    expect(editor.irVisualRevision, greaterThan(visualRevision));
     flush();
     expect(controller.value, original);
+    // 内容修订号更新、导出值与基线相同的情况下，也不得规范化原文。
+    mirror.flush(revision: revision + 1, export: editor.exportMarkdown);
+    expect(controller.value, original);
+    expect(externalChanges, 0);
   });
 
   test('无效源码选区只修正位置，不规范化原文', () {
@@ -158,11 +166,11 @@ void main() {
     install();
     flush();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: TextField(controller: controller, maxLines: null)),
+      AppWindow(
+        home: FluxScaffold(body: FluxTextField(controller: controller, maxLines: null)),
       ),
     );
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byType(FluxTextField));
     await tester.pump();
     expect(controller.text, '原文\n\n\n');
     controller.selection = const TextSelection.collapsed(offset: 2);

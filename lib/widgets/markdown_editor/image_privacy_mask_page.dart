@@ -6,9 +6,9 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/image_ocr_provider.dart';
@@ -556,14 +556,14 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final enabledCount = _enabledCount;
 
-    return Scaffold(
+    return FluxScaffold(
       backgroundColor: theme.colorScheme.surface,
-      appBar: AppBar(
-        leading: const BackButton(),
+      appBar: FluxPageBar(
+        leading: const AppBackButton(),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -580,14 +580,14 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: l10n.imageMask_undo,
+          FluxIconButton(
+            label: l10n.imageMask_undo,
             onPressed: _undoStack.isEmpty || _applying ? null : _undo,
             icon: AppIcon(AppIcons.undoAction),
           ),
           if (_regions.isNotEmpty)
-            IconButton(
-              tooltip: enabledCount > 0
+            FluxIconButton(
+              label: enabledCount > 0
                   ? l10n.imageMask_clearAll
                   : l10n.imageMask_selectAll,
               onPressed: _applying ? null : _toggleAllDetected,
@@ -597,12 +597,12 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
             ),
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 4),
-            child: FilledButton(
+            child: FluxButton(
               onPressed: enabledCount == 0 || _applying || _initializing
                   ? null
                   : _applyMask,
               child: _applying
-                  ? const LoadingSpinner(size: 16)
+                  ? const FluxSpinner(size: 16)
                   : Text(l10n.imageMask_apply),
             ),
           ),
@@ -616,7 +616,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
               width: double.infinity,
               color: const Color(0xFF0E1014),
               child: _initializing || _decodedImage == null
-                  ? const Center(child: LoadingSpinner(color: Colors.white))
+                  ? const Center(child: FluxSpinner(color: FluxSwatches.white))
                   : _buildInteractiveCanvas(context),
             ),
           ),
@@ -644,7 +644,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
   }
 
   Widget _buildOcrBanner(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final totalMiB = (OcrModelStore.downloadBytes / 1048576).toStringAsFixed(1);
     return Container(
@@ -657,7 +657,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
               children: [
                 Row(
                   children: [
-                    const LoadingSpinner(size: 16),
+                    const FluxSpinner(size: 16),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -672,7 +672,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                M3eLinearProgress(value: _downloadProgress),
+                FluxLinearProgress(value: _downloadProgress),
               ],
             )
           : Row(
@@ -692,10 +692,11 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton.tonal(
+                FluxButton(
+                  variant: FluxButtonVariant.tonal,
                   onPressed: _downloadAndScanOcr,
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
+                  style: FluxButtonStyle.fixed(
+                    density: FluxDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
                   child: Text(l10n.imageMask_downloadOcrAction),
@@ -708,7 +709,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
   Widget _buildInteractiveCanvas(BuildContext context) {
     final image = _decodedImage!;
     final imageSize = Size(image.width.toDouble(), image.height.toDouble());
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final accentColor = FluxTheme.of(context).colorScheme.primary;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -768,7 +769,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       accentColor: accentColor,
                       shapes: context.shapes,
                       previews: _previews,
-                      placeholderColor: Theme.of(context).colorScheme.onSurface
+                      placeholderColor: FluxTheme.of(context).colorScheme.onSurface
                           .withValues(alpha: 1),
                     ),
                   ),
@@ -801,7 +802,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       vertical: 8,
                     ),
                     decoration: ShapeDecoration(
-                      color: Colors.black.withValues(alpha: 0.72),
+                      color: FluxSwatches.black.withValues(alpha: 0.72),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(20),
                       ),
@@ -809,12 +810,12 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const LoadingSpinner(size: 14, color: Colors.white),
+                        const FluxSpinner(size: 14, color: FluxSwatches.white),
                         const SizedBox(width: 8),
                         Text(
                           _scanningStatusText(context.l10n),
                           style: const TextStyle(
-                            color: Colors.white,
+                            color: FluxSwatches.white,
                             fontSize: 12,
                           ),
                         ),
@@ -830,7 +831,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
   }
 
   Widget _buildBottomDock(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
     // 统计已检测到的分类，供一键按类开关。
@@ -843,7 +844,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
       );
     }
 
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       child: SafeArea(
         top: false,
@@ -862,9 +863,9 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       for (final entry in categoryCounts.entries)
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
-                          child: FilterChip(
+                          child: FluxFilterChip(
                             selected: entry.value.enabled > 0,
-                            visualDensity: VisualDensity.compact,
+                            density: FluxDensity.compact,
                             label: Text(
                               '${_categoryLabel(context, entry.key)} ${entry.value.enabled}/${entry.value.total}',
                             ),
@@ -884,7 +885,8 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  M3eButtonGroup<_MaskToolMode>(
+                  FluxButtonGroup<_MaskToolMode>.connected(
+                    minTargetHeight: 0,
                     selected: _toolMode,
                     itemPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -894,19 +896,20 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       setState(() => _toolMode = mode);
                     },
                     items: [
-                      M3eButtonGroupItem(
+                      FluxButtonGroupItem(
                         value: _MaskToolMode.auto,
                         icon: AppIcon(AppIcons.fingerTap, size: 16),
                         label: Text(l10n.imageMask_modeAuto),
                       ),
-                      M3eButtonGroupItem(
+                      FluxButtonGroupItem(
                         value: _MaskToolMode.manual,
                         icon: AppIcon(AppIcons.scan, size: 16),
                         label: Text(l10n.imageMask_modeManual),
                       ),
                     ],
                   ),
-                  M3eButtonGroup<PrivacyMaskStyle>(
+                  FluxButtonGroup<PrivacyMaskStyle>.connected(
+                    minTargetHeight: 0,
                     selected: _maskStyle,
                     itemPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -916,15 +919,15 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       _updateMasks(() => _maskStyle = style);
                     },
                     items: [
-                      M3eButtonGroupItem(
+                      FluxButtonGroupItem(
                         value: PrivacyMaskStyle.mosaic,
                         label: Text(l10n.imageMask_styleMosaic),
                       ),
-                      M3eButtonGroupItem(
+                      FluxButtonGroupItem(
                         value: PrivacyMaskStyle.blur,
                         label: Text(l10n.imageMask_styleBlur),
                       ),
-                      M3eButtonGroupItem(
+                      FluxButtonGroupItem(
                         value: PrivacyMaskStyle.solid,
                         label: Text(l10n.imageMask_styleSolid),
                       ),
@@ -986,7 +989,7 @@ class _PrivacyOverlayPainter extends CustomPainter {
     // 1. 淡描可点选的 OCR 文本行轮廓，方便用户一眼看出可直接点按补充打码。
     if (ocrLines.isNotEmpty) {
       final linePaint = Paint()
-        ..color = Colors.white.withValues(alpha: 0.16)
+        ..color = FluxSwatches.white.withValues(alpha: 0.16)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1;
       final lineRadius = shapes.radius(3);

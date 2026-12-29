@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -270,16 +273,15 @@ Future<void> _pumpHost(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7)),
           ),
-          home: Scaffold(resizeToAvoidBottomInset: false, body: child),
+          home: FluxScaffold(resizeToAvoidBottomInset: false, body: child),
         ),
       ),
     ),

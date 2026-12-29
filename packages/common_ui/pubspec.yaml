@@ -1,5 +1,5 @@
 name: common_ui
-description: "应用内通用 UI 组件(可被主 app 与各子包共享)。"
+description: "FluxDO 窗口、平台导航、本地化和宿主装饰。"
 version: 1.0.0
 publish_to: none
 
@@ -9,16 +9,17 @@ environment:
 resolution: workspace
 
 dependencies:
-  cupertino_ui: ^1.1.7
-  material_ui: ^1.11.1
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   flux_ui:
     path: ../flux_ui
   app_icons:
     path: ../app_icons
+  intl: ^0.20.3
   jovial_svg: ^1.1.31
 
-flutter:
-  shaders:
-    - shaders/glass_surface.frag
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

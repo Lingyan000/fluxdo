@@ -65,13 +65,13 @@ class _PluginListPageState extends State<_PluginListPage> {
       for (var index = 0; index < widget.items.length; index++)
         ClipRect(
           key: ValueKey(index),
-          child: SegmentedCardItem(
+          child: FluxListItem(
             index: _hidden.contains(index) ? 0 : visibleIndex++,
             count: math.max(1, count),
             gap: _hidden.contains(index) ? 0 : 3,
             color: PageBackgroundScope.contentColor(
               context,
-              Theme.of(context).colorScheme.surfaceContainerLow,
+              FluxTheme.of(context).colorScheme.surfaceContainerLow,
             ),
             child: _PluginOptionalPadding(
               padding: EdgeInsets.zero,
@@ -121,7 +121,8 @@ class _PluginListPageState extends State<_PluginListPage> {
           if (widget.hasMore && !widget.loadingMore)
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: OutlinedButton(
+              child: FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: widget.loading ? null : widget.onLoadMore,
                 child: Text(widget.moreLabel ?? context.l10n.common_more),
               ),

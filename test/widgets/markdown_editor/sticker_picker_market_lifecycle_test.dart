@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,12 +38,11 @@ void main() {
             stickerMarketServiceProvider.overrideWithValue(_Service(prefs)),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: StatefulBuilder(
                   builder: (context, setState) {
                     return visible

@@ -1,7 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -97,53 +96,60 @@ class _RestoreState extends ConsumerState<MetaverseRestorePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.l10n.metaverse_restorePlugins)),
-    body: ref
-        .watch(metaversePendingRestoreProvider)
-        .when(
-          loading: () => const Center(child: LoadingSpinner()),
-          error: (_, _) => AppEmptyState(
+  Widget build(BuildContext context) {
+    final pending = ref.watch(metaversePendingRestoreProvider);
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(context.l10n.metaverse_restorePlugins)),
+      scrollBody: (topInset) => pending.when(
+        loading: () => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: const Center(child: FluxSpinner()),
+        ),
+        error: (_, _) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: FluxEmptyState(
             icon: AppIcon(AppIcons.error),
             title: context.l10n.metaverse_restoreFailed,
           ),
-          data: (items) => ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text(context.l10n.metaverse_restoreNote),
-              const SizedBox(height: 16),
-              if (items.isEmpty)
-                AppEmptyState(
-                  icon: AppIcon(AppIcons.history),
-                  title: context.l10n.metaverse_restoreEmpty,
-                ),
-              SegmentedCardGroup(
-                children: [
-                  for (final item in items)
-                    ListTile(
-                      title: Text(item['manifest']['name'] as String),
-                      subtitle: Text(item['source'] as String),
-                      leading: _busy == item['manifest']['id']
-                          ? const LoadingSpinner(size: 24)
-                          : AppIcon(AppIcons.history),
-                      onTap: _busy == null ? () => _restore(item) : null,
-                      trailing: IconButton(
-                        icon: AppIcon(AppIcons.close),
-                        tooltip: context.l10n.common_remove,
-                        onPressed: _busy != null
-                            ? null
-                            : () async {
-                                (await ref.read(
-                                  metaversePluginBackupProvider.future,
-                                )).remove(item['manifest']['id'] as String);
-                                ref.invalidate(metaversePendingRestoreProvider);
-                              },
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
         ),
-  );
+        data: (items) => ListView(
+          padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
+          children: [
+            Text(context.l10n.metaverse_restoreNote),
+            const SizedBox(height: 16),
+            if (items.isEmpty)
+              FluxEmptyState(
+                icon: AppIcon(AppIcons.history),
+                title: context.l10n.metaverse_restoreEmpty,
+              ),
+            FluxListGroup(
+              children: [
+                for (final item in items)
+                  FluxListRow(
+                    title: Text(item['manifest']['name'] as String),
+                    subtitle: Text(item['source'] as String),
+                    leading: _busy == item['manifest']['id']
+                        ? const FluxSpinner(size: 24)
+                        : AppIcon(AppIcons.history),
+                    onTap: _busy == null ? () => _restore(item) : null,
+                    trailing: FluxIconButton(
+                      icon: AppIcon(AppIcons.close),
+                      label: context.l10n.common_remove,
+                      onPressed: _busy != null
+                          ? null
+                          : () async {
+                              (await ref.read(
+                                metaversePluginBackupProvider.future,
+                              )).remove(item['manifest']['id'] as String);
+                              ref.invalidate(metaversePendingRestoreProvider);
+                            },
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

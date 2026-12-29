@@ -1,9 +1,9 @@
 import 'dart:ui' as ui;
 
-import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/webview_surface_capture.dart';
@@ -12,10 +12,10 @@ void main() {
   Future<Uint8List> image(int width, int height) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    canvas.drawColor(Colors.red, BlendMode.src);
+    canvas.drawColor(FluxSwatches.red, BlendMode.src);
     canvas.drawRect(
       Rect.fromLTWH(0, height / 2, width.toDouble(), height / 2),
-      Paint()..color = Colors.blue,
+      Paint()..color = FluxSwatches.blue,
     );
     final picture = recorder.endRecording();
     final result = await picture.toImage(width, height);
@@ -150,18 +150,203 @@ void main() {
     });
   });
 
-  testWidgets('HCPP 的控件独立合成，弹窗可直接读取干净的窗口', (tester) async {
+  testWidgets('HCPP 的控件独立合成，取色只读取窗口内指定区域', (tester) async {
     final calls = <MethodCall>[];
     final controller = page(tester, (call) async {
       calls.add(call);
       return null;
     }, hcpp: true);
     expect(
-      await WebViewSurfaceCapture.androidSnapshot(controller, width: 360),
+      await WebViewSurfaceCapture.capture(
+        controller: controller,
+        platform: TargetPlatform.android,
+        viewport: const Rect.fromLTWH(0, 56, 400, 800),
+        region: const Rect.fromLTWH(40, 56, 320, 8),
+        devicePixelRatio: 2,
+        maxWidth: 160,
+      ),
       isNull,
     );
     expect(calls.single.method, 'pixels');
-    expect(calls.single.arguments, {'window': true, 'pixelWidth': 360});
+    expect(calls.single.arguments, {
+      'window': true,
+      'pixelWidth': 160,
+      'x': 40.0,
+      'y': 0.0,
+      'width': 320.0,
+      'height': 8.0,
+    });
+  });
+
+  testWidgets('普通混合合成停稳后只请求带遮挡检查的窗口取样，被拒时不重绘整页', (tester) async {
+    final calls = <MethodCall>[];
+    final controller = page(tester, (call) async {
+      calls.add(call);
+      return null;
+    });
+    expect(
+      await WebViewBackdropSampler().capture(
+        controller,
+        const Rect.fromLTWH(0, 68, 320, 120),
+        2,
+        retained: null,
+      ),
+      isNull,
+    );
+    expect(calls.single.method, 'pixels');
+    expect(calls.single.arguments, {
+      'window': true,
+      'guardOverlay': true,
+      'pixelWidth': 96,
+      'x': 0.0,
+      'y': 68.0,
+      'width': 320.0,
+      'height': 120.0,
+    });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+    '非 Android 平台的顶栏不请求窗口取样或回退到整页截图',
+    (tester) async {
+      final calls = <MethodCall>[];
+      final controller = page(tester, (call) async {
+        calls.add(call);
+        return null;
+      });
+      expect(
+        await WebViewBackdropSampler().capture(
+          controller,
+          const Rect.fromLTWH(0, 60, 320, 120),
+          2,
+          retained: null,
+        ),
+        isNull,
+      );
+      expect(calls, isEmpty);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('只在首个监听至最后一个监听之间订阅原生重绘', (tester) async {
+    final commands = <Object?>[];
+    final controller = page(tester, (call) async {
+      expect(call.method, 'watchFrames');
+      commands.add(call.arguments);
+      return null;
+    });
+    await tester.runAsync(() async {
+      final changes = controller.frameChanges;
+      expect(commands, isEmpty);
+      final a = changes.listen((_) {});
+      final b = controller.frameChanges.listen((_) {});
+      await a.cancel();
+      expect(commands, [true]);
+      await b.cancel();
+      expect(commands, [true, false]);
+    });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('同一封面裁短后继续复用，切为暗色重播页才更新底图', (tester) async {
+    var replay = false;
+    final controller = page(tester, (call) async {
+      final args = call.arguments as Map<Object?, Object?>;
+      final top = (args['y'] as double).round();
+      final h = (args['height'] as double).round();
+      final pixels = Uint8List(96 * h * 4);
+      for (var i = 0; i < 96 * h; i++) {
+        pixels[4 * i] = replay ? 10 : (top + i ~/ 96 < 48 ? 60 : 220);
+        pixels[4 * i + 3] = 255;
+      }
+      return {'width': 96, 'height': h, 'pixels': pixels};
+    });
+    await tester.runAsync(() async {
+      final sampler = WebViewBackdropSampler();
+      const full = Rect.fromLTWH(0, 0, 96, 90);
+      const part = Rect.fromLTWH(0, 55, 96, 35);
+      final cover = (await sampler.capture(
+        controller,
+        full,
+        3,
+        retained: null,
+      ))!;
+      cover.dispose();
+      expect(
+        await sampler.capture(controller, part, 3, retained: full),
+        isNull,
+      );
+      replay = true;
+      final current = (await sampler.capture(
+        controller,
+        part,
+        3,
+        retained: full,
+      ))!;
+      try {
+        final pixels = (await current.toByteData())!;
+        expect(pixels.getUint8(4 * (96 * 16 + 40)), closeTo(10, 2));
+      } finally {
+        current.dispose();
+      }
+      expect(
+        await sampler.capture(controller, part, 3, retained: part),
+        isNull,
+      );
+    });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('HCPP 顶栏只用 PixelCopy 取可见区域的小图，补画前模糊色块交界', (tester) async {
+    final calls = <MethodCall>[];
+    final controller = page(tester, (call) async {
+      calls.add(call);
+      const width = 96;
+      const height = 54;
+      final pixels = Uint8List(width * height * 4);
+      for (var i = 0; i < width * height; i++) {
+        pixels[i * 4 + (i % width < width ~/ 2 ? 0 : 2)] = 255;
+        pixels[i * 4 + 3] = 255;
+      }
+      return {'width': width, 'height': height, 'pixels': pixels};
+    }, hcpp: true);
+    await tester.runAsync(() async {
+      final backdrop = (await WebViewBackdropSampler().capture(
+        controller,
+        const Rect.fromLTWH(0, 60, 320, 180),
+        2,
+        retained: null,
+      ))!;
+      try {
+        expect(calls.single.method, 'pixels');
+        expect(calls.single.arguments, {
+          'window': true,
+          'pixelWidth': 96,
+          'x': 0.0,
+          'y': 60.0,
+          'width': 320.0,
+          'height': 180.0,
+        });
+        expect(backdrop.width, 96);
+        expect(backdrop.height, 54);
+        final rgba = (await backdrop.toByteData())!;
+        final row = (backdrop.height ~/ 2) * backdrop.width * 4;
+        final center = row + (backdrop.width ~/ 2) * 4;
+        // 交界处应混合红蓝，远离交界处仍保留各自颜色。
+        expect(rgba.getUint8(center), inInclusiveRange(60, 195));
+        expect(rgba.getUint8(center + 2), inInclusiveRange(60, 195));
+        expect(rgba.getUint8(center + 3), greaterThan(250));
+        expect(rgba.getUint8(row), greaterThan(250));
+        expect(
+          rgba.getUint8(row + (backdrop.width - 1) * 4 + 2),
+          greaterThan(250),
+        );
+      } finally {
+        backdrop.dispose();
+      }
+    });
   });
 
   testWidgets(

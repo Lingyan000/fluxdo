@@ -1,27 +1,29 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/models/content_display_style.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/style_decorations.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/color_utils.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart' show topicCardBorder;
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderStyle;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../helpers/input_field_shell.dart';
 
-ThemeData _build(
+FluxThemeData _build(
   ThemeStyle style, {
   Brightness brightness = Brightness.light,
   String bodyFont = FontChoice.system,
 }) {
-  final scheme = ColorScheme.fromSeed(
+  final scheme = buildSeedPalette(
     seedColor: const Color(0xFF3366CC),
     brightness: brightness,
   );
@@ -30,7 +32,7 @@ ThemeData _build(
     AppColors.material(brightness),
     UiShapes.standard,
     ThemeState(
-      mode: ThemeMode.light,
+      mode: FluxThemeMode.light,
       seedColor: const Color(0xFF3366CC),
       bodyFont: bodyFont,
       loadedFonts: {bodyFont},
@@ -56,7 +58,6 @@ void main() {
         quote: QuoteStyle.bar,
         texture: TextureStyle.paper,
         dataColors: DataColorStyle.muted,
-        glass: GlassStyle.frosted,
       );
       expect(ThemeStyle.fromJson(style.toJson()), style);
     });
@@ -78,19 +79,15 @@ void main() {
         throwsFormatException,
       );
       expect(
-        () => ThemeStyle.fromJson({'surfaces': 'glass'}),
+        () => ThemeStyle.fromJson({'surfaces': 'unknown'}),
         throwsFormatException,
       );
     });
 
-    test('只改数据色或玻璃质感时组件仍按 Material', () {
-      for (final style in const [
-        ThemeStyle(dataColors: DataColorStyle.harmonized),
-        ThemeStyle(glass: GlassStyle.frosted),
-      ]) {
-        expect(style.isMaterial, isFalse);
-        expect(style.hasMaterialComponents, isTrue);
-      }
+    test('只改数据色时组件仍按 Material', () {
+      const style = ThemeStyle(dataColors: DataColorStyle.harmonized);
+      expect(style.isMaterial, isFalse);
+      expect(style.hasMaterialComponents, isTrue);
     });
   });
 
@@ -99,12 +96,13 @@ void main() {
       final theme = _build(const ThemeStyle(detail: DetailStyle.glaze));
       Future<ShapeBorder> pump(bool expanded) async {
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             theme: theme,
-            home: Scaffold(
-              floatingActionButton: M3eFabMenuButton(
+            home: FluxScaffold(
+              floatingActionButton: FluxFabMenuButton(
+                closeIcon: const Icon(Symbols.close),
                 expanded: expanded,
-                icon: const Icon(Icons.add),
+                icon: const Icon(Symbols.add),
                 onPressed: () {},
               ),
             ),
@@ -112,8 +110,15 @@ void main() {
         );
         await tester.pumpAndSettle();
         return tester
-            .widget<RawMaterialButton>(find.byType(RawMaterialButton))
-            .shape;
+            .widget<FluxSurface>(
+              find
+                  .descendant(
+                    of: find.byType(FluxFabMenuButton),
+                    matching: find.byType(FluxSurface),
+                  )
+                  .first,
+            )
+            .shape!;
       }
 
       expect(await pump(false), isA<GlazedBorder>());
@@ -165,7 +170,7 @@ void main() {
       final chip = theme.chipTheme.shape as WidgetStateOutlinedBorder;
       expect(chip.resolve({}), isNot(isA<OverprintBorder>()));
       expect(chip.resolve({WidgetState.selected}), isA<OverprintBorder>());
-      final shape = theme.filledButtonTheme.style!.shape!;
+      final shape = theme.buttons.filled!.shape!;
       expect(shape.resolve({}), isA<OverprintBorder>());
       expect(
         shape.resolve({WidgetState.disabled}),
@@ -194,20 +199,20 @@ void main() {
         ThemeStyle.material,
       ]) {
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             theme: _build(style),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Column(
                 children: [
-                  FilterChip(
+                  FluxFilterChip(
                     selected: true,
                     label: const Text('全部'),
                     onSelected: (_) {},
                   ),
-                  FilledButton(onPressed: () {}, child: const Text('保存')),
+                  FluxButton(onPressed: () {}, child: const Text('保存')),
                 ],
               ),
-              floatingActionButton: FloatingActionButton(onPressed: () {}),
+              floatingActionButton: FluxFloatingButton(onPressed: () {}),
             ),
           ),
         );
@@ -230,8 +235,8 @@ void main() {
         expect(shape.side.color, scheme.outlineVariant);
         // 栏与页面同色，分层靠容器明度
         expect(theme.navigationBarTheme.backgroundColor, scheme.surface);
-        final groups = theme.extension<SegmentedCardStyle>()!;
-        expect(groups.mode, SegmentedCardMode.outlined);
+        final groups = theme.extension<FluxListGroupStyle>()!;
+        expect(groups.mode, FluxListMode.outlined);
         expect(groups.background, raisedSurfaceColor(scheme));
       }
     });
@@ -243,8 +248,8 @@ void main() {
       expect(theme.cardTheme.color, isNot(theme.colorScheme.surface));
       expect((theme.cardTheme.shape! as OutlinedBorder).side, BorderSide.none);
       expect(
-        theme.extension<SegmentedCardStyle>()!.mode,
-        SegmentedCardMode.segmented,
+        theme.extension<FluxListGroupStyle>()!.mode,
+        FluxListMode.segmented,
       );
     });
   });
@@ -252,7 +257,7 @@ void main() {
   group('强调 token', () {
     test('Material 下入口图标与选中都是强调色', () {
       final theme = _build(ThemeStyle.material);
-      final emphasis = UiEmphasis.of(theme);
+      final emphasis = FluxEmphasis.of(theme);
       expect(emphasis.accent, theme.colorScheme.primary);
       expect(emphasis.selected, theme.colorScheme.primary);
       expect(theme.appBarTheme.iconTheme?.color, theme.colorScheme.primary);
@@ -260,7 +265,7 @@ void main() {
 
     test('墨色控件的主题里换成墨色，链接色不变', () {
       final theme = _build(ThemeRegistry.minimal.style);
-      final emphasis = UiEmphasis.of(theme);
+      final emphasis = FluxEmphasis.of(theme);
       expect(emphasis.accent, theme.colorScheme.onSurface);
       expect(emphasis.selected, theme.colorScheme.onSurface);
       expect(theme.appBarTheme.iconTheme?.color, theme.colorScheme.onSurface);
@@ -274,36 +279,36 @@ void main() {
       ThemeStyle style,
     ) async {
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           theme: _build(style),
-          home: Scaffold(
-            appBar: AppBar(
+          home: FluxScaffold(
+            appBar: FluxPageBar(
               actions: [
-                IconButton(
+                FluxIconButton(
                   key: const Key('appbar'),
                   onPressed: () {},
-                  icon: const Icon(Icons.search),
+                  icon: const Icon(Symbols.search),
                 ),
               ],
             ),
             body: Column(
               children: [
-                IconButton(
+                FluxIconButton(
                   key: const Key('plain'),
                   onPressed: () {},
-                  icon: const Icon(Icons.share),
+                  icon: const Icon(Symbols.share),
                 ),
-                IconButton(
+                FluxIconButton(
                   key: const Key('selected'),
-                  isSelected: true,
+                  selected: true,
                   onPressed: () {},
-                  icon: const Icon(Icons.star),
+                  icon: const Icon(Symbols.star),
                 ),
-                TopBarIconScope(
-                  child: IconButton(
+                FluxBarActions(
+                  child: FluxIconButton(
                     key: const Key('topbar'),
                     onPressed: () {},
-                    icon: const Icon(Icons.menu),
+                    icon: const Icon(Symbols.menu),
                   ),
                 ),
               ],
@@ -332,7 +337,7 @@ void main() {
     ]) {
       testWidgets(name, (tester) async {
         final theme = _build(style);
-        final emphasis = UiEmphasis.of(theme);
+        final emphasis = FluxEmphasis.of(theme);
         final c = await colors(tester, style);
         // 顶栏与顶栏区域：装饰强调；普通操作图标：次要色；选中：选中 token
         expect(c['appbar'], emphasis.accent);
@@ -344,19 +349,21 @@ void main() {
   });
 
   group('输入框外壳', () {
-    Future<void> pump(WidgetTester tester, ThemeData theme) async {
+    Future<void> pump(WidgetTester tester, FluxThemeData theme) async {
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           theme: theme,
-          home: const Scaffold(
+          home: const FluxScaffold(
             body: Center(
               child: SizedBox(
                 width: 240,
-                child: InputFieldShell(
+                child: FluxInputShell(
                   height: 40,
                   padding: EdgeInsets.only(left: 8),
                   radius: 20,
-                  child: TextField(decoration: InputDecoration(hintText: '搜索')),
+                  child: FluxTextField(
+                    decoration: FluxInputDecoration(hintText: '搜索'),
+                  ),
                 ),
               ),
             ),
@@ -368,7 +375,7 @@ void main() {
 
     Container shellContainer(WidgetTester tester) => tester.widget<Container>(
       find.descendant(
-        of: find.byType(InputFieldShell),
+        of: find.byType(FluxInputShell),
         matching: find.byWidgetPredicate(
           (widget) =>
               widget is Container && widget.decoration is ShapeDecoration,
@@ -376,7 +383,7 @@ void main() {
       ),
     );
 
-    void expectStroke(WidgetTester tester, InputBorder? themeBorder) {
+    void expectStroke(WidgetTester tester, FluxInputBorder? themeBorder) {
       final container = shellContainer(tester);
       expectInputShellStroke(
         stroke: (container.foregroundDecoration! as ShapeDecoration).shape,
@@ -397,15 +404,15 @@ void main() {
         final inputTheme = theme.inputDecorationTheme;
         expectStroke(tester, inputTheme.enabledBorder);
 
-        await tester.tap(find.byType(TextField));
+        await tester.tap(find.byType(FluxTextField));
         await tester.pumpAndSettle();
         expectStroke(tester, inputTheme.focusedBorder);
-        final decorator = tester.widget<InputDecorator>(
-          find.byType(InputDecorator),
+        final decorator = tester.widget<FluxInputDecorator>(
+          find.byType(FluxInputDecorator),
         );
         expect(decorator.isFocused, isTrue);
-        expect(decorator.decoration.focusedBorder, InputBorder.none);
-        expect(decorator.decoration.enabledBorder, InputBorder.none);
+        expect(decorator.decoration.focusedBorder, FluxInputBorder.none);
+        expect(decorator.decoration.enabledBorder, FluxInputBorder.none);
 
         final input = find.byType(EditableText);
         final editable = tester.state<EditableTextState>(input);
@@ -424,12 +431,12 @@ void main() {
     testWidgets('无边框输入框在描边、下划线主题下聚焦也不画框', (tester) async {
       for (final inputs in [InputStyle.outlined, InputStyle.underline]) {
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             theme: _build(ThemeStyle(inputs: inputs)),
-            home: Scaffold(
-              body: TextField(
+            home: FluxScaffold(
+              body: FluxTextField(
                 autofocus: true,
-                decoration: const InputDecoration(hintText: '标题')
+                decoration: const FluxInputDecoration(hintText: '标题')
                     .withoutBorder(),
               ),
             ),
@@ -437,70 +444,131 @@ void main() {
         );
         await tester.pump();
         final decoration = tester
-            .widget<InputDecorator>(find.byType(InputDecorator))
+            .widget<FluxInputDecorator>(find.byType(FluxInputDecorator))
             .decoration;
-        expect(decoration.focusedBorder, InputBorder.none, reason: '$inputs');
-        expect(decoration.enabledBorder, InputBorder.none, reason: '$inputs');
+        expect(
+          decoration.focusedBorder,
+          FluxInputBorder.none,
+          reason: '$inputs',
+        );
+        expect(
+          decoration.enabledBorder,
+          FluxInputBorder.none,
+          reason: '$inputs',
+        );
       }
     });
 
-    testWidgets('Material 填充主题：常态无描边，聚焦画强调色描边，且无边框输入框不继承填充', (
-      tester,
-    ) async {
+    testWidgets('Material 填充主题：常态无描边，聚焦画强调色描边，且无边框输入框不继承填充', (tester) async {
       final theme = _build(ThemeStyle.material);
       final inputTheme = theme.inputDecorationTheme;
       expect(inputTheme.filled, isTrue);
-      expect(inputTheme.enabledBorder, isA<RoundedSuperellipseInputBorder>());
+      expect(inputTheme.enabledBorder, isA<FluxOutlineBorder>());
       expect(inputTheme.enabledBorder?.borderSide, BorderSide.none);
-      expect(inputTheme.focusedBorder?.borderSide.color, theme.colorScheme.primary);
+      expect(
+        inputTheme.focusedBorder?.borderSide.color,
+        theme.colorScheme.primary,
+      );
 
       await pump(tester, theme);
       expectStroke(tester, inputTheme.enabledBorder);
 
-      await tester.tap(find.byType(TextField));
+      await tester.tap(find.byType(FluxTextField));
       await tester.pumpAndSettle();
       expectStroke(tester, inputTheme.focusedBorder);
 
       // 无边框输入框清除默认填充与边框
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           theme: theme,
-          home: Scaffold(
-            body: TextField(
+          home: FluxScaffold(
+            body: FluxTextField(
               autofocus: true,
-              decoration: const InputDecoration(hintText: '标题').withoutBorder(),
+              decoration: const FluxInputDecoration(hintText: '标题')
+                  .withoutBorder(),
             ),
           ),
         ),
       );
       await tester.pump();
-      final decorator = tester.widget<InputDecorator>(
-        find.byType(InputDecorator),
+      final decorator = tester.widget<FluxInputDecorator>(
+        find.byType(FluxInputDecorator),
       );
       expect(decorator.decoration.filled, isFalse);
-      expect(decorator.decoration.focusedBorder, InputBorder.none);
-      expect(decorator.decoration.enabledBorder, InputBorder.none);
+      expect(decorator.decoration.focusedBorder, FluxInputBorder.none);
+      expect(decorator.decoration.enabledBorder, FluxInputBorder.none);
     });
 
-    test('Checkbox / Radio / DropdownMenu 跟随主题超椭圆与控件色', () {
+    testWidgets('复选、单选与下拉浮层实际绘制主题轮廓与控件色', (tester) async {
       for (final style in [ThemeStyle.material, ThemeRegistry.minimal.style]) {
         final theme = _build(style);
-        expect(theme.checkboxTheme.shape, isA<RoundedSuperellipseBorder>());
-        final expectedControl = style.controls == ControlStyle.ink
+        await tester.pumpWidget(
+          AppWindow(
+            theme: theme,
+            home: FluxScaffold(
+              body: Column(
+                children: [
+                  FluxCheckbox(value: true, onChanged: (_) {}),
+                  RadioGroup<int>(
+                    groupValue: 1,
+                    onChanged: (_) {},
+                    child: const FluxRadioRow(value: 1, title: Text('单选')),
+                  ),
+                  FluxDropdown<int>(
+                    value: 1,
+                    items: const [
+                      FluxDropdownItem(value: 1, label: '已选'),
+                      FluxDropdownItem(value: 2, label: '候选项'),
+                    ],
+                    onChanged: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final expected = style.controls == ControlStyle.ink
             ? theme.colorScheme.onSurface
             : theme.colorScheme.primary;
-        expect(
-          theme.checkboxTheme.fillColor?.resolve({WidgetState.selected}),
-          expectedControl,
+        final check = find.descendant(
+          of: find.byType(FluxCheckbox),
+          matching: find.byType(FluxCheckboxIndicator),
         );
+        final radius = tester.getSize(check).shortestSide / 2;
         expect(
-          theme.radioTheme.fillColor?.resolve({WidgetState.selected}),
-          expectedControl,
+          check,
+          paints..path(
+            color: expected,
+            includes: [Offset(radius, 1), Offset(1, radius)],
+            excludes: const [Offset(.1, .1)],
+          ),
         );
-        expect(
-          theme.dropdownMenuTheme.menuStyle?.shape?.resolve({}),
-          isA<RoundedSuperellipseBorder>(),
-        );
+        final radio = tester
+            .widgetList<DecoratedBox>(
+              find.descendant(
+                of: find.byType(FluxRadioRow<int>),
+                matching: find.byType(DecoratedBox),
+              ),
+            )
+            .map((w) => w.decoration)
+            .whereType<BoxDecoration>()
+            .where((d) => d.shape == BoxShape.circle && d.color != null)
+            .single;
+        expect(radio.color, expected);
+        await tester.tap(find.text('已选'));
+        await tester.pumpAndSettle();
+        final popup = tester
+            .widgetList<FluxSurface>(
+              find.ancestor(
+                of: find.text('候选项'),
+                matching: find.byType(FluxSurface),
+              ),
+            )
+            .last;
+        expect(popup.shape, isA<RoundedSuperellipseBorder>());
+        await tester.tap(find.text('候选项'));
+        await tester.pumpAndSettle();
       }
     });
   });
@@ -578,8 +646,8 @@ void main() {
       final vivid = _build(ThemeStyle.material);
       expect(ColorUtils.category('E53935', vivid), red);
       expect(
-        ColorUtils.category('bad', vivid, fallback: Colors.teal),
-        Colors.teal,
+        ColorUtils.category('bad', vivid, fallback: FluxSwatches.teal),
+        FluxSwatches.teal,
       );
 
       final muted = _build(const ThemeStyle(dataColors: DataColorStyle.muted));

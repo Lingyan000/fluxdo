@@ -2,7 +2,8 @@ import 'package:common_ui/common_ui.dart';
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../l10n/s.dart';
@@ -92,7 +93,7 @@ class _OnboardingPageState extends State<OnboardingPage>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return FluxScaffold(
       body: Stack(
         children: [
           // 1. Ambient Background (Aurora Effect)
@@ -131,7 +132,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   }
 
   Widget _buildMainContent(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Center(
       child: Padding(
@@ -191,10 +192,10 @@ class _OnboardingPageState extends State<OnboardingPage>
             _AnimatedEntry(
               fadeAnimation: _fadeAnimations[3],
               slideAnimation: _slideAnimations[3],
-              child: FilledButton(
+              child: FluxButton(
                 onPressed: () => _navigateToLogin(context),
                 style:
-                    FilledButton.styleFrom(
+                    FluxButtonStyle.fixed(
                       minimumSize: const Size(double.infinity, 56),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(28),
@@ -203,11 +204,11 @@ class _OnboardingPageState extends State<OnboardingPage>
                       backgroundColor: theme.colorScheme.primary,
                       foregroundColor: theme.colorScheme.onPrimary,
                     ).copyWith(
-                      shadowColor: MaterialStateProperty.all(
+                      shadowColor: WidgetStateProperty.all(
                         theme.colorScheme.primary.withValues(alpha: 0.4),
                       ),
-                      elevation: MaterialStateProperty.resolveWith((states) {
-                        if (states.contains(MaterialState.pressed)) return 2;
+                      elevation: WidgetStateProperty.resolveWith((states) {
+                        if (states.contains(WidgetState.pressed)) return 2;
                         return 8; // Soft glow shadow
                       }),
                     ),
@@ -228,9 +229,10 @@ class _OnboardingPageState extends State<OnboardingPage>
             _AnimatedEntry(
               fadeAnimation: _fadeAnimations[4],
               slideAnimation: _slideAnimations[4],
-              child: TextButton(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => _continueAsGuest(context),
-                style: TextButton.styleFrom(
+                style: FluxButtonStyle.fixed(
                   minimumSize: const Size(double.infinity, 56),
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(28),

@@ -1,18 +1,19 @@
 /// 手势光标:grapheme 移动纯函数 + 滑钮手势步进/选择开关。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/markdown_editor/cursor_swipe_control.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _wrapApp(Widget body) => TranslationProvider(
-  child: MaterialApp(
+  child: AppWindow(
     locale: const Locale('zh'),
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: AppLocaleUtils.supportedLocales,
-    home: Scaffold(body: body),
+    home: FluxScaffold(body: body),
   ),
 );
 
@@ -267,6 +268,6 @@ void main() {
     expect(find.text('滑动移动光标 · 单击打开方向菜单'), findsOneWidget);
     await g.up();
     await tester.pumpAndSettle();
-    expect(find.byType(PopupMenuItem<int>), findsNWidgets(5));
+    expect(find.byType(FluxMenuItem<int>), findsNWidgets(5));
   });
 }

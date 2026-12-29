@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 
@@ -37,7 +38,7 @@ void main() {
     required Animation<double> animation,
   }) async {
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Center(
           child: SizedBox(
             width: box.width,

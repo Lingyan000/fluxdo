@@ -1,10 +1,11 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart' show TextBlock, serializeLocalDate;
 import 'package:fluxdo_render/fluxdo_render.dart'
     show LocalDateRun, PluginBlockNode;
 import 'package:fluxdo_render/semantic_editor.dart'
     show SemanticEditorProjection;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../services/toast_service.dart';
@@ -135,11 +136,11 @@ class _CalendarDatesFieldState extends State<CalendarDatesField> {
                   Row(
                     children: [
                       Expanded(
-                        child: TextFormField(
+                        child: FluxTextFormField(
                           initialValue: row.title,
                           autofocus:
                               widget.initialDay != null && row == _rows.first,
-                          decoration: InputDecoration(
+                          decoration: FluxInputDecoration(
                             labelText: s.editor_eventName,
                           ),
                           onChanged: (value) {
@@ -148,8 +149,8 @@ class _CalendarDatesFieldState extends State<CalendarDatesField> {
                           },
                         ),
                       ),
-                      IconButton(
-                        tooltip: s.common_delete,
+                      FluxIconButton(
+                        label: s.common_delete,
                         onPressed: () => setState(() {
                           _rows.remove(row);
                           _sync();
@@ -159,23 +160,26 @@ class _CalendarDatesFieldState extends State<CalendarDatesField> {
                     ],
                   ),
                   if (row.dates.isEmpty)
-                    TextButton(
+                    FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => _edit(row: row),
                       child: Text(s.editor_calendarAddDate),
                     ),
                   for (final token in row.dates)
-                    TextButton.icon(
+                    FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => _edit(row: row, token: token),
                       icon: AppIcon(AppIcons.calendar),
-                      label: Text(_calendarDateLabel(token[0]!, s)),
+                      child: Text(_calendarDateLabel(token[0]!, s)),
                     ),
                 ],
               ),
             ),
-        TextButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => _edit(),
           icon: AppIcon(AppIcons.add),
-          label: Text(s.editor_calendarAddDate),
+          child: Text(s.editor_calendarAddDate),
         ),
       ],
     );

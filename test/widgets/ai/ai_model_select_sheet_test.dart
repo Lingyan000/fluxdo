@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/app_localizations.dart';
@@ -54,8 +56,7 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(prefs),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          child: AppWindow(
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const _ModelSelectTestHost(),
           ),
@@ -113,7 +114,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField), 'Delta');
+    await tester.enterText(find.byType(FluxTextField), 'Delta');
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('section_favorites')), findsOneWidget);
@@ -184,10 +185,11 @@ class _ModelSelectTestHostState extends ConsumerState<_ModelSelectTestHost> {
   Widget build(BuildContext context) {
     final allModels = ref.watch(allAvailableAiModelsProvider);
     final current = allModels.first;
-    return Scaffold(
+    return FluxScaffold(
       body: Column(
         children: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               final picked = await showAiModelSelectSheet(
                 context: context,

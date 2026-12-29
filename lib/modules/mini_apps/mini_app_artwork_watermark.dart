@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'mini_app_artwork_image.dart';
 
@@ -42,7 +43,7 @@ class _MiniAppArtworkWatermarkState extends State<MiniAppArtworkWatermark>
   void _resolve() {
     final key = (
       url: widget.url,
-      dark: Theme.of(context).brightness == Brightness.dark,
+      dark: FluxTheme.of(context).brightness == Brightness.dark,
       pixels: (widget.size * MediaQuery.devicePixelRatioOf(context))
           .round()
           .clamp(1, 1024),
@@ -163,8 +164,8 @@ abstract final class _WatermarkCache {
               begin: Alignment.topRight,
               end: Alignment.bottomLeft,
               colors: [
-                Colors.white.withValues(alpha: key.dark ? .16 : .10),
-                Colors.transparent,
+                FluxSwatches.white.withValues(alpha: key.dark ? .16 : .10),
+                FluxSwatches.transparent,
               ],
               stops: const [.05, .85],
             ).createShader(rect),

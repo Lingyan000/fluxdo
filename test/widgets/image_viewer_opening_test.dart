@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -19,7 +23,6 @@ import 'package:fluxdo/widgets/content/discourse_html_content/image_utils.dart';
 import 'package:fluxdo/widgets/content/lazy_load_scope.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ImageRun;
 import 'package:html/parser.dart' show parseFragment;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -66,9 +69,9 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: LazyLoadScope(child: Builder(builder: builder)),
             ),
           ),
@@ -211,7 +214,7 @@ void main() {
     final visibility = HeroVisibilityController.instance;
     addTearDown(visibility.clear);
     await tester.pumpWidget(
-      const MaterialApp(
+      const AppWindow(
         home: Row(
           children: [
             HeroImage(heroTag: 'first', child: SizedBox.square(dimension: 50)),
@@ -406,7 +409,7 @@ void main() {
       LazyLoadScope.markLoaded(context, 'grid_tile_${gallery.heroTags.single}');
       return buildImageGrid(
         context: context,
-        theme: Theme.of(context),
+        theme: FluxTheme.of(context),
         element: element,
         galleryInfo: gallery,
       )!;
@@ -442,7 +445,8 @@ void main() {
     await cache(tester, discourseImageProvider(selected));
     await pumpSource(
       tester,
-      (context) => TextButton(
+      (context) => FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () => ImageViewerPage.open(
           context,
           full,
@@ -455,7 +459,7 @@ void main() {
       ),
       desktop: true,
     );
-    await tester.tap(find.byType(TextButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 64));
     expect(decodeDelay(tester), isNull, reason: '没有 Hero 时原图不等待飞行');

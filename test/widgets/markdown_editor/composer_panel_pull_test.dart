@@ -1,5 +1,7 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tools_anchor.dart';
@@ -50,7 +52,7 @@ Future<(ComposerToolsAnchor, List<String>)> _openTools(
   final executed = <String>[];
   await pumpApp(
     tester,
-    Scaffold(
+    FluxScaffold(
       resizeToAvoidBottomInset: false,
       body: Align(
         alignment: Alignment.bottomCenter,
@@ -61,7 +63,7 @@ Future<(ComposerToolsAnchor, List<String>)> _openTools(
                 ComposerToolAction(
                   id: 'tool-$i',
                   label: '工具 $i',
-                  icon: const Icon(Icons.format_bold),
+                  icon: const Icon(Symbols.format_bold),
                   run: () => executed.add('$i'),
                 ),
             ], anchor: anchor);
@@ -71,10 +73,10 @@ Future<(ComposerToolsAnchor, List<String>)> _openTools(
               controls: const [],
               tools: Align(
                 alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Open tools',
+                child: FluxIconButton(
+                  label: 'Open tools',
                   onPressed: open,
-                  icon: const Icon(Icons.expand_less),
+                  icon: const Icon(Symbols.expand_less),
                 ),
               ),
             );

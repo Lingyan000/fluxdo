@@ -4,13 +4,17 @@
 /// 故这里断言的是「按钮存在 + 可用性随历史栈变化 + 点击真的改文本」。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:fluxdo/widgets/markdown_editor/content_actions_button.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,12 +31,11 @@ Future<void> _pumpEditor(
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: MarkdownEditor(
               controller: controller,
               focusNode: focusNode,
@@ -52,12 +55,14 @@ Future<void> _openActions(WidgetTester tester) async {
 
 Finder _action(String label) => find.ancestor(
   of: find.text(label),
-  matching: find.byType(TextButton),
+  matching: findFluxButton(FluxButtonVariant.plain),
 );
 bool _enabled(WidgetTester tester, Finder finder) =>
-    tester.widget<TextButton>(finder).onPressed != null;
+    tester.widget<FluxButton>(finder).onPressed != null;
 
 void main() {
+  setUp(() => PreloadedDataService().debugSeed(loaded: true));
+  tearDown(PreloadedDataService().reset);
   setUp(() => PlatformUtils.debugDesktopOverride = false);
   tearDown(() => PlatformUtils.debugDesktopOverride = null);
   testWidgets('源码模式:撤销/恢复按钮常驻,可用性随历史栈变化', (tester) async {
@@ -86,7 +91,7 @@ void main() {
     // 聚焦后先等一个节流窗口 —— UndoHistory 在 initState/聚焦时压入的
     // "空基线"和紧随其后的输入会被同一个节流定时器合并(框架行为),
     // 基线不落栈就撤不回空文档。真实用户「聚焦→思考→打字」天然跨窗口。
-    await tester.showKeyboard(find.byType(TextField));
+    await tester.showKeyboard(find.byType(FluxTextField));
     await tester.pump(const Duration(milliseconds: 600));
     tester.testTextInput.enterText('hello');
     await tester.pump();
@@ -105,7 +110,7 @@ void main() {
 
     await _pumpEditor(tester, controller: controller, focusNode: focusNode);
 
-    await tester.showKeyboard(find.byType(TextField));
+    await tester.showKeyboard(find.byType(FluxTextField));
     // 两个编辑节点,中间留足节流间隔各自成步
     tester.testTextInput.enterText('hello');
     await tester.pump();
@@ -123,7 +128,7 @@ void main() {
     await tester.pump();
     expect(controller.text, 'hello', reason: '撤销回到上一步');
     await tester.pumpAndSettle();
-    await _openActions(tester);
+    expect(redoBtn, findsOneWidget, reason: '撤销后操作面板保持打开');
     expect(_enabled(tester, redoBtn), isTrue, reason: '撤销后可恢复');
 
     await tester.tap(redoBtn);

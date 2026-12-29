@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 搜索列表中各组共用同一条左侧对齐线。
 class SearchSectionTitle extends StatelessWidget {
@@ -10,7 +11,7 @@ class SearchSectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
       child: ConstrainedBox(
@@ -57,16 +58,17 @@ class SearchChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
-    return TextButton(
+    return FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: onTap,
       onLongPress: onLongPress,
-      style: TextButton.styleFrom(
+      style: FluxButtonStyle.fixed(
         minimumSize: const Size(44, 36),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        tapTargetSize: MaterialTapTargetSize.padded,
-        visualDensity: VisualDensity.standard,
+        target: FluxDensity.touch,
+        density: FluxDensity.touch,
         foregroundColor: colors.onSurface,
         backgroundColor: accent
             ? colors.primaryContainer.withValues(alpha: 0.55)
@@ -124,20 +126,20 @@ class SearchListRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
       onLongPress: onPreview,
       onSecondaryTap: onPreview,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(8),
       ),
       child: Container(
         constraints: BoxConstraints(minHeight: subtitle == null ? 48 : 58),
         padding: EdgeInsetsDirectional.only(
           start: 8,
-          end: trailing is IconButton ? 0 : 8,
+          end: trailing is FluxIconButton ? 0 : 8,
         ),
         child: Row(
           children: [

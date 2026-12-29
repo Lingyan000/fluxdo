@@ -3,9 +3,10 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/services/dio_http_client.dart';
@@ -163,7 +164,7 @@ void main() {
         TopicCardImages.prewarm(url);
         await adapter.waitFor(url).timeout(const Duration(seconds: 5));
         await tester.pumpWidget(
-          const MaterialApp(
+          const AppWindow(
             home: Row(
               children: [
                 SmartAvatar(imageUrl: url, radius: 20),

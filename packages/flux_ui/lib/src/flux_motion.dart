@@ -49,14 +49,13 @@ class FluxSpring {
   );
 }
 
-/// M3E motion scheme(expressive)的六档标准弹簧 token。
+/// 空间与效果各三档。局部响应选 fast，常规过渡选 default，跨区域运动可选 slow。
+/// 设计依据见 docs/component-guidelines.md §动效选择、§动效参数来源。
 ///
-/// 数值 1:1 对照 Compose material3 的 tokens/ExpressiveMotionTokens.kt:
-/// - spatial 三档欠阻尼(带过冲),用于位置/尺寸/形状等空间属性;
-/// - effects 三档临界阻尼(不过冲),用于颜色/透明度等不可过冲的属性。
+/// 参数来源为 Compose material3 的 tokens/ExpressiveMotionTokens.kt。
+/// 空间弹簧允许位置和形状轻微过冲，效果弹簧让颜色和透明度保持在有效范围。
 ///
-/// 注意:个别组件有自己的专用规格(如 LoadingIndicator.kt 的
-/// spring(0.6, 200)),不属于六档,按各组件源码为准。
+/// 进度指示器等有独立周期的组件自行管理循环。
 abstract final class FluxMotion {
   static const defaultSpatial = FluxSpring(dampingRatio: 0.8, stiffness: 380);
   static const fastSpatial = FluxSpring(dampingRatio: 0.6, stiffness: 800);
@@ -65,6 +64,18 @@ abstract final class FluxMotion {
   static const defaultEffects = FluxSpring(dampingRatio: 1.0, stiffness: 1600);
   static const fastEffects = FluxSpring(dampingRatio: 1.0, stiffness: 3800);
   static const slowEffects = FluxSpring(dampingRatio: 1.0, stiffness: 800);
+
+  /// 按钮轮廓、选中底色和图标填充共用无过冲曲线，避免反复跨过目标边界。
+  static const controlDuration = Duration(milliseconds: 240);
+  static final controlCurve = defaultEffects.curveFor(controlDuration);
+
+  /// 形状加载图案的步长包括回稳后的短暂停留，整体旋转始终连续。
+  static const spinnerStep = Duration(milliseconds: 650);
+  static const spinnerRotation = Duration(milliseconds: 4666);
+  static final spinnerCurve = const FluxSpring(
+    dampingRatio: 0.6,
+    stiffness: 200,
+  ).curveFor(spinnerStep, visibilityThreshold: 0.1);
 }
 
 /// 把弹簧(初值 0、零初速、目标 1)的解析解映射为 [Curve]。

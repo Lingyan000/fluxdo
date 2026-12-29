@@ -12,9 +12,10 @@ library;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart'
     show primaryModifierHeld, shiftModifierHeld;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../l10n/s.dart';
 import '../composer_tool_style.dart';
@@ -329,10 +330,10 @@ class _ComposerReplacedToolbarBarState
         child: spec.showBackButton
             ? Row(
                 children: [
-                  IconButton(
+                  FluxIconButton(
                     key: const ValueKey('composer-context-toolbar-back'),
                     focusNode: _backFocusNode,
-                    tooltip: spec.backTooltip ?? S.current.common_back,
+                    label: spec.backTooltip ?? S.current.common_back,
                     onPressed: _handleBack,
                     icon: AppIcon(AppIcons.chevronLeft, size: 22),
                   ),

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'app_logger.dart';
@@ -78,7 +79,7 @@ class LaunchSplashHandoff {
 
   /// 把应用内深浅色设置告知系统（Android 12+），下次冷启动的原生启动屏
   /// 据此选用浅色/深色资源，与启动页一致；否则原生屏只能跟随系统。
-  static void syncNightMode(ThemeMode mode) {
+  static void syncNightMode(FluxThemeMode mode) {
     if (kIsWeb || !Platform.isAndroid) return;
     _channel.invokeMethod<void>('setNightMode', {'mode': mode.name}).catchError(
       (Object e) {

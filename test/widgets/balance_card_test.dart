@@ -2,7 +2,8 @@
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
@@ -20,7 +21,7 @@ import 'package:fluxdo/widgets/cdk_balance_card.dart';
 import 'package:fluxdo/widgets/common/balance_card_action_button.dart';
 import 'package:fluxdo/widgets/common/balance_card_cf_action.dart';
 import 'package:fluxdo/widgets/ldc_balance_card.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
 
 mixin _ControlledBalance<T> on AsyncNotifier<T> {
   int retryCalls = 0;
@@ -79,22 +80,21 @@ Widget _app(ProviderContainer container, Widget child) {
   return UncontrolledProviderScope(
     container: container,
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
         locale: const Locale('zh'),
         supportedLocales: AppLocaleUtils.supportedLocales,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(body: child),
+        home: FluxScaffold(body: child),
       ),
     ),
   );
 }
 
-ButtonStyleButton _action(WidgetTester tester) {
-  return tester.widget<ButtonStyleButton>(
+FluxButton _action(WidgetTester tester) {
+  return tester.widget<FluxButton>(
     find.descendant(
       of: find.byType(BalanceCardActionButton),
-      matching: find.byWidgetPredicate((widget) => widget is ButtonStyleButton),
+      matching: find.byWidgetPredicate((widget) => widget is FluxButton),
     ),
   );
 }
@@ -180,14 +180,14 @@ void main() {
         expect(calls, 1);
         expect(find.text(label), findsOneWidget);
         expect(find.text(S.current.common_retry), findsNothing);
-        expect(find.byType(LoadingSpinner), findsOneWidget);
+        expect(find.byType(FluxSpinner), findsOneWidget);
         expect(_action(tester).onPressed, isNull);
         await tester.tap(find.text(label), warnIfMissed: false);
         expect(calls, 1);
 
         update(() => processing = false);
         await tester.pump();
-        expect(find.byType(LoadingSpinner), findsNothing);
+        expect(find.byType(FluxSpinner), findsNothing);
         expect(_action(tester).onPressed, isNotNull);
         expect(tester.takeException(), isNull);
       });
@@ -201,14 +201,14 @@ void main() {
         await tester.pump();
 
         expect(find.text(label), findsOneWidget);
-        expect(find.byType(LoadingSpinner), findsOneWidget);
+        expect(find.byType(FluxSpinner), findsOneWidget);
         expect(_action(tester).onPressed, isNull);
         await tester.tap(find.text(label), warnIfMissed: false);
         expect(isLdc ? ldc.retryCalls : cdk.retryCalls, 1);
 
         (isLdc ? ldc.retryCompleter : cdk.retryCompleter)!.complete();
         await tester.pump();
-        expect(find.byType(LoadingSpinner), findsNothing);
+        expect(find.byType(FluxSpinner), findsNothing);
         expect(_action(tester).onPressed, isNotNull);
         expect(tester.takeException(), isNull);
       });
@@ -302,10 +302,10 @@ void main() {
     verified.complete(true);
     await tester.pump();
     expect(retries, 1);
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSpinner), findsOneWidget);
     refreshed.complete();
     await tester.pump();
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     expect(_action(tester).onPressed, isNotNull);
   });
 }

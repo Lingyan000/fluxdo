@@ -1,12 +1,11 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
     show
-        InputDecorationWithoutBorder,
-        InputFieldShell,
         UiShapesContext,
         showInteractionDialog;
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 
@@ -133,12 +132,12 @@ class _ComposerInlineAltEditorBarState
           child: Row(
             children: [
               Expanded(
-                child: InputFieldShell(
+                child: FluxInputShell(
                   radius: 10,
                   height: fieldHeight,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Center(
-                    child: TextField(
+                    child: FluxTextField(
                       key: const ValueKey('composer-image-alt-input'),
                       controller: _controller,
                       focusNode: _focusNode,
@@ -149,8 +148,8 @@ class _ComposerInlineAltEditorBarState
                       inputFormatters: [
                         FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
                       ],
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      decoration: InputDecoration(
+                      style: FluxTheme.of(context).textTheme.bodyMedium,
+                      decoration: FluxInputDecoration(
                         hintText: hintText,
                         isDense: true,
                         contentPadding: EdgeInsets.zero,
@@ -161,12 +160,13 @@ class _ComposerInlineAltEditorBarState
                 ),
               ),
               const SizedBox(width: 6),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 key: const ValueKey('composer-image-alt-save'),
                 onPressed: _save,
-                style: TextButton.styleFrom(
+                style: FluxButtonStyle.fixed(
                   minimumSize: Size(44, fieldHeight),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  target: FluxDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(8),
@@ -175,11 +175,11 @@ class _ComposerInlineAltEditorBarState
                 child: Text(saveLabel),
               ),
               if (widget.showCancelButton)
-                IconButton(
+                FluxIconButton(
                   key: const ValueKey('composer-image-alt-cancel'),
-                  tooltip: cancelLabel,
+                  label: cancelLabel,
                   onPressed: _cancel,
-                  visualDensity: VisualDensity.compact,
+                  density: FluxDensity.compact,
                   constraints: BoxConstraints.tightFor(
                     width: fieldHeight,
                     height: fieldHeight,
@@ -215,11 +215,12 @@ class _AltDialogState extends State<_AltDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = _tryL10n(context);
-    return AlertDialog(
+    return FluxAlertDialog(
+      scrollable: true,
       title: Text(l10n?.editor_imageAlt ?? '替代文本'),
       content: SizedBox(
         width: 400,
-        child: TextField(
+        child: FluxTextField(
           key: const ValueKey('composer-image-alt-input'),
           controller: controller,
           autofocus: true,
@@ -230,17 +231,18 @@ class _AltDialogState extends State<_AltDialog> {
           inputFormatters: [
             FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
           ],
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             hintText: l10n?.editor_imageAltHint ?? '描述图片内容',
           ),
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(l10n?.common_cancel ?? '取消'),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () =>
               Navigator.pop(context, sanitizeComposerAltText(controller.text)),
           child: Text(l10n?.common_save ?? '保存'),

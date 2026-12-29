@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +23,6 @@ import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart' show TopicUnreadCount;
 import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../helpers/preview_fonts.dart';
 
@@ -31,10 +32,7 @@ final _serifPreviewFont = File(
 );
 
 /// 界面风格效果图：THEME_PREVIEW_DIR=<目录> 时为每个主题 × 明暗导出一张
-/// 「首页 / 帖子 / 设置 / 玻璃」四联图。只用于视觉评审，平时不运行。
-///
-/// 测试环境不支持 shader 滤镜，玻璃屏只能出基础磨砂（模糊 + 色罩 + 降级
-/// 边缘光），折射与光学边缘光要在应用里看。
+/// 「首页 / 帖子 / 设置 / 背景模糊」四联图。只用于视觉评审，平时不运行。
 void main() {
   const dir = String.fromEnvironment('THEME_PREVIEW_DIR');
 
@@ -107,8 +105,8 @@ void main() {
         addTearDown(() => FestivalCalendar.setAll(const []));
       }
       final state = ThemeState(
-        mode: ThemeMode.system,
-        seedColor: Colors.blue,
+        mode: FluxThemeMode.system,
+        seedColor: FluxSwatches.blue,
         themeId: id,
         debugFestivalId: FestivalCalendar.all
             .where((f) => f.themeId == id)
@@ -120,7 +118,7 @@ void main() {
       final light = brightness == Brightness.light;
       final resolved = ThemeResolver.resolve(
         spec: spec,
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
         seed: state.effectiveSeedColor,
         variant: state.schemeVariant,
@@ -149,18 +147,14 @@ void main() {
       // 测试环境默认把阴影画成实心黑框，出图时还原成真实阴影
       debugDisableShadows = false;
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           debugShowCheckedModeBanner: false,
           // 外层是画板，每个手机模型才是独立的页面，分别从自己的顶缘起画。
           theme: theme.copyWith(
-            pageTransitionsTheme: const PageTransitionsTheme(),
+            extensions: [const AppRouteTransitions()],
           ),
-          // 与应用宿主相同的合成方式：主题决定自动档质感与外壳阴影
-          builder: (_, child) => GlassSettingsScope(
-            settings: GlassSettings(
-              autoOptics: spec.style.glass == GlassStyle.optical,
-              shadows: spec.style.shadows,
-            ),
+          builder: (_, child) => BlurSettingsScope(
+            settings: BlurSettings(shadows: spec.style.shadows),
             child: PageBackgroundScope(
               backgroundBuilder: scene != null
                   ? (_) => ThemeSceneBackground(
@@ -191,7 +185,7 @@ void main() {
                     _Phone(child: _HomeScreen()),
                     _Phone(child: _PostScreen()),
                     _Phone(child: _SettingsScreen()),
-                    _Phone(child: _GlassScreen()),
+                    _Phone(child: _BlurScreen()),
                   ],
                 ),
               ),
@@ -257,7 +251,7 @@ class _Phone extends StatelessWidget {
       height: 820,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(36),
-        border: Border.all(color: Colors.black.withValues(alpha: 0.4), width: 6),
+        border: Border.all(color: FluxSwatches.black.withValues(alpha: 0.4), width: 6),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(30),
@@ -277,33 +271,33 @@ const _topics = [
 class _HomeScreen extends StatelessWidget {
   const _HomeScreen({this.chrome = true});
 
-  /// 是否带悬浮按钮与贴底导航；玻璃屏自己画悬浮胶囊。
+  /// 是否带悬浮按钮与贴底导航；模糊预览自己画悬浮胶囊。
   final bool chrome;
 
   @override
   Widget build(BuildContext context) {
     final style = context.themeStyle;
-    final cs = Theme.of(context).colorScheme;
-    return DefaultTabController(
+    final cs = FluxTheme.of(context).colorScheme;
+    return FluxDefaultTabController(
       length: 4,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: const Icon(Icons.menu_rounded),
+      child: FluxScaffold(
+        appBar: FluxPageBar(
+          leading: const Icon(Symbols.menu_rounded),
           title: const Text('最新'),
           actions: const [
-            Icon(Icons.search_rounded),
+            Icon(Symbols.search_rounded),
             SizedBox(width: 16),
-            Icon(Icons.notifications_none_rounded),
+            Icon(Symbols.notifications_none_rounded),
             SizedBox(width: 16),
           ],
-          bottom: const TabBar(
+          bottom: const FluxTabBar(
             isScrollable: true,
-            tabAlignment: TabAlignment.start,
+            tabAlignment: FluxTabAlignment.start,
             tabs: [
-              Tab(text: '全部'),
-              Tab(text: '开发调优'),
-              Tab(text: '资源荟萃'),
-              Tab(text: '搞七捻三'),
+              FluxTab(text: '全部'),
+              FluxTab(text: '开发调优'),
+              FluxTab(text: '资源荟萃'),
+              FluxTab(text: '搞七捻三'),
             ],
           ),
         ),
@@ -323,17 +317,17 @@ class _HomeScreen extends StatelessWidget {
                         painter: TopicDividerPainter(cs.outlineVariant),
                       )
                     else if (i > 0)
-                      const Divider(indent: 16, endIndent: 16),
+                      const FluxDivider(indent: 16, endIndent: 16),
                     _TopicRow(t),
                   ],
                 ),
                 SurfaceStyle.outlined || SurfaceStyle.raised => Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(child: _TopicRow(t)),
+                  child: FluxCard(child: _TopicRow(t)),
                 ),
                 SurfaceStyle.filled => Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(color: cs.surfaceContainerLow, child: _TopicRow(t)),
+                  child: FluxCard(color: cs.surfaceContainerLow, child: _TopicRow(t)),
                 ),
               },
             if (style.detail == DetailStyle.dial)
@@ -348,30 +342,30 @@ class _HomeScreen extends StatelessWidget {
         ),
         floatingActionButton: !chrome
             ? null
-            : FloatingActionButton(
+            : FluxFloatingButton(
                 onPressed: () {},
-                child: const Icon(Icons.edit_outlined),
+                child: const Icon(Symbols.edit),
               ),
         bottomNavigationBar: !chrome
             ? null
-            : M3eNavigationBar(
+            : FluxNavigationBar(
                 selectedIndex: 0,
                 onDestinationSelected: (_) {},
                 destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.home_outlined),
+                  FluxDestination(
+                    icon: Icon(Symbols.home),
                     label: '首页',
                   ),
-                  NavigationDestination(
-                    icon: Icon(Icons.forum_outlined),
+                  FluxDestination(
+                    icon: Icon(Symbols.forum),
                     label: '消息',
                   ),
-                  NavigationDestination(
-                    icon: Icon(Icons.explore_outlined),
+                  FluxDestination(
+                    icon: Icon(Symbols.explore),
                     label: '发现',
                   ),
-                  NavigationDestination(
-                    icon: Icon(Icons.person_outline),
+                  FluxDestination(
+                    icon: Icon(Symbols.person_outline),
                     label: '我的',
                   ),
                 ],
@@ -381,23 +375,23 @@ class _HomeScreen extends StatelessWidget {
   }
 }
 
-/// 玻璃屏：首页列表上叠悬浮胶囊导航（导航配方）与提示条（菜单配方）。
-class _GlassScreen extends StatelessWidget {
-  const _GlassScreen();
+/// 在首页列表上预览悬浮导航与提示条的背景模糊和描边。
+class _BlurScreen extends StatelessWidget {
+  const _BlurScreen();
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     const icons = [
-      Icons.home_outlined,
-      Icons.forum_outlined,
-      Icons.explore_outlined,
-      Icons.person_outline,
+      Symbols.home,
+      Symbols.forum,
+      Symbols.explore,
+      Symbols.person_outline,
     ];
     // 叠层在 Scaffold 之外，补上 Material 提供默认文字样式
-    return Material(
-      type: MaterialType.transparency,
+    return FluxSurface(
+      kind: FluxSurfaceKind.clear,
       child: Stack(
         children: [
           const _HomeScreen(chrome: false),
@@ -405,14 +399,14 @@ class _GlassScreen extends StatelessWidget {
             left: 40,
             right: 40,
             top: 300,
-            child: GlassSurfaceFrame(
+            child: FluxBlurSurface(
               radius: 28,
-              recipe: GlassRecipe.menu,
+              recipe: FluxBlurRecipe.menu,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                 child: Row(
                   children: [
-                    Icon(Icons.check_circle_outline, color: cs.primary),
+                    Icon(Symbols.check_circle_outline, color: cs.primary),
                     const SizedBox(width: 10),
                     Text('链接已复制', style: theme.textTheme.bodyLarge),
                   ],
@@ -425,7 +419,7 @@ class _GlassScreen extends StatelessWidget {
             right: 48,
             bottom: 16,
             height: 64,
-            child: GlassSurfaceFrame(
+            child: FluxBlurSurface(
               radius: 9999,
               child: Padding(
                 padding: const EdgeInsets.all(6),
@@ -438,7 +432,7 @@ class _GlassScreen extends StatelessWidget {
                             shape: const StadiumBorder(),
                             color: i == 0
                                 ? cs.primary.withValues(alpha: 0.09)
-                                : Colors.transparent,
+                                : FluxSwatches.transparent,
                           ),
                           child: Center(
                             child: Icon(
@@ -465,7 +459,7 @@ class _TopicRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     final detail = context.themeStyle.detail;
     final editorial = detail == DetailStyle.editorial;
@@ -487,7 +481,7 @@ class _TopicRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              CircleAvatar(
+              FluxAvatar(
                 radius: 11,
                 backgroundColor: color.withValues(alpha: 0.2),
                 child: Text(
@@ -514,7 +508,7 @@ class _TopicRow extends StatelessWidget {
                       detail == DetailStyle.overprint))
                 TopicUnreadCount(unread)
               else if (unread > 0)
-                Badge(
+                FluxBadge(
                   label: Text('$unread'),
                   backgroundColor: cs.primary,
                   textColor: cs.onPrimary,
@@ -567,7 +561,7 @@ class _PostScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     final style = context.themeStyle;
     final body = theme.textTheme.bodyLarge?.copyWith(
@@ -601,11 +595,11 @@ class _PostScreen extends StatelessWidget {
               style: body?.copyWith(color: cs.onSurfaceVariant),
             ),
           );
-    return Scaffold(
-      appBar: AppBar(
-        leading: const Icon(Icons.arrow_back),
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        leading: const Icon(Symbols.arrow_back),
         title: const Text('开发调优'),
-        actions: const [Icon(Icons.more_horiz), SizedBox(width: 16)],
+        actions: const [Icon(Symbols.more_horiz), SizedBox(width: 16)],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -617,7 +611,7 @@ class _PostScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              CircleAvatar(
+              FluxAvatar(
                 radius: 16,
                 backgroundColor: cs.primaryContainer,
                 child: Text('墨', style: TextStyle(color: cs.onPrimaryContainer)),
@@ -668,9 +662,9 @@ class _PostScreen extends StatelessWidget {
           Wrap(
             spacing: 8,
             children: [
-              FilterChip(
+              FluxFilterChip(
                 avatar: Icon(
-                  Icons.favorite_rounded,
+                  Symbols.favorite_rounded,
                   size: 16,
                   color: theme.chipTheme.checkmarkColor,
                 ),
@@ -679,8 +673,8 @@ class _PostScreen extends StatelessWidget {
                 selected: true,
                 onSelected: (_) {},
               ),
-              FilterChip(
-                avatar: const Icon(Icons.thumb_up_rounded, size: 16),
+              FluxFilterChip(
+                avatar: const Icon(Symbols.thumb_up_rounded, size: 16),
                 label: const Text('3'),
                 onSelected: (_) {},
               ),
@@ -699,13 +693,13 @@ class _PostScreen extends StatelessWidget {
               ),
             )
           else
-            const Divider(),
+            const FluxDivider(),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
+                child: FluxTextField(
+                  decoration: FluxInputDecoration(
                     hintText: '写下你的回复…',
                     isDense: true,
                     filled: style.inputs == InputStyle.filled,
@@ -713,7 +707,7 @@ class _PostScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              FilledButton(onPressed: () {}, child: const Text('发送')),
+              FluxButton(onPressed: () {}, child: const Text('发送')),
             ],
           ),
         ],
@@ -727,7 +721,7 @@ class _SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     Widget label(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
@@ -736,9 +730,9 @@ class _SettingsScreen extends StatelessWidget {
         style: theme.textTheme.labelLarge?.copyWith(color: cs.onSurfaceVariant),
       ),
     );
-    return Scaffold(
-      appBar: AppBar(
-        leading: const Icon(Icons.arrow_back),
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        leading: const Icon(Symbols.arrow_back),
         title: const Text('设置'),
       ),
       body: ListView(
@@ -746,26 +740,26 @@ class _SettingsScreen extends StatelessWidget {
           label('通用'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedCardGroup(
+            child: FluxListGroup(
               children: [
-                SwitchListTile(
+                FluxSwitchRow(
                   value: true,
                   onChanged: (_) {},
-                  secondary: const Icon(Icons.dark_mode_outlined),
+                  leading: const Icon(Symbols.dark_mode),
                   title: const Text('跟随系统深色模式'),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.translate),
+                FluxListRow(
+                  leading: const Icon(Symbols.translate),
                   title: const Text('语言'),
                   trailing: Text(
                     '简体中文',
                     style: TextStyle(color: cs.onSurfaceVariant),
                   ),
                 ),
-                SwitchListTile(
+                FluxSwitchRow(
                   value: false,
                   onChanged: (_) {},
-                  secondary: const Icon(Icons.play_circle_outline),
+                  leading: const Icon(Symbols.play_circle),
                   title: const Text('自动播放视频'),
                 ),
               ],
@@ -774,27 +768,27 @@ class _SettingsScreen extends StatelessWidget {
           label('阅读'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedCardGroup(
+            child: FluxListGroup(
               children: [
-                const ListTile(
-                  leading: Icon(Icons.format_size),
+                const FluxListRow(
+                  leading: Icon(Symbols.format_size),
                   title: Text('正文字号'),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                  child: Slider(value: 0.45, onChanged: (_) {}),
+                  child: FluxSlider(value: 0.45, onChanged: (_) {}),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.view_agenda_outlined),
+                FluxListRow(
+                  leading: const Icon(Symbols.view_agenda),
                   title: const Text('卡片密度'),
                   subtitle: Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Wrap(
                       spacing: 8,
                       children: [
-                        ChoiceChip(label: const Text('宽松'), selected: false, onSelected: (_) {}),
-                        ChoiceChip(label: const Text('标准'), selected: true, onSelected: (_) {}),
-                        ChoiceChip(label: const Text('紧凑'), selected: false, onSelected: (_) {}),
+                        FluxChoiceChip(label: const Text('宽松'), selected: false, onSelected: (_) {}),
+                        FluxChoiceChip(label: const Text('标准'), selected: true, onSelected: (_) {}),
+                        FluxChoiceChip(label: const Text('紧凑'), selected: false, onSelected: (_) {}),
                       ],
                     ),
                   ),
@@ -808,18 +802,18 @@ class _SettingsScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const TextField(
-                  decoration: InputDecoration(labelText: '昵称'),
+                const FluxTextField(
+                  decoration: FluxInputDecoration(labelText: '昵称'),
                 ),
                 const SizedBox(height: 16),
                 Row(
                   children: [
                     Expanded(
-                      child: FilledButton(onPressed: () {}, child: const Text('保存')),
+                      child: FluxButton(onPressed: () {}, child: const Text('保存')),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: OutlinedButton(onPressed: () {}, child: const Text('取消')),
+                      child: FluxButton(variant: FluxButtonVariant.outlined, onPressed: () {}, child: const Text('取消')),
                     ),
                   ],
                 ),

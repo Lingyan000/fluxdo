@@ -1,7 +1,6 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user_group.dart';
@@ -63,7 +62,7 @@ class _GroupMembershipRequestDialogState
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_sending,
-    child: AlertDialog(
+    child: FluxAlertDialog(
       title: Text(context.l10n.group_request),
       content: SizedBox(
         width: 440,
@@ -74,18 +73,18 @@ class _GroupMembershipRequestDialogState
             children: [
               Text(
                 widget.group.displayName,
-                style: Theme.of(context).textTheme.titleMedium,
+                style: FluxTheme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 16),
-              InputFieldShell(
-                child: TextField(
+              FluxInputShell(
+                child: FluxTextField(
                   controller: _controller,
                   enabled: !_sending,
                   minLines: 4,
                   maxLines: 8,
                   maxLength: 5000,
                   onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: context.l10n.group_requestReason,
                   ),
                 ),
@@ -94,7 +93,7 @@ class _GroupMembershipRequestDialogState
                 const SizedBox(height: 12),
                 Text(
                   _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(color: FluxTheme.of(context).colorScheme.error),
                 ),
               ],
             ],
@@ -102,14 +101,15 @@ class _GroupMembershipRequestDialogState
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: _sending ? null : () => Navigator.of(context).pop(),
           child: Text(context.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: _canSubmit ? _submit : null,
           child: _sending
-              ? const LoadingSpinner(size: 20)
+              ? const FluxSpinner(size: 20)
               : Text(context.l10n.common_send),
         ),
       ],

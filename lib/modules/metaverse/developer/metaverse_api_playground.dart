@@ -31,19 +31,19 @@ class _ApiGalleryState extends State<_ApiGallery> {
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
-          child: InputFieldShell(
-            child: TextField(
+          child: FluxInputShell(
+            child: FluxTextField(
               controller: _search,
               textAlignVertical: TextAlignVertical.center,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 hintText: l.metaverse_apiSearch,
                 prefixIcon: AppIcon(AppIcons.magnifier),
                 suffixIcon: query.isEmpty
                     ? null
-                    : IconButton(
-                        tooltip: l.common_clear,
+                    : FluxIconButton(
+                        label: l.common_clear,
                         onPressed: () => setState(_search.clear),
                         icon: AppIcon(AppIcons.close),
                       ),
@@ -54,7 +54,7 @@ class _ApiGalleryState extends State<_ApiGallery> {
         ),
         Expanded(
           child: examples.isEmpty
-              ? AppEmptyState(
+              ? FluxEmptyState(
                   icon: AppIcon(AppIcons.magnifier),
                   title: l.common_noData,
                 )
@@ -63,18 +63,18 @@ class _ApiGalleryState extends State<_ApiGallery> {
                   itemCount: examples.length,
                   itemBuilder: (context, index) {
                     final example = examples[index];
-                    return SegmentedCardItem(
+                    return FluxListItem(
                       index: index,
                       count: examples.length,
                       gap: 3,
                       color: PageBackgroundScope.contentColor(
                         context,
-                        Theme.of(context).colorScheme.surfaceContainerLow,
+                        FluxTheme.of(context).colorScheme.surfaceContainerLow,
                       ),
-                      child: ListTile(
+                      child: FluxListRow(
                         title: Text(
                           example.name,
-                          style: Theme.of(context).textTheme.titleSmall,
+                          style: FluxTheme.of(context).textTheme.titleSmall,
                         ),
                         subtitle: Text(example.description(l)),
                         trailing: AppIcon(AppIcons.chevronRight),
@@ -249,7 +249,7 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
             checkActive:(){if(!mounted)throw const PluginOperationCancelled();},
             challengeBuilder:(context,event){
               WidgetsBinding.instance.addPostFrameCallback((_){event('challenge','');});
-              return Center(child:FilledButton(onPressed:()=>event('token','example-token'),child:Text(context.l10n.common_confirm)));
+              return Center(child:FluxButton(onPressed:()=>event('token','example-token'),child:Text(context.l10n.common_confirm)));
             }));
       case 'streams.close':
         for (final timer in _streamTimers.remove(params['id']) ?? <Timer>[]) { timer.cancel(); }
@@ -273,7 +273,7 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
         ];
         return id;
       case 'host.environment':
-        return {'locale': Localizations.localeOf(context).toLanguageTag(), 'platform': Theme.of(context).platform.name, 'timeZoneOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes};
+        return {'locale': Localizations.localeOf(context).toLanguageTag(), 'platform': FluxTheme.of(context).platform.name, 'timeZoneOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes};
       case 'host.features':
         return PluginFeatures.supported.toList();
       case 'permissions.status':
@@ -314,8 +314,8 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
       case 'forum.open':
       case 'navigate':
         final route = InteractionPageRoute<void>(
-              builder: (ctx) => Scaffold(
-                appBar: AppBar(title: Text('${params['page'] ?? params['type']}')),
+              builder: (ctx) => FluxScaffold(
+                appBar: FluxPageBar(title: Text('${params['page'] ?? params['type']}')),
                 body: Padding(
                   padding: const EdgeInsets.all(16),
                   child: _CodeBlock(
@@ -348,15 +348,16 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
       case 'session.open':
         final confirmed = await showAppDialog<bool>(
           context: context,
-          builder: (ctx) => AlertDialog(
+          builder: (ctx) => FluxAlertDialog(
             title: Text(ctx.l10n.metaverse_developerPreview),
             content: Text(widget.example.description(ctx.l10n)),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.pop(ctx, false),
                 child: Text(ctx.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: () => Navigator.pop(ctx, true),
                 child: Text(ctx.l10n.common_continue),
               ),
@@ -414,12 +415,12 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final example = widget.example;
-    return Scaffold(
-      appBar: AppBar(title: Text(example.name)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(example.name)),
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
         children: [
           Text(example.description(l), style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -435,8 +436,8 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
             style: theme.textTheme.titleSmall,
           ),
           const SizedBox(height: 8),
-          InputFieldShell(
-            child: TextField(
+          FluxInputShell(
+            child: FluxTextField(
               controller: _isToast
                   ? _message
                   : _isBrowser
@@ -445,7 +446,7 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
               enabled: !_running,
               minLines: _isToast || _isBrowser ? 1 : 2,
               maxLines: _isToast || _isBrowser ? 3 : 8,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 contentPadding: const EdgeInsets.all(16),
                 hintText: _isToast
                     ? l.metaverse_developerExample
@@ -461,7 +462,7 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
                 spacing: 8,
                 children: [
                   for (final type in ToastType.values)
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: Text(type.name),
                       selected: _toastType == type,
                       onSelected: _running
@@ -479,7 +480,7 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
                 runSpacing: 4,
                 children: [
                   for (final mode in LinkOpenMode.values)
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: Text(switch (mode) {
                         LinkOpenMode.preference =>
                           l.metaverse_apiBrowserPreference,
@@ -497,18 +498,18 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
               ),
             ),
           const SizedBox(height: 16),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
-              ListTile(
+              FluxListRow(
                 title: Text(l.metaverse_marketCompatibility),
                 trailing: Text('API ${example.apiVersion}'),
               ),
               if (example.permission case final permission?)
-                ListTile(
+                FluxListRow(
                   title: Text(l.metaverse_marketPermissions),
                   subtitle: Text(permission),
                 ),
-              M3eSwitchListTile(
+              FluxSwitchRow(
                 title: Text(l.metaverse_developerSimulateFailure),
                 value: _failure,
                 onChanged: _running
@@ -518,12 +519,12 @@ class _ApiPreviewState extends State<MetaverseApiPreviewPage> {
             ],
           ),
           const SizedBox(height: 16),
-          FilledButton.icon(
+          FluxButton(
             onPressed: _running ? null : _run,
             icon: _running
-                ? const LoadingSpinner(size: 18)
+                ? const FluxSpinner(size: 18)
                 : AppIcon(AppIcons.play),
-            label: Text(l.metaverse_developerRun),
+            child: Text(l.metaverse_developerRun),
           ),
           if (_result != null) ...[
             const SizedBox(height: 20),

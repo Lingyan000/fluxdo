@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show BlockTextGeometry;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../services/highlighter_service.dart';
 

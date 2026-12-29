@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../providers/cdk_providers.dart';
@@ -33,12 +33,12 @@ class CdkProjectPage extends StatelessWidget {
         ),
       );
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+  Widget build(BuildContext context) => FluxScaffold(
+    appBar: FluxPageBar(
       title: Text(context.l10n.cdk_projectDetail),
       actions: [
-        IconButton(
-          tooltip: context.l10n.cdk_openWebsite,
+        FluxIconButton(
+          label: context.l10n.cdk_openWebsite,
           onPressed: () => launchExternalLink(
             context,
             '${CdkClient.origin}/receive/${Uri.encodeComponent(projectId)}',
@@ -220,7 +220,7 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
       final account = ref.watch(cdkUserInfoProvider).value;
       if (p == null) {
         return r.loading
-            ? const Center(child: LoadingSpinner())
+            ? const Center(child: FluxSpinner())
             : CdkError(error: r.error, retry: r.load);
       }
       final eligible =
@@ -248,21 +248,21 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
           child: Column(
             children: [
               Expanded(
-                child: M3eRefreshIndicator(
+                child: FluxRefreshIndicator(
                   onRefresh: r.load,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
-                      if (r.loading) const M3eLinearProgress(),
+                      if (r.loading) const FluxLinearProgress(),
                       CdkProjectHero(project: p),
                       if (message != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 16),
                           child: Semantics(
                             liveRegion: true,
-                            child: SegmentedCardGroup(
+                            child: FluxListGroup(
                               children: [
-                                ListTile(
+                                FluxListRow(
                                   leading: AppIcon(
                                     r.delivered
                                         ? AppIcons.checkCircle
@@ -286,38 +286,38 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
                             spacing: 8,
                             runSpacing: 4,
                             children: [
-                              for (final tag in p.tags) Chip(label: Text(tag)),
+                              for (final tag in p.tags) FluxChip(label: Text(tag)),
                             ],
                           ),
                         ),
                       CdkSectionTitle(l.cdk_eligibility),
                       CdkEligibility(project: p, account: account),
                       CdkSectionTitle(l.cdk_receiveRules),
-                      SegmentedCardGroup(
+                      FluxListGroup(
                         children: [
-                          ListTile(
+                          FluxListRow(
                             title: Text(l.cdk_start),
                             subtitle: Text(TimeUtils.formatDetailTime(p.start)),
                           ),
-                          ListTile(
+                          FluxListRow(
                             title: Text(l.cdk_end),
                             subtitle: Text(TimeUtils.formatDetailTime(p.end)),
                           ),
-                          ListTile(
+                          FluxListRow(
                             title: Text(l.cdk_distribution),
                             subtitle: Text(
                               cdkDistribution(context, p.distribution),
                             ),
                           ),
                           if (!p.allowSameIp)
-                            ListTile(title: Text(l.cdk_sameIpLimit)),
+                            FluxListRow(title: Text(l.cdk_sameIpLimit)),
                         ],
                       ),
                       if (p.description.isNotEmpty) ...[
                         CdkSectionTitle(l.cdk_description),
-                        SelectableText(
+                        FluxSelectableText(
                           p.description,
-                          style: Theme.of(context).textTheme.bodyLarge,
+                          style: FluxTheme.of(context).textTheme.bodyLarge,
                         ),
                       ],
                       if (r.error != null || _flowError != null)
@@ -342,8 +342,8 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
                         final compact =
                             box.maxWidth <
                             MediaQuery.textScalerOf(context).scale(340);
-                        final refresh = IconButton(
-                          tooltip: l.common_refresh,
+                        final refresh = FluxIconButton(
+                          label: l.common_refresh,
                           onPressed: _busy || r.loading
                               ? null
                               : () {
@@ -358,12 +358,12 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
                           children: [
                             Text(
                               l.cdk_price,
-                              style: Theme.of(context).textTheme.labelSmall,
+                              style: FluxTheme.of(context).textTheme.labelSmall,
                             ),
                             CdkPrice(project: p),
                           ],
                         );
-                        final action = FilledButton(
+                        final action = FluxButton(
                           onPressed:
                               _busy ||
                                   r.loading ||
@@ -376,7 +376,7 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
                               ? _receive
                               : null,
                           child: _busy
-                              ? const LoadingSpinner(size: 20)
+                              ? const FluxSpinner(size: 20)
                               : Text(
                                   r.delivered
                                       ? l.cdk_received

@@ -3,12 +3,7 @@
 
 part of 'chat_channel_page.dart';
 
-/// 单条消息:规格对齐 AiChatMessageItem
-/// (自己 primaryContainer 右对齐,对方 surfaceContainerLow 左对齐带头像;
-///  非对称圆角 16/4;maxWidth 78%)
-///
-/// 交互:移动长按 = 全屏 overlay(气泡副本+反应条+菜单卡);
-/// 桌面 = hover 工具条(回复/表情/更多)+ 右键锚点菜单。
+/// 扁平消息行。移动端长按正文预览，桌面保留悬停工具条和右键菜单。
 class _MessageBubble extends StatefulWidget {
   final ChatMessage message;
   final bool isSelf;
@@ -20,11 +15,10 @@ class _MessageBubble extends StatefulWidget {
   /// 定位跳转落点的短时高亮
   final bool highlighted;
 
-  /// 请求打开菜单:移动传 (bubbleRect, bubbleBuilder),桌面传 anchorPosition
   final void Function(
-    Rect? bubbleRect,
-    Widget Function(BuildContext)? bubbleBuilder,
-    Offset? anchorPosition,
+    BuildContext source,
+    FluxContextMenuPress press,
+    WidgetBuilder bubbleBuilder,
   )
   onMenuRequested;
   final VoidCallback onQuickReply;
@@ -77,10 +71,7 @@ class _MessageBubble extends StatefulWidget {
 }
 
 class _MessageBubbleState extends State<_MessageBubble> {
-  final GlobalKey _bubbleKey = GlobalKey();
-
-  /// 整行的 key:hover 工具条钉在行右上角(与内容宽度
-  /// 无关;量 _bubbleKey 会随 shrinkWrap 内容宽漂移)
+  /// 悬停工具条钉在整行右上角，不随正文宽度漂移。
   final GlobalKey _rowKey = GlobalKey();
 
   /// 头像锚(用户卡片定位:锚整行会让浮层飘到行中间压消息流)
@@ -296,7 +287,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
           mainAxisSize: MainAxisSize.min,
           children: [
             for (final user in reaction.users)
-              ListTile(
+              FluxListRow(
                 dense: true,
                 leading: SmartAvatar(
                   imageUrl: user.getAvatarUrl(size: 64),
@@ -311,74 +302,47 @@ class _MessageBubbleState extends State<_MessageBubble> {
     );
   }
 
-  void _openMobileMenu() {
-    if (_pressing) setState(() => _pressing = false);
-    final renderBox =
-        _bubbleKey.currentContext?.findRenderObject() as RenderBox?;
-    if (renderBox == null) return;
-    final contentRect = renderBox.localToGlobal(Offset.zero) & renderBox.size;
-    // 副本矩形外扩壳内边距(±10/±8):overlay 按 rect.width 定宽,壳的
-    // padding 在定宽内部吃宽度会把正文挤到重新换行(三字消息竖排/
-    // 长消息高度失真)。外扩后壳内正文保持原始量测宽,第 0 帧正文
-    // 与列表逐像素重合。
-    //
-    // 壳本体(底色/圆角/投影)由 overlay 在飞行途中从全透明长出——
-    // 这里只给内容衬对称 padding,不再自带 Material 底。早先的
-    // "壳左缘不越沟槽"动态收窄也随之退役:第 0 帧壳不可见,盖不住
-    // 头像;壳显形时消息已飞离原位。
-    final rect = Rect.fromLTRB(
-      contentRect.left - 10,
-      contentRect.top - 8,
-      contentRect.right + 10,
-      contentRect.bottom + 8,
-    );
+  void _openMenu(BuildContext source, FluxContextMenuPress press) {
+    // 预览使用触发时的消息，列表收到新消息或回收这一行后也可独立渲染。
+    final snapshot = message;
     widget.onMenuRequested(
-      rect,
-      (ctx) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: _buildBubbleCore(ctx, interactive: false),
-      ),
-      null,
+      source,
+      press,
+      (context) => _buildBubbleCore(context, snapshot, interactive: false),
     );
   }
 
   void _openDesktopMenuAt(Offset globalPosition) {
-    widget.onMenuRequested(null, null, globalPosition);
+    _openMenu(context, FluxContextMenuPress.secondaryTap(globalPosition));
   }
 
   /// 行内 hover(移动无效):簇内行左沟槽时间的显隐
   bool _rowHovered = false;
 
-  /// 移动端长按按压中:行底色反馈(菜单弹出前的蓄力提示)
-  bool _pressing = false;
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 扁平行:不分左右,自己/别人同为左对齐,靠名字配色区分。
     // 结构 = [64 左沟槽(簇首头像/簇内 hover 时间)][内容列(簇首头行+正文)]
     // 整行 hover 染色;高亮/hover 底色画在全宽行上。
     var rowColor = widget.highlighted
         ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.35)
-        : _pressing
-        ? theme.colorScheme.onSurface.withValues(alpha: 0.08)
         : _rowHovered && PlatformUtils.isDesktop
         ? theme.colorScheme.onSurface.withValues(alpha: 0.04)
-        : Colors.transparent;
+        : FluxSwatches.transparent;
 
     if (message.isDeleted && !widget.deletedExpanded) {
       // 折叠态(官方 deletedAndCollapsed):整段一行入口,点击展开原文
       final count = widget.deletedRunCount;
       return _wrapRow(
-        theme,
         rowColor,
         gutter: const SizedBox.shrink(),
         body: Align(
           alignment: Alignment.centerLeft,
-          child: InkWell(
+          child: FluxPressable(
             onTap: widget.onExpandDeleted,
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(6),
             ),
             child: Padding(
@@ -436,7 +400,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   radius: rect.shortestSide / 2,
                   fallbackText: message.user?.username,
                   border: Border.all(
-                    color: Theme.of(ctx).colorScheme.primary,
+                    color: FluxTheme.of(ctx).colorScheme.primary,
                     width: 2,
                   ),
                 ),
@@ -517,7 +481,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   SizedBox(
                     width: 10,
                     height: 10,
-                    child: CircularProgressIndicator(
+                    child: FluxCircularProgress(
+                      size: 36,
                       strokeWidth: 1.5,
                       color: theme.colorScheme.outline,
                     ),
@@ -532,9 +497,9 @@ class _MessageBubbleState extends State<_MessageBubble> {
         ? null
         : Padding(
             padding: const EdgeInsets.only(bottom: 3),
-            child: InkWell(
+            child: FluxPressable(
               onTap: widget.onReplyRefTap,
-              customBorder: RoundedSuperellipseBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               child: Row(
@@ -572,13 +537,18 @@ class _MessageBubbleState extends State<_MessageBubble> {
             ),
           );
 
-    // 内容主体(正文全宽,无底色;右键/长按手势在整行 _wrapRow 上)
-    final body = KeyedSubtree(
-      key: _bubbleKey,
-      child: Opacity(
-        opacity: message.isStaged ? 0.6 : 1.0,
-        child: _buildBubbleCore(context, interactive: true),
-      ),
+    // 头像、已有表情和串入口各自处理手势，避免消息菜单提前抢走长按。
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ?replyRef,
+        ?header,
+        Opacity(
+          opacity: message.isStaged ? 0.6 : 1.0,
+          child: _buildBubbleCore(context, message, interactive: true),
+        ),
+      ],
     );
 
     // reactions / thread / failed 行
@@ -629,16 +599,16 @@ class _MessageBubbleState extends State<_MessageBubble> {
         : null;
 
     return _wrapRow(
-      theme,
       rowColor,
       gutter: gutter,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          ?replyRef,
-          ?header,
-          body,
+          if (PlatformUtils.isDesktop || message.isStaged)
+            content
+          else
+            FluxContextMenuSource(onShowMenu: _openMenu, child: content),
           ?reactionsRow,
           ?threadRow,
           ?failedRow,
@@ -649,47 +619,27 @@ class _MessageBubbleState extends State<_MessageBubble> {
 
   /// 行外壳:全宽底色 + [56 沟槽][内容] 两列;桌面挂 hover
   Widget _wrapRow(
-    ThemeData theme,
     Color rowColor, {
     required Widget gutter,
     required Widget body,
   }) {
-    final row = GestureDetector(
-      // 热区=整行(含空白区);behavior 透明让内层链接/
-      // 图片等交互照常命中
-      onLongPress: PlatformUtils.isDesktop ? null : _openMobileMenu,
-      // 按压蓄力反馈:按下即染色,松手/取消/菜单弹出后还原
-      onLongPressDown: PlatformUtils.isDesktop
-          ? null
-          : (_) => setState(() => _pressing = true),
-      onLongPressCancel: PlatformUtils.isDesktop
-          ? null
-          : () => setState(() => _pressing = false),
-      onLongPressUp: PlatformUtils.isDesktop
-          ? null
-          : () => setState(() => _pressing = false),
-      onSecondaryTapDown: PlatformUtils.isDesktop
-          ? (d) => _openDesktopMenuAt(d.globalPosition)
-          : null,
-      behavior: HitTestBehavior.translucent,
-      child: AnimatedContainer(
-        key: _rowKey,
-        duration: const Duration(milliseconds: 300),
-        color: rowColor,
-        padding: EdgeInsets.only(
-          left: PlatformUtils.isDesktop ? 24 : 10,
-          right: PlatformUtils.isDesktop ? 28 : 10,
-          top: clustered ? 2 : 10,
-          bottom: 2,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(width: 44, child: Center(child: gutter)),
-            const SizedBox(width: 10),
-            Expanded(child: body),
-          ],
-        ),
+    final row = AnimatedContainer(
+      key: _rowKey,
+      duration: const Duration(milliseconds: 300),
+      color: rowColor,
+      padding: EdgeInsets.only(
+        left: PlatformUtils.isDesktop ? 24 : 10,
+        right: PlatformUtils.isDesktop ? 28 : 10,
+        top: clustered ? 2 : 10,
+        bottom: 2,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 44, child: Center(child: gutter)),
+          const SizedBox(width: 10),
+          Expanded(child: body),
+        ],
       ),
     );
 
@@ -705,14 +655,24 @@ class _MessageBubbleState extends State<_MessageBubble> {
         if (_rowHovered) setState(() => _rowHovered = false);
         _scheduleHideBar();
       },
-      child: row,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: message.isDeleted && !widget.deletedExpanded
+            ? null
+            : (event) => _openDesktopMenuAt(event.globalPosition),
+        child: row,
+      ),
     );
   }
 
   /// 消息正文(jumbo emoji / 富文本 + 附件);无底色无内边距(扁平行)。
   /// [interactive]=false 用于长按 overlay 副本(heroTag 换命名空间防撞)
-  Widget _buildBubbleCore(BuildContext context, {required bool interactive}) {
-    final theme = Theme.of(context);
+  static Widget _buildBubbleCore(
+    BuildContext context,
+    ChatMessage message, {
+    required bool interactive,
+  }) {
+    final theme = FluxTheme.of(context);
 
     // 纯 emoji 消息:jumbo 大图(网页版同款)
     final jumbo = (message.uploads.isEmpty && message.inReplyTo == null)
@@ -782,7 +742,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
     );
   }
 
-  Widget _buildFailedRow(ThemeData theme) {
+  Widget _buildFailedRow(FluxThemeData theme) {
     return Padding(
       padding: const EdgeInsets.only(top: 2),
       child: Row(
@@ -790,17 +750,19 @@ class _MessageBubbleState extends State<_MessageBubble> {
         children: [
           AppIcon(AppIcons.error, size: 14, color: theme.colorScheme.error),
           const SizedBox(width: 4),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: widget.onRetry,
-            style: TextButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               minimumSize: const Size(0, 28),
             ),
             child: Text(context.l10n.chat_resend),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: widget.onDiscard,
-            style: TextButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               minimumSize: const Size(0, 28),
             ),
@@ -838,12 +800,12 @@ class _HoverActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final handler = EmojiHandler();
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLowest,
       elevation: 2,
-      shadowColor: Colors.black.withValues(alpha: 0.25),
+      shadowColor: FluxSwatches.black.withValues(alpha: 0.25),
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(10),
         side: BorderSide(
@@ -859,12 +821,12 @@ class _HoverActionBar extends StatelessWidget {
             // 外置快捷表情:最近使用前 3,一击回应
             if (interactive)
               for (final emoji in quickEmojis)
-                Tooltip(
+                FluxTooltip(
                   message: ':$emoji:',
                   waitDuration: const Duration(milliseconds: 400),
-                  child: InkWell(
+                  child: FluxPressable(
                     onTap: () => onQuickEmoji(emoji),
-                    customBorder: RoundedSuperellipseBorder(
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(8),
                     ),
                     hoverColor: theme.colorScheme.onSurface.withValues(
@@ -894,7 +856,7 @@ class _HoverActionBar extends StatelessWidget {
             if (interactive) ...[
               SizedBox(
                 height: 20,
-                child: VerticalDivider(
+                child: FluxDivider.vertical(
                   width: 8,
                   thickness: 1,
                   color: theme.colorScheme.outlineVariant.withValues(
@@ -909,9 +871,7 @@ class _HoverActionBar extends StatelessWidget {
               ),
             ],
             _HoverBarButton(
-              icon: bookmarked
-                  ? AppIcons.bookmarkRemove
-                  : AppIcons.bookmark,
+              icon: bookmarked ? AppIcons.bookmarkRemove : AppIcons.bookmark,
               tooltip: bookmarked
                   ? context.l10n.chat_menuRemoveBookmark
                   : context.l10n.chat_menuBookmark,
@@ -926,7 +886,7 @@ class _HoverActionBar extends StatelessWidget {
             Builder(
               builder: (buttonContext) => _HoverBarButton(
                 icon: AppIcons.moreHoriz,
-                tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+                tooltip: ControlLocalizations.of(context).moreButtonTooltip,
                 onTap: () => onMore(buttonContext),
               ),
             ),
@@ -950,22 +910,22 @@ class _HoverBarButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 400),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        hoverColor: Theme.of(context).colorScheme.onSurface
+        hoverColor: FluxTheme.of(context).colorScheme.onSurface
             .withValues(alpha: 0.08),
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: AppIcon(
             icon,
             size: 18,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       ),

@@ -1,67 +1,58 @@
-import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
-  // 用与 painter 相同的公式独立复算，验证方向性确实存在
-  double alphaAt(double angle, {required bool isDark}) {
-    final lightAngle = math.atan2(-0.82, -0.58);
-    final peak = isDark ? 0.188 : 0.46;
-    final base = isDark ? 0.042 : 0.19;
-    final d = math.cos(angle - lightAngle);
-    final dir = d <= 0 ? 0.0 : d * d * d;
-    return base + (peak - base) * dir;
-  }
-
-  test('边缘亮度随方向变化，不是均匀线', () {
-    for (final isDark in [true, false]) {
-      final samples = [
-        for (var i = 0; i < 24; i++)
-          alphaAt(i / 24 * 2 * math.pi, isDark: isDark),
-      ];
-      final mx = samples.reduce(math.max);
-      final mn = samples.reduce(math.min);
-      debugPrint(
-        '${isDark ? "深色" : "浅色"}: 最亮 ${(mx * 100).toStringAsFixed(1)}%  '
-        '最暗 ${(mn * 100).toStringAsFixed(1)}%  比值 ${(mx / mn).toStringAsFixed(1)}x',
-      );
-      expect(mx / mn, greaterThan(2.0), reason: '整圈亮度比需明显大于 1，否则又是均匀线框');
-    }
-  });
-
-  test('峰值出现在左上迎光侧，不在别处', () {
-    final lightAngle = math.atan2(-0.82, -0.58);
-    var bestAngle = 0.0, best = -1.0;
-    for (var i = 0; i < 360; i++) {
-      final a = alphaAt(i / 180 * math.pi, isDark: true);
-      if (a > best) {
-        best = a;
-        bestAngle = i / 180 * math.pi;
-      }
-    }
-    // 峰值角应当就是光源角(归一化到同一圈)
-    var diff = (bestAngle - lightAngle).abs() % (2 * math.pi);
-    if (diff > math.pi) diff = 2 * math.pi - diff;
-    debugPrint('峰值角与光源角偏差 = ${(diff / math.pi * 180).toStringAsFixed(1)}°');
-    expect(diff, lessThan(0.05), reason: '最亮点必须落在光源方向');
-  });
-
-  testWidgets('SweepGradient 描边可正常绘制', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Center(
-          child: SizedBox(
-            width: 300,
-            height: 56,
-            child: CustomPaint(
-              painter: GlassEdgePainter(radius: 28, isDark: true),
-            ),
+  testWidgets('浮层只绘制一圈随方向变化的细边，关闭描边时保留内容', (tester) async {
+    final key = GlobalKey();
+    Widget scene(bool border) => AppWindow(
+      home: Center(
+        child: RepaintBoundary(
+          key: key,
+          child: FluxBlurSurface(
+            radius: 28,
+            enabled: false,
+            drawBorder: border,
+            tintColor: FluxSwatches.black,
+            child: const SizedBox(width: 300, height: 56, child: Text('内容')),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(scene(true));
+    final content = tester.element(find.text('内容'));
+    Finder edges() => find.descendant(
+      of: find.byKey(key),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is ShapeDecoration &&
+            (w.decoration as ShapeDecoration).shape is FluxEdgeBorder,
+      ),
+    );
+    expect(edges(), findsOneWidget);
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(key),
+    );
+    await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 2);
+      try {
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        int red(int x, int y) => data.getUint8((image.width * y + x) * 4);
+        expect(red(100, 0), greaterThan(red(500, 0)));
+        expect(red(100, 0), greaterThan(red(100, 6)));
+      } finally {
+        image.dispose();
+      }
+    });
+    await tester.pumpWidget(scene(false));
+    expect(edges(), findsNothing);
+    expect(tester.element(find.text('内容')), same(content));
   });
 }

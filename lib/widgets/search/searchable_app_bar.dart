@@ -1,22 +1,29 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
+
 import '../../l10n/s.dart';
+import 'inline_search_bar.dart';
 
 /// 可搜索的 AppBar
 /// 支持正常模式（显示标题）和搜索模式（显示输入框）之间的切换
 class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   /// 正常模式下显示的标题
   final String title;
+  final bool? centerTitle;
 
   /// 搜索模式下是否显示右侧提交搜索图标（即时过滤场景可关闭）。
   final bool showSubmitSearchButton;
 
-  /// 非搜索模式下附加在底部的组件（如 [MenuTabBar] / [TabBar]）。
+  /// 非搜索模式下附加在底部的组件（如 [FluxMenuTabBar] / [FluxTabBar]）。
   final PreferredSizeWidget? bottom;
 
   /// 是否处于搜索模式
   final bool isSearchMode;
+
+  /// 手机搜索已有结果列表，允许其滚入顶栏下方。
+  final bool scrollResults;
 
   /// 点击搜索按钮时的回调
   final VoidCallback onSearchPressed;
@@ -30,11 +37,8 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   /// 搜索框文字变化时的回调
   final ValueChanged<String>? onSearchChanged;
 
-  /// 点击过滤器按钮时的回调
+  /// 非竖屏手机的搜索栏可在提交操作旁提供筛选。竖屏手机由结果区承接。
   final VoidCallback? onFilterPressed;
-
-  /// 是否显示过滤器按钮
-  final bool showFilterButton;
 
   /// 过滤器是否激活（显示指示点）
   final bool filterActive;
@@ -57,15 +61,16 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   const SearchableAppBar({
     super.key,
     required this.title,
+    this.centerTitle,
     this.showSubmitSearchButton = true,
     this.bottom,
     required this.isSearchMode,
+    this.scrollResults = false,
     required this.onSearchPressed,
     required this.onCloseSearch,
     required this.onSearch,
     this.onSearchChanged,
     this.onFilterPressed,
-    this.showFilterButton = false,
     this.filterActive = false,
     this.initialSearchText,
     this.searchHint = '',
@@ -79,54 +84,23 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
 
   @override
   Size get preferredSize => Size.fromHeight(
-    kToolbarHeight +
+    FluxPageBar.standardHeight +
         (!isSearchMode && bottom != null ? bottom!.preferredSize.height : 0),
   );
 }
 
-class _SearchableAppBarState extends State<SearchableAppBar>
-    with SingleTickerProviderStateMixin {
-  late TextEditingController _searchController;
-  late FocusNode _focusNode;
-  late AnimationController _animationController;
-  late Animation<double> _animation;
-
-  @override
-  void initState() {
-    super.initState();
-    _searchController = TextEditingController(text: widget.initialSearchText);
-    _focusNode = FocusNode();
-    _animationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 200),
-    );
-    _animation = CurvedAnimation(
-      parent: _animationController,
-      curve: Curves.easeInOut,
-    );
-
-    if (widget.isSearchMode) {
-      _animationController.value = 1.0;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _focusNode.requestFocus();
-      });
-    }
-  }
+class _SearchableAppBarState extends State<SearchableAppBar> {
+  late final _searchController = TextEditingController(
+    text: widget.initialSearchText,
+  );
+  final _focusNode = FocusNode();
 
   @override
   void didUpdateWidget(SearchableAppBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isSearchMode != oldWidget.isSearchMode) {
-      if (widget.isSearchMode) {
-        _animationController.forward();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _focusNode.requestFocus();
-        });
-      } else {
-        _animationController.reverse();
-        _searchController.clear();
-        _focusNode.unfocus();
-      }
+    if (oldWidget.isSearchMode && !widget.isSearchMode) {
+      _searchController.clear();
+      _focusNode.unfocus();
     }
   }
 
@@ -134,13 +108,13 @@ class _SearchableAppBarState extends State<SearchableAppBar>
   void dispose() {
     _searchController.dispose();
     _focusNode.dispose();
-    _animationController.dispose();
     super.dispose();
   }
 
   void _handleSubmit(String value) {
     final trimmed = value.trim();
-    if (trimmed.isNotEmpty) {
+    // 手机搜索栏清除输入时也要清掉上一次提交的结果。
+    if (trimmed.isNotEmpty || FluxAdaptive.isPortraitPhone(context)) {
       widget.onSearch(trimmed);
     }
   }
@@ -153,48 +127,67 @@ class _SearchableAppBarState extends State<SearchableAppBar>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final hint = widget.searchHint.isEmpty
+        ? context.l10n.common_searchHint
+        : widget.searchHint;
+    if (widget.isSearchMode && FluxAdaptive.isPortraitPhone(context)) {
+      // 与普通状态共用 FluxPageBar 节点，退出时恢复原列表的滚动遮挡。
+      return InlineSearchBar.pageBar(
+        context,
+        controller: _searchController,
+        focusNode: _focusNode,
+        hintText: hint,
+        onSubmitted: _handleSubmit,
+        onChanged: widget.onSearchChanged,
+        onClose: widget.onCloseSearch,
+        scrollResults: widget.scrollResults,
+      );
+    }
+    final theme = FluxTheme.of(context);
 
-    return AppBar(
+    return FluxPageBar(
+      // 搜索结果从栏下开始，不能沿用原列表的模糊或滚动阴影。
+      backgroundMode: widget.isSearchMode ? FluxBarBackground.solid : null,
+      scrolledUnderElevation: widget.isSearchMode ? 0 : null,
+      centerTitle: widget.isSearchMode ? false : widget.centerTitle,
       leading: widget.isSearchMode
-          ? IconButton(
+          ? FluxIconButton(
               icon: AppIcon(AppIcons.back),
               onPressed: widget.onCloseSearch,
             )
           : (widget.onBackPressed != null
-                ? IconButton(
+                ? FluxIconButton(
                     icon: AppIcon(AppIcons.back),
                     onPressed: widget.onBackPressed,
                   )
                 : null),
       titleSpacing: widget.isSearchMode ? 0 : null,
-      title: AnimatedBuilder(
-        animation: _animation,
-        builder: (context, child) {
-          if (!widget.isSearchMode && _animation.value == 0) {
-            return Text(widget.title);
-          }
+      title: TweenAnimationBuilder<double>(
+        tween: Tween(end: widget.isSearchMode ? 1.0 : 0.0),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+        builder: (context, opacity, child) {
+          if (!widget.isSearchMode && opacity == 0) return Text(widget.title);
           return Opacity(
-            opacity: _animation.value,
-            child: TextField(
+            opacity: opacity,
+            child: FluxTextField(
               controller: _searchController,
               focusNode: _focusNode,
+              autofocus: widget.isSearchMode,
               onSubmitted: _handleSubmit,
               onChanged: widget.onSearchChanged,
               textInputAction: TextInputAction.search,
               textAlignVertical: TextAlignVertical.center,
               style: theme.textTheme.bodyLarge,
-              decoration: InputDecoration(
-                hintText: widget.searchHint.isEmpty
-                    ? context.l10n.common_searchHint
-                    : widget.searchHint,
+              decoration: FluxInputDecoration(
+                hintText: hint,
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 8,
                   vertical: 12,
                 ),
                 suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
+                    ? FluxIconButton(
                         icon: AppIcon(AppIcons.close, size: 20),
                         onPressed: _handleClear,
                       )
@@ -207,34 +200,33 @@ class _SearchableAppBarState extends State<SearchableAppBar>
       actions: widget.isSearchMode
           ? [
               if (widget.showSubmitSearchButton)
-                IconButton(
+                FluxIconButton(
                   icon: AppIcon(AppIcons.magnifier),
                   onPressed: () => _handleSubmit(_searchController.text),
-                  tooltip: context.l10n.common_search,
+                  label: context.l10n.common_search,
                 ),
-              if (widget.showFilterButton) _buildFilterButton(theme),
+              if (widget.onFilterPressed != null) _buildFilterButton(theme),
             ]
           : [
               if (widget.showSearchButton)
-                IconButton(
+                FluxIconButton(
                   icon: AppIcon(AppIcons.magnifier),
                   onPressed: widget.onSearchPressed,
-                  tooltip: context.l10n.common_search,
+                  label: context.l10n.common_search,
                 ),
-              if (widget.showFilterButton) _buildFilterButton(theme),
               ...widget.trailingActions,
             ],
       bottom: widget.isSearchMode ? null : widget.bottom,
     );
   }
 
-  Widget _buildFilterButton(ThemeData theme) {
+  Widget _buildFilterButton(FluxThemeData theme) {
     return Stack(
       children: [
-        IconButton(
+        FluxIconButton(
           icon: AppIcon(AppIcons.tune, fill: widget.filterActive ? 1 : 0),
           onPressed: widget.onFilterPressed,
-          tooltip: context.l10n.common_filter,
+          label: context.l10n.common_filter,
         ),
         if (widget.filterActive)
           Positioned(

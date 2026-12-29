@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../models/topic.dart';
 import '../../../widgets/common/smart_avatar.dart';
@@ -23,7 +24,7 @@ class TopicParticipantAvatars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final ring = Border.all(color: scheme.surface, width: 1.5);
     final avatars = [
       for (final user in users)

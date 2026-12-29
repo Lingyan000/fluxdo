@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../models/notification.dart';
 import '../user/activity_card_layout.dart';

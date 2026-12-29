@@ -1,10 +1,12 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/settings/settings_model.dart';
 import 'package:fluxdo/widgets/settings/settings_group_page.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
 
 class _Enabled extends Notifier<bool> {
   @override
@@ -19,7 +21,7 @@ void main() {
     var childCalls = 0;
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
+        child: AppWindow(
           home: SettingsGroupPage(
             title: 'settings',
             groupsBuilder: (_) => [
@@ -49,11 +51,32 @@ void main() {
         ),
       ),
     );
-    final fullHeight = tester.getSize(find.byType(SegmentedCardGroup)).height;
+    final fullHeight = tester.getSize(find.byType(FluxListGroup)).height;
+    final firstClip = find
+        .descendant(
+          of: find.byType(FluxListItem).first,
+          matching: find.byType(ClipRSuperellipse),
+        )
+        .first;
+    RSuperellipse outline() => tester
+        .widget<ClipRSuperellipse>(firstClip)
+        .clipper!
+        .getClip(tester.getSize(firstClip));
+    expect(outline().blRadiusX, 5);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.text('main')));
+    await tester.pumpAndSettle();
+    expect(outline().tlRadiusX, 15);
+    expect(outline().blRadiusX, 15);
+    expect(tester.getSize(find.byType(FluxListGroup)).height, fullHeight);
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    expect(outline().blRadiusX, 5);
     await tester.tap(find.text('main'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
-    final middleHeight = tester.getSize(find.byType(SegmentedCardGroup)).height;
+    final middleHeight = tester.getSize(find.byType(FluxListGroup)).height;
     expect(middleHeight, lessThan(fullHeight));
     expect(find.text('child'), findsOneWidget, reason: '退场期间保留内容');
     await tester.tap(find.text('child'), warnIfMissed: false);
@@ -61,17 +84,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('child'), findsNothing);
     expect(
-      tester.getSize(find.byType(SegmentedCardGroup)).height,
+      tester.getSize(find.byType(FluxListGroup)).height,
       lessThan(middleHeight),
     );
-    final card = tester.widget<SegmentedCardItem>(
-      find.byType(SegmentedCardItem),
+    final card = tester.widget<FluxListItem>(
+      find.byType(FluxListItem),
     );
     expect(card.index, 0);
     expect(card.count, 1);
     await tester.tap(find.text('main'));
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(SegmentedCardGroup)).height, fullHeight);
+    expect(tester.getSize(find.byType(FluxListGroup)).height, fullHeight);
     expect(tester.takeException(), isNull);
   });
 }

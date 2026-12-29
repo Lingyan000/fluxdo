@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:html/parser.dart' as html_parser;
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/search_result.dart';
@@ -14,7 +14,7 @@ import '../../../widgets/common/smart_avatar.dart';
 
 /// 话题统计区各弹层的列表内容：参与者、链接、获赞最多的回复。
 ///
-/// 条目统一用 [SegmentedCardItem]，跟随外观里的分段 / 描边 / 平铺设置。
+/// 条目统一用 [FluxListItem]，跟随外观里的分段 / 描边 / 平铺设置。
 
 /// 分段模式下条目之间的间距
 const double _itemGap = 3;
@@ -96,16 +96,17 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const SizedBox(
             height: 160,
-            child: Center(child: LoadingSpinner()),
+            child: Center(child: FluxSpinner()),
           );
         }
         if (snapshot.hasError) {
           return SizedBox(
             height: 160,
             child: Center(
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 icon: AppIcon(AppIcons.reload),
-                label: Text(l10n.common_loadFailedTapRetry),
+                child: Text(l10n.common_loadFailedTapRetry),
                 onPressed: () =>
                     setState(() => _future = widget.load(refresh: true)),
               ),
@@ -114,7 +115,7 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
         }
         final posts = snapshot.data ?? const <SearchPost>[];
         if (posts.isEmpty) {
-          return AppEmptyState(
+          return FluxEmptyState(
             icon: AppIcon(AppIcons.heart),
             title: l10n.topicDetail_noLikedReplies,
           );
@@ -153,16 +154,11 @@ class _ListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedCardItem(
+    return FluxListItem(
       index: index,
       count: count,
-      gap: SegmentedCardItem.gapOf(context, _itemGap),
-      child: InkWell(
-        borderRadius: SegmentedCardItem.borderRadiusOf(
-          context,
-          index: index,
-          count: count,
-        ),
+      gap: FluxListItem.gapOf(context, _itemGap),
+      child: FluxListAction(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -183,7 +179,7 @@ class _CountPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final color = colorScheme.onSurfaceVariant;
     final textStyle = theme.textTheme.labelMedium;
@@ -233,7 +229,7 @@ class _ParticipantRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final hasName = participant.displayName != participant.username;
     return Row(
@@ -287,7 +283,7 @@ class _LinkRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final icon = link.attachment
         ? AppIcons.attachment
@@ -351,7 +347,7 @@ class _LikedReplyBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

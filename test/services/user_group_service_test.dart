@@ -1,5 +1,6 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
@@ -273,7 +274,7 @@ void main() {
   testWidgets('HTTP 200 的失败或网页响应不能被当作加入成功', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const Scaffold()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const FluxScaffold()),
       ),
     );
     await tester.runAsync(() async {

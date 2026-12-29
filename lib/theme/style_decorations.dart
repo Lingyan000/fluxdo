@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'theme_style.dart';
 
@@ -126,7 +127,7 @@ class GlazedBorder extends RoundedSuperellipseBorder {
 /// 搜索栏、选中项、卡片和悬浮按钮使用同一套亮边。
 RoundedSuperellipseBorder detailBorder(
   DetailStyle detail,
-  ColorScheme scheme, {
+  FluxPalette scheme, {
   required BorderRadiusGeometry borderRadius,
   BorderSide side = BorderSide.none,
   double opacity = 1,

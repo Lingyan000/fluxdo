@@ -2,7 +2,12 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import '../helpers/flux_button_finder.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,7 +55,7 @@ void main() {
     bool enabled = true,
     bool reduceMotion = false,
   }) => TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigator,
       navigatorObservers: [observer],
       builder: (context, child) => MediaQuery(
@@ -68,7 +73,7 @@ void main() {
           child: child!,
         ),
       ),
-      home: const Scaffold(body: SizedBox.expand(key: contentKey)),
+      home: const FluxScaffold(body: SizedBox.expand(key: contentKey)),
     ),
   );
 
@@ -98,7 +103,7 @@ void main() {
       navigator.currentState!.push(
         BrowserPageRoute<void>(
           motion: BrowserDockViewport.motionOf(navigator.currentContext!),
-          builder: (_) => const Scaffold(),
+          builder: (_) => const FluxScaffold(),
         ),
       );
       await tester.pump();
@@ -134,7 +139,7 @@ void main() {
         fromDock: true,
         session: session,
         motion: BrowserDockViewport.motionOf(navigator.currentContext!),
-        builder: (_) => const Scaffold(),
+        builder: (_) => const FluxScaffold(),
       ),
     );
     await tester.pump();
@@ -215,7 +220,7 @@ void main() {
     final full = tester.getSize(find.byKey(contentKey)).height;
     addTab('正在关闭的网页');
     await tester.pumpAndSettle();
-    final surface = Theme.of(tester.element(find.byType(BrowserDockHost)))
+    final surface = FluxTheme.of(tester.element(find.byType(BrowserDockHost)))
         .colorScheme
         .surface;
     await tester.tap(find.byTooltip('关闭'));
@@ -309,7 +314,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tabs.tabs.length, 1);
-    final closeAll = find.byType(TextButton);
+    final closeAll = findFluxButton(FluxButtonVariant.plain);
     await tester.tap(closeAll);
     await tester.pumpAndSettle();
     expect(tabs.tabs, isEmpty);
@@ -324,9 +329,9 @@ void main() {
     final docked = tester.getSize(find.byKey(contentKey)).height;
     for (final name in [browserPageRouteName, fullscreenVideoRouteName]) {
       navigator.currentState!.push(
-        MaterialPageRoute<void>(
+        InteractionPageRoute<void>(
           settings: RouteSettings(name: name),
-          builder: (_) => const Scaffold(body: Text('全屏')),
+          builder: (_) => const FluxScaffold(body: Text('全屏')),
         ),
       );
       await tester.pumpAndSettle();
@@ -355,13 +360,12 @@ void main() {
     final second = addTab('自定义应用');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: BrowserTabOverview(
             visible: true,
             tabs: [first, second],
-            blurEnabled: false,
             iconBuilder: (_, tab, size) =>
-                Icon(tab == second ? Icons.apps : Icons.language, size: size),
+                Icon(tab == second ? Symbols.apps : Symbols.language, size: size),
             subtitleBuilder: (_, tab) => tab == second ? '保留应用身份' : tab.url,
             onDismiss: () {},
             onRestore: restored.add,
@@ -378,7 +382,7 @@ void main() {
     expect(secondRect.left - firstRect.right, closeTo(12, .1));
     expect(firstRect.left, 32);
     expect(find.text('保留应用身份'), findsOneWidget);
-    expect(find.byIcon(Icons.apps), findsOneWidget);
+    expect(find.byIcon(Symbols.apps), findsOneWidget);
     await tester.tap(find.text('自定义应用'));
     expect(restored, [second]);
     expect(tester.takeException(), isNull);
@@ -503,11 +507,11 @@ void main() {
         RepaintBoundary(
           key: boundary,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               debugShowCheckedModeBanner: false,
-              theme: ThemeData(
+              theme: FluxThemeData.standard(
                 fontFamily: 'MiSans',
-                colorScheme: ColorScheme.fromSeed(
+                colorScheme: buildSeedPalette(
                   seedColor: const Color(0xff326b52),
                   brightness: variant.brightness,
                 ),
@@ -517,11 +521,10 @@ void main() {
                     .copyWith(textScaler: TextScaler.linear(variant.scale)),
                 child: child!,
               ),
-              home: Scaffold(
+              home: FluxScaffold(
                 body: BrowserTabOverview(
                   visible: true,
                   tabs: fixtures,
-                  blurEnabled: false,
                   onDismiss: () {},
                   onRestore: (_) {},
                   onCloseTab: (_) {},

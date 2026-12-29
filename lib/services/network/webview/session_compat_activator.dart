@@ -1,7 +1,8 @@
 import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../l10n/s.dart';
 import '../../cf_challenge_service.dart';
@@ -58,15 +59,16 @@ Future<bool> _ensureWindowsCertTrustedForCompatInternal(
   final shouldInstall = await showInteractionDialog<bool>(
     context: effectiveContext,
     useRootNavigator: true,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => FluxAlertDialog(
       title: Text(l10n.dohSettings_certDialogTitle),
       content: Text(l10n.dohSettings_certDialogDesc),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(dialogContext).pop(false),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.of(dialogContext).pop(true),
           child: Text(l10n.dohSettings_certInstall),
         ),

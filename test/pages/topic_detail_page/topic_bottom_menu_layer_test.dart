@@ -1,6 +1,9 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/progress_gesture_action_meta.dart';
@@ -10,7 +13,6 @@ import 'package:fluxdo/pages/topic_detail_page/widgets/topic_filter_controls.dar
 import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_icon_finder.dart';
@@ -35,14 +37,13 @@ void main() {
     return ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: Stack(
             children: [
-              Scaffold(
+              FluxScaffold(
                 body: Align(
                   alignment: Alignment.bottomCenter,
                   child: TopicBottomBar(

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart' show UiShapesContext;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 骨架屏容器
 ///
@@ -27,7 +28,7 @@ class Skeleton extends StatefulWidget {
 class _SkeletonState extends State<Skeleton> {
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 使用更明显的渐变效果
     // 注意：不能使用 Colors.transparent（它是透明黑色 0x00000000），
     // 否则在浅色模式下与 surface 背景色混合时会产生黑色扫描效果
@@ -255,7 +256,7 @@ class SkeletonBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: width,
       height: height,
@@ -278,7 +279,7 @@ class SkeletonCircle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: size,
       height: size,

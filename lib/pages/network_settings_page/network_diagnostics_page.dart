@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../constants.dart';
 import '../../widgets/settings/settings_presentation.dart';
+import '../../widgets/settings/settings_section_header.dart';
 import '../../l10n/s.dart';
 import '../../services/network/adapters/platform_adapter.dart';
 import '../../services/network/cf_channel_trace_probe.dart';
@@ -216,6 +218,8 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
     final core = NetCoreService.instance;
     final settings = NetworkSettingsService.instance;
     final proxy = ProxySettingsService.instance;
@@ -223,28 +227,27 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
     final vpn = VpnAutoToggleService.instance;
     final probe = CfChannelTraceProbe.instance;
 
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: l10n.networkHub_toolsTitle,
-        actions: [
-          IconButton(
-            tooltip: l10n.networkTools_copySanitized,
-            onPressed: () => _copyUnifiedSanitizedReport(context),
-            icon: AppIcon(AppIcons.copy, size: 20),
-          ),
-          IconButton(
-            tooltip: l10n.common_refresh,
-            onPressed: _refreshInfo,
-            icon: AppIcon(AppIcons.reload, size: 20),
-          ),
-        ],
-      ),
-      body: SafeArea(
+    return SettingsScaffold(
+      title: l10n.networkHub_toolsTitle,
+      actions: [
+        FluxIconButton(
+          label: l10n.networkTools_copySanitized,
+          onPressed: () => _copyUnifiedSanitizedReport(context),
+          icon: AppIcon(AppIcons.copy, size: 20),
+        ),
+        FluxIconButton(
+          label: l10n.common_refresh,
+          onPressed: _refreshInfo,
+          icon: AppIcon(AppIcons.reload, size: 20),
+        ),
+      ],
+      scrollBody: (topInset) => SafeArea(
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
+            constraints: const BoxConstraints(
+              maxWidth: SettingsPresentation.maxContentWidth,
+            ),
             child: AnimatedBuilder(
               animation: Listenable.merge([
                 core.statusNotifier,
@@ -260,11 +263,15 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
               ]),
               builder: (context, _) {
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  padding: EdgeInsets.fromLTRB(inset, 12 + topInset, inset, 24),
                   children: [
                     _buildExitCheckCard(context),
-                    const SizedBox(height: 12),
+                    SizedBox(height: gap),
+                    SettingsSectionHeader(title: l10n.networkTools_infoTitle),
+                    const SizedBox(height: 8),
                     _buildNetworkInfoCard(context),
+                    const SizedBox(height: 6),
+                    SettingsSectionNote(l10n.networkTools_infoDesc),
                   ],
                 );
               },
@@ -277,7 +284,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
 
   Widget _buildExitCheckCard(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final probe = CfChannelTraceProbe.instance;
     final settings = NetworkSettingsService.instance;
@@ -319,7 +326,6 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
           : hasProtocolMismatch
           ? NetworkTone.warning
           : NetworkTone.neutral,
-      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -380,7 +386,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
             const SizedBox(height: 10),
             ClipRRect(
               borderRadius: context.shapes.borderRadius(4),
-              child: const LinearProgressIndicator(minHeight: 3),
+              child: const FluxLinearProgress(minHeight: 3),
             ),
           ],
           if (report != null) ...[
@@ -416,11 +422,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
                 }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    coreBox,
-                    const SizedBox(height: 8),
-                    webBox,
-                  ],
+                  children: [coreBox, const SizedBox(height: 8), webBox],
                 );
               },
             ),
@@ -475,43 +477,14 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
   }
 
   Widget _buildNetworkInfoCard(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final rows = _buildNetworkInfoRows(context);
 
     return NetworkSurfaceCard(
-      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              NetworkIconBadge(icon: AppIcons.about),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.networkTools_infoTitle,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      l10n.networkTools_infoDesc,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
           for (final r in rows)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -529,7 +502,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: SelectableText(
+                    child: FluxSelectableText(
                       r.v,
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontFamily: 'monospace',
@@ -565,7 +538,7 @@ class _ChannelPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final statusLabel = summary.ok
         ? '${summary.statusCode ?? 200}${latencyMs != null ? ' · ${latencyMs}ms' : ''}'
@@ -596,7 +569,7 @@ class _ChannelPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          SelectableText(
+          FluxSelectableText(
             rawIp ?? (summary.ipHash ?? '—'),
             style: theme.textTheme.titleSmall?.copyWith(
               fontFamily: 'monospace',
@@ -632,7 +605,7 @@ class _InfoBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

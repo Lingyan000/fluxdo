@@ -1,7 +1,10 @@
 import 'dart:ui' as ui;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flux_ui/flux_ui_testing.dart' show BarVariableBlur;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -10,16 +13,16 @@ void main() {
     Widget child, {
     bool reduced = false,
     bool reduceMotion = false,
-  }) => MaterialApp(
+  }) => AppWindow(
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context)
           .copyWith(disableAnimations: reduced, reduceMotion: reduceMotion),
       child: child!,
     ),
-    home: Scaffold(body: child),
+    home: FluxScaffold(body: child),
   );
-  const empty = AppEmptyState(
-    icon: Icon(Icons.inbox_outlined),
+  const empty = FluxEmptyState(
+    icon: Icon(Symbols.inbox),
     title: 'empty',
     message: 'message',
   );
@@ -33,18 +36,18 @@ void main() {
 
   testWidgets('空态错峰淡入，完成后 rebuild 不重播', (tester) async {
     await tester.pumpWidget(host(empty));
-    final before = tester.getSize(find.byType(AppEmptyState));
+    final before = tester.getSize(find.byType(FluxEmptyState));
     expect(opacity(tester, 'empty'), 0);
     await tester.pump(const Duration(milliseconds: 180));
     expect(opacity(tester, 'empty'), greaterThan(opacity(tester, 'message')));
     expect(opacity(tester, 'empty'), lessThan(1));
-    expect(tester.getSize(find.byType(AppEmptyState)), before);
+    expect(tester.getSize(find.byType(FluxEmptyState)), before);
     await tester.pumpAndSettle();
     expect(opacity(tester, 'empty'), 1);
     await tester.pumpWidget(
       host(
-        const AppEmptyState(
-          icon: Icon(Icons.inbox_outlined),
+        const FluxEmptyState(
+          icon: Icon(Symbols.inbox),
           title: 'empty',
           message: 'updated',
         ),
@@ -78,7 +81,7 @@ void main() {
     addTearDown(scroll.dispose);
     var taps = 0;
     var notifications = 0;
-    final sheet = AppSheetScaffold(
+    final sheet = FluxSheetScaffold(
       title: 'sheet title',
       expandToFill: true,
       contentPadding: EdgeInsets.zero,
@@ -88,7 +91,7 @@ void main() {
         itemExtent: 48,
         itemCount: 30,
         itemBuilder: (_, i) =>
-            TextButton(onPressed: () => taps++, child: Text('row $i')),
+            FluxButton(variant: FluxButtonVariant.plain, onPressed: () => taps++, child: Text('row $i')),
       ),
     );
     await tester.pumpWidget(
@@ -122,14 +125,14 @@ void main() {
     final scroll = ScrollController();
     addTearDown(scroll.dispose);
     const toolbar = ColoredBox(
-      color: Colors.black,
+      color: FluxSwatches.black,
       child: SizedBox(width: double.infinity, height: 40),
     );
     await tester.pumpWidget(
       host(
         RepaintBoundary(
           key: capture,
-          child: AppSheetScaffold(
+          child: FluxSheetScaffold(
             title: '翻译',
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -139,7 +142,7 @@ void main() {
                   child: SingleChildScrollView(
                     controller: scroll,
                     child: const ColoredBox(
-                      color: Colors.black,
+                      color: FluxSwatches.black,
                       child: SizedBox(width: double.infinity, height: 1500),
                     ),
                   ),
@@ -156,7 +159,7 @@ void main() {
     final viewport = tester
         .getRect(find.byType(SingleChildScrollView))
         .shift(-origin);
-    // 在同一条竖线上取样：固定工具栏、正文渐变的起点和中间、渐变下方。
+    // 固定工具栏、渐变起点、中段、尾端及范围外分别取样。
     Future<List<int>> sample() async => (await tester.runAsync(() async {
       final box =
           capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -170,7 +173,8 @@ void main() {
             headerY + 1,
             viewport.top + 1,
             viewport.top + 8,
-            viewport.top + 20,
+            viewport.top + BarVariableBlur.detailSpan - 4,
+            viewport.top + BarVariableBlur.detailSpan + 1,
           ])
             bytes.getUint8(
               (y.floor() * image.width + viewport.center.dx.floor()) * 4,
@@ -181,17 +185,18 @@ void main() {
       }
     }))!;
 
-    expect(await sample(), [0, 0, 0, 0]);
+    expect(await sample(), [0, 0, 0, 0, 0]);
     scroll.jumpTo(60);
     await tester.pumpAndSettle();
-    final [header, top, middle, below] = await sample();
+    final [header, top, middle, tail, below] = await sample();
     expect(header, 0);
     expect(top, greaterThan(middle));
-    expect(middle, greaterThan(0));
+    expect(middle, greaterThan(tail));
+    expect(tail, greaterThan(0));
     expect(below, 0);
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
-    expect(await sample(), [0, 0, 0, 0]);
+    expect(await sample(), [0, 0, 0, 0, 0]);
   });
 
   testWidgets('普通面板保持内容高度，窄屏大字体/键盘下无溢出', (tester) async {
@@ -205,13 +210,13 @@ void main() {
       host(
         const Align(
           alignment: Alignment.bottomCenter,
-          child: AppSheetScaffold(
+          child: FluxSheetScaffold(
             title: '标题',
-            style: AppSheetStyle.card,
+            style: FluxSheetVariant.card,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [Text('完整显示的内容说明'), TextField()],
+                children: [Text('完整显示的内容说明'), FluxTextField()],
               ),
             ),
           ),

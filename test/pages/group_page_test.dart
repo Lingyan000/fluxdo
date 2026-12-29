@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,6 +40,7 @@ import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/utils/link_launcher.dart';
 import 'package:fluxdo/widgets/common/paged_list_footer.dart';
 import 'package:fluxdo/widgets/common/category_selection_sheet.dart';
+import 'package:fluxdo/widgets/common/directory_row.dart';
 import 'package:fluxdo/widgets/common/relative_time_text.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
@@ -44,7 +48,6 @@ import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -369,14 +372,14 @@ Future<(BuildContext, _Observer)> _pump(
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final themeState = ThemeState(
-    mode: ThemeMode.system,
-    seedColor: Colors.blue,
+    mode: FluxThemeMode.system,
+    seedColor: FluxSwatches.blue,
     themeId: themeId,
   );
   final isDark = dark ?? width == 390;
   final resolved = ThemeResolver.resolve(
     spec: themeState.themeSpec,
-    mode: ThemeMode.system,
+    mode: FluxThemeMode.system,
     black: false,
     seed: themeState.seedColor,
     variant: themeState.schemeVariant,
@@ -429,7 +432,7 @@ Future<(BuildContext, _Observer)> _pump(
         userSummaryProvider.overrideWith(_Summary.new),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           navigatorObservers: [observer],
           theme: _captureDir.isEmpty
@@ -444,7 +447,6 @@ Future<(BuildContext, _Observer)> _pump(
                 ),
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -456,7 +458,7 @@ Future<(BuildContext, _Observer)> _pump(
           home: Builder(
             builder: (value) {
               context = value;
-              return home ?? const Scaffold();
+              return home ?? const FluxScaffold();
             },
           ),
         ),
@@ -483,17 +485,14 @@ Future<void> _capture(WidgetTester tester, String name) async {
 }
 
 void _expectSearchAlignment(WidgetTester tester, Finder field) {
-  final shell = find.ancestor(
-    of: field,
-    matching: find.byType(InputFieldShell),
-  );
+  final shell = find.ancestor(of: field, matching: find.byType(FluxInputShell));
   final center = tester.getCenter(shell).dy;
   final searchIcon = find.descendant(
     of: field,
     matching: findAppIcon(AppIcons.magnifier),
   );
   final input = find.descendant(of: field, matching: find.byType(EditableText));
-  final hint = tester.widget<TextField>(field).decoration!.hintText!;
+  final hint = tester.widget<FluxTextField>(field).decoration!.hintText!;
   expect(tester.getCenter(searchIcon).dy, closeTo(center, 0.5));
   final clearIcon = find.descendant(
     of: field,
@@ -503,10 +502,12 @@ void _expectSearchAlignment(WidgetTester tester, Finder field) {
     expect(tester.getCenter(clearIcon).dy, closeTo(center, 0.5));
   }
   expect(tester.getCenter(input).dy, closeTo(center, 0.5));
-  expect(
-    tester.getCenter(find.descendant(of: field, matching: find.text(hint))).dy,
-    closeTo(center, 0.5),
-  );
+  final placeholder = find.descendant(of: field, matching: find.text(hint));
+  if (tester.widget<EditableText>(input).controller.text.isEmpty) {
+    expect(tester.getCenter(placeholder).dy, closeTo(center, 0.5));
+  } else {
+    expect(placeholder, findsNothing);
+  }
 }
 
 void main() {
@@ -525,28 +526,28 @@ void main() {
         width: 1000,
         dark: true,
       );
-      _expectSearchAlignment(tester, find.byType(TextField));
-      await tester.enterText(find.byType(TextField), 'Flutter 用户组');
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
+      await tester.enterText(find.byType(FluxTextField), 'Flutter 用户组');
       await tester.pumpAndSettle(const Duration(milliseconds: 350));
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await tester.tap(find.byTooltip('清除'));
       await tester.pumpAndSettle(const Duration(milliseconds: 350));
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await _capture(tester, 'directory-${platform.name}');
 
       await tester.tap(find.text('开发交流 0'));
       await tester.pumpAndSettle();
-      _expectSearchAlignment(tester, find.byType(TextField));
-      await tester.enterText(find.byType(TextField), 'alice');
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
+      await tester.enterText(find.byType(FluxTextField), 'alice');
       await tester.pumpAndSettle(const Duration(milliseconds: 350));
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await _capture(tester, 'group-${platform.name}');
 
       await tester.tap(find.text('活动'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, '全部分类'));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, '全部分类'));
       await tester.pumpAndSettle();
-      _expectSearchAlignment(tester, find.byType(TextField).last);
+      _expectSearchAlignment(tester, find.byType(FluxTextField).last);
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant({platform}));
   }
@@ -566,12 +567,12 @@ void main() {
         dark: dark,
         width: width,
       );
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await _capture(tester, 'directory-$id');
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('开发交流 0'));
       await tester.pumpAndSettle();
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await _capture(tester, 'group-$id');
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('活动'));
@@ -609,7 +610,7 @@ void main() {
           lessThan(tester.getTopLeft(find.text('开发交流 1')).dy),
         );
       }
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await _capture(tester, 'directory-$width');
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('开发交流 0'));
@@ -685,6 +686,34 @@ void main() {
     });
   }
 
+  testWidgets('我的头像标题随滚动渐显，保持起始对齐并可点击回顶', (tester) async {
+    await _pump(tester, _Service(), home: const ProfilePage());
+    final scroll = tester
+        .widget<ListView>(find.byType(ListView).first)
+        .controller!;
+    final bar = find.byType(FluxPageBar);
+    final title = find.descendant(of: bar, matching: find.text('viewer'));
+    double opacity() => tester
+        .widget<Opacity>(
+          find.ancestor(of: title, matching: find.byType(Opacity)).first,
+        )
+        .opacity;
+    expect(title, findsNothing);
+    scroll.jumpTo(80);
+    await tester.pump();
+    expect(opacity(), inExclusiveRange(0.0, 1.0));
+    final left = tester.getTopLeft(title).dx;
+    expect(left, lessThan(tester.getCenter(bar).dx / 2));
+    scroll.jumpTo(120);
+    await tester.pump();
+    expect(opacity(), 1);
+    expect(tester.getTopLeft(title).dx, left);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    expect(title, findsNothing);
+  });
+
   testWidgets('我的工具中可以分别进入下载和浏览器起始页', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);
@@ -699,7 +728,10 @@ void main() {
       downloads,
       420,
       scrollable: find
-          .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
           .first,
     );
     await tester.tap(downloads);
@@ -715,8 +747,16 @@ void main() {
     expect(downloads, findsNothing);
     await tester.tap(find.byTooltip(context.l10n.webview_minimize));
     await tester.pumpAndSettle();
-    expect(find.text(context.l10n.webview_continueBrowsing), findsOneWidget);
-    expect(find.text(context.l10n.webview_minimizedCount(1)), findsOneWidget);
+    // 网页浏览入口只显示最小化数量，检查状态确实落在可重新打开的那一行。
+    final entry = find.ancestor(of: browser, matching: find.byType(DirectoryRow));
+    expect(entry, findsOneWidget);
+    expect(
+      find.descendant(
+        of: entry,
+        matching: find.text(context.l10n.webview_minimizedCount(1)),
+      ),
+      findsOneWidget,
+    );
     await tester.ensureVisible(find.text(context.l10n.miniApp_title));
     await tester.pumpAndSettle();
     await _capture(tester, 'browser-profile-entry');
@@ -743,13 +783,16 @@ void main() {
       browser,
       380,
       scrollable: find
-          .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
           .first,
     );
     await tester.tap(browser);
     await tester.pumpAndSettle();
     final address = find.byKey(const ValueKey('browser-address-input'));
-    expect(tester.widget<TextField>(address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(address).focusNode!.hasFocus, isTrue);
     final back = find.text(context.l10n.webview_returnToProfile);
     await tester.tap(back);
     await tester.pumpAndSettle();
@@ -805,9 +848,9 @@ void main() {
   testWidgets('目录搜索忽略过期响应，筛选与排序刷新保持一致', (tester) async {
     final service = _Service();
     await _pump(tester, service, home: const GroupsPage(username: 'alice'));
-    await tester.enterText(find.byType(TextField), 'old');
+    await tester.enterText(find.byType(FluxTextField), 'old');
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.enterText(find.byType(TextField), 'new');
+    await tester.enterText(find.byType(FluxTextField), 'new');
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     service.delayedDirectory!.complete(
@@ -818,13 +861,13 @@ void main() {
     await tester.tap(find.byTooltip('筛选用户组'));
     await tester.pumpAndSettle();
     expect(find.text('我管理的'), findsNothing);
-    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, '我加入的'));
+    await tester.tap(find.widgetWithText(FluxCheckedMenuItem<String>, '我加入的'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('用户组排序'));
     await tester.pumpAndSettle();
     await tester.tap(
       find.widgetWithText(
-        CheckedPopupMenuItem<({GroupDirectoryOrder? order})>,
+        FluxCheckedMenuItem<({GroupDirectoryOrder? order})>,
         '成员数量',
       ),
     );
@@ -834,7 +877,7 @@ void main() {
     await tester.tap(find.byTooltip('降序'));
     await tester.pumpAndSettle();
     await tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     expect(service.directoryRequests.last, (
@@ -884,7 +927,7 @@ void main() {
     expect(service.directoryRequests.map((request) => request.page), [0, 1, 1]);
     service.failDirectory = true;
     await tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     service.failDirectory = false;
@@ -905,7 +948,7 @@ void main() {
     service.failDirectory = false;
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'empty');
+    await tester.enterText(find.byType(FluxTextField), 'empty');
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(find.text('没有找到用户组'), findsOneWidget);
@@ -995,20 +1038,16 @@ void main() {
         expect(rect.right, closeTo(contentRight, 0.01));
       }
 
-      expect(tester.getRect(find.byType(AppBar)).left, frameLeft);
-      expect(tester.getSize(find.byType(AppBar)).width, frameWidth);
+      expect(tester.getRect(find.byType(FluxPageBar)).left, frameLeft);
+      expect(tester.getSize(find.byType(FluxPageBar)).width, frameWidth);
       expectContentEdges(find.byType(CustomScrollView));
-      expectContentEdges(find.byType(TabBar));
+      expectContentEdges(find.byType(FluxTabBar));
       expectContentEdges(find.byType(GroupMemberTile).first);
       expect(tester.getRect(find.byType(GroupAvatar)).left, contentLeft);
-      expect(tester.getRect(find.byType(InputFieldShell)).left, contentLeft);
+      expect(tester.getRect(find.byType(FluxInputShell)).left, contentLeft);
       expect(
         tester
-            .getRect(
-              find.byType(
-                SwipeDismissiblePopupMenuButton<({GroupMemberOrder? order})>,
-              ),
-            )
+            .getRect(find.byType(FluxMenuButton<({GroupMemberOrder? order})>))
             .right,
         contentRight,
       );
@@ -1018,7 +1057,7 @@ void main() {
       if (width >= 760) {
         final headers = find.descendant(
           of: table.first,
-          matching: find.byType(TextButton),
+          matching: findFluxButton(FluxButtonVariant.plain),
         );
         expect(headers, findsNWidgets(4));
         final dates = find.descendant(
@@ -1054,7 +1093,7 @@ void main() {
               .getRect(
                 find.ancestor(
                   of: find.byTooltip('降序'),
-                  matching: find.byType(IconButton),
+                  matching: find.byType(FluxIconButton),
                 ),
               )
               .right,
@@ -1077,7 +1116,7 @@ void main() {
       await tester.pumpAndSettle();
       expectContentEdges(find.byType(GroupPostTile));
       expect(
-        tester.getRect(find.byType(M3eButtonGroup<GroupActivityFilter>)).left,
+        tester.getRect(find.byType(FluxButtonGroup<GroupActivityFilter>)).left,
         contentLeft,
       );
       await _capture(tester, 'aligned-activity-$width');
@@ -1120,13 +1159,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(AppBar)).height, kToolbarHeight + 24);
     expect(
-      tester.getRect(find.byType(BackButton)).top,
+      tester.getSize(find.byType(FluxPageBar)).height,
+      FluxPageBar.standardHeight + 24,
+    );
+    expect(
+      tester.getRect(find.byType(AppBackButton)).top,
       greaterThanOrEqualTo(24),
     );
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byType(AppBackButton));
     await tester.pumpAndSettle();
     expect(find.byType(GroupPage), findsNothing);
   });
@@ -1144,12 +1186,12 @@ void main() {
       expect(find.text('开发者交流'), findsOneWidget);
       expect(find.byTooltip('组管理员'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       await _capture(tester, 'group-$width');
 
-      await tester.enterText(find.byType(TextField), 'old');
+      await tester.enterText(find.byType(FluxTextField), 'old');
       await tester.pump(const Duration(milliseconds: 350));
-      await tester.enterText(find.byType(TextField), 'alice');
+      await tester.enterText(find.byType(FluxTextField), 'alice');
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       service.delayedSearch!.complete(
@@ -1157,7 +1199,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('@alice'), findsOneWidget);
-      _expectSearchAlignment(tester, find.byType(TextField));
+      _expectSearchAlignment(tester, find.byType(FluxTextField));
       expect(service.memberRequests, [('', 0), ('old', 0), ('alice', 0)]);
       await tester.ensureVisible(find.text('@alice'));
       await tester.tap(find.text('@alice'));
@@ -1168,7 +1210,7 @@ void main() {
 
       service.canSeeMembers = false;
       await tester
-          .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+          .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
           .onRefresh();
       await tester.pumpAndSettle();
       expect(find.text('此用户组的成员列表不可见'), findsOneWidget);
@@ -1244,7 +1286,7 @@ void main() {
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
     await tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     expect(service.postRequests.last.$2, isNull);
@@ -1271,12 +1313,13 @@ void main() {
     expect(find.text('查看、回复和创建话题'), findsOneWidget);
     expect(service.permissionRequests, 1);
     await tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     expect(service.permissionRequests, 2);
     await tester.tap(find.text('开发调优'));
-    await tester.idle();
+    // 首次获取分类需要先构建加载弹层，完成后才会推入分类页。
+    await tester.pump();
     expect(
       ((observer.latest! as InteractionPageRoute).builder(
         context,
@@ -1304,22 +1347,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('提及用户组的讨论'), findsOneWidget);
     await tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     expect(service.postRequests.map((item) => item.$1), [false, true, true]);
     expect(service.memberRequests, isEmpty);
     final filterIcon = findAppIcon(AppIcons.filter);
     expect(tester.widget<AppIcon>(filterIcon).fill, 0);
-    await tester.tap(find.widgetWithText(TextButton, '全部分类'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '全部分类'));
     await tester.pumpAndSettle();
     final picker = find.byType(CategorySelectionSheet);
     expect(picker, findsOneWidget);
-    _expectSearchAlignment(tester, find.byType(TextField).last);
+    _expectSearchAlignment(tester, find.byType(FluxTextField).last);
     await _capture(tester, 'category-filter');
     // 浏览筛选包含服务端返回的可读分类，无需具备发帖权限。
     expect((await service.getCategory(42)).canCreateTopic, false);
-    await tester.enterText(find.byType(TextField).last, '开发');
+    await tester.enterText(find.byType(FluxTextField).last, '开发');
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: picker, matching: find.text('开发调优')));
     await tester.pumpAndSettle();
@@ -1330,22 +1373,24 @@ void main() {
     expect(service.topicRequests, [(0, 42)]);
     expect(find.text('暂无活动'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(TextButton, '开发调优'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '开发调优'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<CategorySelectionSheet>(picker).selectedCategory?.id,
       42,
     );
-    await tester.tap(find.descendant(of: picker, matching: find.text('取消')));
+    await tester.tap(
+      find.descendant(of: picker, matching: findAppIcon(AppIcons.close)),
+    );
     await tester.pumpAndSettle();
     expect(service.topicRequests, [(0, 42)]);
 
-    await tester.tap(find.widgetWithText(TextButton, '开发调优'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '开发调优'));
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: picker, matching: find.text('全部分类')));
     await tester.pumpAndSettle();
     expect(service.topicRequests, [(0, 42), (0, null)]);
-    expect(find.widgetWithText(TextButton, '全部分类'), findsOneWidget);
+    expect(findFluxButton(FluxButtonVariant.plain, '全部分类'), findsOneWidget);
     expect(tester.widget<AppIcon>(filterIcon).fill, 0);
     expect(tester.takeException(), isNull);
   });
@@ -1367,7 +1412,7 @@ void main() {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (_) => CategorySelectionSheet(categories: [readOnly, child]),
     );
     await tester.pumpAndSettle();
@@ -1399,7 +1444,7 @@ void main() {
     final pending = Completer<GroupMembersPage>();
     service.nextMembers = pending;
     final refreshing = tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pump();
     await tester.tap(find.text('权限'));
@@ -1418,7 +1463,7 @@ void main() {
     await _pump(tester, service, home: const GroupPage(name: 'team'));
     await tester.tap(find.text('离开用户组'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(FluxAlertDialog), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(service.leaves, 0);
@@ -1426,8 +1471,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.widgetWithText(FilledButton, '离开用户组'),
+        of: find.byType(FluxAlertDialog),
+        matching: findFluxButton(FluxButtonVariant.filled, '离开用户组'),
       ),
     );
     await tester.pumpAndSettle();
@@ -1486,15 +1531,15 @@ void main() {
     await tester.tap(find.text('申请加入'));
     await tester.pumpAndSettle();
     final input = find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.byType(TextField),
+      of: find.byType(FluxAlertDialog),
+      matching: find.byType(FluxTextField),
     );
-    expect(tester.widget<TextField>(input).controller!.text, '我希望加入');
+    expect(tester.widget<FluxTextField>(input).controller!.text, '我希望加入');
     await tester.enterText(input, '希望交流 Flutter 开发经验');
     await tester.tap(find.text('发送'));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<TextField>(input).controller!.text,
+      tester.widget<FluxTextField>(input).controller!.text,
       '希望交流 Flutter 开发经验',
     );
     service.failRequest = false;
@@ -1503,10 +1548,10 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(service.reasons, ['希望交流 Flutter 开发经验', '希望交流 Flutter 开发经验']);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '申请已发送'))
+          .widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '申请已发送'))
           .onPressed,
       isNull,
     );
@@ -1520,7 +1565,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(
       find.widgetWithText(
-        CheckedPopupMenuItem<({GroupMemberOrder? order})>,
+        FluxCheckedMenuItem<({GroupMemberOrder? order})>,
         '加入时间',
       ),
     );
@@ -1561,7 +1606,7 @@ void main() {
     );
     service.failRefresh = true;
     await tester
-        .widget<M3eRefreshIndicator>(find.byType(M3eRefreshIndicator))
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     service.failRefresh = false;
@@ -1619,7 +1664,9 @@ void main() {
 
   testWidgets('概览与独立正文的分类链接均可打开现有分类页', (tester) async {
     final (context, observer) = await _pump(tester, _Service());
-    await openCategoryPage(context, 42, useWorkspace: false);
+    final opening = openCategoryPage(context, 42, useWorkspace: false);
+    await tester.pump();
+    await opening;
     expect(
       ((observer.latest! as InteractionPageRoute).builder(
         context,

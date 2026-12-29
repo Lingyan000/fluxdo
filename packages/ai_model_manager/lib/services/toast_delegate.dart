@@ -1,5 +1,5 @@
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 消息提示类型
 enum AiToastType { success, error, info }
@@ -29,7 +29,7 @@ class AiToastDelegate {
   }
 
   /// 自定义加载指示器构建器，由主项目注入。
-  /// 未注入时使用公共组件 [LoadingSpinner]。
+  /// 未注入时使用公共组件 [FluxSpinner]。
   static Widget Function({Color? color, double size})? _loadingBuilder;
 
   static void configureLoading(
@@ -41,6 +41,6 @@ class AiToastDelegate {
     if (_loadingBuilder != null) {
       return _loadingBuilder!(color: color, size: size);
     }
-    return LoadingSpinner(color: color, size: size);
+    return FluxSpinner(color: color, size: size);
   }
 }

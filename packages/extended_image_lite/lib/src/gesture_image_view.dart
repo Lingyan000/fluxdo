@@ -1,6 +1,6 @@
 import 'dart:async' show Timer;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'gesture/gesture_controller.dart';

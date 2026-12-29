@@ -1,7 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../theme/theme_style.dart';
@@ -75,18 +75,18 @@ class _FloatingReturnPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final radius = context.shapes.borderRadius(_height / 2);
     final elevation = context.themeStyle.shadows ? 1.5 : 0.0;
-    return Material(
+    return FluxSurface(
       color: scheme.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(
         borderRadius: radius,
         side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.55)),
       ),
       elevation: elevation,
-      shadowColor: Colors.black26,
+      shadowColor: FluxSwatches.black26,
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         height: _height,
@@ -97,7 +97,7 @@ class _FloatingReturnPill extends StatelessWidget {
               child: Semantics(
                 button: true,
                 enabled: !returning,
-                child: InkWell(
+                child: FluxPressable(
                   onTap: returning ? null : onReturn,
                   child: Padding(
                     padding: const EdgeInsets.only(left: 12, right: 6),
@@ -110,7 +110,7 @@ class _FloatingReturnPill extends StatelessWidget {
                             const SizedBox(
                               width: 16,
                               height: 16,
-                              child: LoadingSpinner(size: 16),
+                              child: FluxSpinner(size: 16),
                             )
                           else
                             AppIcon(
@@ -138,18 +138,18 @@ class _FloatingReturnPill extends StatelessWidget {
             ),
             SizedBox(
               height: 16,
-              child: VerticalDivider(
+              child: FluxDivider.vertical(
                 width: 1,
                 thickness: 1,
                 color: scheme.outlineVariant.withValues(alpha: 0.45),
               ),
             ),
-            Tooltip(
+            FluxTooltip(
               message: context.l10n.topicDetail_clearReturnHistory,
               child: Semantics(
                 button: true,
                 label: context.l10n.topicDetail_clearReturnHistory,
-                child: InkWell(
+                child: FluxPressable(
                   onTap: onClear,
                   child: SizedBox(
                     width: 34,
@@ -193,17 +193,17 @@ class _RailReturnRowState extends State<_RailReturnRow> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final radius = context.shapes.borderRadius(10);
     final foreground = _hovered ? scheme.onSurface : scheme.onSurfaceVariant;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: Material(
+      child: FluxSurface(
         color: _hovered
             ? scheme.surfaceContainerHigh.withValues(alpha: 0.72)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(borderRadius: radius),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
@@ -215,7 +215,7 @@ class _RailReturnRowState extends State<_RailReturnRow> {
                 child: Semantics(
                   button: true,
                   enabled: !widget.returning,
-                  child: InkWell(
+                  child: FluxPressable(
                     onTap: widget.returning ? null : widget.onReturn,
                     borderRadius: radius,
                     child: Padding(
@@ -229,7 +229,7 @@ class _RailReturnRowState extends State<_RailReturnRow> {
                               const SizedBox(
                                 width: 15,
                                 height: 15,
-                                child: LoadingSpinner(size: 15),
+                                child: FluxSpinner(size: 15),
                               )
                             else
                               AppIcon(
@@ -255,12 +255,12 @@ class _RailReturnRowState extends State<_RailReturnRow> {
                   ),
                 ),
               ),
-              Tooltip(
+              FluxTooltip(
                 message: context.l10n.topicDetail_clearReturnHistory,
                 child: Semantics(
                   button: true,
                   label: context.l10n.topicDetail_clearReturnHistory,
-                  child: InkWell(
+                  child: FluxPressable(
                     onTap: widget.onClear,
                     borderRadius: radius,
                     child: SizedBox(

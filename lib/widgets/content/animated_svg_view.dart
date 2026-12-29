@@ -15,12 +15,13 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:full_svg_flutter/full_svg_flutter.dart';
 import 'package:full_svg_flutter/src/animation/animated_svg_painter.dart';
 import 'package:full_svg_flutter/src/animation/smil/smil_animation.dart';
 import 'package:full_svg_flutter/src/animation/svg_dom.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -2882,14 +2883,14 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
       if (overlay is RenderBox && overlay.hasSize) {
         final anchor = overlay.globalToLocal(pointer);
-        showSwipeDismissibleMenu<bool>(
+        showFluxMenu<bool>(
           context: context,
           position: RelativeRect.fromRect(
             anchor & Size.zero,
             Offset.zero & overlay.size,
           ),
           items: [
-            PopupMenuItem<bool>(
+            FluxMenuItem<bool>(
               value: true,
               child: Row(
                 children: [
@@ -2913,7 +2914,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       builder: (ctx) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ListTile(
+          FluxListRow(
             leading: AppIcon(icon),
             title: Text(label),
             onTap: () {
@@ -2963,7 +2964,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     Widget body;
 

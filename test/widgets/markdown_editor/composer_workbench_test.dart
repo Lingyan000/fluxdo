@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:chat_bottom_container/constants.dart';
 import 'package:chat_bottom_container/listener_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:dio/dio.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/widgets/common/tag_selection_sheet.dart';
@@ -33,7 +35,7 @@ import 'package:fluxdo/widgets/markdown_editor/composer_chrome.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_island.dart';
 import 'package:fluxdo/widgets/markdown_editor/content_actions_button.dart';
 import 'package:fluxdo/widgets/markdown_editor/cursor_swipe_control.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/services/discourse_cook_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
@@ -54,6 +56,7 @@ import 'package:fluxdo_render/src/editor/widget/editor_table_grid.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ImageRun, ImageGridNode, LinkRun, TextRun, MentionRun, SelectionScope;
 import '../../helpers/app_icon_finder.dart';
+import '../../helpers/image_upload_dialog.dart';
 
 Future<void> _pump(
   WidgetTester tester,
@@ -115,20 +118,19 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        currentUserProvider.overrideWith(_EditorUser.new),
         emojiGroupsProvider.overrideWith(
           (ref) => Stream.value(<String, List<Emoji>>{}),
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.macOS : TargetPlatform.android,
-            brightness: dark ? Brightness.dark : Brightness.light,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7), brightness: dark ? Brightness.dark : Brightness.light),
           ),
           home: Builder(
             builder: (context) => MediaQuery(
@@ -139,10 +141,10 @@ Future<void> _pump(
               ),
               child: RepaintBoundary(
                 key: const ValueKey('capture-workbench'),
-                child: Scaffold(
+                child: FluxScaffold(
                   resizeToAvoidBottomInset: false,
                   extendBodyBehindAppBar: overlayAppBar,
-                  appBar: AppBar(title: const Text('新话题')),
+                  appBar: FluxPageBar(title: const Text('新话题')),
                   body: child,
                 ),
               ),
@@ -214,6 +216,12 @@ class _DelayedDraftCodec extends SemanticComposerCodec {
   }) => loaded.future;
 }
 
+/// 编辑器沿用预载的测试身份，避免布局测试触发后台用户请求。
+class _EditorUser extends CurrentUserNotifier {
+  @override
+  User build() => User.fromJson(PreloadedDataService().currentUserSync!);
+}
+
 class _NoCurrentUser extends CurrentUserNotifier {
   @override
   Future<User?> build() async => null;
@@ -281,7 +289,7 @@ void main() {
           final row = find
               .ancestor(
                 of: find.text('@user_$index'),
-                matching: find.byType(InkWell),
+                matching: find.byType(FluxPressable),
               )
               .first;
           final rect = tester.getRect(row);
@@ -639,7 +647,7 @@ void main() {
           );
           expect(
             caret.top,
-            greaterThanOrEqualTo(kToolbarHeight),
+            greaterThanOrEqualTo(FluxPageBar.standardHeight),
             reason: '光标不能滚到视口上方',
           );
           expect(
@@ -1115,10 +1123,11 @@ void main() {
   });
 
   testWidgets('富文本图片组追加失败只展示组内瓦片并可重试', (tester) async {
+    final image = await createPickedImage(tester, '组内图片.png');
     const picker = MethodChannel('plugins.flutter.io/image_picker');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       picker,
-      (_) async => ['/模拟/组内图片.png'],
+      (_) async => [image.path],
     );
     addTearDown(
       () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -1144,7 +1153,7 @@ void main() {
     editor.onAddGridImages!(group.id);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(ImageUploadDialog), findsOneWidget);
+    await pumpUntilImageUploadDialog(tester);
     Navigator.of(tester.element(find.byType(ImageUploadDialog))).pop(
       ImageUploadResult(path: '/模拟/组内图片.png', originalName: '组内图片.png'),
     );
@@ -1329,9 +1338,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('编辑链接'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, '模拟附件'), '修改名称');
+    await tester.enterText(find.widgetWithText(FluxTextField, '模拟附件'), '修改名称');
     await tester.enterText(
-      find.widgetWithText(TextField, 'https://mock.example.test/file'),
+      find.widgetWithText(FluxTextField, 'https://mock.example.test/file'),
       'https://mock.example.test/new',
     );
     await tester.tap(find.text('保存'));
@@ -1368,12 +1377,18 @@ void main() {
     editor.updateSelection(
       EditorSelection.collapsed(EditorPosition(blockId: id, offset: 4)),
     );
-    expect((editor.blocks.first as TextBlock).content.text, raw);
+    void expectExpandedLink() {
+      final block = editor.blocks.first as TextBlock;
+      expect(block.content.text, url, reason: '浏览链接不应改写正文');
+      expect(editor.displayBlockFor(block).content.text, raw);
+    }
+
+    expectExpandedLink();
     final selection = editor.selection;
     await tester.pump(const Duration(milliseconds: 1100));
     expect(controller.text, raw, reason: '光标仍驻留时定时镜像必须保留链接');
     expect(editor.selection, selection);
-    expect((editor.blocks.first as TextBlock).content.text, raw);
+    expectExpandedLink();
     key.currentState!.flushToController();
     expect(controller.text, raw);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1491,7 +1506,7 @@ void main() {
       await mouse.moveTo(tester.getCenter(quick));
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
-      final tooltip = tester.widget<IconButton>(quick).tooltip!;
+      final tooltip = tester.widget<FluxIconButton>(quick).label!;
       expect(find.text(tooltip), findsOneWidget);
       await tester.tap(quick, kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
@@ -1590,7 +1605,7 @@ void main() {
       ]) {
         expect(item(id), findsOneWidget);
       }
-      expect(tester.widget<TextButton>(item('copy')).onPressed, isNotNull);
+      expect(tester.widget<FluxButton>(item('copy')).onPressed, isNotNull);
       final quick = item('quick-bold');
       expect(tester.getCenter(quick).dy, tester.getCenter(item('undo')).dy);
       expect(
@@ -1680,13 +1695,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
         expect(paste, findsOneWidget);
         final cut = find.byKey(const ValueKey('composer-context-cut'));
-        expect(tester.widget<TextButton>(cut).onPressed, isNull);
+        expect(tester.widget<FluxButton>(cut).onPressed, isNull);
       }
 
       // 空文档首次右键，方向键跳过不可用的历史、剪切和复制命令。
       await openMenu(tester.getTopLeft(body) + const Offset(30, 12));
       final all = find.byKey(const ValueKey('composer-context-selectAll'));
-      expect(tester.widget<TextButton>(all).onPressed, isNull);
+      expect(tester.widget<FluxButton>(all).onPressed, isNull);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -1782,11 +1797,11 @@ void main() {
       );
       expect(
         tester
-            .widget<IconButton>(
+            .widget<FluxIconButton>(
               find.byWidgetPredicate(
                 (w) =>
-                    w is IconButton &&
-                    (w.tooltip ?? '').startsWith(S.current.toolbar_undo),
+                    w is FluxIconButton &&
+                    (w.label ?? '').startsWith(S.current.toolbar_undo),
               ),
             )
             .onPressed,
@@ -1809,7 +1824,7 @@ void main() {
       final panel = find.byKey(const ValueKey('composer-tools-panel'));
       expect(panel, findsOneWidget);
       expect(tester.getRect(panel).right, lessThan(tester.getRect(rail).left));
-      expect(tester.getRect(panel).top, greaterThanOrEqualTo(kToolbarHeight));
+      expect(tester.getRect(panel).top, greaterThanOrEqualTo(FluxPageBar.standardHeight));
       tester.view.physicalSize = const Size(700, 760);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -2065,8 +2080,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       final button = find.byWidgetPredicate(
         (w) =>
-            w is Tooltip &&
-            (w.message ?? '').startsWith(S.current.toolPanel_strikethrough),
+            w is FluxTooltip &&
+            w.message.startsWith(S.current.toolPanel_strikethrough),
       );
       expect(button, findsOneWidget);
       final container = ProviderScope.containerOf(
@@ -2339,7 +2354,7 @@ void main() {
         expect(island.left, canvas.left);
         expect(island.right, canvas.right);
         expect(island.bottom, canvas.bottom);
-        expect(find.byType(GlassSurface), findsOneWidget);
+        expect(find.byType(FluxBlurSurface), findsOneWidget);
         final bold = find.byTooltip(S.current.toolPanel_bold);
         expect(tester.getSize(bold).width, greaterThanOrEqualTo(38));
         expect(tester.getSize(bold).height, greaterThanOrEqualTo(36));
@@ -2399,7 +2414,7 @@ void main() {
         expect(rich ? editor!.selection : controller.selection, selection);
         final items = tester.widget(control) is ContentActionsButton
             ? find.byKey(const ValueKey('composer-content-actions-grid'))
-            : find.byType(PopupMenuItem<int>);
+            : find.byType(FluxMenuItem<int>);
         expect(items, findsWidgets);
         expect(tester.getRect(items.first).top, greaterThanOrEqualTo(0));
         expect(
@@ -2900,7 +2915,7 @@ void main() {
         );
         expect(
           tester.getRect(island).top,
-          greaterThanOrEqualTo(kToolbarHeight),
+          greaterThanOrEqualTo(FluxPageBar.standardHeight),
         );
         await tester.tap(find.byTooltip(S.current.composer_collapseToolbar));
         await tester.pump();
@@ -2943,12 +2958,12 @@ void main() {
             : controller.text;
         expect(text, contains(rich ? '**外接键盘输入**' : '**浮动键盘输入**'));
         if (rich) {
-          final bold = tester.widget<IconButton>(
+          final bold = tester.widget<FluxIconButton>(
             find.byWidgetPredicate(
-              (w) => w is IconButton && w.tooltip == S.current.toolPanel_bold,
+              (w) => w is FluxIconButton && w.label == S.current.toolPanel_bold,
             ),
           );
-          expect(bold.isSelected, isTrue, reason: '选中态来自实际编辑器格式状态');
+          expect(bold.selected, isTrue, reason: '选中态来自实际编辑器格式状态');
         }
         expect(focus.hasFocus, isTrue);
         expect(formats, findsOneWidget);
@@ -3055,7 +3070,7 @@ void main() {
         desktop ? findsOneWidget : findsNothing,
       );
       expect(docToMarkdown(editor.blocks), before);
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(AppBackButton));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         ai,
@@ -3164,7 +3179,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text(S.current.editor_aiQuote), findsOneWidget);
-      expect(find.byType(ListTile), findsOneWidget);
+      expect(find.byType(FluxListRow), findsOneWidget);
       await tester.tap(find.text(S.current.editor_aiQuote));
       await tester.pumpAndSettle();
       for (
@@ -3337,7 +3352,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(ComposerWorkbench), findsOneWidget);
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(FluxBottomSheet), findsOneWidget);
     await tester.tap(find.text('日常'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -3354,7 +3369,7 @@ void main() {
     await tester.tap(find.text(S.current.topic_addTags));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(FluxBottomSheet), findsOneWidget);
     expect(find.byType(TagSelectionSheet), findsOneWidget);
     expect(
       find.descendant(
@@ -3443,7 +3458,7 @@ void main() {
           expect(
             find.descendant(
               of: find.byType(ComposerIsland),
-              matching: find.byType(GlassSurface),
+              matching: find.byType(FluxBlurSurface),
             ),
             findsOneWidget,
           );
@@ -3889,7 +3904,7 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        final appBarBottom = tester.getRect(find.byType(AppBar)).bottom;
+        final appBarBottom = tester.getRect(find.byType(FluxPageBar)).bottom;
         final islandFinder = find.byKey(const ValueKey('composer-island-surface'));
         final spaceFinder = find.byKey(const ValueKey('composer-keyboard-space'));
         final handleFinder = find.byKey(const ValueKey('composer-tools-handle'));

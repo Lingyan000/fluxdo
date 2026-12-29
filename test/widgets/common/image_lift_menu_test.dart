@@ -8,24 +8,26 @@ import 'dart:ui'
         DisplayFeatureType,
         GestureSettings;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/shortcut_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
-import 'package:fluxdo/widgets/common/image_lift_menu.dart';
+import 'package:fluxdo/widgets/common/app_context_menu.dart';
 
 Widget _wrap(Widget child) {
   return TranslationProvider(
     child: ProviderScope(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(body: Center(child: child)),
+        home: FluxScaffold(body: Center(child: child)),
       ),
     ),
   );
@@ -34,30 +36,31 @@ Widget _wrap(Widget child) {
 Widget _host({
   required VoidCallback onOpen,
   VoidCallback? onTap,
-  List<ImageLiftAction>? actions,
+  List<FluxContextMenuAction>? actions,
   WidgetBuilder? preview,
 }) {
-  return ImageLiftSource(
+  return FluxContextMenuSource(
     key: const ValueKey('lift_source'),
-    onShowMenu: (context, press) => ImageLiftMenu.show(
+    onShowMenu: (context, press) => showAppContextMenu(
+      previewFit: FluxContextMenuPreviewFit.contain,
       context: context,
       press: press,
       previewBuilder:
           preview ??
           (_) => const ColoredBox(
             key: ValueKey('lift_preview'),
-            color: Colors.red,
+            color: FluxSwatches.red,
           ),
       actions:
           actions ??
           [
-            ImageLiftAction(
-              icon: Icons.save_outlined,
+            FluxContextMenuAction(
+              icon: AppIcon(AppIcons.download, size: 20),
               label: '保存',
               onTap: onOpen,
             ),
-            ImageLiftAction(
-              icon: Icons.copy_outlined,
+            FluxContextMenuAction(
+              icon: AppIcon(AppIcons.copy, size: 20),
               label: '复制',
               onTap: onOpen,
             ),
@@ -68,7 +71,7 @@ Widget _host({
       child: const SizedBox(
         width: 100,
         height: 80,
-        child: ColoredBox(color: Colors.blue),
+        child: ColoredBox(color: FluxSwatches.blue),
       ),
     ),
   );
@@ -79,21 +82,34 @@ final Finder _previewFinder = find.ancestor(
   matching: find.byType(ClipRSuperellipse),
 );
 
+final Finder _menuFinder = find.ancestor(
+  of: find.byType(SingleChildScrollView),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is FluxSurface && widget.kind == FluxSurfaceKind.panel,
+  ),
+);
+
+double _menuOpacity(WidgetTester tester) => tester
+    .widget<Opacity>(
+      find.ancestor(of: _menuFinder, matching: find.byType(Opacity)).first,
+    )
+    .opacity;
+
 Future<void> _openMenu(WidgetTester tester, Widget host) async {
   await tester.pumpWidget(_wrap(host));
   await tester.longPress(find.byKey(const ValueKey('lift_source')));
   await tester.pump();
 }
 
-/// 从 widget 树里解析当前 imageLiftMenu surface 注册项(存在时)。
+/// 从 widget 树里解析当前 contextMenu surface 注册项(存在时)。
 ShortcutSurfaceRegistration? _liftSurfaceRegistration(WidgetTester tester) {
   final container = ProviderScope.containerOf(
-    tester.element(find.byType(Scaffold)),
+    tester.element(find.byType(FluxScaffold)),
     listen: false,
   );
   final registry = container.read(shortcutSurfaceRegistryProvider);
   for (final registration in registry.registrations.values) {
-    if (registration.id == ShortcutSurfaceIds.imageLiftMenu) {
+    if (registration.id == ShortcutSurfaceIds.contextMenu) {
       return registration;
     }
   }
@@ -107,27 +123,99 @@ void _size(WidgetTester tester, Size size) {
 }
 
 void main() {
-  testWidgets('长按后图片浮起放大，底部操作面板滑入', (tester) async {
+  testWidgets('长按后图片浮起放大，悬浮菜单淡入且操作图标在文字左侧', (tester) async {
     _size(tester, const Size(390, 844));
     var runs = 0;
     await _openMenu(tester, _host(onOpen: () => runs++));
 
-    // 动画进行中(100ms):预览已存在且正在放大(源 100×80 → 目标 358×286),
-    // 动作面板同时在滑入(按钮已在树中且未到位)。
+    // 动画中途预览还在放大，菜单已开始显现。
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('lift_preview')), findsOneWidget);
     expect(find.text('保存'), findsOneWidget);
     final midRect = tester.getRect(find.byKey(const ValueKey('lift_preview')));
     expect(midRect.width, greaterThan(100));
-    expect(midRect.width, lessThan(500));
+    expect(midRect.width, lessThan(358));
+    expect(_menuOpacity(tester), inExclusiveRange(0, 1));
 
     await tester.pumpAndSettle();
     final rect = tester.getRect(find.byKey(const ValueKey('lift_preview')));
-    // 浮起到屏幕中上部:明显大于源图、水平居中。
     expect(rect.width, closeTo(358, 1));
     expect(rect.height, closeTo(286.4, 1));
     expect(rect.left, closeTo(16, 1));
+    expect(_menuOpacity(tester), 1);
+    final menu = tester.getRect(_menuFinder);
+    expect(menu.width, closeTo(248, 1));
+    expect(menu.overlaps(rect), isFalse);
+    final row = find.ancestor(
+      of: find.text('保存'),
+      matching: find.byType(FluxListRow),
+    );
+    final icon = find.descendant(of: row, matching: find.byType(AppIcon));
+    expect(
+      tester.getRect(find.text('保存')).left - tester.getRect(icon).right,
+      closeTo(12, .1),
+    );
     expect(runs, 0);
+  });
+
+  testWidgets('手机上菜单贴近预览，按住靠下的图片时改在上方展开', (tester) async {
+    _size(tester, const Size(390, 844));
+    for (final lower in [false, true]) {
+      await _openMenu(
+        tester,
+        Align(
+          alignment: Alignment(0, lower ? 0.6 : -0.6),
+          child: _host(onOpen: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final origin = tester.getRect(find.byKey(const ValueKey('lift_source')));
+      final preview = tester.getRect(_previewFinder);
+      final menu = tester.getRect(_menuFinder);
+      expect(preview.center.dy, closeTo(origin.center.dy, 1));
+      final gap = lower ? preview.top - menu.bottom : menu.top - preview.bottom;
+      expect(gap, inInclusiveRange(0, 16));
+      expect(menu.top, greaterThanOrEqualTo(0));
+      expect(menu.bottom, lessThanOrEqualTo(844));
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('按住图片后滑过多个操作，只执行松手所在行', (tester) async {
+    _size(tester, const Size(390, 844));
+    final runs = <String>[];
+    await tester.pumpWidget(
+      _wrap(
+        _host(
+          onOpen: () => fail('不应触发默认动作'),
+          onTap: () => fail('不应打开大图'),
+          actions: [
+            for (final label in ['保存', '复制', '分享'])
+              FluxContextMenuAction(
+                icon: AppIcon(AppIcons.copy, size: 20),
+                label: label,
+                onTap: () => runs.add(label),
+              ),
+          ],
+        ),
+      ),
+    );
+    final held = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey('lift_source'))),
+    );
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.pumpAndSettle();
+    for (final label in ['保存', '复制']) {
+      await held.moveTo(tester.getCenter(find.text(label)));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(runs, isEmpty);
+    }
+    await held.up();
+    await tester.pumpAndSettle();
+    expect(runs, ['复制']);
+    expect(_previewFinder, findsNothing);
+    expect(FluxContextMenu.activeSource.value, isNull);
   });
 
   testWidgets('短按和拖动不触发菜单，按住后松手不会打开大图', (tester) async {
@@ -151,19 +239,19 @@ void main() {
     );
     final tap = await tester.startGesture(tester.getCenter(source));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
     await tap.up();
     expect(taps, 1);
 
     final scroll = await tester.startGesture(tester.getCenter(source));
     await scroll.moveBy(const Offset(7, -7));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
     await scroll.moveBy(const Offset(0, -28));
     await scroll.up();
     final held = await tester.startGesture(tester.getCenter(source));
     await tester.pump(const Duration(milliseconds: 360));
-    expect(ImageLiftMenu.activeSource.value, isNotNull);
+    expect(FluxContextMenu.activeSource.value, isNotNull);
     await held.up();
     await tester.pumpAndSettle();
     expect(_previewFinder, findsOneWidget);
@@ -181,7 +269,7 @@ void main() {
           builds++;
           return const ColoredBox(
             key: ValueKey('lift_preview'),
-            color: Colors.red,
+            color: FluxSwatches.red,
           );
         },
       ),
@@ -189,19 +277,23 @@ void main() {
     final source = tester.getRect(_previewFinder);
     await tester.pump(const Duration(milliseconds: 45));
     expect(tester.getRect(_previewFinder).width, greaterThan(source.width));
-    expect(tester.getTopLeft(find.text('保存')).dy, greaterThan(844));
+    expect(_menuOpacity(tester), 0);
     await tester.pump(const Duration(milliseconds: 65));
     final mid = tester.getRect(_previewFinder);
     final row = tester.getTopLeft(find.text('保存'));
+    final opacity = _menuOpacity(tester);
+    expect(opacity, inExclusiveRange(0, 1));
     await tester.tapAt(const Offset(10, 10));
     await tester.pump();
     expect(tester.getRect(_previewFinder), mid);
     expect(tester.getTopLeft(find.text('保存')), row);
+    expect(_menuOpacity(tester), opacity);
     await tester.pump(const Duration(milliseconds: 30));
     expect(tester.getRect(_previewFinder).width, lessThan(mid.width));
+    expect(_menuOpacity(tester), lessThan(opacity));
     expect(builds, 1);
     await tester.pumpAndSettle();
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
   });
 
   testWidgets('会话期间源图标记隐藏,关闭后恢复', (tester) async {
@@ -209,15 +301,15 @@ void main() {
     await _openMenu(tester, _host(onOpen: () => runs++));
 
     // 源 element 已登记:源图据此 Opacity(0) 隐藏(lift「拿走」语义)。
-    expect(ImageLiftMenu.activeSource.value, isNotNull);
+    expect(FluxContextMenu.activeSource.value, isNotNull);
 
     await tester.pumpAndSettle();
-    expect(ImageLiftMenu.activeSource.value, isNotNull);
+    expect(FluxContextMenu.activeSource.value, isNotNull);
 
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     // 回落完成:源图恢复可见,菜单移除。
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
     expect(find.byKey(const ValueKey('lift_preview')), findsNothing);
     expect(runs, 0);
   });
@@ -230,7 +322,7 @@ void main() {
     await tester.tap(find.text('保存'));
     // 淡出刚开始时源图就已恢复。
     await tester.pump();
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
 
     await tester.pumpAndSettle();
     expect(runs, 1);
@@ -309,7 +401,7 @@ void main() {
     expect(runs, 0);
     expect(find.byKey(const ValueKey('lift_preview')), findsNothing);
     expect(_liftSurfaceRegistration(tester), isNull);
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
   });
 
   testWidgets('矮窗口和大字号下操作纵向排列，列表可滚到底并执行最后一项', (tester) async {
@@ -325,8 +417,8 @@ void main() {
         onOpen: () {},
         actions: [
           for (var i = 0; i < 9; i++)
-            ImageLiftAction(
-              icon: Icons.copy,
+            FluxContextMenuAction(
+              icon: AppIcon(AppIcons.copy, size: 20),
               label: '动作$i',
               onTap: () => selected = i,
             ),
@@ -384,8 +476,8 @@ void main() {
         onOpen: () {},
         actions: [
           for (var i = 0; i < 12; i++)
-            ImageLiftAction(
-              icon: Icons.copy,
+            FluxContextMenuAction(
+              icon: AppIcon(AppIcons.copy, size: 20),
               label: '操作$i',
               onTap: () => selected = i,
             ),
@@ -405,7 +497,7 @@ void main() {
     expect(selected, 11);
   });
 
-  testWidgets('拖着底部面板扩窗后，预览和侧栏完成展开', (tester) async {
+  testWidgets('拖着悬浮菜单扩窗后，预览和侧栏完成展开', (tester) async {
     _size(tester, const Size(390, 844));
     await _openMenu(tester, _host(onOpen: () {}));
     await tester.pumpAndSettle();
@@ -434,7 +526,8 @@ void main() {
         Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               focusNode: focus,
               autofocus: true,
               onPressed: () {},
@@ -444,8 +537,8 @@ void main() {
               onOpen: () {},
               actions: [
                 for (var i = 0; i < 3; i++)
-                  ImageLiftAction(
-                    icon: Icons.copy,
+                  FluxContextMenuAction(
+                    icon: AppIcon(AppIcons.copy, size: 20),
                     label: '按键$i',
                     onTap: () => selected = i,
                   ),
@@ -577,15 +670,16 @@ void main() {
               child: Builder(
                 key: const ValueKey('lift_source'),
                 builder: (context) => GestureDetector(
-                  onLongPress: () => ImageLiftMenu.show(
+                  onLongPress: () => showAppContextMenu(
+                    previewFit: FluxContextMenuPreviewFit.contain,
                     context: context,
                     previewBuilder: (_) => const KeyedSubtree(
                       key: ValueKey('lift_preview'),
-                      child: ColoredBox(color: Colors.red),
+                      child: ColoredBox(color: FluxSwatches.red),
                     ),
                     actions: [
-                      ImageLiftAction(
-                        icon: Icons.save_outlined,
+                      FluxContextMenuAction(
+                        icon: AppIcon(AppIcons.download, size: 20),
                         label: '保存',
                         onTap: () {},
                       ),
@@ -594,7 +688,7 @@ void main() {
                   child: const SizedBox(
                     width: 100,
                     height: 80,
-                    child: ColoredBox(color: Colors.blue),
+                    child: ColoredBox(color: FluxSwatches.blue),
                   ),
                 ),
               ),
@@ -653,15 +747,16 @@ void main() {
               child: Builder(
                 key: const ValueKey('lift_source'),
                 builder: (context) => GestureDetector(
-                  onLongPress: () => ImageLiftMenu.show(
+                  onLongPress: () => showAppContextMenu(
+                    previewFit: FluxContextMenuPreviewFit.contain,
                     context: context,
                     previewBuilder: (_) => const KeyedSubtree(
                       key: ValueKey('lift_preview'),
-                      child: ColoredBox(color: Colors.red),
+                      child: ColoredBox(color: FluxSwatches.red),
                     ),
                     actions: [
-                      ImageLiftAction(
-                        icon: Icons.save_outlined,
+                      FluxContextMenuAction(
+                        icon: AppIcon(AppIcons.download, size: 20),
                         label: '保存',
                         onTap: () {},
                       ),
@@ -670,7 +765,7 @@ void main() {
                   child: const SizedBox(
                     width: 100,
                     height: 80,
-                    child: ColoredBox(color: Colors.blue),
+                    child: ColoredBox(color: FluxSwatches.blue),
                   ),
                 ),
               ),
@@ -721,15 +816,16 @@ void main() {
               child: Builder(
                 key: const ValueKey('lift_source'),
                 builder: (context) => GestureDetector(
-                  onLongPress: () => ImageLiftMenu.show(
+                  onLongPress: () => showAppContextMenu(
+                    previewFit: FluxContextMenuPreviewFit.contain,
                     context: context,
                     previewBuilder: (_) => const KeyedSubtree(
                       key: ValueKey('lift_preview'),
-                      child: ColoredBox(color: Colors.red),
+                      child: ColoredBox(color: FluxSwatches.red),
                     ),
                     actions: [
-                      ImageLiftAction(
-                        icon: Icons.save_outlined,
+                      FluxContextMenuAction(
+                        icon: AppIcon(AppIcons.download, size: 20),
                         label: '保存',
                         onTap: () {},
                       ),
@@ -738,7 +834,7 @@ void main() {
                   child: const SizedBox(
                     width: 3000,
                     height: 2000,
-                    child: ColoredBox(color: Colors.blue),
+                    child: ColoredBox(color: FluxSwatches.blue),
                   ),
                 ),
               ),
@@ -860,7 +956,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(_previewFinder, findsNothing);
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
   });
 
   testWidgets('系统返回(maybePop):先关菜单而非 pop 页面', (tester) async {
@@ -877,7 +973,7 @@ void main() {
     // 菜单已关、页面未被 pop(home 的源 widget 仍在树上)。
     expect(find.byKey(const ValueKey('lift_preview')), findsNothing);
     expect(find.byKey(const ValueKey('lift_source')), findsOneWidget);
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
     expect(runs, 0);
   });
 
@@ -914,6 +1010,6 @@ void main() {
       }
     }
     expect(_previewFinder, findsNothing);
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
   });
 }

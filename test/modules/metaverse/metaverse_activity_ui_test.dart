@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/modules/metaverse/host/metaverse_forum_adapter.dart';
@@ -28,7 +31,7 @@ import 'package:fluxdo/services/navigation/app_route_observer.dart';
 import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:rfw/formats.dart';
 import 'package:rfw/rfw.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -111,19 +114,19 @@ void main() {
 
   Widget app(Widget home, {bool dark = false, double scale = 1}) {
     final light = dark ? Brightness.dark : Brightness.light;
-    const seed = Colors.indigo;
+    const seed = FluxSwatches.indigo;
     final theme = buildAppTheme(
-      ColorScheme.fromSeed(seedColor: seed, brightness: light),
+      buildSeedPalette(seedColor: seed, brightness: light),
       AppColors.material(light),
       UiShapes.standard,
-      const ThemeState(mode: ThemeMode.system, seedColor: seed),
+      const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
       fullscreenSwipeBack: false,
       pageBackground: false,
     );
     return RepaintBoundary(
       key: capture,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           navigatorObservers: [appRouteObserver],
           debugShowCheckedModeBanner: false,
@@ -227,8 +230,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: app(
-            Scaffold(
-              appBar: AppBar(title: const Text('动态订阅'), actions:[RemoteWidget(runtime:runtime, widget: const FullyQualifiedWidgetName(metaversePluginLibraryName,'FeedActions'), data:data, onEvent:(name,_)=>events.add(name))]),
+            FluxScaffold(
+              appBar: FluxPageBar(title: const Text('动态订阅'), actions:[RemoteWidget(runtime:runtime, widget: const FullyQualifiedWidgetName(metaversePluginLibraryName,'FeedActions'), data:data, onEvent:(name,_)=>events.add(name))]),
               body: RemoteWidget(
                 runtime: runtime,
                 widget: const FullyQualifiedWidgetName(
@@ -286,8 +289,8 @@ void main() {
       addTearDown(runtime.dispose);
       final model = Map<String, Object?>.from(fixture['data'] as Map);
       final events = <String>[];
-      await tester.pumpWidget(app(Scaffold(
-        appBar: AppBar(title: Text(model['pageTitle'] as String)),
+      await tester.pumpWidget(app(FluxScaffold(
+        appBar: FluxPageBar(title: Text(model['pageTitle'] as String)),
         body: RemoteWidget(runtime: runtime,
           widget: FullyQualifiedWidgetName(metaversePluginLibraryName, name),
           data: DynamicContent(model), onEvent: (name, _) => events.add(name)),
@@ -295,8 +298,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       if (name == 'BulkImport') {
-        expect(find.byType(FilledButton).hitTestable(), findsOneWidget);
-        await tester.tap(find.byType(FilledButton));
+        expect(findFluxButton(FluxButtonVariant.filled).hitTestable(), findsOneWidget);
+        await tester.tap(findFluxButton(FluxButtonVariant.filled));
         expect(events, ['bulkApply']);
       } else {
         final catalogs = jsonDecode(File('test/fixtures/metaverse/activity-feed-locales.json').readAsStringSync()) as Map;
@@ -371,7 +374,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: app(
-          Scaffold(body: Padding(padding: const EdgeInsets.all(16),
+          FluxScaffold(body: Padding(padding: const EdgeInsets.all(16),
             child: SingleChildScrollView(child: MetaversePluginCard(
               service: MetaversePluginService(plugins.byId(_plugin)!),
               host: MetaverseCardHost(isProcessing:false,onDisable:(){},onReauthorize:(){}),
@@ -384,7 +387,7 @@ void main() {
     expect(find.byType(MetaversePluginPage),findsNothing);
     expect(find.text('进入动态'),findsNothing);
     await snapshot(tester,'service-card');
-    await tester.tap(find.byType(SwipeDismissiblePopupMenuButton<String>));
+    await tester.tap(find.byType(FluxMenuButton<String>));
     await tester.pumpAndSettle();
     expect(find.text(S.current.metaverse_permissionSettings),findsOneWidget);
     expect(find.byType(MetaversePluginPage),findsNothing);
@@ -393,9 +396,9 @@ void main() {
     await tester.tap(find.text('订阅用户'));
     await until(find.text('添加用户'));
     expect(find.text(S.current.metaverse_thirdParty),findsNothing);
-    expect(find.byType(AppBar),findsOneWidget);
-    await until(find.byWidgetPredicate((w)=>w is IconButton && w.tooltip=='添加订阅'));
-    await until(find.byWidgetPredicate((w)=>w is IconButton && w.tooltip=='订阅管理'));
+    expect(find.byType(FluxPageBar),findsOneWidget);
+    await until(find.byWidgetPredicate((w)=>w is FluxIconButton && w.label=='添加订阅'));
+    await until(find.byWidgetPredicate((w)=>w is FluxIconButton && w.label=='订阅管理'));
     await tester.pumpAndSettle();
     navigatorKey.currentState!.pop();await tester.pumpAndSettle();
     await until(find.text('订阅用户'));
@@ -403,7 +406,7 @@ void main() {
     await until(find.text('添加用户'));
     await tester.tap(find.text('添加用户'));
     await until(find.text('订阅此人'));
-    await tester.enterText(find.byType(TextField), 'mori');
+    await tester.enterText(find.byType(FluxTextField), 'mori');
     await tester.tap(find.text('订阅此人'));
     final allow = find.text(S.current.common_allow);
     await until(allow);

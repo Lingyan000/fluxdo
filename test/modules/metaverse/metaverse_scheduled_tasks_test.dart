@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/modules/metaverse/host/metaverse_task_actions.dart';
 import 'package:fluxdo/modules/metaverse/host/metaverse_task_dispatcher.dart';
@@ -221,7 +222,7 @@ void main() {
 
   testWidgets('士多实际脚本申请后台、建立基线，独立任务投递并去重', (tester) async {
     late BuildContext context;
-    await tester.pumpWidget(MaterialApp(home:Builder(builder:(ctx){context=ctx;return const SizedBox();})));
+    await tester.pumpWidget(AppWindow(home:Builder(builder:(ctx){context=ctx;return const SizedBox();})));
     await tester.runAsync(() async {
       network.dispose();final storeNetwork=_StoreNetwork();network=storeNetwork;
       data=MetaversePluginStore(preferences:await SharedPreferences.getInstance(),secretStore:InMemorySecretStore(),rootDirectory:()async=>root);
@@ -252,7 +253,7 @@ void main() {
   testWidgets('安装发行包：名单、拒绝与批准、关闭页面、系统刷新、未读通知、打开与撤销', (tester) async {
     late BuildContext context;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Builder(
           builder: (ctx) {
             context = ctx;
@@ -328,7 +329,7 @@ void main() {
     final pageHost = host();
     addTearDown(pageHost.retire);
     late BuildContext context;
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {context = c;return const SizedBox();})));
+    await tester.pumpWidget(AppWindow(home: Builder(builder: (c) {context = c;return const SizedBox();})));
     await tester.runAsync(() async {
       final surface = await pageHost.open(kind: 'page', page: 'add');
       pageHost.attachSurface(surface, context);

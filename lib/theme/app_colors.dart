@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderPalette;
 
 import 'color_contrast.dart';
@@ -13,7 +14,7 @@ import 'color_contrast.dart';
 /// Flutter 的 `Colors.*` 原色板、高亮沿用 GitHub 配色，与引入本类之前
 /// 逐像素一致。固定配色主题用 [AppColors.fromHues] 从主题色相表生成。
 @immutable
-class AppColors extends ThemeExtension<AppColors> {
+class AppColors extends FluxThemeExtension<AppColors> {
   const AppColors({
     required this.hues,
     required this.accents,
@@ -23,10 +24,10 @@ class AppColors extends ThemeExtension<AppColors> {
   });
 
   /// 具名色相的完整色板。
-  final Map<AppHue, MaterialColor> hues;
+  final Map<AppHue, FluxSwatch> hues;
 
   /// 具名色相的强调色板（对应 `Colors.redAccent` 等）。
-  final Map<AppHue, MaterialAccentColor> accents;
+  final Map<AppHue, FluxSwatch> accents;
 
   /// 代码块底色。
   final Color codeBackground;
@@ -37,30 +38,30 @@ class AppColors extends ThemeExtension<AppColors> {
   /// 注入渲染引擎的语义色（callout、点击数徽标）。
   final FluxdoRenderPalette render;
 
-  MaterialColor get red => hues[AppHue.red]!;
-  MaterialColor get pink => hues[AppHue.pink]!;
-  MaterialColor get purple => hues[AppHue.purple]!;
-  MaterialColor get deepPurple => hues[AppHue.deepPurple]!;
-  MaterialColor get indigo => hues[AppHue.indigo]!;
-  MaterialColor get blue => hues[AppHue.blue]!;
-  MaterialColor get lightBlue => hues[AppHue.lightBlue]!;
-  MaterialColor get cyan => hues[AppHue.cyan]!;
-  MaterialColor get teal => hues[AppHue.teal]!;
-  MaterialColor get green => hues[AppHue.green]!;
-  MaterialColor get lightGreen => hues[AppHue.lightGreen]!;
-  MaterialColor get lime => hues[AppHue.lime]!;
-  MaterialColor get yellow => hues[AppHue.yellow]!;
-  MaterialColor get amber => hues[AppHue.amber]!;
-  MaterialColor get orange => hues[AppHue.orange]!;
-  MaterialColor get deepOrange => hues[AppHue.deepOrange]!;
-  MaterialColor get brown => hues[AppHue.brown]!;
-  MaterialColor get grey => hues[AppHue.grey]!;
-  MaterialColor get blueGrey => hues[AppHue.blueGrey]!;
+  FluxSwatch get red => hues[AppHue.red]!;
+  FluxSwatch get pink => hues[AppHue.pink]!;
+  FluxSwatch get purple => hues[AppHue.purple]!;
+  FluxSwatch get deepPurple => hues[AppHue.deepPurple]!;
+  FluxSwatch get indigo => hues[AppHue.indigo]!;
+  FluxSwatch get blue => hues[AppHue.blue]!;
+  FluxSwatch get lightBlue => hues[AppHue.lightBlue]!;
+  FluxSwatch get cyan => hues[AppHue.cyan]!;
+  FluxSwatch get teal => hues[AppHue.teal]!;
+  FluxSwatch get green => hues[AppHue.green]!;
+  FluxSwatch get lightGreen => hues[AppHue.lightGreen]!;
+  FluxSwatch get lime => hues[AppHue.lime]!;
+  FluxSwatch get yellow => hues[AppHue.yellow]!;
+  FluxSwatch get amber => hues[AppHue.amber]!;
+  FluxSwatch get orange => hues[AppHue.orange]!;
+  FluxSwatch get deepOrange => hues[AppHue.deepOrange]!;
+  FluxSwatch get brown => hues[AppHue.brown]!;
+  FluxSwatch get grey => hues[AppHue.grey]!;
+  FluxSwatch get blueGrey => hues[AppHue.blueGrey]!;
 
-  MaterialAccentColor get redAccent => accents[AppHue.red]!;
-  MaterialAccentColor get orangeAccent => accents[AppHue.orange]!;
-  MaterialAccentColor get greenAccent => accents[AppHue.green]!;
-  MaterialAccentColor get lightGreenAccent => accents[AppHue.lightGreen]!;
+  FluxSwatch get redAccent => accents[AppHue.red]!;
+  FluxSwatch get orangeAccent => accents[AppHue.orange]!;
+  FluxSwatch get greenAccent => accents[AppHue.green]!;
+  FluxSwatch get lightGreenAccent => accents[AppHue.lightGreen]!;
 
   /// Material 默认语义色（生成式主题）。
   factory AppColors.material(Brightness brightness) =>
@@ -168,33 +169,33 @@ class AppColors extends ThemeExtension<AppColors> {
     'deletion': TextStyle(color: Color(0xffffdcd7), backgroundColor: Color(0xff67060c)),
   };
 
-  static const Map<AppHue, MaterialColor> _materialHues = {
-    AppHue.red: Colors.red,
-    AppHue.pink: Colors.pink,
-    AppHue.purple: Colors.purple,
-    AppHue.deepPurple: Colors.deepPurple,
-    AppHue.indigo: Colors.indigo,
-    AppHue.blue: Colors.blue,
-    AppHue.lightBlue: Colors.lightBlue,
-    AppHue.cyan: Colors.cyan,
-    AppHue.teal: Colors.teal,
-    AppHue.green: Colors.green,
-    AppHue.lightGreen: Colors.lightGreen,
-    AppHue.lime: Colors.lime,
-    AppHue.yellow: Colors.yellow,
-    AppHue.amber: Colors.amber,
-    AppHue.orange: Colors.orange,
-    AppHue.deepOrange: Colors.deepOrange,
-    AppHue.brown: Colors.brown,
-    AppHue.grey: Colors.grey,
-    AppHue.blueGrey: Colors.blueGrey,
+  static const Map<AppHue, FluxSwatch> _materialHues = {
+    AppHue.red: FluxSwatches.red,
+    AppHue.pink: FluxSwatches.pink,
+    AppHue.purple: FluxSwatches.purple,
+    AppHue.deepPurple: FluxSwatches.deepPurple,
+    AppHue.indigo: FluxSwatches.indigo,
+    AppHue.blue: FluxSwatches.blue,
+    AppHue.lightBlue: FluxSwatches.lightBlue,
+    AppHue.cyan: FluxSwatches.cyan,
+    AppHue.teal: FluxSwatches.teal,
+    AppHue.green: FluxSwatches.green,
+    AppHue.lightGreen: FluxSwatches.lightGreen,
+    AppHue.lime: FluxSwatches.lime,
+    AppHue.yellow: FluxSwatches.yellow,
+    AppHue.amber: FluxSwatches.amber,
+    AppHue.orange: FluxSwatches.orange,
+    AppHue.deepOrange: FluxSwatches.deepOrange,
+    AppHue.brown: FluxSwatches.brown,
+    AppHue.grey: FluxSwatches.grey,
+    AppHue.blueGrey: FluxSwatches.blueGrey,
   };
 
-  static const Map<AppHue, MaterialAccentColor> _materialAccents = {
-    AppHue.red: Colors.redAccent,
-    AppHue.orange: Colors.orangeAccent,
-    AppHue.green: Colors.greenAccent,
-    AppHue.lightGreen: Colors.lightGreenAccent,
+  static const Map<AppHue, FluxSwatch> _materialAccents = {
+    AppHue.red: FluxSwatches.redAccent,
+    AppHue.orange: FluxSwatches.orangeAccent,
+    AppHue.green: FluxSwatches.greenAccent,
+    AppHue.lightGreen: FluxSwatches.lightGreenAccent,
   };
 
   /// 由固定配色主题的色相表生成。
@@ -275,12 +276,12 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 
   /// 以 [base] 为 shade500 展开 Material 档位。
-  static MaterialColor _swatch(Color base) {
+  static FluxSwatch _swatch(Color base) {
     Color over(Color tint, double t) =>
         Color.alphaBlend(tint.withValues(alpha: t), base);
     const white = Color(0xFFFFFFFF);
     const black = Color(0xFF000000);
-    return MaterialColor(base.toARGB32(), {
+    return FluxSwatch(base.toARGB32(), {
       50: over(white, 0.90),
       100: over(white, 0.78),
       200: over(white, 0.60),
@@ -294,8 +295,8 @@ class AppColors extends ThemeExtension<AppColors> {
     });
   }
 
-  static MaterialAccentColor _accentSwatch(MaterialColor swatch) =>
-      MaterialAccentColor(swatch.shade300.toARGB32(), {
+  static FluxSwatch _accentSwatch(FluxSwatch swatch) =>
+      FluxSwatch(swatch.shade300.toARGB32(), {
         100: swatch.shade100,
         200: swatch.shade300,
         400: swatch.shade500,
@@ -376,8 +377,8 @@ class AppColors extends ThemeExtension<AppColors> {
 
   @override
   AppColors copyWith({
-    Map<AppHue, MaterialColor>? hues,
-    Map<AppHue, MaterialAccentColor>? accents,
+    Map<AppHue, FluxSwatch>? hues,
+    Map<AppHue, FluxSwatch>? accents,
     Color? codeBackground,
     Map<String, TextStyle>? syntax,
     FluxdoRenderPalette? render,
@@ -431,7 +432,7 @@ enum AppHue {
   static const List<AppHue> optionals = [pink, teal];
 }
 
-extension AppColorsTheme on ThemeData {
+extension AppColorsTheme on FluxThemeData {
   /// 本主题的语义色；未注入时（测试、独立窗口）回退 Material 默认值。
   AppColors get appColors =>
       extension<AppColors>() ?? AppColors.material(brightness);
@@ -439,5 +440,5 @@ extension AppColorsTheme on ThemeData {
 
 extension AppColorsContext on BuildContext {
   /// 当前主题的语义色，见 [AppColorsTheme.appColors]。
-  AppColors get appColors => Theme.of(this).appColors;
+  AppColors get appColors => FluxTheme.of(this).appColors;
 }

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/models/shortcut_binding.dart';
@@ -40,7 +41,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: Consumer(
             builder: (context, ref, _) {
               ref.watch(shortcutScopeRegistryProvider);

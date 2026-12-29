@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
@@ -79,7 +79,7 @@ class _FontMigrationDialogState extends ConsumerState<_FontMigrationDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final entry = widget.entry;
     return ListenableBuilder(
       listenable: _service,
@@ -91,7 +91,7 @@ class _FontMigrationDialogState extends ConsumerState<_FontMigrationDialog> {
             state is FontVerifying;
         final failed =
             state is FontFailed && state.reason != FontFailure.cancelled;
-        return AlertDialog(
+        return FluxAlertDialog(
           title: Text(l10n.appearance_fontMigrationTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -104,7 +104,8 @@ class _FontMigrationDialogState extends ConsumerState<_FontMigrationDialog> {
               ),
               if (busy) ...[
                 const SizedBox(height: 20),
-                LinearProgressIndicator(
+                FluxLinearProgress(
+                  minHeight: 4,
                   value: state is FontDownloading ? state.progress : null,
                 ),
                 const SizedBox(height: 8),
@@ -116,57 +117,50 @@ class _FontMigrationDialogState extends ConsumerState<_FontMigrationDialog> {
                       : state is FontVerifying
                       ? l10n.appearance_fontVerifying
                       : l10n.appearance_fontQueued,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: FluxTheme.of(context).textTheme.bodySmall,
                 ),
               ],
               if (failed) ...[
                 const SizedBox(height: 16),
-                Text(
-                  switch (state.reason) {
-                    FontFailure.corrupted => l10n.appearance_fontCorrupted,
-                    FontFailure.invalidSource =>
-                      l10n.appearance_fontInvalidSource,
-                    FontFailure.storage => l10n.appearance_fontStorageError,
-                    _ => l10n.appearance_fontNetworkError,
-                  },
-                  style: TextStyle(color: cs.error),
-                ),
+                Text(switch (state.reason) {
+                  FontFailure.corrupted => l10n.appearance_fontCorrupted,
+                  FontFailure.invalidSource =>
+                    l10n.appearance_fontInvalidSource,
+                  FontFailure.storage => l10n.appearance_fontStorageError,
+                  _ => l10n.appearance_fontNetworkError,
+                }, style: TextStyle(color: cs.error)),
                 const SizedBox(height: 8),
-                Row(
+                FluxListGroup(
                   children: [
-                    Text(l10n.appearance_fontChangeSource),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: AppDropdown<FontSourceKind>(
-                        isExpanded: true,
-                        isDense: true,
-                        value: _service.sourceKind,
-                        items: [
-                          for (final kind in FontSourceKind.values)
-                            if (kind != FontSourceKind.custom ||
-                                FontSource.isValidTemplate(
-                                  _service.customTemplate,
-                                ))
-                              AppDropdownItem(
-                                value: kind,
-                                label: switch (kind) {
-                                  FontSourceKind.auto =>
-                                    l10n.appearance_fontSourceAuto,
-                                  FontSourceKind.npmmirror =>
-                                    l10n.appearance_fontSourceNpmmirror,
-                                  FontSourceKind.fastly => 'jsDelivr (Fastly)',
-                                  FontSourceKind.jsdelivr => 'jsDelivr',
-                                  FontSourceKind.unpkg => 'unpkg',
-                                  FontSourceKind.npmjs => 'npmjs.org',
-                                  FontSourceKind.custom =>
-                                    l10n.appearance_fontSourceCustom,
-                                },
-                              ),
-                        ],
-                        onChanged: (kind) {
-                          if (kind != null) _service.setSource(kind);
-                        },
-                      ),
+                    FluxDropdown<FontSourceKind>(
+                      label: l10n.appearance_fontChangeSource,
+                      isDense: true,
+                      value: _service.sourceKind,
+                      items: [
+                        for (final kind in FontSourceKind.values)
+                          if (kind != FontSourceKind.custom ||
+                              FontSource.isValidTemplate(
+                                _service.customTemplate,
+                              ))
+                            FluxDropdownItem(
+                              value: kind,
+                              label: switch (kind) {
+                                FontSourceKind.auto =>
+                                  l10n.appearance_fontSourceAuto,
+                                FontSourceKind.npmmirror =>
+                                  l10n.appearance_fontSourceNpmmirror,
+                                FontSourceKind.fastly => 'jsDelivr (Fastly)',
+                                FontSourceKind.jsdelivr => 'jsDelivr',
+                                FontSourceKind.unpkg => 'unpkg',
+                                FontSourceKind.npmjs => 'npmjs.org',
+                                FontSourceKind.custom =>
+                                  l10n.appearance_fontSourceCustom,
+                              },
+                            ),
+                      ],
+                      onChanged: (kind) {
+                        if (kind != null) _service.setSource(kind);
+                      },
                     ),
                   ],
                 ),
@@ -175,12 +169,14 @@ class _FontMigrationDialogState extends ConsumerState<_FontMigrationDialog> {
           ),
           actions: [
             if (busy)
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _close,
                 child: Text(l10n.appearance_fontMigrationBackground),
               )
             else ...[
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () {
                   final notifier = ref.read(themeProvider.notifier);
                   unawaited(_installedSub?.cancel());
@@ -189,7 +185,7 @@ class _FontMigrationDialogState extends ConsumerState<_FontMigrationDialog> {
                 },
                 child: Text(l10n.appearance_fontMigrationLater),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: () => unawaited(_service.install(entry)),
                 child: Text(
                   failed

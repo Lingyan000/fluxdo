@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/services/image_stream_lifecycle.dart';
@@ -12,7 +14,6 @@ import 'package:fluxdo/widgets/content/discourse_html_content/builders/image_car
 import 'package:fluxdo/widgets/content/discourse_html_content/builders/image_grid_builder.dart';
 import 'package:fluxdo/widgets/content/discourse_html_content/image_utils.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../support/svg_test_server.dart';
 
@@ -61,7 +62,7 @@ Widget _list(
   ScrollController? controller,
   bool reverse = false,
   Widget Function(String url)? build,
-}) => MaterialApp(
+}) => AppWindow(
   home: Center(
     child: SizedBox(
       height: 160,
@@ -264,8 +265,8 @@ void main() {
     final outer = ScrollController();
     addTearDown(outer.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             height: 400,
             child: ListView(
@@ -276,7 +277,7 @@ void main() {
                 Builder(
                   builder: (context) => buildImageCarousel(
                     context: context,
-                    theme: Theme.of(context),
+                    theme: FluxTheme.of(context),
                     images: [
                       for (final url in urls)
                         GridImageData(src: url, fullSrc: url),

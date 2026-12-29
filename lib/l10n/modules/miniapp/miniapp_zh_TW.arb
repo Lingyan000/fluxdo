@@ -50,7 +50,7 @@
   "miniApp_launchPreparing": "正在為你準備應用",
   "miniApp_launchFailed": "這次未能開啟應用",
   "miniApp_permissionChoice": "請根據上方用途選擇是否允許",
-  "miniApp_pullSetting": "下拉開啟應用廣場",
+  "miniApp_pullSetting": "在首頁繼續下拉開啟應用廣場",
   "miniApp_pullSettingDescription": "首頁深拉進入應用廣場；關閉後僅下拉重新整理，仍可從「我的」進入",
   "miniApp_contentLabel": "微應用",
   "miniApp_contentHint": "開啟即可使用，收起後可繼續閱讀話題",

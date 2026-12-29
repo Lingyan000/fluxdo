@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/shortcut_binding.dart';
@@ -106,7 +107,7 @@ class ShortcutKeyCap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final borderRadius = context.shapes.borderRadius(7);
     final textColor = theme.brightness == Brightness.dark
         ? const Color(0xFFF5F5F5)

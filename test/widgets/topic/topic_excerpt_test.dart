@@ -1,6 +1,9 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -73,10 +76,9 @@ void main() {
       discourseServiceProvider.overrideWithValue(api),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
         locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
@@ -85,7 +87,7 @@ void main() {
           ),
           child: child!,
         ),
-        home: Scaffold(body: SingleChildScrollView(child: child)),
+        home: FluxScaffold(body: SingleChildScrollView(child: child)),
       ),
     ),
   );
@@ -326,11 +328,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PaintedTopicCard), findsOneWidget);
     expect(find.byType(TopicExpandableExcerpt), findsNothing);
+    final bar = find.byType(FluxPageBar);
+    final blur = find.descendant(
+      of: bar,
+      matching: find.byType(BackdropFilter),
+    );
+    expect(blur, findsNothing);
+    expect(
+      tester.getTopLeft(find.byType(PaintedTopicCard)).dy,
+      greaterThan(tester.getBottomLeft(bar).dy),
+    );
     for (final label in ['显示摘要', '显示图片', '允许额外请求']) {
       final toggle = find.widgetWithText(SettingsSwitchTile, label);
       await revealSetting(tester, toggle);
       expect(tester.widget<SettingsSwitchTile>(toggle).value, isFalse);
     }
+    expect(blur, findsOneWidget);
     final display = find.widgetWithText(SettingsSwitchTile, '显示摘要');
     await revealSetting(tester, display);
     await tester.pumpAndSettle();
@@ -375,7 +388,7 @@ void main() {
     expect(find.textContaining('服务器负载'), findsOneWidget);
     expect(tester.widget<SettingsSwitchTile>(toggle).value, isFalse);
     expect(savedValue(), isFalse);
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '取消'));
     await tester.pumpAndSettle();
     expect(savedValue(), isFalse);
 
@@ -383,12 +396,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(savedValue(), isFalse);
 
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '确认开启'));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '确认开启'));
     await tester.pumpAndSettle();
     expect(savedValue(), isTrue);
     expect(tester.widget<SettingsSwitchTile>(toggle).value, isTrue);
@@ -397,12 +410,12 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(savedValue(), isFalse);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('开启额外请求？'), findsOneWidget);
     expect(savedValue(), isFalse);
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, '取消'));
     await tester.pumpAndSettle();
   });
 }

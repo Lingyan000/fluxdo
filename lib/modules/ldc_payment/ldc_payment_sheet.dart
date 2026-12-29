@@ -1,8 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/ldc_payment_service.dart';
@@ -18,8 +19,7 @@ Future<Map<String, Object?>?> showLdcPaymentSheet(
   LdcBiometricPayment? biometrics,
 }) => AppBottomSheet.show<Map<String, Object?>>(
   context: context,
-  style: AppSheetStyle.card,
-  showDragHandle: true,
+  style: FluxSheetVariant.card,
   showCloseButton: false,
   isDismissible: false,
   contentPadding: EdgeInsets.zero,
@@ -318,7 +318,7 @@ class _PaymentContentState extends State<_PaymentContent> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l = context.l10n;
     final order = _order;
     final showKeyboard =
@@ -336,11 +336,11 @@ class _PaymentContentState extends State<_PaymentContent> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: SizedBox(
-            height: kToolbarHeight,
+            height: FluxPageBar.standardHeight,
             child: NavigationToolbar(
               centerMiddle: true,
-              leading: IconButton(
-                tooltip: _submitted ? l.common_close : l.common_cancel,
+              leading: FluxIconButton(
+                label: _submitted ? l.common_close : l.common_cancel,
                 onPressed: _paying ? null : _close,
                 icon: AppIcon(AppIcons.close),
               ),
@@ -348,10 +348,11 @@ class _PaymentContentState extends State<_PaymentContent> {
                 l.metaverse_nativePayTitle,
                 textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium,
+                style: FluxBarTheme.titleOf(context),
               ),
               trailing: canSwitchAuthentication
-                  ? TextButton(
+                  ? FluxButton(
+                      variant: FluxButtonVariant.plain,
                       key: const ValueKey('ldc-switch-authentication'),
                       onPressed: _paying
                           ? null
@@ -383,7 +384,7 @@ class _PaymentContentState extends State<_PaymentContent> {
                   if (_loading)
                     const Padding(
                       padding: EdgeInsets.all(32),
-                      child: Center(child: LoadingSpinner()),
+                      child: Center(child: FluxSpinner()),
                     )
                   else if (order != null) ...[
                     Text(
@@ -416,7 +417,7 @@ class _PaymentContentState extends State<_PaymentContent> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    const Divider(height: 1),
+                    const FluxDivider(height: 1),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Row(
@@ -449,7 +450,7 @@ class _PaymentContentState extends State<_PaymentContent> {
                         child: Text(l.metaverse_nativePasswordSetup),
                       ),
                     if (!_submitted && !_useBiometric)
-                      PinInput(
+                      FluxPinInput(
                         controller: _password,
                         focusNode: _passwordFocus,
                         keyboardType: TextInputType.none,
@@ -461,7 +462,7 @@ class _PaymentContentState extends State<_PaymentContent> {
                         statusIcon: _passwordPaymentPending &&
                                 !MediaQuery.disableAnimationsOf(context) &&
                                 !MediaQuery.reduceMotionOf(context)
-                            ? const LoadingSpinner(size: 18)
+                            ? const FluxSpinner(size: 18)
                             : null,
                         textInputAction: _needsPassword
                             ? TextInputAction.next
@@ -471,7 +472,7 @@ class _PaymentContentState extends State<_PaymentContent> {
                     if (_needsPassword)
                       Padding(
                         padding: const EdgeInsets.only(top: 16),
-                        child: PinInput(
+                        child: FluxPinInput(
                           controller: _confirmation,
                           focusNode: _confirmationFocus,
                           keyboardType: TextInputType.none,
@@ -517,11 +518,11 @@ class _PaymentContentState extends State<_PaymentContent> {
                       !_submitted &&
                       !_needsPassword) ...[
                     if (_biometricAvailable && !_biometricEnabled)
-                      CheckboxListTile(
+                      FluxCheckboxRow(
                         value: _rememberBiometric,
                         contentPadding: EdgeInsets.zero,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        title: Tooltip(
+                        controlPosition: FluxControlPosition.leading,
+                        title: FluxTooltip(
                           message: l.ldc_biometricNote,
                           child: Text(l.ldc_biometricEnable),
                         ),
@@ -529,14 +530,15 @@ class _PaymentContentState extends State<_PaymentContent> {
                         onChanged: _paying
                             ? null
                             : (value) => setState(
-                                () => _rememberBiometric = value ?? false,
+                                () => _rememberBiometric = value,
                               ),
                       ),
                     if (_biometricEnabled)
                       Wrap(
                         alignment: WrapAlignment.center,
                         children: [
-                          TextButton(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: _paying ? null : _disableBiometrics,
                             child: Text(l.ldc_biometricDisable),
                           ),
@@ -585,17 +587,17 @@ class _PaymentContentState extends State<_PaymentContent> {
   Widget _primaryAction(BuildContext context) {
     final l = context.l10n;
     if (_submitted) {
-      return FilledButton(
+      return FluxButton(
         onPressed: _paying ? null : _checkResult,
         child: Text(l.metaverse_nativePayCheck),
       );
     }
     final order = _order;
     if (order == null) {
-      return FilledButton(onPressed: _load, child: Text(l.common_retry));
+      return FluxButton(onPressed: _load, child: Text(l.common_retry));
     }
     if (_needsPassword) {
-      return FilledButton(
+      return FluxButton(
         onPressed:
             _paying ||
                 _password.text.length != 6 ||
@@ -605,17 +607,17 @@ class _PaymentContentState extends State<_PaymentContent> {
         child: Text(l.metaverse_nativePasswordSave),
       );
     }
-    return FilledButton.icon(
+    return FluxButton(
       onPressed: _paying || (!_useBiometric && _password.text.length != 6)
           ? null
           : () => _pay(biometric: _useBiometric),
       icon: _paying && !_passwordPaymentPending
-          ? const LoadingSpinner(size: 18)
+          ? const FluxSpinner(size: 18)
           : AppIcon(
               _useBiometric ? AppIcons.fingerprint : AppIcons.topicClosed,
               size: 20,
             ),
-      label: Text(
+      child: Text(
         _useBiometric
             ? l.ldc_biometricPay
             : l.metaverse_nativePayConfirm(order.amount),
@@ -630,28 +632,28 @@ class _PaymentContentState extends State<_PaymentContent> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Center(child: M3eSuccessIndicator()),
+            const Center(child: FluxSuccessIndicator()),
             const SizedBox(height: 20),
             Semantics(
               liveRegion: true,
               child: Text(
                 context.l10n.metaverse_nativePaySuccess,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleLarge,
+                style: FluxTheme.of(context).textTheme.titleLarge,
               ),
             ),
             const SizedBox(height: 8),
             Text(
               '${order.amount} LDC',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.headlineMedium,
+              style: FluxTheme.of(context).textTheme.headlineMedium,
             ),
             const SizedBox(height: 12),
             Text(
               context.l10n.metaverse_nativePaySuccessMessage,
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              style: FluxTheme.of(context).textTheme.bodyMedium?.copyWith(
+                color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 24),
@@ -661,10 +663,10 @@ class _PaymentContentState extends State<_PaymentContent> {
                 child: Text(
                   _biometricNote!,
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: FluxTheme.of(context).textTheme.bodySmall,
                 ),
               ),
-            FilledButton(
+            FluxButton(
               onPressed: _paying ? null : _close,
               child: Text(context.l10n.metaverse_nativePayViewOrder),
             ),
@@ -686,8 +688,8 @@ class _PaymentKeypad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final style = TextButton.styleFrom(
+    final theme = FluxTheme.of(context);
+    final style = FluxButtonStyle.fixed(
       backgroundColor: theme.colorScheme.surface,
       foregroundColor: theme.colorScheme.onSurface,
       padding: EdgeInsets.zero,
@@ -713,9 +715,10 @@ class _PaymentKeypad extends StatelessWidget {
           itemBuilder: (context, index) {
             if (index == 9) return const SizedBox.shrink();
             if (index == 11) {
-              return Tooltip(
+              return FluxTooltip(
                 message: context.l10n.ldc_deleteDigit,
-                child: TextButton(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   key: const ValueKey('ldc-key-delete'),
                   onPressed: enabled ? onDelete : null,
                   style: style,
@@ -724,7 +727,8 @@ class _PaymentKeypad extends StatelessWidget {
               );
             }
             final digit = index == 10 ? '0' : '${index + 1}';
-            return TextButton(
+            return FluxButton(
+              variant: FluxButtonVariant.plain,
               key: ValueKey('ldc-key-$digit'),
               onPressed: enabled ? () => onDigit(digit) : null,
               style: style,

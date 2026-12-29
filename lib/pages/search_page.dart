@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../models/shortcut_binding.dart';
 import '../providers/discourse_providers.dart';
@@ -95,19 +95,23 @@ class SearchCapsuleRoute extends InteractionPageRouteBuilder<void> {
   void install() {
     super.install();
     // 首帧路由离屏测量时会把 animation 临时置为 1，取真实时钟以免跳帧。
-    const motion = Cubic(0.22, 0.48, 0.24, 1);
+    final motion = origin.capsule.dockProgress == 1
+        ? const Cubic(.36, .15, .24, 1)
+        : const Cubic(0.22, 0.48, 0.24, 1);
     progress = CurvedAnimation(
       parent: clock,
       curve: _SearchCurve(navigator!, motion),
       reverseCurve: _SearchCurve(navigator!, motion).flipped,
     );
 
-    // 内容跟在框下方进出。返回键和首页菜单共用一个位置，必须错开交接。
+    // 右侧关闭按钮等原入口淡出后再出现。
     Animation<double> phase(double start, double end) => progress.drive(
       CurveTween(curve: Interval(start, end, curve: Curves.easeInOut)),
     );
     final collapsed = origin.capsule.isIcon;
-    reveal = phase(0, collapsed ? 0.38 : 0.56);
+    reveal = origin.capsule.dockProgress == 1
+        ? progress.drive(CurveTween(curve: SearchCapsule.release))
+        : phase(0, collapsed ? 0.38 : 0.56);
     results = phase(collapsed ? 0.14 : 0.26, 1);
     back = phase(0.58, 0.94);
   }
@@ -138,7 +142,7 @@ class SearchCapsuleRoute extends InteractionPageRouteBuilder<void> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        backdrop(ColoredBox(color: Theme.of(context).scaffoldBackgroundColor)),
+        backdrop(ColoredBox(color: FluxTheme.of(context).colors.page)),
         page,
       ],
     );
@@ -214,6 +218,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
   final _scrollController = ScrollController();
+  final _resultsUnderBar = ValueNotifier(false);
 
   var _loadMoreCoordinator = LoadMoreCoordinator();
   late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
@@ -468,6 +473,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _searchController.dispose();
     _focusNode.dispose();
     _scrollController.dispose();
+    _resultsUnderBar.dispose();
     super.dispose();
   }
 
@@ -477,6 +483,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         !_scrollController.hasClients) {
       return;
     }
+    _resultsUnderBar.value = _scrollController.position.extentBefore > 0;
     final distance =
         _scrollController.position.maxScrollExtent -
         _scrollController.position.pixels;
@@ -488,6 +495,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   // 编辑时保留已提交的列表和滚动位置，删空关键词后才回到历史。
   void _onDraftChanged() {
     final value = _searchController.value;
+    // 联想列表会盖住保活的结果列表，只有原词恢复时才沿用其滚动深度。
+    _resultsUnderBar.value =
+        value.text.trim() == _currentQuery &&
+        _scrollController.hasClients &&
+        _scrollController.position.extentBefore > 0;
     if (_currentQuery?.isNotEmpty == true &&
         value.text.trim().isEmpty &&
         value.composing.isCollapsed) {
@@ -665,16 +677,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _reloadForConditionChange();
   }
 
-  Future<bool> _openFilterPanel() async {
+  Future<SearchOperator?> _openFilterPanel() async {
     final settings = ref.read(searchSettingsProvider);
     final resume = _focusNode.hasFocus;
     var applied = false;
     bool? aiChange;
     _focusNode.unfocus();
-    final action = await showAppBottomSheet<SearchFilterAction>(
+    final picked = await showAppBottomSheet<SearchOperator>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      useSafeArea: true,
+      enableDrag: false, // 交给面板统一分配展开、内容滚动和下拉关闭。
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => SearchFilterPanel(
         filter: _filter,
         aiSearchEnabled:
@@ -690,10 +704,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         hideInType: true,
       ),
     );
-    if (!mounted || applied || !(_route?.isCurrent ?? true)) return false;
-    if (action == SearchFilterAction.tips) return true;
-    if (resume) _focusNode.requestFocus();
-    return false;
+    if (!mounted || applied || !(_route?.isCurrent ?? true)) return null;
+    if (picked == null && resume) _focusNode.requestFocus();
+    return picked;
   }
 
   String get _filteredQuery =>
@@ -831,6 +844,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       }
     });
 
+    if (!isLoadMore) {
+      _resultsUnderBar.value = false;
+      // 标记为正在搜索后再回顶，避免滚动监听误触发旧列表的分页。
+      if (_scrollController.hasClients && _scrollController.offset != 0) {
+        _scrollController.jumpTo(0);
+      }
+    }
+
     try {
       final service = ref.read(discourseServiceProvider);
       final sortOrder = ref.read(searchSettingsProvider).sortOrder;
@@ -939,6 +960,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final currentRecent = ref.read(recentSearchesProvider);
     setState(() {
       _currentQuery = null;
+      _resultsUnderBar.value = false;
       _standardPosts = [];
       _allPosts = [];
       _aiPosts = [];
@@ -1036,7 +1058,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         }
       },
     );
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final selected = ref.watch(_stackProvider);
     final canShowParallel =
         widget.embeddedMaster || SearchPage.canShowParallelFor(context);
@@ -1093,8 +1115,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool get _canClose =>
       widget.onClose != null || (_route?.impliesAppBarDismissal ?? false);
 
-  Widget _buildSearchScaffold(ThemeData theme) {
+  Widget _buildSearchScaffold(FluxThemeData theme) {
     final route = _capsuleRoute;
+    final mobile = FluxAdaptive.isPortraitPhone(context);
+    final results =
+        mobile &&
+        _currentQuery != null &&
+        (_allPosts.isNotEmpty || _allUsers.isNotEmpty);
+    final material =
+        FluxBarTheme.of(context).backgroundMode ?? FluxBarBackground.blur;
+    final behind = results && material.showsContentBehind(context);
     final field = SearchCapsuleEditor(
       key: route?.origin.editorKey,
       origin: route?.origin.capsule,
@@ -1104,59 +1134,67 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       onClear: _clearSearch,
       progress: route?.progress ?? kAlwaysCompleteAnimation,
     );
-    final back = BackButton(onPressed: _closeSearch);
-    return Scaffold(
-      backgroundColor: route != null ? Colors.transparent : null,
+    return FluxScaffold(
+      backgroundColor: route != null ? FluxSwatches.transparent : null,
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(
-        forceMaterialTransparency: route != null,
-        clipBehavior: route != null ? Clip.none : null,
+      extendBodyBehindAppBar: behind,
+      appBar: FluxPageBar(
+        mode: FluxPageBarMode.search,
+        scrolledUnder: _resultsUnderBar,
+        backgroundMode: results
+            ? material
+            : route == null
+            ? FluxBarBackground.solid
+            : null,
+        backgroundColor: route != null && !results
+            ? FluxSwatches.transparent
+            : null,
+        clipBehavior: route != null ? Clip.none : Clip.hardEdge,
         automaticallyImplyLeading: false,
         toolbarHeight: SearchCapsule.editRowHeight,
-        leading: !_canClose
-            ? null
-            : route == null
-            ? back
-            : Center(
-                child: FadeTransition(opacity: route.back, child: back),
-              ),
-        titleSpacing: 0,
-        centerTitle: false,
-        title: Padding(
-          padding: EdgeInsetsDirectional.only(
-            start: _canClose ? 0 : SearchCapsule.inset,
-            end: SearchCapsule.inset,
-          ),
-          child: route == null
-              ? ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: _searchController,
-                  child: field,
-                  builder: (context, value, child) => SizedBox(
-                    height: SearchCapsule.editHeight,
-                    child: SearchCapsule(
-                      hintOpacity: value.text.isEmpty ? 1 : 0,
-                      editProgress: 1,
-                      editor: child,
-                    ),
+        leading: !mobile && _canClose
+            ? AppBackButton(onPressed: _closeSearch)
+            : null,
+        leadingOpacity: mobile ? null : route?.back,
+        actions: [
+          if (mobile && _canClose)
+            FluxIconButton(
+              icon: AppIcon(AppIcons.close),
+              label: context.l10n.common_close,
+              onPressed: _closeSearch,
+            ),
+        ],
+        actionsOpacity: mobile ? route?.back : null,
+        title: route == null
+            ? ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _searchController,
+                child: field,
+                builder: (context, value, child) => SizedBox(
+                  height: SearchCapsule.editHeight,
+                  child: SearchCapsule(
+                    hintOpacity: value.text.isEmpty ? 1 : 0,
+                    editProgress: 1,
+                    editor: child,
                   ),
-                )
-              : SearchCapsuleField(
-                  origin: route.origin,
-                  safePadding: MediaQuery.paddingOf(context),
-                  progress: route.progress,
-                  controller: _searchController,
-                  child: field,
                 ),
-        ),
+              )
+            : SearchCapsuleField(
+                origin: route.origin,
+                safePadding: MediaQuery.paddingOf(context),
+                progress: route.progress,
+                closeAtEnd: mobile,
+                controller: _searchController,
+                child: field,
+              ),
       ),
-      body: _buildSearchBody(theme),
+      body: _buildSearchBody(theme, behind: behind),
     );
   }
 
-  Widget _buildSearchBody(ThemeData theme) {
+  Widget _buildSearchBody(FluxThemeData theme, {required bool behind}) {
     final body = _currentQuery == null
         ? _buildEmptyState()
-        : _buildSearchResults(theme);
+        : _buildSearchResults(theme, behind: behind);
     final route = _capsuleRoute;
     if (route == null) return body;
     // 胶囊下缘距最终位置的实际距离。折叠入口只有横向展开，列表不额外跳动。
@@ -1302,14 +1340,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         viewed.isEmpty &&
         UiDecor.maybeOf(context)?.emptyIcon != null) {
       return _withSearchTools(
-        child: AppEmptyState(
+        child: FluxEmptyState(
           icon: AppEmptyIcon(AppIcons.magnifier),
           title: context.l10n.search_emptyHint,
         ),
       );
     }
     return _withSearchTools(
-      child: AppLoadingSwitcher(
+      child: FluxLoadingSwitcher(
         identity: ('recent_searches', username),
         loading: recentState.isInitialLoading && viewed.isEmpty,
         delay: _recentSearchesSkeletonDelay,
@@ -1324,14 +1362,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               if (hasRecent) ...[
                 SearchSectionTitle(
                   context.l10n.search_recentSearches,
-                  trailing: Tooltip(
+                  trailing: FluxTooltip(
                     message: context.l10n.search_clearHistory,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: Theme.of(context)
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
+                      style: FluxButtonStyle.fixed(
+                        foregroundColor: FluxTheme.of(context)
                             .colorScheme
                             .onSurfaceVariant,
-                        textStyle: Theme.of(context).textTheme.labelMedium
+                        textStyle: FluxTheme.of(context).textTheme.labelMedium
                             ?.copyWith(fontSize: 13),
                         minimumSize: const Size(44, 44),
                         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1410,7 +1449,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       leading: AppIcon(
         AppIcons.history,
         size: 20,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
         semanticLabel: context.l10n.search_recentSearches,
       ),
       title: match == null
@@ -1428,16 +1467,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ),
       onTap: () => _runRecentSearch(query),
-      trailing: IconButton(
-        tooltip: context.l10n.common_edit,
+      trailing: FluxIconButton(
+        label: context.l10n.common_edit,
         icon: AppIcon(AppIcons.useSearchTerm, size: 18),
         onPressed: () => _editQuery(SearchQuery(query).withoutOrder),
       ),
     );
   }
 
-  Widget _buildSearchResults(ThemeData theme) {
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+  Widget _buildSearchResults(FluxThemeData theme, {required bool behind}) {
+    final keyboardInset = FluxAdaptive.isPortraitPhone(context)
+        ? 0.0
+        : MediaQuery.viewInsetsOf(context).bottom;
     final loading = _isSearching && _allPosts.isEmpty && _allUsers.isEmpty;
     final blockedUsernames = ref.watch(
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
@@ -1471,14 +1512,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           children: [
             Flexible(
               flex: 3,
-              child: AppDropdown<SearchSortOrder>(
+              child: FluxDropdown<SearchSortOrder>(
                 tooltip: context.l10n.search_sortLabel,
                 value: settings.sortOrder,
                 compact: true,
                 items: SearchSortOrder.values
                     .map(
-                      (order) =>
-                          AppDropdownItem(value: order, label: order.label),
+                      (order) => FluxDropdownItem(
+                        value: order,
+                        label: order.label(context.l10n),
+                      ),
                     )
                     .toList(),
                 onChanged: _onSortChanged,
@@ -1526,7 +1569,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
 
     final cardWidth = topicCardWidthFor(context);
-    final listPadding = EdgeInsets.fromLTRB(12, 4, 12, 16 + keyboardInset);
+    final top = behind
+        ? MediaQuery.paddingOf(context).top + SearchCapsule.editRowHeight
+        : 0.0;
+    final listPadding = EdgeInsets.fromLTRB(
+      12,
+      4 + top,
+      12,
+      16 + keyboardInset,
+    );
     final enableLongPress = ref.watch(
       preferencesProvider.select((p) => p.longPressPreview),
     );
@@ -1615,11 +1666,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildNoResults(double keyboardInset) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final waiting = _isSearchingAi && _shouldTriggerAiSearch();
     return Padding(
       padding: EdgeInsets.only(bottom: keyboardInset),
-      child: AppEmptyState(
+      child: FluxEmptyState(
         icon: AppEmptyIcon(AppIcons.searchEmpty),
         title: context.l10n.search_noResults,
         message: waiting ? null : context.l10n.search_tryOtherKeywords,
@@ -1628,7 +1679,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ? Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  LoadingSpinner(size: 16, color: theme.colorScheme.tertiary),
+                  FluxSpinner(size: 16, color: theme.colorScheme.tertiary),
                   const SizedBox(width: 8),
                   Text(
                     context.l10n.search_aiSearching,
@@ -1638,7 +1689,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   ),
                 ],
               )
-            : TextButton(
+            : FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _filter.isNotEmpty ? _clearAllFilters : _clearSearch,
                 child: Text(
                   _filter.isNotEmpty
@@ -1651,7 +1703,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildSectionHeader(String title, int count, bool hasMore) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       children: [
         Text(
@@ -1674,11 +1726,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
 /// 首次显现的轻柔淡入包装（不滞留旧骨架，尊重系统减弱动效偏好）
 class _FadeInSection extends StatelessWidget {
-  const _FadeInSection({
-    super.key,
-    required this.animate,
-    required this.child,
-  });
+  const _FadeInSection({super.key, required this.animate, required this.child});
 
   final bool animate;
   final Widget child;
@@ -1709,12 +1757,12 @@ class _SearchUserCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return Card(
+    return FluxCard(
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(12),

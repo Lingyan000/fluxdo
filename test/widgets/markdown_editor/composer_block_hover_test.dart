@@ -1,10 +1,11 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_block_hover.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_chrome.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   group('ComposerBlockHover 转场缩放与局部坐标对齐', () {
@@ -30,9 +31,9 @@ void main() {
       final navigatorKey = GlobalKey<NavigatorState>();
 
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.expand()),
+          home: const FluxScaffold(body: SizedBox.expand()),
         ),
       );
 
@@ -40,7 +41,7 @@ void main() {
       // 且桌面端正文首帧 autofocus 立即触发把手定位。
       navigatorKey.currentState!.push<void>(
         ModalComposerPageRoute(
-          builder: (_) => Scaffold(
+          builder: (_) => FluxScaffold(
             body: ComposerReadingGutter(
               leading: ComposerBlockHover.gutterFor(1200, desktop: true),
               trailing: ComposerBlockHover.gutterFor(1200, desktop: true),
@@ -138,10 +139,10 @@ void main() {
       final actions = FluxdoEditorContentActions();
 
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: Transform.scale(
             scale: 0.92,
-            child: Scaffold(
+            child: FluxScaffold(
               body: ComposerReadingGutter(
                 leading: ComposerBlockHover.gutterFor(1200, desktop: true),
                 trailing: ComposerBlockHover.gutterFor(1200, desktop: true),

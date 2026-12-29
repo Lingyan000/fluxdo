@@ -1,10 +1,8 @@
-import 'package:common_ui/common_ui.dart'
-    show AppDropdownFormField, AppDropdownItem;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart' show serializeLocalDate;
 import 'package:fluxdo_render/fluxdo_render.dart' show PluginBlockNode;
-import 'package:m3e_ui/m3e_ui.dart' show M3eSwitchListTile;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/s.dart';
@@ -349,14 +347,14 @@ class _ElementDialogState extends State<_ElementDialog> {
       ValueChanged<String> change,
     ) => Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: AppDropdownFormField<String>(
+      child: FluxDropdownFormField<String>(
         initialValue: value,
-        decoration: InputDecoration(labelText: title),
+        label: title,
         items: [
           for (final entry in options.entries)
-            AppDropdownItem(value: entry.key, label: entry.value),
+            FluxDropdownItem(value: entry.key, label: entry.value),
           if (!options.containsKey(value))
-            AppDropdownItem(value: value, label: value),
+            FluxDropdownItem(value: value, label: value),
         ],
         onChanged: (next) {
           if (next != null) setState(() => change(next));
@@ -364,14 +362,14 @@ class _ElementDialogState extends State<_ElementDialog> {
       ),
     );
     Widget count(TextEditingController controller, String label) => Expanded(
-      child: TextField(
+      child: FluxTextField(
         controller: controller,
         keyboardType: TextInputType.number,
         enabled: _body.text.trim().isEmpty,
-        decoration: InputDecoration(labelText: label),
+        decoration: FluxInputDecoration(labelText: label),
       ),
     );
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(title),
       content: SizedBox(
         width: 360,
@@ -389,13 +387,13 @@ class _ElementDialogState extends State<_ElementDialog> {
                   ],
                 ),
               if (field != null)
-                TextField(
+                FluxTextField(
                   controller: _value,
                   autofocus: element != ComposerElement.calendar,
                   onChanged: (_) {
                     if (_error != null) setState(() => _error = null);
                   },
-                  decoration: InputDecoration(labelText: field),
+                  decoration: FluxInputDecoration(labelText: field),
                 ),
               if (element == ComposerElement.calendar) ...[
                 choice(
@@ -410,7 +408,7 @@ class _ElementDialogState extends State<_ElementDialog> {
                   calendarViews(s),
                   (v) => _view = v,
                 ),
-                M3eSwitchListTile(
+                FluxSwitchRow(
                   title: Text(s.editor_calendarWeekends),
                   value: _weekends,
                   onChanged: (value) => setState(() => _weekends = value),
@@ -428,16 +426,16 @@ class _ElementDialogState extends State<_ElementDialog> {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
                       s.editor_calendarReplyHint,
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: FluxTheme.of(context).textTheme.bodySmall,
                     ),
                   ),
               ],
               if (element == ComposerElement.wrap)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: TextField(
+                  child: FluxTextField(
                     controller: _attributes,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: s.editor_wrapAttributes,
                     ),
                   ),
@@ -450,17 +448,17 @@ class _ElementDialogState extends State<_ElementDialog> {
                 ])
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: TextField(
+                    child: FluxTextField(
                       controller: controller,
                       keyboardType: controller == _accept
                           ? null
                           : TextInputType.number,
-                      decoration: InputDecoration(labelText: label),
+                      decoration: FluxInputDecoration(labelText: label),
                     ),
                   ),
               if (element != ComposerElement.calendar) ...[
                 if (field != null || table) const SizedBox(height: 12),
-                TextField(
+                FluxTextField(
                   controller: _body,
                   autofocus: field == null && !table,
                   minLines: element == ComposerElement.inlineMath ? 1 : 3,
@@ -470,7 +468,7 @@ class _ElementDialogState extends State<_ElementDialog> {
                     _ => 8,
                   },
                   onChanged: table || math ? (_) => setState(() {}) : null,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: table
                         ? s.editor_tablePaste
                         : math
@@ -500,27 +498,28 @@ class _ElementDialogState extends State<_ElementDialog> {
                   ),
                 ),
               if (option != null)
-                CheckboxListTile(
+                FluxCheckboxRow(
                   title: Text(option),
                   value: _option,
-                  onChanged: (v) => setState(() => _option = v ?? false),
+                  onChanged: (v) => setState(() => _option = v),
                   contentPadding: EdgeInsets.zero,
                 ),
               if (_error != null)
                 Text(
                   _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(color: FluxTheme.of(context).colorScheme.error),
                 ),
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(s.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: _submit,
           child: Text(
             widget.saveToPost ? s.editor_calendarSavePost : s.common_confirm,
@@ -581,7 +580,7 @@ class _DiagramDialogState extends State<_DiagramDialog> {
   Widget build(BuildContext context) {
     final s = context.l10n;
     final text = _body.text;
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(widget.element.label(s)),
       content: SizedBox(
         width: 520,
@@ -591,14 +590,12 @@ class _DiagramDialogState extends State<_DiagramDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_graphviz) ...[
-                AppDropdownFormField<String>(
+                FluxDropdownFormField<String>(
                   initialValue: _engine,
-                  decoration: InputDecoration(
-                    labelText: s.editor_diagramEngine,
-                  ),
+                  label: s.editor_diagramEngine,
                   items: [
                     for (final engine in DiagramRenderer.graphvizEngines)
-                      AppDropdownItem(value: engine, label: engine),
+                      FluxDropdownItem(value: engine, label: engine),
                   ],
                   onChanged: (engine) {
                     if (engine != null) setState(() => _engine = engine);
@@ -606,7 +603,7 @@ class _DiagramDialogState extends State<_DiagramDialog> {
                 ),
                 const SizedBox(height: 12),
               ],
-              TextField(
+              FluxTextField(
                 controller: _body,
                 autofocus: true,
                 minLines: 5,
@@ -615,10 +612,10 @@ class _DiagramDialogState extends State<_DiagramDialog> {
                 enableSuggestions: false,
                 smartDashesType: SmartDashesType.disabled,
                 smartQuotesType: SmartQuotesType.disabled,
-                style: Theme.of(context).textTheme.bodyMedium
+                style: FluxTheme.of(context).textTheme.bodyMedium
                     ?.copyWith(fontFamily: 'monospace'),
                 onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(hintText: s.editor_diagramSource),
+                decoration: FluxInputDecoration(hintText: s.editor_diagramSource),
               ),
               const SizedBox(height: 12),
               DiagramPreview(
@@ -631,11 +628,12 @@ class _DiagramDialogState extends State<_DiagramDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(s.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: text.trim().isEmpty ? null : _submit,
           child: Text(s.common_confirm),
         ),

@@ -1,0 +1,24 @@
+# package: dynamic_color
+# base-version: 2.1.0
+# description: 保留跨平台调色板与强调色通道，由宿主生成配色。
+diff --git a/lib/dynamic_color.dart b/lib/dynamic_color.dart
+--- a/lib/dynamic_color.dart
++++ b/lib/dynamic_color.dart
+@@ -1,6 +1,3 @@
+ library dynamic_color;
+ 
+-export 'src/corepalette_to_colorscheme.dart';
+-export 'src/dynamic_color_builder.dart';
+ export 'src/dynamic_color_plugin.dart';
+-export 'src/harmonization.dart';
+diff --git a/pubspec.yaml b/pubspec.yaml
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -19,7 +19,6 @@
+   flutter:
+     sdk: flutter
+   material_color_utilities: ^0.13.0
+-  material_ui: ^1.0.0
+ 
+ dev_dependencies:
+   flutter_lints: ">=4.0.0 <7.0.0"

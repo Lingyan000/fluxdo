@@ -1,12 +1,17 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/browser_tabs.dart';
 import 'package:fluxdo/widgets/browser/browser_page_route.dart';
 
 void main() {
+  final modes = ValueVariant<PredictiveBackMode>(
+    PredictiveBackMode.values.where((mode) => mode.isEnabled).toSet(),
+  );
   testWidgets('浏览器普通进入、关闭与应用导航一致，底栏恢复后关闭仍沿用普通导航', (tester) async {
+    final mode = modes.currentValue!;
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
@@ -14,22 +19,24 @@ void main() {
     const pageKey = ValueKey('destination');
     const backgroundKey = ValueKey('background');
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
-        theme: ThemeData(
+        theme: FluxThemeData.standard(
           platform: TargetPlatform.android,
-          pageTransitionsTheme: const PageTransitionsTheme(
+          extensions: [AppRouteTransitions(
             builders: {
               TargetPlatform.android:
-                  PredictiveBackCupertinoPageTransitionsBuilder(),
+                  PredictiveBackCupertinoPageTransitionsBuilder(
+                    predictiveBackMode: mode,
+                  ),
             },
-          ),
+          )],
         ),
-        home: const Scaffold(key: backgroundKey),
+        home: const FluxScaffold(key: backgroundKey),
       ),
     );
-    Widget page(BuildContext _) => const Scaffold(key: pageKey);
-    final normal = MaterialPageRoute<void>(builder: page);
+    Widget page(BuildContext _) => const FluxScaffold(key: pageKey);
+    final normal = InteractionPageRoute<void>(builder: page);
     navigator.currentState!.push(normal);
     final normalDuration = normal.transitionDuration;
     await tester.pump();
@@ -58,7 +65,6 @@ void main() {
       normalBackground,
     );
     await tester.pumpAndSettle();
-    // 恢复完成后取消预测返回，必须继续水平回弹，不能重新进入底栏展开动画。
     Future<void> sendBack(String method, [double? progress]) =>
         tester.binding.defaultBinaryMessenger.handlePlatformMessage(
           'flutter/backgesture',
@@ -76,6 +82,33 @@ void main() {
           ),
           (_) {},
         );
+
+    Future<Rect> cancelPredictiveBack() async {
+      final page = find.byKey(pageKey);
+      final full = tester.getRect(page);
+      await sendBack('startBackGesture', 0);
+      await sendBack('updateBackGestureProgress', .5);
+      await tester.pump();
+      expect(tester.getRect(page).left, greaterThan(0));
+      await sendBack('cancelBackGesture');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final cancelling = tester.getRect(page);
+      expect(cancelling.left, greaterThan(0));
+      if (mode == PredictiveBackMode.nativeCard) {
+        expect(cancelling.width, lessThan(full.width));
+        expect(cancelling.height, lessThan(full.height));
+      } else {
+        expect(cancelling.top, 0);
+        expect(cancelling.size, full.size);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getRect(page), full);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+      return cancelling;
+    }
+
+    final normalCancel = await cancelPredictiveBack();
     navigator.currentState!.pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
@@ -97,19 +130,8 @@ void main() {
     expect(expanding.width, closeTo(390, .001));
     expect(expanding.height, closeTo(844, .001));
     await tester.pumpAndSettle();
-    await sendBack('startBackGesture', 0);
-    await sendBack('updateBackGestureProgress', .5);
-    await tester.pump();
-    expect(tester.getRect(find.byKey(pageKey)).left, greaterThan(0));
-    await sendBack('cancelBackGesture');
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    final cancelling = tester.getRect(find.byKey(pageKey));
-    expect(cancelling.top, 0);
-    expect(cancelling.left, greaterThan(0));
-    expect(cancelling.size, const Size(390, 844));
-    await tester.pumpAndSettle();
-    expect(tester.getRect(find.byKey(pageKey)).left, 0);
+    // 恢复完成后应与普通打开的浏览器按相同模式回弹，不能再次播放底栏展开动画。
+    expect(await cancelPredictiveBack(), normalCancel);
     navigator.currentState!.pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
@@ -136,5 +158,5 @@ void main() {
     await tester.pumpAndSettle();
     await tab.close();
     expect(tester.takeException(), isNull);
-  });
+  }, variant: modes);
 }

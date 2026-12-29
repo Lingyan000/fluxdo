@@ -15,18 +15,18 @@ enum SearchSortOrder {
   final String? value;
   const SearchSortOrder(this.value);
 
-  String get label {
+  String label(AppLocalizations l10n) {
     switch (this) {
       case SearchSortOrder.relevance:
-        return S.current.search_sortRelevance;
+        return l10n.search_sortRelevance;
       case SearchSortOrder.latest:
-        return S.current.search_sortLatest;
+        return l10n.search_sortLatest;
       case SearchSortOrder.likes:
-        return S.current.search_sortLikes;
+        return l10n.search_sortLikes;
       case SearchSortOrder.views:
-        return S.current.search_sortViews;
+        return l10n.search_sortViews;
       case SearchSortOrder.latestTopic:
-        return S.current.search_sortLatestTopic;
+        return l10n.search_sortLatestTopic;
     }
   }
 }

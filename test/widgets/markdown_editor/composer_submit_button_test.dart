@@ -1,5 +1,9 @@
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import '../../support/flux_ui_finders.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_submit_button.dart';
 
@@ -8,8 +12,8 @@ void main() {
     testWidgets('紧凑按钮只缩小外观，保留48px点击范围 compact=$compact', (tester) async {
       var calls = 0;
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: ComposerSubmitButton(
                 label: '发送',
@@ -25,7 +29,7 @@ void main() {
       expect(tester.getSize(button), const Size.square(48));
       expect(
         tester.getSize(
-          find.descendant(of: button, matching: find.byType(Material)),
+          findFluxButtonFace(button),
         ),
         Size.square(compact ? 36 : 40),
       );
@@ -42,14 +46,14 @@ void main() {
       var calls = 0;
       late StateSetter update;
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: StatefulBuilder(
             builder: (context, setState) {
               update = setState;
               return MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(disableAnimations: reduced),
-                child: Scaffold(
+                child: FluxScaffold(
                   body: Center(
                     child: ComposerSubmitButton(
                       label: '发送',
@@ -71,14 +75,14 @@ void main() {
       final flight = find.byKey(const ValueKey('composer-submit-flight'));
       expect(
         tester.getSize(
-          find.descendant(of: button, matching: find.byType(Material)),
+          findFluxButtonFace(button),
         ),
         const Size.square(40),
       );
       await tester.tap(button);
       expect(calls, 1, reason: '请求立即开始，不等待起飞动画');
       await tester.pump();
-      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(tester.widget<FluxButton>(button).onPressed, isNull);
       expect(tester.getRect(button), bounds);
       if (reduced) {
         expect(flight, findsNothing);
@@ -95,10 +99,10 @@ void main() {
       expect(calls, 1);
       await tester.pump(const Duration(milliseconds: 300));
       expect(flight, findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(FluxCircularProgress), findsOneWidget);
       update(() => busy = false);
       await tester.pump();
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(FluxCircularProgress), findsNothing);
       expect(
         find.byWidgetPredicate(
           (w) => w is AppIcon && w.icon == AppIcons.paperPlane,
@@ -117,7 +121,7 @@ void main() {
     late StateSetter update;
     var busy = false;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: StatefulBuilder(
           builder: (context, setState) {
             update = setState;
@@ -134,15 +138,15 @@ void main() {
     update(() => busy = true);
     await tester.pump();
     expect(find.byKey(const ValueKey('composer-submit-flight')), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(FluxCircularProgress), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('没有进入提交状态时不播放起飞', (tester) async {
     var calls = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: ComposerSubmitButton(
               label: '发送',
@@ -155,10 +159,10 @@ void main() {
     );
     final flight = find.byKey(const ValueKey('composer-submit-flight'));
     final before = tester.getRect(flight);
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled));
     await tester.pump(const Duration(milliseconds: 140));
     expect(calls, 1);
     expect(tester.getRect(flight), before);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(FluxCircularProgress), findsNothing);
   });
 }

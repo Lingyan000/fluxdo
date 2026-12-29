@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/hero_visibility_controller.dart';
 import 'package:fluxdo/widgets/content/discourse_html_content/builders/image_carousel_builder.dart';
@@ -47,15 +49,15 @@ void main() {
   }) async {
     const src = 'https://example.com/a.png';
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: SizedBox(
               width: slotWidth,
               child: Builder(
                 builder: (context) => buildImageCarousel(
                   context: context,
-                  theme: Theme.of(context),
+                  theme: FluxTheme.of(context),
                   images: [
                     GridImageData(
                       src: src,

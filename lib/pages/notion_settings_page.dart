@@ -1,15 +1,16 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart'
-    show
-        showInteractionDialog,
-        UiShapesContext,
-        UiEmphasisContext;
+    show UiShapesContext, showInteractionDialog;
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_section_header.dart';
+import '../widgets/settings/settings_segment_row.dart';
+import '../widgets/settings/settings_tiles.dart';
 import '../l10n/s.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../providers/notion_config_provider.dart';
@@ -18,8 +19,6 @@ import '../services/notion/notion_client.dart';
 import '../services/notion/notion_config.dart';
 import '../services/notion/notion_sync_service.dart';
 import '../services/toast_service.dart';
-
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../theme/app_colors.dart';
 
@@ -142,7 +141,8 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   Future<void> _detectTokenFromClipboard() async {
     final data = await Clipboard.getData('text/plain');
     final text = data?.text?.trim() ?? '';
-    final match = RegExp(r'(?:ntn_|secret_)[A-Za-z0-9_-]{16,}').firstMatch(text);
+    final match = RegExp(r'(?:ntn_|secret_)[A-Za-z0-9_-]{16,}')
+        .firstMatch(text);
     if (match == null) {
       ToastService.showError(S.current.cloudBookmark_clipboardNoToken);
       return;
@@ -249,7 +249,8 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
     final controller = TextEditingController();
     final result = await showInteractionDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
+        scrollable: true,
         title: Text(S.current.notion_pickParentPage),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -257,13 +258,13 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           children: [
             Text(
               S.current.notion_pickParentPageHint,
-              style: Theme.of(ctx).textTheme.bodySmall,
+              style: FluxTheme.of(ctx).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            TextField(
+            FluxTextField(
               controller: controller,
               autofocus: true,
-              decoration: const InputDecoration(
+              decoration: const FluxInputDecoration(
                 labelText: 'Parent Page ID',
                 hintText: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
               ),
@@ -271,11 +272,12 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           ],
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: Text(S.current.common_confirm),
           ),
@@ -288,32 +290,28 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cfg = ref.watch(notionConfigProvider);
     _ensureInitialFromConfig(cfg);
     // 已完整配置且没有点"编辑"时,把步骤折叠成一行徽标。
     final showSteps = !cfg.isComplete || _editing;
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
 
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: context.l10n.notion_title,
-        actions: [
-          if (cfg.isComplete)
-            TextButton.icon(
-              icon: AppIcon(AppIcons.linkOff, size: 16),
-              onPressed: _testing ? null : _disconnect,
-              label: Text(context.l10n.notion_disconnect),
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+    return SettingsScaffold(
+      title: context.l10n.notion_title,
+      actions: [
+        if (cfg.isComplete)
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            icon: AppIcon(AppIcons.linkOff, size: 16),
+            onPressed: _testing ? null : _disconnect,
+            child: Text(context.l10n.notion_disconnect),
+          ),
+      ],
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 32),
         children: [
-          // 顶部说明
-          _Header(),
-          const SizedBox(height: 20),
-
           if (cfg.isComplete && _needsUpgrade == true) ...[
             _UpgradeBanner(
               upgrading: _upgrading,
@@ -325,74 +323,47 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           if (!showSteps) ...[
             _ConfiguredBanner(onEdit: () => setState(() => _editing = true)),
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: ShapeDecoration(
-                color: theme.colorScheme.primaryContainer.withValues(
-                  alpha: 0.4,
-                ),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(14),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.l10n.cloudBookmark_readyToMigrateTitle,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    context.l10n.cloudBookmark_readyToMigrateDesc,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    onPressed: _testing
-                        ? null
-                        : () async {
-                            setState(() => _testing = true);
-                            try {
-                              final report = await ref
-                                  .read(cloudBookmarksProvider.notifier)
-                                  .syncAllWithNotion();
-                              if (mounted) {
-                                ToastService.showSuccess(
-                                  S.current.bookmarkSync_notionSyncSuccess(
-                                    report.pulled,
-                                    report.pushed,
-                                    report.totalActive,
-                                  ),
-                                );
-                              }
-                            } catch (e) {
-                              if (mounted) {
-                                ToastService.showError(
-                                  S.current.notion_syncFailed(
-                                    formatBookmarkErrorMessage(e),
-                                  ),
-                                );
-                              }
-                            } finally {
-                              if (mounted) setState(() => _testing = false);
-                            }
-                          },
-                    icon: _testing
-                        ? const LoadingSpinner(size: 16)
-                        : AppIcon(AppIcons.sync, size: 18),
-                    label: Text(context.l10n.bookmarkSync_syncWithLocal),
-                  ),
-                ],
-              ),
+            FluxButton(
+              onPressed: _testing
+                  ? null
+                  : () async {
+                      setState(() => _testing = true);
+                      try {
+                        final report = await ref
+                            .read(cloudBookmarksProvider.notifier)
+                            .syncAllWithNotion();
+                        if (mounted) {
+                          ToastService.showSuccess(
+                            S.current.bookmarkSync_notionSyncSuccess(
+                              report.pulled,
+                              report.pushed,
+                              report.totalActive,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ToastService.showError(
+                            S.current.notion_syncFailed(
+                              formatBookmarkErrorMessage(e),
+                            ),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _testing = false);
+                      }
+                    },
+              icon: _testing
+                  ? const FluxSpinner(size: 16)
+                  : AppIcon(AppIcons.sync, size: 18),
+              child: Text(context.l10n.bookmarkSync_syncWithLocal),
             ),
+            const SizedBox(height: 6),
+            SettingsSectionNote(context.l10n.cloudBookmark_readyToMigrateDesc),
           ] else ...[
-            // Step 1: Token（快速识别剪贴板 + 手动填写）
+            SettingsSectionNote(context.l10n.notion_subtitle),
+            SizedBox(height: gap),
+            // 令牌安全提示放在令牌输入框下方。
             _StepCard(
               index: 1,
               title: context.l10n.notion_step1Title,
@@ -406,38 +377,40 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    OutlinedButton.icon(
+                    FluxButton(
+                      variant: FluxButtonVariant.outlined,
                       icon: AppIcon(AppIcons.openInNew, size: 16),
                       onPressed: _openIntegrationsPage,
-                      label: Text(context.l10n.notion_openIntegrationsPage),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      style: FluxButtonStyle.fixed(
+                        density: FluxDensity.compact,
                       ),
+                      child: Text(context.l10n.notion_openIntegrationsPage),
                     ),
-                    FilledButton.tonalIcon(
+                    FluxButton(
+                      variant: FluxButtonVariant.tonal,
                       icon: AppIcon(AppIcons.clipboardGo, size: 16),
                       onPressed: (_testing || _scanning)
                           ? null
                           : _detectTokenFromClipboard,
-                      label: Text(
-                        context.l10n.cloudBookmark_pasteFromClipboard,
+                      style: FluxButtonStyle.fixed(
+                        density: FluxDensity.compact,
                       ),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      child: Text(
+                        context.l10n.cloudBookmark_pasteFromClipboard,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                TextField(
+                FluxTextField(
                   controller: _tokenController,
                   obscureText: _obscureToken,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: context.l10n.notion_tokenSection,
                     hintText: 'ntn_ / secret_xxxxxxxxxxxxxxxx',
-                    suffixIcon: IconButton(
+                    suffixIcon: FluxIconButton(
                       icon: AppIcon(
                         _obscureToken
                             ? AppIcons.visibilityOff
@@ -451,9 +424,11 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
+            SettingsSectionNote(context.l10n.notion_tokenSecurityNote),
+            SizedBox(height: gap),
 
-            // Step 2: Database（自动扫描选库/选父页一键建库 + 支持贴完整 URL）
+            // 自动扫描选库或选父页建库，也支持粘贴完整 URL。
             _StepCard(
               index: 2,
               title: context.l10n.notion_step2Title,
@@ -465,29 +440,34 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FilledButton.tonalIcon(
+                    FluxButton(
+                      variant: FluxButtonVariant.tonal,
                       icon: _scanning
                           ? const SizedBox(
                               width: 14,
                               height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: FluxCircularProgress(
+                                size: 36,
+                                strokeWidth: 2,
+                              ),
                             )
                           : AppIcon(AppIcons.magnifier, size: 16),
                       onPressed: (_testing || _scanning)
                           ? null
                           : _scanAccessibleResources,
-                      label: Text(context.l10n.cloudBookmark_scanResources),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      style: FluxButtonStyle.fixed(
+                        density: FluxDensity.compact,
                       ),
+                      child: Text(context.l10n.cloudBookmark_scanResources),
                     ),
-                    OutlinedButton.icon(
+                    FluxButton(
+                      variant: FluxButtonVariant.outlined,
                       icon: AppIcon(AppIcons.assistant, size: 16),
                       onPressed: _testing ? null : _createTemplateDatabase,
-                      label: Text(context.l10n.notion_createTemplateDb),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      style: FluxButtonStyle.fixed(
+                        density: FluxDensity.compact,
                       ),
+                      child: Text(context.l10n.notion_createTemplateDb),
                     ),
                   ],
                 ),
@@ -496,15 +476,15 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   ..._buildScannedPickers(theme, _scannedObjects!),
                 ],
                 const SizedBox(height: 12),
-                TextField(
+                FluxTextField(
                   controller: _databaseIdController,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: context.l10n.notion_databaseSection,
                     hintText: context.l10n.cloudBookmark_pasteUrlOrId,
-                    suffixIcon: IconButton(
-                      tooltip: context.l10n.common_paste,
+                    suffixIcon: FluxIconButton(
+                      label: context.l10n.common_paste,
                       icon: AppIcon(AppIcons.clipboard, size: 18),
                       onPressed: () async {
                         final data = await Clipboard.getData('text/plain');
@@ -519,9 +499,8 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: gap),
 
-            // Step 3: Save + test
             _StepCard(
               index: 3,
               title: context.l10n.notion_step3Title,
@@ -531,14 +510,15 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
-                  child: FilledButton.icon(
+                  child: FluxButton(
                     icon: _testing
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(
+                            child: FluxCircularProgress(
+                              size: 36,
                               strokeWidth: 2,
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                             ),
                           )
                         : AppIcon(AppIcons.checkCircle, size: 18),
@@ -551,36 +531,26 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                               setState(() => _editing = false);
                             }
                           },
-                    label: Text(context.l10n.notion_saveAndTest),
-                    style: FilledButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
+                    child: Text(context.l10n.notion_saveAndTest),
                   ),
                 ),
               ],
             ),
           ],
 
-          // Sync options
           if (cfg.isComplete) ...[
-            const SizedBox(height: 24),
-            _SectionTitle(context.l10n.notion_syncOptions),
+            SizedBox(height: gap),
+            SettingsSectionHeader(title: context.l10n.notion_syncOptions),
             const SizedBox(height: 8),
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
-                M3eSwitchListTile(
-                  title: Text(
-                    context.l10n.cloudBookmark_followOfficialBookmark,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  subtitle: Text(
-                    context.l10n.cloudBookmark_followOfficialBookmarkDesc,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                SettingsSwitchTile(
+                  title: context.l10n.cloudBookmark_followOfficialBookmark,
+                  description:
+                      context.l10n.cloudBookmark_followOfficialBookmarkDesc,
                   value: cfg.autoSyncOnBookmark,
                   onChanged: (v) {
                     ref
@@ -588,19 +558,10 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                         .update(cfg.copyWith(autoSyncOnBookmark: v));
                   },
                 ),
-                M3eSwitchListTile(
-                  title: Text(
-                    context.l10n.cloudBookmark_syncContentOnBookmark,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  subtitle: Text(
-                    context.l10n.cloudBookmark_syncContentOnBookmarkDesc,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                SettingsSwitchTile(
+                  title: context.l10n.cloudBookmark_syncContentOnBookmark,
+                  description:
+                      context.l10n.cloudBookmark_syncContentOnBookmarkDesc,
                   value: cfg.syncContentOnBookmark,
                   onChanged: (v) {
                     ref
@@ -608,78 +569,44 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                         .update(cfg.copyWith(syncContentOnBookmark: v));
                   },
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        context.l10n.notion_syncScope,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w500,
-                        ),
+                SettingsSegmentRow(
+                  label: context.l10n.notion_syncScope,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: FluxSegmentedControl<NotionSyncScope>(
+                    items: [
+                      FluxSegment(
+                        value: NotionSyncScope.firstPostOnly,
+                        label: context.l10n.export_firstPostOnly,
                       ),
-                      const SizedBox(height: 8),
-                      M3eButtonGroup<NotionSyncScope>(
-                        items: [
-                          M3eButtonGroupItem(
-                            value: NotionSyncScope.firstPostOnly,
-                            label: Text(context.l10n.export_firstPostOnly),
-                          ),
-                          M3eButtonGroupItem(
-                            value: NotionSyncScope.allPosts,
-                            label: Text(context.l10n.common_all),
-                          ),
-                        ],
-                        selected: cfg.syncScope,
-                        onSelected: (scope) => ref
-                            .read(notionConfigProvider.notifier)
-                            .update(cfg.copyWith(syncScope: scope)),
+                      FluxSegment(
+                        value: NotionSyncScope.allPosts,
+                        label: context.l10n.common_all,
                       ),
                     ],
+                    selected: cfg.syncScope,
+                    onSelected: (scope) => ref
+                        .read(notionConfigProvider.notifier)
+                        .update(cfg.copyWith(syncScope: scope)),
                   ),
                 ),
               ],
             ),
           ],
 
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: ShapeDecoration(
-              color: theme.colorScheme.surfaceContainerLow,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(10),
-              ),
-            ),
-            child: Row(
-              children: [
-                AppIcon(
-                  AppIcons.topicClosed,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    context.l10n.notion_tokenSecurityNote,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 11,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          if (!showSteps) ...[
+            SizedBox(height: gap),
+            SettingsSectionNote(context.l10n.notion_tokenSecurityNote),
+          ],
         ],
       ),
     );
   }
 
   List<Widget> _buildScannedPickers(
-    ThemeData theme,
+    FluxThemeData theme,
     List<NotionAccessibleObject> objects,
   ) {
     final databases = objects.where((o) => o.isDatabase).toList();
@@ -698,7 +625,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           runSpacing: 6,
           children: [
             for (final db in databases)
-              ActionChip(
+              FluxActionChip(
                 avatar: AppIcon(
                   db.hasBookmarkSchema
                       ? AppIcons.checkCircle
@@ -725,7 +652,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
           runSpacing: 6,
           children: [
             for (final page in pages.take(12))
-              ActionChip(
+              FluxActionChip(
                 avatar: AppIcon(AppIcons.plusCircle, size: 16),
                 label: Text(page.title),
                 onPressed: _testing
@@ -748,7 +675,7 @@ class _UpgradeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final accent = context.appColors.amber.shade700;
     return Container(
       padding: const EdgeInsets.all(14),
@@ -788,26 +715,27 @@ class _UpgradeBanner extends StatelessWidget {
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.icon(
+            child: FluxButton(
               icon: upgrading
                   ? const SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(
+                      child: FluxCircularProgress(
+                        size: 36,
                         strokeWidth: 2,
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                       ),
                     )
                   : AppIcon(AppIcons.lightning, size: 16),
               onPressed: upgrading ? null : onUpgrade,
-              label: Text(context.l10n.notion_upgradeAction),
-              style: FilledButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 backgroundColor: accent,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 10,
                 ),
               ),
+              child: Text(context.l10n.notion_upgradeAction),
             ),
           ),
         ],
@@ -825,7 +753,7 @@ class _ConfiguredBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
       decoration: ShapeDecoration(
@@ -862,69 +790,11 @@ class _ConfiguredBanner extends StatelessWidget {
               ),
             ),
           ),
-          TextButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             icon: AppIcon(AppIcons.compose, size: 16),
             onPressed: onEdit,
-            label: Text(context.l10n.notion_editConfig),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-      decoration: ShapeDecoration(
-        gradient: LinearGradient(
-          colors: [
-            theme.colorScheme.primary.withValues(alpha: 0.12),
-            theme.colorScheme.primary.withValues(alpha: 0.04),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(14),
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: ShapeDecoration(
-              color: context.emphasis.accent.withValues(alpha: 0.16),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(10),
-              ),
-            ),
-            child: AppIcon(AppIcons.sync, color: context.emphasis.accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  context.l10n.notion_title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  context.l10n.notion_subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+            child: Text(context.l10n.notion_editConfig),
           ),
         ],
       ),
@@ -950,7 +820,7 @@ class _StepCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
       decoration: ShapeDecoration(
@@ -1016,26 +886,6 @@ class _StepCard extends StatelessWidget {
           ),
           ...children,
         ],
-      ),
-    );
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Text(
-        text,
-        style: theme.textTheme.titleSmall?.copyWith(
-          color: theme.colorScheme.onSurface,
-          fontWeight: FontWeight.w600,
-        ),
       ),
     );
   }

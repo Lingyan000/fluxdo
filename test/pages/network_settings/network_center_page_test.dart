@@ -2,10 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -24,7 +25,9 @@ import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/core/net_core_transport_error.dart';
 import 'package:fluxdo/services/network/core/network_health_monitor.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
+import 'package:fluxdo/services/network/system_proxy_service.dart';
 import 'package:fluxdo/settings/definitions/network_defs.dart';
+import 'package:fluxdo/settings/settings_renderer.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/festival_calendar.dart';
 import 'package:fluxdo/theme/scene/theme_scene.dart';
@@ -44,20 +47,17 @@ void main() {
     await NetCoreService.instance.dnsCache();
   });
 
-  testWidgets('NetworkSettingsPage 回归 SettingsGroupPage，状态唯一且支持搜索定位', (
-    tester,
-  ) async {
+  testWidgets('搜索进入高级网络设置直接定位，连接与诊断项目只索引一次', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: const NetworkSettingsPage(highlightId: 'forceHttp3'),
           ),
         ),
@@ -66,19 +66,38 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(SettingsGroupPage), findsOneWidget);
-    // highlightId: 'forceHttp3' 已自动把页面滚到高级区的 ProtocolAdvancedCard
-    expect(find.byType(ProtocolAdvancedCard), findsOneWidget);
-    expect(find.byType(EngineCard, skipOffstage: false), findsOneWidget);
+    expect(find.byType(ProtocolAdvancedCard).hitTestable(), findsOneWidget);
+    expect(find.byType(EngineCard), findsNothing);
 
     final context = tester.element(find.byType(NetworkSettingsPage));
-    final groups = buildNetworkGroups(context);
-    expect(groups.first.title, isEmpty);
-    expect(groups[1].title, context.l10n.networkSettings_optimization);
-    expect(groups[1].items.map((item) => item.id), [
-      'edgeSelect',
-      'vpnAutoToggle',
+    final groups = buildNetworkGroups(context, NetworkSection.connection);
+    expect(groups.map((group) => group.title), [
+      context.l10n.networkSettings_proxy,
+      context.l10n.networkSettings_optimization,
+      context.l10n.networkHub_webviewChannelGroup,
+      '',
     ]);
-    expect(groups[2].title, context.l10n.networkSettings_advanced);
+    expect(groups.map((group) => group.items.map((item) => item.id)), [
+      ['doh', 'httpProxy'],
+      ['edgeSelect', 'vpnAutoToggle'],
+      [
+        'webviewCompatibility',
+        'webviewAutoFallback',
+        if (NetworkSettingsService.supportsWebViewSiteTunnel) 'webviewChannel',
+        'network.verification',
+      ],
+      ['network.advanced'],
+    ]);
+    final compatibility = groups[2].items.first;
+    expect(compatibility.matchesQuery('WebView'), isTrue);
+    expect(
+      compatibility.matchesQuery(context.l10n.networkSettings_repeatedCheck),
+      isTrue,
+    );
+    expect(
+      find.bySemanticsLabel(context.l10n.networkSettings_advanced),
+      findsOneWidget,
+    );
     final searchItems = buildNetworkSearchGroups(context)
         .expand((g) => g.items);
     final searchIds = searchItems.map((i) => i.id).toSet();
@@ -97,7 +116,9 @@ void main() {
       searchIds,
       containsAll([
         'doh',
-        'webviewChannel',
+        'webviewCompatibility',
+        'webviewAutoFallback',
+        if (NetworkSettingsService.supportsWebViewSiteTunnel) 'webviewChannel',
         'httpProxy',
         'fingerprintPreset',
         'engine',
@@ -109,6 +130,7 @@ void main() {
         'forceHttp3',
         'networkDiagnostics',
         'networkConnections',
+        'networkDnsCache',
         'debugTools',
         'erudaConsole',
       ]),
@@ -126,11 +148,10 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: const NetworkSettingsPage(highlightId: 'ipPreference'),
           ),
         ),
@@ -164,30 +185,54 @@ void main() {
     }
   });
 
-  testWidgets('全局搜索命中 DoH 时自动高亮拓扑图内 DNS 节点块', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-        child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navigatorKey,
-            locale: const Locale('zh'),
-            supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: const NetworkSettingsPage(highlightId: 'doh'),
+  for (final id in [
+    'doh',
+    'httpProxy',
+    'webviewCompatibility',
+    'webviewAutoFallback',
+    if (NetworkSettingsService.supportsWebViewSiteTunnel) 'webviewChannel',
+    'fingerprintPreset',
+    'networkDiagnostics',
+    'networkConnections',
+    'networkDnsCache',
+    'erudaConsole',
+    'forceDisableMultipartUpload',
+    'cfVerify',
+  ]) {
+    testWidgets('全局搜索 $id 直接定位到列表中的设置项，不打开连接详情', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 440);
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: TranslationProvider(
+            child: AppWindow(
+              navigatorKey: navigatorKey,
+              locale: const Locale('zh'),
+              supportedLocales: AppLocaleUtils.supportedLocales,
+              home: NetworkSettingsPage(highlightId: id),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-    final overview = tester.widget<NetworkConnectionOverview>(
-      find.byType(NetworkConnectionOverview),
-    );
-    expect(overview.highlightedNodeId, 'dns');
-    await tester.pump(const Duration(seconds: 3));
-  });
+      );
+      await tester.pumpAndSettle();
+      final row = find.byWidgetPredicate(
+        (w) => w is SettingsRenderer && w.model.id == id,
+      );
+      expect(row.hitTestable(), findsOneWidget);
+      expect(find.byType(NetworkConnectionOverview), findsNothing);
+      expect(
+        tester
+            .widget<SettingsGroupPage>(find.byType(SettingsGroupPage))
+            .highlightId,
+        id,
+      );
+      await tester.pump(const Duration(seconds: 3));
+    });
+  }
 
   testWidgets('EngineCard 出口 IP 不一致提示条优先推荐开启共用出口，已开启时降级推荐兼容模式', (tester) async {
     final settings = NetworkSettingsService.instance;
@@ -215,12 +260,11 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: const Scaffold(
+          home: const FluxScaffold(
             body: SingleChildScrollView(child: EngineCard()),
           ),
         ),
@@ -281,33 +325,37 @@ void main() {
       ),
     );
 
-    await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          navigatorKey: navigatorKey,
-          locale: const Locale('zh'),
-          supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: const NetworkDiagnosticsPage(),
+    try {
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: AppWindow(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            home: const NetworkDiagnosticsPage(),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    final context = tester.element(find.byType(NetworkDiagnosticsPage));
-    await tester.tap(find.text(context.l10n.networkTools_runCheck));
-    await tester.pumpAndSettle();
+      final context = tester.element(find.byType(NetworkDiagnosticsPage));
+      await tester.tap(find.text(context.l10n.networkTools_runCheck));
+      await tester.pumpAndSettle();
 
-    expect(find.text('212.107.30.206'), findsOneWidget);
-    expect(find.text('104.28.198.12'), findsOneWidget);
+      expect(find.text('212.107.30.206'), findsOneWidget);
+      expect(find.text('104.28.198.12'), findsOneWidget);
 
-    await tester.tap(find.byTooltip(context.l10n.networkTools_copySanitized));
-    await tester.pump();
-    expect(copiedText, isNotNull);
-    expect(copiedText, contains('ipHash'));
-    expect(copiedText, contains('[ExitTrace]'));
-    expect(copiedText, isNot(contains('212.107.30.206')));
-    expect(copiedText, isNot(contains('104.28.198.12')));
+      await tester.tap(find.byTooltip(context.l10n.networkTools_copySanitized));
+      await tester.pump();
+      expect(copiedText, isNotNull);
+      expect(copiedText, contains('ipHash'));
+      expect(copiedText, contains('[ExitTrace]'));
+      expect(copiedText, isNot(contains('212.107.30.206')));
+      expect(copiedText, isNot(contains('104.28.198.12')));
+    } finally {
+      // Windows 诊断页会启动代理轮询，需在测试框架检查定时器之前取消。
+      SystemProxyService.instance.resetForTest();
+    }
   });
 
   testWidgets('从首页进入连接页使用全宽雪景，切换搜索和明暗主题时状态栏保持可读', (tester) async {
@@ -337,8 +385,8 @@ void main() {
       FestivalCalendar.setAll(const []);
     });
     final state = ThemeState(
-      mode: ThemeMode.system,
-      seedColor: Colors.blue,
+      mode: FluxThemeMode.system,
+      seedColor: FluxSwatches.blue,
       debugFestivalId: winter.id,
     );
     final colors = ThemeResolver.resolve(
@@ -348,7 +396,7 @@ void main() {
       seed: state.effectiveSeedColor,
       variant: state.schemeVariant,
     );
-    ThemeData theme(bool dark) => buildAppTheme(
+    FluxThemeData theme(bool dark) => buildAppTheme(
       dark ? colors.dark : colors.light,
       dark ? colors.darkColors : colors.lightColors,
       state.effectiveShapes,
@@ -362,14 +410,14 @@ void main() {
     addTearDown(home.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: nav,
           theme: theme(false),
           darkTheme: theme(true),
           builder: (context, child) => PageBackgroundScope(
             backgroundBuilder: (context) => ThemeSceneBackground(
               scene: state.pageScene!,
-              scheme: Theme.of(context).colorScheme,
+              scheme: FluxTheme.of(context).colorScheme,
             ),
             transparentContent: state.transparentContent,
             child: child!,
@@ -410,7 +458,7 @@ void main() {
     void checkBar(Brightness brightness) {
       expect(views(), [ThemeSceneView.panorama]);
       final overlay = SystemChrome.latestStyle!;
-      expect(overlay.statusBarColor, Colors.transparent);
+      expect(overlay.statusBarColor, FluxSwatches.transparent);
       expect(overlay.statusBarBrightness, brightness);
       expect(
         overlay.statusBarIconBrightness,
@@ -422,7 +470,7 @@ void main() {
     final context = tester.element(find.byType(NetworkConnectionsPage));
     await tester.tap(find.byTooltip(context.l10n.networkCenter_connSearchHint));
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(FluxTextField), findsOneWidget);
     checkBar(Brightness.light);
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
@@ -502,11 +550,10 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: const NetworkConnectionsPage(),
           ),
         ),
@@ -561,7 +608,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(context.l10n.networkCenter_connSearchHint));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '2606:4700');
+    await tester.enterText(find.byType(FluxTextField), '2606:4700');
     await tester.pumpAndSettle();
     expect(find.text('/latest.json'), findsOneWidget);
     expect(find.text('/topics/timings'), findsNothing);

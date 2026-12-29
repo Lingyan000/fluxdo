@@ -21,7 +21,7 @@ ProviderContainer _containerWithPreferences(SharedPreferences prefs) {
 }
 
 void main() {
-  test('首页悬浮刷新按钮默认关闭，不受其他悬浮设置影响', () async {
+  test('首页快捷刷新默认关闭，不受底栏和滚动设置影响', () async {
     final container = await _createContainer(
       initialValues: {
         'pref_bottom_nav_floating': true,

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,6 +15,7 @@ import '../common/icon_glyph_span.dart';
 import '../common/morphing_dialog_anchor.dart';
 import '../topic/painted_topic_card.dart';
 import '../topic/topic_card.dart';
+import '../topic/topic_card_appearance.dart';
 import '../topic/topic_card_layout.dart';
 import '../topic/topic_card_prewarmer.dart';
 import '../topic/topic_item_builder.dart'
@@ -35,7 +37,7 @@ TopicCardLayout obtainSearchPostLayout(
     identity: 'search:${post.id}',
     post: post,
     width: width,
-    theme: Theme.of(context),
+    theme: FluxTheme.of(context),
     category: categoryId == null ? null : categoryMap?[categoryId],
     emojiUrlOf: topicCardEmojiUrlResolver,
     statsAvailableWidth: width - 64,
@@ -66,7 +68,7 @@ class SearchPostPrewarmScope extends ConsumerWidget {
       items: posts,
       signature: (
         identityHashCode(posts),
-        TopicCardLayout.themeSignature(Theme.of(context)),
+        TopicCardLayout.themeSignature(FluxTheme.of(context)),
         style,
         width,
         identityHashCode(categoryMap),
@@ -101,8 +103,11 @@ class SearchPostCard extends ConsumerWidget {
     final layout = kUsePaintedTopicCard
         ? obtainSearchPostLayout(context, post, categoryMap, width: width)
         : null;
+    final appearance =
+        layout?.appearance ?? TopicCardAppearance.of(FluxTheme.of(context));
     final card = MorphingDialogAnchor(
       enabled: onLongPress != null,
+      bottomGap: appearance.gap,
       builder: (cardContext) {
         final longPress = onLongPress == null
             ? null
@@ -131,7 +136,7 @@ class SearchPostCard extends ConsumerWidget {
     VoidCallback? longPress,
   ) {
     final hit = post.topic;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final headline = post.topicTitleHeadline;
     final postsCount = hit?.postsCount ?? 0;
     return TopicCard(
@@ -223,7 +228,7 @@ class SearchPostCard extends ConsumerWidget {
   }
 
   List<InlineSpan> _highlightSpans(BuildContext context, String html) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     return [
       for (final (text, highlighted) in parseSearchHighlights(html))
         if (highlighted)

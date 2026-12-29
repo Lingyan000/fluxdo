@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../models/user.dart';
 import '../providers/discourse_providers.dart';
@@ -76,7 +76,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final ownFollowing =
         widget.isFollowing &&
         ref.watch(currentUserProvider).value?.username.toLowerCase() ==
@@ -84,40 +84,46 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
     final legacyUsers = ownFollowing
         ? ref.watch(followingFeedMigrationProvider).users
         : const <String>[];
+    final hasUsers = _users?.isNotEmpty ?? false;
 
-    final list = Scaffold(
-      appBar: AppBar(
+    final list = FluxScaffold(
+      appBar: FluxPageBar(
+        // 旧名单入口固定在顶栏与列表之间，此时列表不会经过顶栏下方。
+        backgroundMode: legacyUsers.isEmpty ? null : FluxBarBackground.solid,
         title: Text(
           widget.isFollowing
               ? context.l10n.followList_following
               : context.l10n.followList_followers,
         ),
       ),
-      body: Column(
+      scrollBody: (topInset) => Column(
         children: [
+          if (_isLoading || _error != null || !hasUsers)
+            SizedBox(height: topInset),
           if (legacyUsers.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () =>
                       showFollowingFeedLegacyUsers(context, legacyUsers),
                   icon: AppIcon(AppIcons.history),
-                  label: Text(context.l10n.followingFeed_legacyUsers),
+                  child: Text(context.l10n.followingFeed_legacyUsers),
                 ),
               ),
             ),
           Expanded(
             child: _isLoading
-                ? const Center(child: LoadingSpinner())
+                ? const Center(child: FluxSpinner())
                 : _error != null
                 ? ErrorView(
                     error: _error!,
                     stackTrace: _errorStack,
                     onRetry: _loadUsers,
                   )
-                : _users == null || _users!.isEmpty
+                : !hasUsers
                 ? Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -135,17 +141,18 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                       ],
                     ),
                   )
-                : M3eRefreshIndicator(
+                : FluxRefreshIndicator(
+                    edgeOffset: topInset,
                     onRefresh: _loadUsers,
                     child: ListView.builder(
-                      padding: const EdgeInsets.all(16),
+                      padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
                       itemCount: _users!.length,
                       itemBuilder: (context, index) {
                         final user = _users![index];
-                        return Card(
+                        return FluxCard(
                           margin: const EdgeInsets.only(bottom: 12),
                           clipBehavior: Clip.antiAlias,
-                          child: ListTile(
+                          child: FluxListRow(
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 8,

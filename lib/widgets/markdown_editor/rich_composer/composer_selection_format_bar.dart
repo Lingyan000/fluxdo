@@ -10,9 +10,10 @@ library;
 import 'dart:math' show max, min;
 
 import 'package:common_ui/common_ui.dart'
-    show UiEmphasisContext, UiShapesContext;
+    show UiShapesContext;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../composer_object_surface.dart';
@@ -43,7 +44,7 @@ SelectionFormatBarLayout computeSelectionFormatBarLayout({
   double barHeight = 42.0,
   double gap = 8.0,
   double horizontalMargin = 12.0,
-  double topSafeInset = kToolbarHeight,
+  double topSafeInset = FluxPageBar.standardHeight,
 }) {
   final effectiveMargin = min(horizontalMargin, screenSize.width / 2);
   final minTop = max(8.0, viewPadding.top + 8.0);
@@ -83,7 +84,7 @@ class ComposerSelectionFormatBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final selectedEmphasis = context.emphasis.selected;
 
@@ -110,11 +111,11 @@ class ComposerSelectionFormatBar extends StatelessWidget {
           active ? selectedEmphasis : colors.onSurfaceVariant,
         ),
       );
-      return IconButton(
+      return FluxIconButton(
         key: ValueKey('selection-format-${tool.id}'),
-        tooltip:
+        label:
             '${tool.title(context.l10n)}${composerShortcutHint(tool.id) ?? ''}',
-        isSelected: active,
+        selected: active,
         style: style,
         onPressed: enabled
             ? () {

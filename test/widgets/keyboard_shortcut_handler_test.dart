@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,7 +91,7 @@ class _ShortcutTextFieldHostState
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: TextField(autofocus: true));
+    return const FluxScaffold(body: FluxTextField(autofocus: true));
   }
 }
 
@@ -108,7 +110,7 @@ Future<void> _pumpShortcutHost(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: KeyboardShortcutHandler(
         navigatorKey: navigatorKey,
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           home: _ShortcutTextFieldHost(
             kind: kind,
@@ -149,7 +151,7 @@ void main() {
     );
 
     // 模拟不合规输入法:组字中（composing 区间有效）Esc 被原样放行到框架
-    await tester.showKeyboard(find.byType(TextField));
+    await tester.showKeyboard(find.byType(FluxTextField));
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
         text: 'nihao',
@@ -207,7 +209,7 @@ void main() {
 
     // 焦点/活跃面板切到左栏列表——master 侧没有注册 closeOverlay,
     // Esc 应回退命中 detail 的关闭回调(关掉右栏);导航动作不回退。
-    final element = tester.element(find.byType(TextField));
+    final element = tester.element(find.byType(FluxTextField));
     final container = ProviderScope.containerOf(element, listen: false);
     container.read(activePaneProvider.notifier).state = ActivePane.master;
 

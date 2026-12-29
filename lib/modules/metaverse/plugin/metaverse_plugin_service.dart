@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart' show PluginOperationCancelled;
 
@@ -165,7 +166,7 @@ class MetaversePluginCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final manifest = service.manifest;
     final plugin = ref
         .watch(metaversePluginsProvider)
@@ -174,7 +175,7 @@ class MetaversePluginCard extends ConsumerWidget {
 
     return IgnorePointer(
       ignoring: host.isProcessing,
-      child: Card(
+      child: FluxCard(
         margin: EdgeInsets.zero,
         elevation: 0,
         color: PageBackgroundScope.contentColor(
@@ -185,8 +186,8 @@ class MetaversePluginCard extends ConsumerWidget {
           borderRadius: context.shapes.borderRadius(24),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(24),
           ),
           onTap: manifest.cardPage != null &&
@@ -229,7 +230,7 @@ class MetaversePluginCard extends ConsumerWidget {
     InstalledMetaversePlugin plugin,
     MetaversePluginManifest manifest,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 8, 12),
       child: Row(
@@ -287,11 +288,8 @@ class MetaversePluginCard extends ConsumerWidget {
     WidgetRef ref,
     MetaversePluginManifest manifest,
   ) {
-    return SwipeDismissiblePopupMenuButton<String>(
+    return FluxMenuButton<String>(
       tooltip: context.l10n.common_more,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(12),
-      ),
       onSelected: (value) async {
         switch (value) {
           case 'manage':
@@ -313,21 +311,21 @@ class MetaversePluginCard extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => [
-        PopupMenuItem(value: 'manage', child: Text(context.l10n.metaverse_pluginManage)),
-        PopupMenuItem(
+        FluxMenuItem(value: 'manage', child: Text(context.l10n.metaverse_pluginManage)),
+        FluxMenuItem(
           value: 'permissions',
           child: Text(context.l10n.metaverse_permissionSettings),
         ),
         if (manifest.auth.required && service.plugin.allows(MetaversePluginPermission.serviceAccount))
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'reauthorize',
             child: Text(context.l10n.common_reAuth),
           ),
-        PopupMenuItem(
+        FluxMenuItem(
           value: 'disable',
           child: Text(context.l10n.metaverse_pluginDisable),
         ),
-        PopupMenuItem(
+        FluxMenuItem(
           value: 'remove',
           child: Text(context.l10n.common_remove),
         ),
@@ -344,7 +342,7 @@ class MetaversePluginCard extends ConsumerWidget {
     WidgetRef ref,
     InstalledMetaversePlugin plugin,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       child: Column(
@@ -374,7 +372,8 @@ class MetaversePluginCard extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 8),
-          FilledButton.tonal(
+          FluxButton(
+            variant: FluxButtonVariant.tonal,
             onPressed: () =>
                 ref.read(metaversePluginsProvider.notifier).resume(plugin.id),
             child: Text(context.l10n.metaverse_pluginResume),
@@ -397,7 +396,7 @@ class MetaversePluginCard extends ConsumerWidget {
         child: Column(
           children: [
             for (final page in manifest.pages)
-              ListTile(
+              FluxListRow(
                 dense: true,
                 title: Text(manifest.pageTitle(page, context.l10n.localeName)),
                 trailing: AppIcon(AppIcons.chevronRight),

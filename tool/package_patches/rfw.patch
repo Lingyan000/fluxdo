@@ -1,0 +1,97 @@
+# package: rfw
+# base-version: 2.0.0
+# description: 远程组件仅接入 Widgets 运行时和参数解码，控件库与图标由宿主注入。
+diff --git a/lib/rfw.dart b/lib/rfw.dart
+--- a/lib/rfw.dart
++++ b/lib/rfw.dart
+@@ -53,6 +53,5 @@
+ export 'src/flutter/argument_decoders.dart';
+ export 'src/flutter/content.dart';
+ export 'src/flutter/core_widgets.dart';
+-export 'src/flutter/material_widgets.dart';
+ export 'src/flutter/remote_widget.dart';
+ export 'src/flutter/runtime.dart';
+diff --git a/lib/src/flutter/argument_decoders.dart b/lib/src/flutter/argument_decoders.dart
+--- a/lib/src/flutter/argument_decoders.dart
++++ b/lib/src/flutter/argument_decoders.dart
+@@ -12,7 +12,7 @@
+ // ignore: unnecessary_import, see https://github.com/flutter/flutter/pull/138881
+ import 'dart:ui' show FontFeature; // TODO(ianh): https://github.com/flutter/flutter/issues/87235
+ 
+-import 'package:material_ui/material_ui.dart';
++import 'package:flutter/widgets.dart';
+ 
+ import 'runtime.dart';
+ 
+@@ -1431,40 +1431,4 @@
+     );
+   }
+ 
+-  /// Returns a [VisualDensity] from the specified string or map.
+-  ///
+-  /// If the specified value is a string, then it is interpreted as follows:
+-  ///
+-  ///  * `adaptivePlatformDensity`: returns
+-  ///    [VisualDensity.adaptivePlatformDensity] (which varies by platform).
+-  ///  * `comfortable`: returns [VisualDensity.comfortable].
+-  ///  * `compact`: returns [VisualDensity.compact].
+-  ///  * `standard`: returns [VisualDensity.standard].
+-  ///
+-  /// Otherwise, if the specified value is a map, then the keys `horizontal` and
+-  /// `vertical` (doubles) are used to create a custom [VisualDensity]. The
+-  /// specified values must be in the range given by
+-  /// [VisualDensity.minimumDensity] to [VisualDensity.maximumDensity]. Missing
+-  /// values are interpreted as zero.
+-  static VisualDensity? visualDensity(DataSource source, List<Object> key) {
+-    final String? type = source.v<String>(key);
+-    switch (type) {
+-      case 'adaptivePlatformDensity':
+-        return VisualDensity.adaptivePlatformDensity;
+-      case 'comfortable':
+-        return VisualDensity.comfortable;
+-      case 'compact':
+-        return VisualDensity.compact;
+-      case 'standard':
+-        return VisualDensity.standard;
+-      default:
+-        if (!source.isMap(key)) {
+-          return null;
+-        }
+-        return VisualDensity(
+-          horizontal: source.v<double>([...key, 'horizontal']) ?? 0.0,
+-          vertical: source.v<double>([...key, 'vertical']) ?? 0.0,
+-        );
+-    }
+-  }
+ }
+diff --git a/lib/src/flutter/core_widgets.dart b/lib/src/flutter/core_widgets.dart
+--- a/lib/src/flutter/core_widgets.dart
++++ b/lib/src/flutter/core_widgets.dart
+@@ -13,7 +13,6 @@
+ 
+ import 'package:flutter/gestures.dart' show DragStartBehavior;
+ import 'package:flutter/widgets.dart';
+-import 'package:material_ui/material_ui.dart' show Icons;
+ 
+ import 'argument_decoders.dart';
+ import 'runtime.dart';
+@@ -415,7 +414,7 @@
+ 
+   'Icon': (BuildContext context, DataSource source) {
+     return Icon(
+-      ArgumentDecoders.iconData(source, []) ?? Icons.flutter_dash,
++      ArgumentDecoders.iconData(source, []),
+       size: source.v<double>(['size']),
+       color: ArgumentDecoders.color(source, ['color']),
+       semanticLabel: source.v<String>(['semanticLabel']),
+diff --git a/pubspec.yaml b/pubspec.yaml
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -11,7 +11,6 @@
+ dependencies:
+   flutter:
+     sdk: flutter
+-  material_ui: ^1.0.0
+   meta: ^1.7.0
+ 
+ dev_dependencies:

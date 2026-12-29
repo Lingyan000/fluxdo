@@ -1,7 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../../l10n/s.dart';
 import '../../models/sticker.dart';
@@ -20,11 +20,13 @@ class StickerGroupPreviewSheet extends ConsumerStatefulWidget {
     super.key,
     required this.group,
     required this.scrollController,
+    this.topInset = 0,
     this.topicLabel,
   });
 
   final StickerGroup group;
   final ScrollController scrollController;
+  final double topInset;
 
   /// 分组所属市场分类的显示名(可选,显示在概要行)。
   final String? topicLabel;
@@ -39,7 +41,8 @@ class StickerGroupPreviewSheet extends ConsumerStatefulWidget {
       title: group.name,
       initialSize: 0.75,
       footer: _SubscribeButton(group: group),
-      bodyBuilder: (context, scrollController) => StickerGroupPreviewSheet(
+      scrollBody: (_, scrollController, topInset) => StickerGroupPreviewSheet(
+        topInset: topInset,
         group: group,
         scrollController: scrollController,
         topicLabel: topicLabel,
@@ -70,6 +73,8 @@ class _StickerGroupPreviewSheetState
     return CustomScrollView(
       controller: widget.scrollController,
       slivers: [
+        if (widget.topInset > 0)
+          PinnedHeaderSliver(child: SizedBox(height: widget.topInset)),
         SliverToBoxAdapter(child: _buildSummary(context, emojis?.length)),
         if (emojis != null)
           _buildGrid(emojis)
@@ -86,14 +91,14 @@ class _StickerGroupPreviewSheetState
         else
           const SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(child: LoadingSpinner()),
+            child: Center(child: FluxSpinner()),
           ),
       ],
     );
   }
 
   Widget _buildSummary(BuildContext context, int? loadedCount) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final count = S.current.sticker_emojiCount(
       loadedCount ?? widget.group.emojiCount,
     );
@@ -168,15 +173,16 @@ class _SubscribeButton extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: isSubscribed
-          ? OutlinedButton.icon(
+          ? FluxButton(
+              variant: FluxButtonVariant.outlined,
               onPressed: () => notifier.unsubscribe(group.id),
               icon: AppIcon(AppIcons.remove, size: 18),
-              label: Text(S.current.sticker_removeGroup),
+              child: Text(S.current.sticker_removeGroup),
             )
-          : FilledButton.icon(
+          : FluxButton(
               onPressed: () => notifier.subscribe(group),
               icon: AppIcon(AppIcons.add, size: 18),
-              label: Text(S.current.sticker_addGroupCount(count)),
+              child: Text(S.current.sticker_addGroupCount(count)),
             ),
     );
   }

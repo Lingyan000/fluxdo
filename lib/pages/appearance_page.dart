@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../l10n/s.dart';
 import '../settings/definitions/appearance_defs.dart';
@@ -23,7 +23,7 @@ class AppearancePage extends StatelessWidget {
       title: context.l10n.appearance_title,
       groupsBuilder: buildAppearanceGroups,
       highlightId: highlightId,
-      maxContentWidth: 720,
+      maxContentWidth: appearancePreviewContentWidth(context),
     );
   }
 }

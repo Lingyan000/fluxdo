@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -49,28 +50,32 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
   Widget build(BuildContext context) {
     final pendingAsync = ref.watch(pendingPostsProvider);
 
-    final list = Scaffold(
-      appBar: AppBar(title: Text(context.l10n.review_myPending)),
-      body: DesktopRefreshIndicator(
+    final list = FluxScaffold(
+      appBar: FluxPageBar(title: Text(context.l10n.review_myPending)),
+      scrollBody: (topInset) => DesktopRefreshIndicator(
+        edgeOffset: topInset,
         onRefresh: _onRefresh,
         child: pendingAsync.when(
           data: (pendingPosts) {
             if (pendingPosts.isEmpty) {
-              return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppEmptyIcon(
-                      AppIcons.pending,
-                      size: 64,
-                      color: context.appColors.grey,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.review_empty,
-                      style: TextStyle(color: context.appColors.grey),
-                    ),
-                  ],
+              return Padding(
+                padding: EdgeInsets.only(top: topInset),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AppEmptyIcon(
+                        AppIcons.pending,
+                        size: 64,
+                        color: context.appColors.grey,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        context.l10n.review_empty,
+                        style: TextStyle(color: context.appColors.grey),
+                      ),
+                    ],
+                  ),
                 ),
               );
             }
@@ -78,7 +83,7 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
             return ListView.builder(
               padding: EdgeInsets.fromLTRB(
                 12,
-                12,
+                12 + topInset,
                 12,
                 12 + MediaQuery.paddingOf(context).bottom,
               ),
@@ -96,11 +101,14 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
               },
             );
           },
-          loading: () => const _PendingListSkeleton(),
-          error: (error, stack) => ErrorView(
-            error: error,
-            stackTrace: stack,
-            onRetry: () => ref.invalidate(pendingPostsProvider),
+          loading: () => _PendingListSkeleton(topInset: topInset),
+          error: (error, stack) => Padding(
+            padding: EdgeInsets.only(top: topInset),
+            child: ErrorView(
+              error: error,
+              stackTrace: stack,
+              onRetry: () => ref.invalidate(pendingPostsProvider),
+            ),
           ),
         ),
       ),
@@ -148,17 +156,18 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
       builder: (dialogContext) {
         bool isDeleting = false;
         return StatefulBuilder(
-          builder: (dialogContext, setState) => AlertDialog(
+          builder: (dialogContext, setState) => FluxAlertDialog(
             title: Text(title),
             content: Text(content),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: isDeleting
                     ? null
                     : () => Navigator.pop(dialogContext, false),
                 child: Text(dialogContext.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: isDeleting
                     ? null
                     : () async {
@@ -181,7 +190,7 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     : Text(confirmLabel),
               ),
@@ -287,7 +296,7 @@ class _PendingPostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     final typeLabel = pending.isNewTopic
         ? context.l10n.review_typeNewTopic
@@ -296,10 +305,10 @@ class _PendingPostCard extends StatelessWidget {
         ? AppIcons.plusCircle
         : AppIcons.reply;
 
-    return Card(
+    return FluxCard(
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -395,11 +404,13 @@ class _PendingPostCard extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: onWithdraw,
                     child: Text(context.l10n.review_withdraw),
                   ),
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: onWithdrawAndEdit,
                     child: Text(context.l10n.review_withdrawAndEdit),
                   ),
@@ -415,15 +426,17 @@ class _PendingPostCard extends StatelessWidget {
 
 /// 列表骨架屏
 class _PendingListSkeleton extends StatelessWidget {
-  const _PendingListSkeleton();
+  const _PendingListSkeleton({required this.topInset});
+
+  final double topInset;
 
   @override
   Widget build(BuildContext context) {
     return Skeleton(
       child: ListView.builder(
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
         itemCount: 4,
-        itemBuilder: (context, index) => Card(
+        itemBuilder: (context, index) => FluxCard(
           margin: const EdgeInsets.only(bottom: 8),
           child: Padding(
             padding: const EdgeInsets.all(16),

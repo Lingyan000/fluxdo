@@ -10,13 +10,13 @@ class _QuickPickMotion {
   static const lead = 0.72;
   static const _peek = 0.075;
   static final _unfold = SpringSimulation(
-    M3eMotion.defaultSpatial.description,
+    FluxMotion.defaultSpatial.description,
     _peek,
     1,
     2 * _peek / ((1 - lead) * holdTime.inMilliseconds / 1000),
   );
   static final _fan = SpringSimulation(
-    M3eMotion.defaultSpatial.description,
+    FluxMotion.defaultSpatial.description,
     0,
     1,
     0,
@@ -56,7 +56,7 @@ class _QuickPickMotion {
   // 每两个相邻标题之间只有一个分界。切换中途改选时从当前分界继续，
   // 跳过多张也只收起旧卡、展开目标卡。
   static const switchTime = Duration(milliseconds: 210);
-  static final _curve = M3eMotion.defaultEffects.curveFor(switchTime);
+  static final _curve = FluxMotion.defaultEffects.curveFor(switchTime);
   final AnimationController shift;
   int _front = 0;
   List<double> _from = const [];
@@ -301,7 +301,7 @@ class _QuickPickDeck extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final right = layout.right;
     final offset = -layout.button.topLeft;
     final face = layout.face.shift(offset);
@@ -442,7 +442,7 @@ class _QuickPickSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final surface = raisedOverlayColor(colors);
     final accent = context.emphasis.selected;
@@ -472,7 +472,7 @@ class _QuickPickSurface extends StatelessWidget {
           accent,
           strength * 0.65,
         )!;
-        return Material(
+        return FluxSurface(
           key: ValueKey('read-later-quick-$topicId'),
           animationDuration: Duration.zero,
           elevation: context.themeStyle.shadows ? 5 + 6 * lift - 3 * shade : 0,
@@ -517,14 +517,14 @@ class _ReleaseHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final foreground = armed
         ? colors.onPrimaryContainer
         : colors.onInverseSurface;
     final l10n = context.l10n;
     return Center(
-      child: Material(
+      child: FluxSurface(
         animationDuration: Duration.zero,
         color: armed ? colors.primaryContainer : colors.inverseSurface,
         shape: RoundedSuperellipseBorder(
@@ -590,7 +590,7 @@ class _QuickPickCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final accent = context.emphasis.accent;
     final number = item.scrollToPostNumber;

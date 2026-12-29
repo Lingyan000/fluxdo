@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../constants.dart';
 import '../../../l10n/s.dart';
@@ -137,13 +137,14 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !_sending) widget.onBack();
       },
-      child: AppSheetScaffold(
-        style: AppSheetStyle.card,
+      child: FluxSheetScaffold(
+        style: FluxSheetVariant.card,
         title: l10n.pm_inviteParticipants,
         showCloseButton: false,
         showDragHandle: true,
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _sending ? null : widget.onBack,
             child: Text(l10n.common_cancel),
           ),
@@ -151,10 +152,10 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
         contentPadding: EdgeInsets.zero,
         footer: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: FilledButton(
+          child: FluxButton(
             onPressed: _sending || _selected.isEmpty ? null : _submit,
             child: _sending
-                ? const LoadingSpinner(size: 20)
+                ? const FluxSpinner(size: 20)
                 : Text(
                     _selected.isEmpty
                         ? l10n.pm_inviteParticipants
@@ -170,14 +171,14 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                   horizontal: 16,
                   vertical: 4,
                 ),
-                child: InputFieldShell(
-                  child: TextField(
+                child: FluxInputShell(
+                  child: FluxTextField(
                     autofocus: true,
                     enabled: !_sending,
                     onChanged: _search,
                     textInputAction: TextInputAction.search,
                     textAlignVertical: TextAlignVertical.center,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       prefixIcon: AppIcon(AppIcons.magnifier),
                       hintText: l10n.pm_recipientHint,
                       contentPadding: const EdgeInsetsDirectional.only(
@@ -201,7 +202,7 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                       for (final item in _selected.values)
                         Padding(
                           padding: const EdgeInsetsDirectional.only(end: 6),
-                          child: InputChip(
+                          child: FluxInputChip(
                             label: Text(item.mentionName),
                             onDeleted: _sending ? null : () => _toggle(item),
                           ),
@@ -226,7 +227,7 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                             .join(', '),
                       ),
                       style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                        color: FluxTheme.of(context).colorScheme.error,
                       ),
                     ),
                   ),
@@ -237,9 +238,10 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                 hasScrollBody: false,
                 child: Center(
                   child: _searching
-                      ? const LoadingSpinner(size: 24)
+                      ? const FluxSpinner(size: 24)
                       : _searchFailed
-                      ? TextButton(
+                      ? FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: () => _search(_term),
                           child: Text(l10n.common_loadFailedTapRetry),
                         )
@@ -250,7 +252,7 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                                 ? l10n.pm_inviteParticipantsHint
                                 : l10n.search_noResults,
                             textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodyMedium,
+                            style: FluxTheme.of(context).textTheme.bodyMedium,
                           ),
                         ),
                 ),
@@ -264,9 +266,9 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                   final alreadyJoined = joined.contains(key);
                   final checked = _selected.containsKey(key);
                   final user = item.user;
-                  return ListTile(
+                  return FluxListRow(
                     leading: user == null
-                        ? CircleAvatar(child: AppIcon(AppIcons.people))
+                        ? FluxAvatar(child: AppIcon(AppIcons.people))
                         : SmartAvatar(
                             radius: 20,
                             imageUrl: user.getAvatarUrl(

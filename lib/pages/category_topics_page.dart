@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,9 +10,11 @@ import '../models/category.dart';
 import '../providers/discourse_providers.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/preferences_provider.dart';
+import '../utils/color_utils.dart';
 import '../utils/load_more_coordinator.dart';
 import '../utils/pagination_helper.dart';
 import '../utils/topic_keyword_filter.dart';
+import '../widgets/common/category_tile.dart';
 import '../widgets/common/paged_list_footer.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../widgets/topic/keyword_filter_hint_bar.dart';
@@ -198,6 +201,10 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
       _isLoadMoreFailed = false;
       _error = null;
     });
+    // 筛选后会用骨架替换列表，先让顶栏收到原视口的回顶通知。
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      _scrollController.jumpTo(0);
+    }
 
     try {
       final service = ref.read(discourseServiceProvider);
@@ -496,7 +503,9 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     final result = await showAppBottomSheet<List<String>>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      useSafeArea: true,
+      enableDrag: false,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => TagSelectionSheet(
         categoryId: widget.category.id,
         availableTags: availableTags,
@@ -569,11 +578,26 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     // 高亮"正在右栏的那条":watch 本页自己的栈(旧代码误 watch 首页栈)。
     final selectedTopicId = ref.watch(_paneProvider).topicId;
     final isLoggedIn = ref.watch(currentUserProvider).value != null;
+    final category = widget.category;
+    final parent = ref
+        .watch(categoryMapProvider)
+        .value?[category.parentCategoryId];
 
-    final list = Scaffold(
-      appBar: AppBar(
-        title: Text(widget.category.name),
-        centerTitle: false,
+    final list = FluxScaffold(
+      appBar: FluxPageBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: FluxSpacing.small,
+          children: [
+            CategoryIcon(
+              category: category,
+              parentCategory: parent,
+              size: 18,
+              color: ColorUtils.category(category.color, FluxTheme.of(context)),
+            ),
+            Flexible(child: Text(category.name)),
+          ],
+        ),
         actions: [
           if (isLoggedIn)
             CategoryNotificationButton(
@@ -586,7 +610,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
               isLoading: _isUpdatingNotificationLevel,
               onChanged: _setCategoryNotificationLevel,
             ),
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.magnifier),
             onPressed: () => Navigator.push(
               context,
@@ -601,51 +625,57 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
                 ),
               ),
             ),
-            tooltip: context.l10n.common_search,
+            label: context.l10n.common_search,
           ),
+          if (isLoggedIn)
+            FluxIconButton(
+              icon: AppIcon(AppIcons.compose),
+              label: context.l10n.categoryTopics_createPost,
+              onPressed: _createTopic,
+            ),
         ],
+        bottom: SortAndTagsBar(
+          currentFilter: _currentFilter,
+          isLoggedIn: isLoggedIn,
+          onFilterChanged: _setFilter,
+          currentSubset: _currentSubset,
+          onSubsetChanged: _setSubset,
+          currentOrder: _currentOrder,
+          ascending: _ascending,
+          onOrderChanged: _setOrder,
+          onToggleAscending: _toggleAscending,
+          selectedTags: _selectedTags,
+          onTagRemoved: _removeTag,
+          onAddTag: _openTagSelection,
+        ),
       ),
-      body: Column(
-        children: [
-          // 筛选 + 排序 + 标签栏
-          SortAndTagsBar(
-            currentFilter: _currentFilter,
-            isLoggedIn: isLoggedIn,
-            onFilterChanged: _setFilter,
-            currentSubset: _currentSubset,
-            onSubsetChanged: _setSubset,
-            currentOrder: _currentOrder,
-            ascending: _ascending,
-            onOrderChanged: _setOrder,
-            onToggleAscending: _toggleAscending,
-            selectedTags: _selectedTags,
-            onTagRemoved: _removeTag,
-            onAddTag: _openTagSelection,
-            trailing: isLoggedIn
-                ? _CreateTopicButton(onPressed: _createTopic)
-                : null,
-          ),
-          // 列表
-          Expanded(child: _buildBody(selectedTopicId)),
-        ],
-      ),
+      scrollBody: _buildScrollBody(selectedTopicId),
     );
 
     return MasterDetailPaneHost(stackProvider: _paneProvider, master: list);
   }
 
-  Widget _buildBody(int? selectedTopicId) {
+  // 在页面构建时订阅话题更新，布局回调只接收顶栏的实测高度。
+  Widget Function(double) _buildScrollBody(int? selectedTopicId) {
     watchTopicUpdates(_topicUpdatesQuery);
     final updateCount = topicUpdateSnapshot.length;
     final updateOffset = updateCount > 0 || isLoadingTopicUpdates ? 1 : 0;
+    EdgeInsets listPadding(double top) =>
+        EdgeInsets.fromLTRB(12, top + 12, 12, 12);
     if (_isLoading) {
-      return const TopicListSkeleton(padding: EdgeInsets.all(12));
+      return (top) => TopicListSkeleton(padding: listPadding(top));
     }
 
-    if (_error != null) {
-      return ErrorView(error: _error!, onRetry: _loadTopics);
+    if (_error case final error?) {
+      return (top) => Padding(
+        padding: EdgeInsets.only(top: top),
+        child: ErrorView(error: error, onRetry: _loadTopics),
+      );
     }
 
+    final enableLongPress = ref.watch(
+      preferencesProvider.select((p) => p.longPressPreview),
+    );
     final keywords = ref.watch(
       preferencesProvider.select((p) => p.normalizedFilterKeywords),
     );
@@ -669,15 +699,16 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     );
     final hintOffset = (showFilterHint && hidden > 0) ? 1 : 0;
 
-    return TopicCardPrewarmScope(
+    return (top) => TopicCardPrewarmScope(
       topics: visible,
       compactPinned: true,
       child: DesktopRefreshIndicator(
         onRefresh: _loadTopics,
+        edgeOffset: top,
         child: ListView.builder(
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(12),
+          padding: listPadding(top),
           itemCount: visible.length + updateOffset + hintOffset + 1,
           itemBuilder: (context, index) {
             if (updateOffset > 0 && index == 0) {
@@ -707,7 +738,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
                         AppIcon(
                           AppIcons.inbox,
                           size: 48,
-                          color: Theme.of(context).colorScheme.outline,
+                          color: FluxTheme.of(context).colorScheme.outline,
                         ),
                         const SizedBox(height: 12),
                         Text(context.l10n.categoryTopics_empty),
@@ -728,9 +759,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
             }
 
             final topic = visible[topicIndex];
-            final enableLongPress = ref
-                .watch(preferencesProvider)
-                .longPressPreview;
 
             return buildTopicItem(
               context: context,
@@ -743,53 +771,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
               enableLongPress: enableLongPress,
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-/// 创建话题快捷按钮（紧凑 chip 样式）
-class _CreateTopicButton extends StatelessWidget {
-  final VoidCallback onPressed;
-
-  const _CreateTopicButton({required this.onPressed});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bgColor = theme.colorScheme.primaryContainer.withValues(alpha: 0.3);
-    final fgColor = theme.colorScheme.primary;
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onPressed,
-        customBorder: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(8),
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: ShapeDecoration(
-            color: bgColor,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(8),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppIcon(AppIcons.compose, size: 14, color: fgColor),
-              const SizedBox(width: 4),
-              Text(
-                context.l10n.categoryTopics_createPost,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: fgColor,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

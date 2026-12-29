@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/content/audio/audio_progress_bar.dart';
 import 'package:fluxdo/widgets/media_player/controls/media_progress_bar.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 void main() {
@@ -15,9 +16,9 @@ void main() {
               position: position,
               duration: duration,
               isPlaying: true,
-              activeColor: Colors.white,
-              trackColor: Colors.grey,
-              bufferColor: Colors.black,
+              activeColor: FluxSwatches.white,
+              trackColor: FluxSwatches.grey,
+              bufferColor: FluxSwatches.black,
               onSeek: seeks.add,
             )
           : MediaProgressBar(

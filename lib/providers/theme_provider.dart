@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -49,7 +51,7 @@ enum AccentSource {
 /// App Theme State
 class ThemeState {
   /// 主题模式：浅色 / 深色 / 跟随系统
-  final ThemeMode mode;
+  final FluxThemeMode mode;
 
   /// 当前主题 id（见 [ThemeRegistry]），与模式正交
   final String themeId;
@@ -78,12 +80,12 @@ class ThemeState {
   final Color seedColor;
 
   /// 配色风格（9 种生成风格，对任意来源的种子色生效）
-  final DynamicSchemeVariant schemeVariant;
+  final SeedVariant schemeVariant;
 
   /// 用户自定义颜色列表
   final List<Color> customColors;
 
-  /// 系统动态色原始 primary（由 DynamicColorBuilder 提供）
+  /// 系统调色板或桌面强调色对应的浅色主色。
   final Color? dynamicPrimary;
 
   /// 正文字体选择（[FontChoice] 或字体目录 id）
@@ -129,7 +131,7 @@ class ThemeState {
     this.accentSource = AccentSource.palette,
     this.paletteId = AppPalettes.defaultId,
     required this.seedColor,
-    this.schemeVariant = DynamicSchemeVariant.tonalSpot,
+    this.schemeVariant = SeedVariant.tonalSpot,
     this.customColors = const [],
     this.dynamicPrimary,
     this.bodyFont = FontChoice.follow,
@@ -181,7 +183,7 @@ class ThemeState {
       themeId == ThemeRegistry.materialId &&
       accentSource == AccentSource.palette &&
       paletteId == AppPalettes.defaultId &&
-      schemeVariant == DynamicSchemeVariant.tonalSpot &&
+      schemeVariant == SeedVariant.tonalSpot &&
       shapeOverride == null &&
       themeAccents.isEmpty;
 
@@ -266,7 +268,7 @@ class ThemeState {
   }
 
   ThemeState copyWith({
-    ThemeMode? mode,
+    FluxThemeMode? mode,
     String? themeId,
     Map<String, String>? themeAccents,
     ShapePreset? Function()? shapeOverride,
@@ -275,7 +277,7 @@ class ThemeState {
     AccentSource? accentSource,
     String? paletteId,
     Color? seedColor,
-    DynamicSchemeVariant? schemeVariant,
+    SeedVariant? schemeVariant,
     List<Color>? customColors,
     Color? dynamicPrimary,
     String? bodyFont,
@@ -481,11 +483,11 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
   static ThemeState _loadTheme(SharedPreferences prefs) {
     // ── 主题模式 ──
     final savedMode = prefs.getString(_themeModeKey);
-    ThemeMode mode = ThemeMode.system;
+    FluxThemeMode mode = FluxThemeMode.system;
     if (savedMode == 'light') {
-      mode = ThemeMode.light;
+      mode = FluxThemeMode.light;
     } else if (savedMode == 'dark') {
-      mode = ThemeMode.dark;
+      mode = FluxThemeMode.dark;
     }
 
     // ── 自定义种子色（自定义路径的唯一颜色状态） ──
@@ -531,8 +533,8 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
 
     // Load Scheme Variant
     final savedVariant = prefs.getString(_schemeVariantKey);
-    DynamicSchemeVariant schemeVariant = DynamicSchemeVariant.tonalSpot;
-    for (final v in DynamicSchemeVariant.values) {
+    SeedVariant schemeVariant = SeedVariant.tonalSpot;
+    for (final v in SeedVariant.values) {
       if (v.name == savedVariant) {
         schemeVariant = v;
         break;
@@ -597,13 +599,13 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
     );
   }
 
-  Future<void> setThemeMode(ThemeMode mode) async {
+  Future<void> setThemeMode(FluxThemeMode mode) async {
     state = state.copyWith(mode: mode);
     LaunchSplashHandoff.syncNightMode(mode);
     String value = 'system';
-    if (mode == ThemeMode.light) {
+    if (mode == FluxThemeMode.light) {
       value = 'light';
-    } else if (mode == ThemeMode.dark) {
+    } else if (mode == FluxThemeMode.dark) {
       value = 'dark';
     }
     await _prefs.setString(_themeModeKey, value);
@@ -681,7 +683,7 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
     }
   }
 
-  Future<void> setSchemeVariant(DynamicSchemeVariant variant) async {
+  Future<void> setSchemeVariant(SeedVariant variant) async {
     state = state.copyWith(schemeVariant: variant);
     await _prefs.setString(_schemeVariantKey, variant.name);
   }
@@ -739,7 +741,7 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
       themeId: ThemeRegistry.materialId,
       accentSource: AccentSource.palette,
       paletteId: AppPalettes.defaultId,
-      schemeVariant: DynamicSchemeVariant.tonalSpot,
+      schemeVariant: SeedVariant.tonalSpot,
       shapeOverride: () => null,
       themeAccents: const {},
     );

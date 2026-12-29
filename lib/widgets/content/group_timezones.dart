@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../constants.dart';
 import '../../l10n/s.dart';
@@ -19,10 +21,12 @@ class GroupTimezones extends StatefulWidget {
     required this.group,
     required this.zones,
     this.expanded = false,
+    this.topInset = 0,
   });
 
   final String group;
   final bool expanded;
+  final double topInset;
   final Map<String, List<MentionUser>> zones;
 
   @override
@@ -67,6 +71,7 @@ class _GroupTimezonesState extends State<GroupTimezones> {
     if (widget.expanded) {
       return ListView.builder(
         shrinkWrap: true,
+        padding: EdgeInsets.only(top: widget.topInset),
         itemCount: zones.length,
         itemBuilder: (_, index) => row(zones[index]),
       );
@@ -78,13 +83,18 @@ class _GroupTimezonesState extends State<GroupTimezones> {
         const SizedBox(height: 4),
         for (final zone in zones.take(_limit)) row(zone),
         if (zones.length > _limit)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => AppBottomSheet.show<void>(
               context: context,
               title: '${context.l10n.editor_timezones} · @$group',
               maxHeightFactor: .72,
-              builder: (_) =>
-                  GroupTimezones(group: group, zones: members, expanded: true),
+              scrollBuilder: (_, topInset) => GroupTimezones(
+                group: group,
+                zones: members,
+                expanded: true,
+                topInset: topInset,
+              ),
             ),
             child: Text('${context.l10n.common_viewAll} (${zones.length})'),
           ),
@@ -105,7 +115,7 @@ class _ZoneRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final secondary = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
@@ -126,7 +136,7 @@ class _ZoneRow extends StatelessWidget {
         );
       },
     );
-    return InkWell(
+    return FluxPressable(
       borderRadius: context.shapes.borderRadius(8),
       onTap: () {
         if (members.length == 1) {
@@ -254,18 +264,18 @@ class _MembersState extends State<_Members> {
         if (searchable)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: InputFieldShell(
-              child: TextField(
+            child: FluxInputShell(
+              child: FluxTextField(
                 controller: _search,
                 onChanged: _filter,
                 textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: s.group_searchMembers,
                   prefixIcon: AppIcon(AppIcons.magnifier),
                   suffixIcon: _search.text.isEmpty
                       ? null
-                      : IconButton(
-                          tooltip: s.common_clear,
+                      : FluxIconButton(
+                          label: s.common_clear,
                           onPressed: () {
                             _search.clear();
                             _filter('');
@@ -278,7 +288,7 @@ class _MembersState extends State<_Members> {
           ),
         Flexible(
           child: _matches.isEmpty
-              ? AppEmptyState(
+              ? FluxEmptyState(
                   icon: AppIcon(AppIcons.searchEmpty),
                   title: s.search_noResults,
                 )
@@ -289,7 +299,7 @@ class _MembersState extends State<_Members> {
                   itemBuilder: (context, index) {
                     final user = _matches[index];
                     final name = user.name?.trim();
-                    return ListTile(
+                    return FluxListRow(
                       leading: SmartAvatar(
                         imageUrl: user.getAvatarUrl(
                           AppConstants.baseUrl,

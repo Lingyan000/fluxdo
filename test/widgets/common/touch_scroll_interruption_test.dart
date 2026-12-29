@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Binding extends AutomatedTestWidgetsFlutterBinding
@@ -22,9 +23,9 @@ void main() {
         final horizontal = outerAxis == Axis.horizontal;
         var taps = 0;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             scrollBehavior: const DesktopScrollInteractionBehavior(),
-            home: Scaffold(
+            home: FluxScaffold(
               body: SingleChildScrollView(
                 controller: outer,
                 scrollDirection: outerAxis,
@@ -94,9 +95,9 @@ void main() {
     addTearDown(pages.dispose);
     addTearDown(list.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         scrollBehavior: const DesktopScrollInteractionBehavior(),
-        home: Scaffold(
+        home: FluxScaffold(
           body: PageView(
             controller: pages,
             children: [
@@ -106,7 +107,7 @@ void main() {
                 itemCount: 60,
                 itemBuilder: (_, i) => Text('row $i'),
               ),
-              const ColoredBox(color: Colors.blue),
+              const ColoredBox(color: FluxSwatches.blue),
             ],
           ),
         ),
@@ -140,9 +141,9 @@ void main() {
     final taps = <int>[];
     addTearDown(scroll.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         scrollBehavior: const DesktopScrollInteractionBehavior(),
-        home: Scaffold(
+        home: FluxScaffold(
           body: SingleChildScrollView(
             controller: scroll,
             child: IgnorePointer(
@@ -153,7 +154,8 @@ void main() {
                     SizedBox(
                       height: 80,
                       width: double.infinity,
-                      child: TextButton(
+                      child: FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () => taps.add(i),
                         child: Text('item $i'),
                       ),
@@ -236,9 +238,9 @@ void main() {
   testWidgets('触屏点击弹层不会停掉背后的滚动', (tester) async {
     final (scroll, taps) = await pumpList(tester);
     unawaited(
-      showDialog<void>(
-        context: tester.element(find.byType(Scaffold)),
-        builder: (_) => const AlertDialog(content: Text('dialog')),
+      showInteractionDialog<void>(
+        context: tester.element(find.byType(FluxScaffold)),
+        builder: (_) => const FluxAlertDialog(content: Text('dialog')),
       ),
     );
     await tester.pumpAndSettle();

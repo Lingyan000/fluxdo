@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -208,7 +209,7 @@ class TopicDockedComposer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxHeight =
@@ -232,10 +233,10 @@ class TopicDockedComposer extends StatelessWidget {
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 height: height,
-                child: Material(
+                child: FluxSurface(
                   color: theme.colorScheme.surface,
                   elevation: 8,
-                  shadowColor: Colors.black38,
+                  shadowColor: FluxSwatches.black38,
                   clipBehavior: Clip.antiAlias,
                   shape: RoundedSuperellipseBorder(
                     borderRadius: BorderRadius.vertical(
@@ -281,7 +282,7 @@ class TopicDockedComposer extends StatelessWidget {
   }
 
   /// 顶部手柄：拖动调整高度；最小化时显示回复对象，点击恢复
-  Widget _buildHandle(BuildContext context, ThemeData theme, double maxHeight) {
+  Widget _buildHandle(BuildContext context, FluxThemeData theme, double maxHeight) {
     final l10n = context.l10n;
     final target = controller.target;
     final minimized = controller.minimized;
@@ -341,11 +342,11 @@ class TopicDockedComposer extends StatelessWidget {
                       right: 16,
                       top: 0,
                       bottom: 0,
-                      child: Tooltip(
+                      child: FluxTooltip(
                         message: l10n.topicDetail_quickReplyCollapse,
-                        child: InkResponse(
+                        child: FluxPressable(
+                          shape: FluxTheme.of(context).shapes.circle(),
                           onTap: controller.toggleMinimized,
-                          radius: 14,
                           child: AppIcon(
                             AppIcons.chevronDown,
                             size: 18,

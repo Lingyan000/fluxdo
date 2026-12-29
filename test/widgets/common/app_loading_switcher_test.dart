@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -7,8 +8,8 @@ void main() {
     bool loading = true,
     Object identity = 'query',
     Widget? child,
-  }) => MaterialApp(
-    home: AppLoadingSwitcher(
+  }) => AppWindow(
+    home: FluxLoadingSwitcher(
       loading: loading,
       identity: identity,
       loadingBuilder: (_) => const Text('skeleton'),

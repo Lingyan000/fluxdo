@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -97,13 +97,13 @@ class TopicFilterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final c = controls;
     if (onOpenPanel != null && !showLabel) {
       final (icon, label) = c.active(context);
-      return IconButton(
+      return FluxIconButton(
         onPressed: onOpenPanel,
-        tooltip: c.hasActiveFilter
+        label: c.hasActiveFilter
             ? label
             : context.l10n.topicDetail_moreOptions,
         icon: AppIcon(
@@ -112,21 +112,22 @@ class TopicFilterButton extends StatelessWidget {
           color: c.hasActiveFilter ? context.emphasis.accent : null,
         ),
         style: c.hasActiveFilter
-            ? IconButton.styleFrom(
+            ? FluxButtonStyle.fixed(
                 backgroundColor: theme.colorScheme.primaryContainer,
               )
             : null,
-        visualDensity: VisualDensity.compact,
+        density: FluxDensity.compact,
       );
     }
     if (c.hasActiveFilter) {
       final (icon, label) = c.active(context);
       final onPressed = c.isLoading ? null : c.onCancelFilter;
       if (showLabel) {
-        return FilledButton.tonalIcon(
+        return FluxButton(
+          variant: FluxButtonVariant.tonal,
           onPressed: onPressed,
           icon: AppIcon(icon, size: 18, fill: 1),
-          label: Row(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
@@ -136,21 +137,21 @@ class TopicFilterButton extends StatelessWidget {
           ),
         );
       }
-      return IconButton(
+      return FluxIconButton(
         onPressed: onPressed,
-        tooltip: label,
+        label: label,
         icon: AppIcon(icon, fill: 1, color: context.emphasis.accent),
-        style: IconButton.styleFrom(
+        style: FluxButtonStyle.fixed(
           backgroundColor: theme.colorScheme.primaryContainer,
         ),
-        visualDensity: VisualDensity.compact,
+        density: FluxDensity.compact,
       );
     }
 
-    return SwipeDismissiblePopupMenuButton<String>(
+    return FluxMenuButton<String>(
       openOnPress: openOnPress,
       enabled: !c.isLoading,
-      style: IconButton.styleFrom(visualDensity: VisualDensity.compact),
+      style: FluxButtonStyle.fixed(density: FluxDensity.compact),
       icon: showLabel ? null : AppIcon(AppIcons.filter),
       iconColor: theme.colorScheme.onSurfaceVariant,
       tooltip: context.l10n.topicDetail_filter,
@@ -195,7 +196,7 @@ class TopicFilterButton extends StatelessWidget {
           AppIcons.topLevelOnly,
           context.l10n.topicDetail_topLevelOnly,
         ),
-        const PopupMenuDivider(),
+        const FluxMenuDivider(),
         _menuItem(
           theme,
           'nested',
@@ -228,13 +229,13 @@ class TopicFilterButton extends StatelessWidget {
     );
   }
 
-  PopupMenuItem<String> _menuItem(
-    ThemeData theme,
+  FluxMenuItem<String> _menuItem(
+    FluxThemeData theme,
     String value,
     AppIconSpec icon,
     String label,
   ) {
-    return PopupMenuItem(
+    return FluxMenuItem(
       value: value,
       child: Row(
         mainAxisSize: MainAxisSize.min,

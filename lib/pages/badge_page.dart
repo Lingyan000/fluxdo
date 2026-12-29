@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart' hide Badge;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/badge.dart';
@@ -9,7 +10,6 @@ import '../services/discourse_cache_manager.dart';
 import '../utils/url_helper.dart';
 import '../widgets/common/error_view.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/badge/badge_ui_utils.dart';
@@ -99,16 +99,16 @@ class _BadgePageState extends ConsumerState<BadgePage> {
 
   @override
   Widget build(BuildContext context) {
-    final list = Scaffold(
+    final list = FluxScaffold(
       body: _isLoading
-          ? const Center(child: LoadingSpinner())
+          ? const Center(child: FluxSpinner())
           : _error != null
           ? ErrorView(
               error: _error!,
               stackTrace: _errorStack,
               onRetry: _onRefresh,
             )
-          : M3eRefreshIndicator(
+          : FluxRefreshIndicator(
               onRefresh: _onRefresh,
               child: CustomScrollView(
                 slivers: [
@@ -137,7 +137,7 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                           const SizedBox(width: 8),
                           Text(
                             context.l10n.badge_grantees,
-                            style: Theme.of(context).textTheme.titleMedium
+                            style: FluxTheme.of(context).textTheme.titleMedium
                                 ?.copyWith(
                                   fontWeight: FontWeight.w600,
                                   fontSize: 18,
@@ -150,7 +150,7 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                               vertical: 4,
                             ),
                             decoration: ShapeDecoration(
-                              color: Theme.of(context)
+                              color: FluxTheme.of(context)
                                   .colorScheme
                                   .surfaceContainerHighest,
                               shape: RoundedSuperellipseBorder(
@@ -161,7 +161,7 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                               context.l10n.badge_granteeCount(
                                 _badgeDetail!.totalCount,
                               ),
-                              style: Theme.of(context).textTheme.labelSmall
+                              style: FluxTheme.of(context).textTheme.labelSmall
                                   ?.copyWith(fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -181,14 +181,14 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                                 AppIcon(
                                   AppIcons.people,
                                   size: 48,
-                                  color: Theme.of(context).colorScheme.outline
+                                  color: FluxTheme.of(context).colorScheme.outline
                                       .withValues(alpha: 0.5),
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
                                   context.l10n.badge_noGrantees,
                                   style: TextStyle(
-                                    color: Theme.of(context)
+                                    color: FluxTheme.of(context)
                                         .colorScheme
                                         .outline,
                                   ),
@@ -238,18 +238,16 @@ class _BadgePageState extends ConsumerState<BadgePage> {
     final gradient = BadgeUIUtils.getHeaderGradient(context, badgeType);
     final iconColor = BadgeUIUtils.getBadgeColor(context, badgeType);
 
-    return SliverAppBar(
+    return FluxSliverBar(
       expandedHeight: 220,
       pinned: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
+      backgroundColor: FluxTheme.of(context).colorScheme.surface,
       elevation: 0,
-      iconTheme: IconThemeData(color: Theme.of(context).colorScheme.onSurface),
-      flexibleSpace: FlexibleSpaceBar(
-        background: Container(
+      iconTheme: IconThemeData(color: FluxTheme.of(context).colorScheme.onSurface),
+      background: Container(
           decoration: BoxDecoration(gradient: gradient),
           child: Center(child: _buildLargeBadgeIcon(badge, iconColor)),
         ),
-      ),
     );
   }
 
@@ -280,7 +278,7 @@ class _BadgeInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final badgeType = badge.badgeType;
     final badgeColor = BadgeUIUtils.getBadgeColor(context, badgeType);
     final typeName = BadgeUIUtils.getBadgeTypeName(badgeType);
@@ -288,10 +286,10 @@ class _BadgeInfoCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: ShapeDecoration(
-        color: theme.cardColor,
+        color: theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: FluxSwatches.black.withValues(alpha: 0.04),
             blurRadius: 16,
             offset: const Offset(0, 8),
           ),
@@ -379,7 +377,7 @@ class _BadgeInfoCard extends StatelessWidget {
           ],
 
           const SizedBox(height: 24),
-          Divider(
+          FluxDivider(
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
           ),
           const SizedBox(height: 16),
@@ -419,9 +417,9 @@ class _UserBadgeItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return InkWell(
+    return FluxPressable(
       onTap: userBadge.topicId != null ? () => _navigateToTopic(context) : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),

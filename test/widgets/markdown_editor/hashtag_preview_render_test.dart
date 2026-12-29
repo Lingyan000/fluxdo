@@ -1,12 +1,14 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/utils/discourse_url_parser.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/utils/hashtag_handlers.dart';
-import 'package:material_ui/material_ui.dart';
 
 const _cookedWithUnencodedAndEncodedTags = '''
 <h4>本帖使用社区开源推广，符合推广要求。我申明并遵循社区要求的以下内容：</h4>
@@ -42,13 +44,12 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            theme: ThemeData.dark(),
+            theme: FluxThemeData.standard(brightness: Brightness.dark, ),
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -58,7 +59,7 @@ void main() {
                         heroTagNamespace: 'markdown_preview',
                       ).render(
                         cookedHtml: _cookedWithUnencodedAndEncodedTags,
-                        baseTextStyle: Theme.of(
+                        baseTextStyle: FluxTheme.of(
                           context,
                         ).textTheme.bodyMedium?.copyWith(height: 1.5),
                         selectionEnabled: false,

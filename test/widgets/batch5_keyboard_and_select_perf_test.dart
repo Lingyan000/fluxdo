@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' show WindowEffect;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/main.dart'
     show AndroidHyperOsInsetsClamp, MainApp, WindowEffectDeduplicator;
@@ -36,7 +39,6 @@ import 'package:fluxdo/widgets/post/post_item/segmented_long_post.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/post_header.dart';
 import 'package:fluxdo/widgets/post/post_signature_block.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show HtmlChunk, HtmlChunkType;
-import 'package:material_ui/material_ui.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -325,15 +327,15 @@ void main() {
         flairName: 'badge-a',
       );
       final userNotifier = _TestCurrentUserNotifier(initialUser);
-      final theme = ThemeData();
+      final theme = FluxThemeData.standard();
       final post = _buildPost(1, userId: 1);
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [currentUserProvider.overrideWith(() => userNotifier)],
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: PostAvatar(post: post, theme: theme),
             ),
           ),
@@ -663,7 +665,7 @@ void main() {
       expect(calls1, hasLength(1));
 
       final observersBefore = tester
-          .widget<MaterialApp>(find.byType(MaterialApp))
+          .widget<AppWindow>(find.byType(AppWindow))
           .navigatorObservers;
       final container = ProviderScope.containerOf(
         tester.element(find.byType(MainApp)),
@@ -673,7 +675,7 @@ void main() {
           .setFullscreenSwipeBack(true);
       await tester.pump();
       final observersAfter = tester
-          .widget<MaterialApp>(find.byType(MaterialApp))
+          .widget<AppWindow>(find.byType(AppWindow))
           .navigatorObservers;
       expect(identical(observersAfter, observersBefore), isTrue);
       expect(calls1, hasLength(1));
@@ -848,12 +850,11 @@ void main() {
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
+              home: FluxScaffold(
                 resizeToAvoidBottomInset: false,
                 body: ValueListenableBuilder<MediaQueryData>(
                   valueListenable: mediaNotifier,
@@ -976,12 +977,11 @@ void main() {
             messageBusServiceProvider.overrideWithValue(_FakeMessageBus()),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
+              home: FluxScaffold(
                 resizeToAvoidBottomInset: false,
                 body: ValueListenableBuilder<MediaQueryData>(
                   valueListenable: mediaNotifier,
@@ -1062,12 +1062,11 @@ void main() {
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
+              home: FluxScaffold(
                 resizeToAvoidBottomInset: false,
                 body: ValueListenableBuilder<MediaQueryData>(
                   valueListenable: mediaNotifier,
@@ -1148,7 +1147,7 @@ void main() {
 
       await notifier.setAutoPanguSpacing(!before.autoPanguSpacing);
       await notifier.setHideBarOnScroll(!before.hideBarOnScroll);
-      await notifier.setDialogBlur(!before.dialogBlur);
+      await notifier.setAnonymousShare(!before.anonymousShare);
 
       final afterUnrelated = container.read(preferencesProvider);
       expect(
@@ -1236,12 +1235,11 @@ void main() {
               messageBusServiceProvider.overrideWithValue(_FakeMessageBus()),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
                 locale: const Locale('zh'),
                 supportedLocales: AppLocaleUtils.supportedLocales,
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1315,7 +1313,7 @@ void main() {
           final current = container.read(preferencesProvider);
           await prefsNotifier.setAutoPanguSpacing(!current.autoPanguSpacing);
           await prefsNotifier.setHideBarOnScroll(!current.hideBarOnScroll);
-          await prefsNotifier.setDialogBlur(!current.dialogBlur);
+          await prefsNotifier.setAnonymousShare(!current.anonymousShare);
           await prefsNotifier.setShowFilterHint(!current.showFilterHint);
           await prefsNotifier.setExpandRelatedLinks(
             !current.expandRelatedLinks,

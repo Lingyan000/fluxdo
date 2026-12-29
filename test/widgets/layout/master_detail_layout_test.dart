@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/layout/draggable_divider.dart';
@@ -13,16 +14,16 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      const AppWindow(
+        home: FluxScaffold(
           body: MasterDetailLayout(
             master: ColoredBox(
               key: ValueKey('master-content'),
-              color: Colors.blue,
+              color: FluxSwatches.blue,
             ),
             detail: ColoredBox(
               key: ValueKey('detail-content'),
-              color: Colors.green,
+              color: FluxSwatches.green,
             ),
           ),
         ),
@@ -114,12 +115,12 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: const MaterialApp(
-          home: Scaffold(
+        child: const AppWindow(
+          home: FluxScaffold(
             body: MasterDetailLayout(
               master: ColoredBox(
                 key: ValueKey('master-content'),
-                color: Colors.blue,
+                color: FluxSwatches.blue,
               ),
             ),
           ),
@@ -132,7 +133,7 @@ void main() {
 
     // 空态槽和胶片带底通过 PageBackdrop 铺底，未启用背景时填页面底色。
     final context = tester.element(find.byType(MasterDetailEmptyState));
-    final expected = Theme.of(context).scaffoldBackgroundColor;
+    final expected = FluxTheme.of(context).colors.page;
     final backdrop = find.ancestor(
       of: find.byType(MasterDetailEmptyState),
       matching: find.byType(PageBackdrop),

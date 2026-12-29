@@ -180,6 +180,20 @@ void main() {
     }, id)!;
     expect(sandbox['frameHost'], 'invalid_marker');
     expect(sandbox['runtime'], 'not_started');
+    // 入口或其他资源的错误码不能代替 frame-host 的响应。
+    expect(sandbox.containsKey('httpStatus'), isFalse);
+    expect(sandbox.containsKey('cfChallenge'), isFalse);
+    for (final challenge in [false, true]) {
+      final failure = MiniAppLaunchReport.hostFailure(
+        sandbox,
+        id,
+        frameError: (status: 403, challenge: challenge),
+      )!;
+      final fromWindow = MiniAppLaunchReport.fromWindow(failure, id)!;
+      expect(fromWindow['httpStatus'], 403);
+      expect(fromWindow['cfChallenge'], challenge);
+      expect(fromWindow['independentWindow'], true);
+    }
     final unknown = MiniAppLaunchReport.hostFailure({
       ...sandbox,
       'frameHost': 'https://secret',

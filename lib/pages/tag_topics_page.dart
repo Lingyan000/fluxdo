@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -174,6 +175,10 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
       _isLoadMoreFailed = false;
       _error = null;
     });
+    // 筛选后会用骨架替换列表，先让顶栏收到原视口的回顶通知。
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      _scrollController.jumpTo(0);
+    }
 
     try {
       final service = ref.read(discourseServiceProvider);
@@ -397,17 +402,16 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     final currentUser = ref.watch(currentUserProvider).value;
     final isLoggedIn = currentUser != null;
 
-    final list = Scaffold(
-      appBar: AppBar(
+    final list = FluxScaffold(
+      appBar: FluxPageBar(
         title: Text('#${widget.tagName}'),
-        centerTitle: false,
         actions: [
           if (currentUser != null)
             TagNotificationButton(
               key: ValueKey(currentUser.id),
               tagName: widget.tagName,
             ),
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.magnifier),
             onPressed: () => Navigator.push(
               context,
@@ -417,30 +421,24 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
                 ),
               ),
             ),
-            tooltip: context.l10n.common_search,
+            label: context.l10n.common_search,
           ),
         ],
+        bottom: SortAndTagsBar(
+          currentFilter: _currentFilter,
+          isLoggedIn: isLoggedIn,
+          onFilterChanged: _setFilter,
+          currentSubset: _currentSubset,
+          onSubsetChanged: _setSubset,
+          currentOrder: _currentOrder,
+          ascending: _ascending,
+          onOrderChanged: _setOrder,
+          onToggleAscending: _toggleAscending,
+          selectedTags: const [],
+          onTagRemoved: (_) {},
+        ),
       ),
-      body: Column(
-        children: [
-          // 筛选 + 排序栏（不需要标签选择功能）
-          SortAndTagsBar(
-            currentFilter: _currentFilter,
-            isLoggedIn: isLoggedIn,
-            onFilterChanged: _setFilter,
-            currentSubset: _currentSubset,
-            onSubsetChanged: _setSubset,
-            currentOrder: _currentOrder,
-            ascending: _ascending,
-            onOrderChanged: _setOrder,
-            onToggleAscending: _toggleAscending,
-            selectedTags: const [],
-            onTagRemoved: (_) {},
-          ),
-          // 列表
-          Expanded(child: _buildBody(selectedTopicId)),
-        ],
-      ),
+      scrollBody: _buildScrollBody(selectedTopicId),
     );
 
     return MasterDetailPaneHost(
@@ -449,18 +447,27 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     );
   }
 
-  Widget _buildBody(int? selectedTopicId) {
+  // 在页面构建时订阅话题更新，布局回调只接收顶栏的实测高度。
+  Widget Function(double) _buildScrollBody(int? selectedTopicId) {
     watchTopicUpdates(_topicUpdatesQuery);
     final updateCount = topicUpdateSnapshot.length;
     final updateOffset = updateCount > 0 || isLoadingTopicUpdates ? 1 : 0;
+    EdgeInsets listPadding(double top) =>
+        EdgeInsets.fromLTRB(12, top + 12, 12, 12);
     if (_isLoading) {
-      return const TopicListSkeleton(padding: EdgeInsets.all(12));
+      return (top) => TopicListSkeleton(padding: listPadding(top));
     }
 
-    if (_error != null) {
-      return ErrorView(error: _error!, onRetry: _loadTopics);
+    if (_error case final error?) {
+      return (top) => Padding(
+        padding: EdgeInsets.only(top: top),
+        child: ErrorView(error: error, onRetry: _loadTopics),
+      );
     }
 
+    final enableLongPress = ref.watch(
+      preferencesProvider.select((p) => p.longPressPreview),
+    );
     final keywords = ref.watch(
       preferencesProvider.select((p) => p.normalizedFilterKeywords),
     );
@@ -484,15 +491,16 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     );
     final hintOffset = (showFilterHint && hidden > 0) ? 1 : 0;
 
-    return TopicCardPrewarmScope(
+    return (top) => TopicCardPrewarmScope(
       topics: visible,
       compactPinned: true,
       child: DesktopRefreshIndicator(
       onRefresh: _loadTopics,
+      edgeOffset: top,
       child: ListView.builder(
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
+        padding: listPadding(top),
         itemCount: visible.length + updateOffset + hintOffset + 1,
         itemBuilder: (context, index) {
           if (updateOffset > 0 && index == 0) {
@@ -517,7 +525,7 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     AppIcon(AppIcons.inbox, size: 48,
-                      color: Theme.of(context).colorScheme.outline),
+                      color: FluxTheme.of(context).colorScheme.outline),
                     const SizedBox(height: 12),
                     Text(context.l10n.tagTopics_empty),
                   ],
@@ -536,9 +544,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
           }
 
           final topic = visible[topicIndex];
-          final enableLongPress = ref
-              .watch(preferencesProvider)
-              .longPressPreview;
 
           return buildTopicItem(
             context: context,

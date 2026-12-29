@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../models/topic.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
@@ -69,7 +70,7 @@ class _ShareNodeFactory extends NodeFactory {
   @override
   Widget buildTable(BuildContext context, TableNode node) {
     if (node.columnCount == 0) return const SizedBox.shrink();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cellFactory = withBaseTextStyle(theme.textTheme.bodySmall);
     final headerFactory = withBaseTextStyle(theme.textTheme.labelMedium);
     // 按实际可用宽度分组，每组保留标识行的首列。单元格沿用富文本换行，

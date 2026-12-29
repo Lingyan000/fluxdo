@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/browser_tabs.dart';
@@ -24,7 +24,6 @@ class BrowserDockHost extends StatefulWidget {
     this.enabled = true,
     this.iconBuilder,
     this.subtitleBuilder,
-    this.blurEnabled = true,
   });
 
   final BrowserTabsController controller;
@@ -32,7 +31,6 @@ class BrowserDockHost extends StatefulWidget {
   final ValueChanged<BrowserTabSession> onRestore;
   final Widget child;
   final bool enabled;
-  final bool blurEnabled;
   final Widget Function(BuildContext, BrowserTabSession, double)? iconBuilder;
   final String Function(BuildContext, BrowserTabSession)? subtitleBuilder;
 
@@ -57,7 +55,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   late final _overviewAnimation = AnimationController(vsync: this);
   late final PredictiveBackOverlayHandler _predictiveBackHandler;
   static const _duration = Duration(milliseconds: 300);
-  static final _curve = M3eMotion.defaultEffects.curveFor(_duration);
+  static final _curve = FluxMotion.defaultEffects.curveFor(_duration);
 
   @override
   void initState() {
@@ -338,7 +336,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                       bottom: 0,
                       height: reserved.ceilToDouble(),
                       child: ColoredBox(
-                        color: Theme.of(context).colorScheme.surface,
+                        color: FluxTheme.of(context).colorScheme.surface,
                       ),
                     ),
                     Positioned.fill(
@@ -361,7 +359,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                       bottom: 0,
                       height: reserved,
                       child: ColoredBox(
-                        color: Theme.of(context).colorScheme.surface,
+                        color: FluxTheme.of(context).colorScheme.surface,
                         child: ClipRect(
                           child: OverflowBox(
                             alignment: Alignment.topCenter,
@@ -414,9 +412,9 @@ class _BrowserDockHostState extends State<BrowserDockHost>
               PositionedDirectional(
                 end: 16,
                 bottom: reservedHeight + media.padding.bottom + 12,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: ActionChip(
+                child: FluxSurface(
+                  kind: FluxSurfaceKind.clear,
+                  child: FluxActionChip(
                     key: const ValueKey('browser-desktop-resume'),
                     avatar: AppIcon(AppIcons.network, size: 18),
                     label: Text(context.l10n.webview_continueBrowsing),
@@ -452,7 +450,6 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                         }
                       : null,
                   tabs: tabs,
-                  blurEnabled: widget.blurEnabled,
                   iconBuilder: widget.iconBuilder,
                   subtitleBuilder: widget.subtitleBuilder,
                   onDismiss: () => _setExpanded(false),
@@ -477,8 +474,8 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   );
 
   Widget _buildBar(BuildContext context, List<BrowserTabSession> tabs) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
+    final colors = FluxTheme.of(context).colorScheme;
+    return FluxSurface(
       color: colors.surface,
       child: SafeArea(
         top: false,
@@ -552,7 +549,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   }
 
   Widget _buildCard(BuildContext context, List<BrowserTabSession> tabs) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final tab = tabs.last;
     return Stack(
       fit: StackFit.expand,
@@ -571,12 +568,12 @@ class _BrowserDockHostState extends State<BrowserDockHost>
               ),
             ),
           ),
-        Material(
+        FluxSurface(
           key: const ValueKey('browser-dock-card'),
           color: colors.surfaceContainerHigh,
           borderRadius: context.shapes.borderRadius(16),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
+          child: FluxPressable(
             onTap: _open,
             child: Row(
               children: [
@@ -593,17 +590,17 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                         : context.l10n.webview_minimizedCount(tabs.length),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
+                    style: FluxTheme.of(context).textTheme.titleSmall,
                   ),
                 ),
-                IconButton(
-                  tooltip: context.l10n.webview_minimizedPages,
+                FluxIconButton(
+                  label: context.l10n.webview_minimizedPages,
                   onPressed: () => _setExpanded(true),
                   icon: AppIcon(AppIcons.chevronUp),
                 ),
                 if (tabs.length == 1)
-                  IconButton(
-                    tooltip: context.l10n.common_close,
+                  FluxIconButton(
+                    label: context.l10n.common_close,
                     onPressed: () => widget.controller.close(tab),
                     icon: AppIcon(AppIcons.close),
                   ),

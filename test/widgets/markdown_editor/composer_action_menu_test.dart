@@ -1,5 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_object_toolbar.dart';
@@ -26,8 +28,8 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final buttonKey = GlobalKey();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Builder(
               builder: (root) => Stack(
                 children: [
@@ -38,8 +40,8 @@ void main() {
                     height: 40,
                     child: Builder(
                       key: buttonKey,
-                      builder: (button) => IconButton(
-                        icon: const Icon(Icons.more_horiz),
+                      builder: (button) => FluxIconButton(
+                        icon: const Icon(Symbols.more_horiz),
                         onPressed: () {
                           final box = button.findRenderObject()! as RenderBox;
                           showComposerActionMenu<int>(
@@ -59,7 +61,7 @@ void main() {
                             ),
                             items: [
                               for (var i = 0; i < 10; i++)
-                                PopupMenuItem(
+                                FluxMenuItem(
                                   value: i,
                                   height: 48,
                                   child: Text('操作 $i'),
@@ -106,7 +108,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             viewInsets: EdgeInsets.only(bottom: keyboard),
@@ -114,7 +116,7 @@ void main() {
           ),
           child: TranslationProvider(child: child!),
         ),
-        home: Scaffold(
+        home: FluxScaffold(
           resizeToAvoidBottomInset: false,
           body: Stack(
             children: [

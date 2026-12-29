@@ -1,8 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit, ScrollDirection;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../../../l10n/s.dart';
@@ -31,15 +32,15 @@ class TopicTocSidePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return AnimatedContainer(
       duration: _tocMotion(context),
       curve: Curves.easeOutCubic,
       width: visible ? expandedWidth : collapsedWidth,
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: ClipRect(
-        child: Material(
-          type: MaterialType.transparency,
+        child: FluxSurface(
+          kind: FluxSurfaceKind.clear,
           child: visible
               ? OverflowBox(
                   // 只裁剪宽度动画，面板高度取标题和列表的实际高度。
@@ -54,11 +55,11 @@ class TopicTocSidePanel extends StatelessWidget {
                       Semantics(
                         button: true,
                         expanded: true,
-                        child: Tooltip(
+                        child: FluxTooltip(
                           message: context.l10n.topicDetail_tocCollapse,
-                          child: ListTile(
+                          child: FluxListRow(
                             onTap: onToggleVisible,
-                            minTileHeight: collapsedWidth,
+                            minHeight: collapsedWidth,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 8,
                             ),
@@ -88,8 +89,8 @@ class TopicTocSidePanel extends StatelessWidget {
                   heightFactor: 1,
                   child: Semantics(
                     expanded: false,
-                    child: IconButton(
-                      tooltip: context.l10n.topicDetail_tocExpand,
+                    child: FluxIconButton(
+                      label: context.l10n.topicDetail_tocExpand,
                       onPressed: onToggleVisible,
                       icon: AppIcon(AppIcons.tableOfContents),
                     ),
@@ -114,10 +115,15 @@ class _TocTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        AppIcon(AppIcons.tableOfContents, size: 20, color: context.emphasis.accent),
+        AppIcon(
+          AppIcons.tableOfContents,
+          size: 20,
+          color: context.emphasis.accent,
+        ),
         const SizedBox(width: 8),
         Flexible(
           child: Text(
@@ -156,7 +162,7 @@ class TopicTocFab extends StatelessWidget {
   final ValueChanged<TocEntry> onEntryTap;
 
   @override
-  Widget build(BuildContext context) => FloatingActionButton.small(
+  Widget build(BuildContext context) => FluxFloatingButton.small(
     heroTag: null,
     tooltip: context.l10n.topicDetail_toc,
     onPressed: () => showTocBottomSheet(
@@ -176,81 +182,50 @@ Future<void> showTocBottomSheet({
   final entry = await showAppBottomSheet<TocEntry>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    backgroundColor: FluxSwatches.transparent,
     showDragHandle: false,
     builder: (_) => _TocSheet(controller: controller),
   );
   if (entry != null && context.mounted) onEntryTap(entry);
 }
 
-class _TocSheet extends StatefulWidget {
+class _TocSheet extends StatelessWidget {
   const _TocSheet({required this.controller});
 
   final TopicTocController controller;
 
   @override
-  State<_TocSheet> createState() => _TocSheetState();
-}
-
-class _TocSheetState extends State<_TocSheet> {
-  static const _initialSize = .60;
-  static const _minSize = .38;
-  static const _maxSize = .95;
-  final _extent = DraggableScrollableController();
-
-  @override
-  void dispose() {
-    _extent.dispose();
-    super.dispose();
-  }
-
-  Widget _buildContent(
-    BuildContext context, [
-    ScrollController? scrollController,
-  ]) {
-    return AppSheetScaffold(
-      titleWidget: _TocTitle(controller: widget.controller),
-      contentPadding: EdgeInsets.zero,
-      expandToFill: scrollController != null,
-      child: _TocTree(
-        controller: widget.controller,
-        inSheet: true,
-        scrollController: scrollController,
-        onEntryTap: (entry) => Navigator.of(context).pop(entry),
-      ),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      // 用弹层实际拿到的高度判断，旋转屏幕时也会重新排版。
-      final listRoom =
-          constraints.maxHeight * _initialSize -
-          MediaQuery.paddingOf(context).bottom -
-          kToolbarHeight -
-          24;
-      final count = widget.controller.tocData?.flat.length ?? 0;
-      if (count * kMinInteractiveDimension <= listRoom) {
-        return _buildContent(context);
+      // 短目录按内容收高。长目录预览保留原有的六成高度，切换档位不重建列表。
+      final preview =
+          constraints.maxHeight * .6 - MediaQuery.paddingOf(context).bottom;
+      final listRoom = preview - FluxPageBar.standardHeight - 24;
+      final count = controller.tocData?.flat.length ?? 0;
+      final title = _TocTitle(controller: controller);
+      Widget tree(
+        BuildContext context,
+        ScrollController? scroll,
+        double topInset,
+      ) => _TocTree(
+        controller: controller,
+        inSheet: true,
+        topInset: topInset,
+        scrollController: scroll,
+        onEntryTap: (entry) => Navigator.of(context).pop(entry),
+      );
+      if (count * FluxSpacing.touchTarget <= listRoom) {
+        return FluxSheetScaffold(
+          titleWidget: title,
+          contentPadding: EdgeInsets.zero,
+          scrollBuilder: (ctx, topInset) => tree(ctx, null, topInset),
+        );
       }
-
-      return DraggableScrollableSheet(
-        controller: _extent,
-        initialChildSize: _initialSize,
-        minChildSize: _minSize,
-        maxChildSize: _maxSize,
-        expand: false,
-        builder: (context, scrollController) => GestureDetector(
-          // 列表自己接管内容区的拖动。标题和把手可直接调整面板高度，
-          // 即使打开时已定位到目录中段，也无需先翻回第一项。
-          excludeFromSemantics: true,
-          onVerticalDragUpdate: (drag) {
-            final size = _extent.size - _extent.pixelsToSize(drag.delta.dy);
-            _extent.jumpTo(size.clamp(_minSize, _maxSize));
-          },
-          child: _buildContent(context, scrollController),
-        ),
+      return FluxResizableSheet.scrollable(
+        title: title,
+        minInitialHeight: preview.clamp(0.0, constraints.maxHeight),
+        scrollBody: tree,
       );
     },
   );
@@ -262,12 +237,14 @@ class _TocTree extends StatefulWidget {
     required this.controller,
     required this.onEntryTap,
     this.inSheet = false,
+    this.topInset = 0,
     this.scrollController,
   });
 
   final TopicTocController controller;
   final ValueChanged<TocEntry> onEntryTap;
   final bool inSheet;
+  final double topInset;
   final ScrollController? scrollController;
 
   @override
@@ -365,6 +342,9 @@ class _TocTreeState extends State<_TocTree> {
   @override
   Widget build(BuildContext context) {
     final inSheet = widget.inSheet;
+    final sheetInset = widget.scrollController == null
+        ? 16.0
+        : FluxSpacing.small;
     return SuperListView.builder(
       key: ObjectKey(widget.controller),
       primary: false,
@@ -374,9 +354,9 @@ class _TocTreeState extends State<_TocTree> {
       initialIndex: _activeIndex,
       initialAlignment: .35,
       padding: EdgeInsets.fromLTRB(
-        inSheet ? 16 : 8,
-        2,
-        inSheet ? 16 : 4,
+        inSheet ? sheetInset : 8,
+        widget.topInset + 2,
+        inSheet ? sheetInset : 4,
         inSheet ? 12 : 4,
       ),
       itemCount: _items.length,
@@ -416,7 +396,7 @@ class _TocTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(8),
@@ -443,14 +423,14 @@ class _TocTile extends StatelessWidget {
     return Semantics(
       button: true,
       selected: isActive,
-      child: Material(
+      child: FluxSurface(
         shape: shape,
         color: isActive
             ? selectedColor.withValues(alpha: .08)
-            : Colors.transparent,
-        child: InkWell(
+            : FluxSwatches.transparent,
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: shape,
+          shape: shape,
           child: Stack(
             children: [
               PositionedDirectional(
@@ -469,7 +449,7 @@ class _TocTile extends StatelessWidget {
               ),
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: inSheet ? kMinInteractiveDimension : 36,
+                  minHeight: inSheet ? FluxSpacing.touchTarget : 36,
                 ),
                 child: Padding(
                   padding: EdgeInsetsDirectional.fromSTEB(
@@ -483,7 +463,7 @@ class _TocTile extends StatelessWidget {
                     heightFactor: 1,
                     child: inSheet
                         ? label
-                        : Tooltip(
+                        : FluxTooltip(
                             message: entry.text,
                             excludeFromSemantics: true,
                             child: label,

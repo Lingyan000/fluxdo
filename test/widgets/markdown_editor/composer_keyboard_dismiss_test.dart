@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
@@ -199,16 +201,16 @@ void main() {
         var toolOpenCount = 0;
         await pumpApp(
           tester,
-          Scaffold(
+          FluxScaffold(
             resizeToAvoidBottomInset: false,
             body: ComposerEditorLayout(
               bodyBuilder: (_, _, _) =>
-                  TextField(controller: text, focusNode: focus),
+                  FluxTextField(controller: text, focusNode: focus),
               toolbar: ComposerWorkbench(
                 controls: const [],
                 tools: const Row(
                   children: [
-                    Icon(Icons.format_bold),
+                    Icon(Symbols.format_bold),
                     Expanded(child: SizedBox(height: 48)),
                   ],
                 ),

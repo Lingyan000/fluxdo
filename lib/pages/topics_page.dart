@@ -4,21 +4,13 @@ import 'dart:ui' as ui show lerpDouble;
 
 import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart'
-    show
-        BoxHitTestResult,
-        ClipRectLayer,
-        LayerHandle,
-        PaintingContext,
-        RenderProxyBox;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../models/topic.dart';
@@ -45,6 +37,7 @@ import '../widgets/topic/topic_filter_menu.dart';
 import '../widgets/common/topic_badges.dart';
 import '../widgets/common/search_capsule.dart';
 import '../widgets/topic/category_drawer.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_card_layout.dart';
 import '../widgets/topic/topic_card_prewarmer.dart';
 import '../widgets/topic/topic_item_builder.dart';
@@ -64,11 +57,12 @@ import '../utils/pinned_topics.dart';
 import '../utils/frame_jank_monitor.dart';
 import '../utils/responsive.dart';
 import '../widgets/layout/master_detail_layout.dart';
+import '../widgets/layout/bottom_nav_clearance.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/common/loading_dialog.dart';
-import '../widgets/common/fading_edge_scroll_view.dart';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../widgets/offline_indicator.dart';
 import '../l10n/s.dart';
@@ -94,22 +88,23 @@ final scrollToTopProvider = StateNotifierProvider<ScrollToTopNotifier, int>((
 /// 顶栏/底栏可见性进度（0.0 = 完全隐藏, 1.0 = 完全显示）
 final barVisibilityProvider = StateProvider<double>((ref) => 1.0);
 
-/// FAB 触发刷新信号
-final fabRefreshSignalProvider =
-    StateNotifierProvider<ScrollToTopNotifier, int>((ref) {
-      return ScrollToTopNotifier();
-    });
+final _refreshSignalProvider = StateNotifierProvider<ScrollToTopNotifier, int>(
+  (ref) => ScrollToTopNotifier(),
+);
 
-/// Header 区域常量。
-///
-/// 顶部 = 常驻工具栏 48px（☰ + 聚合筛选菜单标题「最新 ▾」+ 右簇
-/// 🔕(条件)·搜索落位·🔔）。可折叠段三段式：搜索胶囊行 48（折叠时
-/// 胶囊 Rect.lerp 连续 morph 缩进常驻行右簇的落位格 —— 头部内
-/// "一镜到底"）→ 分类 chips 行 40 → 条件标签行 36。
-const _toolbarRowHeight = SearchCapsule.rowHeight;
+/// 首页快捷入口和底栏手势共用当前分类的回顶刷新。
+void refreshHomeTopics(WidgetRef ref) {
+  ref.read(scrollToTopProvider.notifier).trigger();
+  ref.read(_refreshSignalProvider.notifier).trigger();
+  ref.resetNavScrollProgress(NavEntryIds.home);
+}
+
+/// 常驻栏与普通页面同高。搜索行单独参与折叠，不改变列表吸附的距离。
+const _toolbarRowHeight = FluxPageBar.standardHeight;
 const _capsuleRowHeight = SearchCapsule.rowHeight;
-const _navRowHeight = 40.0;
+const _navRowHeight = FluxTabBar.slidingHeight;
 const _tagsRowHeight = 36.0;
+const _listTopGap = 8.0;
 
 /// 首页运动系统统一弹簧,定义与说明见 [kHeaderMotionSpring]。
 final SpringDescription _kHeaderSpring = kHeaderSpringDescription;
@@ -119,19 +114,18 @@ final SpringDescription _kHeaderSpring = kHeaderSpringDescription;
 /// - **胶囊段 = 位置驱动**：`capsuleOffset = pixels.clamp(0, 48)`，是
 ///   滚动位置的纯函数 —— 搜索胶囊只在列表顶部 48px 内擦洗展开/收起，
 ///   深处上滑不会冒出来（搜索是"内容的一部分"，随内容离场回场）。
-/// - **工具段（chips 行 + 底栏联动）= enterAlways 增量驱动**：深处
-///   上滑即回、下滑即走（chips/底栏是"工具"）;近顶被位置钳制强制
+/// - **工具段（分类行 + 底栏联动）= enterAlways 增量驱动**：深处
+///   上滑即回、下滑即走（分类/底栏是"工具"）;近顶被位置钳制强制
 ///   全展开，与胶囊段无缝衔接。
 ///
 /// snap/展开只动本 controller 或驱动列表，头部是 overlay 层自行收放。
 class _HeaderCollapseController extends ChangeNotifier {
   _HeaderCollapseController({
-    required TickerProvider vsync,
+    required this._vsync,
     required this.onVisibilityChanged,
-    required bool locked,
+    required this._locked,
     required double extent,
-  }) : _vsync = vsync,
-       _locked = locked {
+  }) {
     _applyExtent(extent);
   }
 
@@ -147,6 +141,7 @@ class _HeaderCollapseController extends ChangeNotifier {
   double _barExtent = _capsuleRowHeight;
   double _extent = _capsuleRowHeight;
   bool _locked;
+  bool reduceMotion = false;
   double _lastReportedVisibility = 1.0;
 
   /// 本次手势/滚轮会话起点的列表位置与工具段收起量（ScrollStart
@@ -171,21 +166,8 @@ class _HeaderCollapseController extends ChangeNotifier {
   double _morphVelocity = 0.0;
   Duration? _lastMorphTick;
 
-  /// 平滑后的胶囊 morph 进度（0=整行胶囊，1=落位图标）。
-  /// **只驱动胶囊 rect 飞行与落位 spacer**（快甩不瞬移）;布局占位
-  /// 用 [rowProgress]。
+  /// 搜索框和它所占的行同步运动，分类行始终在框的下方。
   double get morphProgress => _morph;
-
-  /// 胶囊行**布局**进度：收起方向跟随滚动位置 1:1（raw），展开方向
-  /// 跟随 morph 弹簧（平滑）。收起时行高与内容严格同步 —— 内容顶边
-  /// 全程贴着头部下缘 8px 呼吸位滑行，首卡圆角"顶上去"清晰可见
-  /// （行高若吃 morph 平滑值，快收时行还没让开、内容已到，被下缘
-  /// 直线拦腰斩 = "动画开始就是直角线"）;展开时内容在远离下缘，
-  /// 平滑无副作用。
-  double get rowProgress {
-    final raw = (_capsuleOffset / _capsuleRowHeight).clamp(0.0, 1.0);
-    return raw > _morph ? raw : _morph;
-  }
 
   double get _morphTarget =>
       (_capsuleOffset / _capsuleRowHeight).clamp(0.0, 1.0);
@@ -228,23 +210,59 @@ class _HeaderCollapseController extends ChangeNotifier {
   /// 胶囊段收起量（位置驱动，0 = 全展开胶囊，48 = 已 morph 成图标）
   double get capsuleOffset => _capsuleOffset;
 
-  /// 工具段收起量（enterAlways 累计，0 = chips/底栏全显）
+  /// 工具段收起量（enterAlways 累计，0 = 分类/底栏全显）
   double get barOffset => _barOffset;
 
-  /// 工具段总量（chips+标签行高;无 chips 时退化为 48，保证底栏联动
+  /// 工具段总量（分类行与标签行高度之和，均隐藏时保留 48，保证底栏联动
   /// 仍有收放行程）
   double get barExtent => _barExtent;
 
-  /// 工具段收起进度 0..1（chips 行 heightFactor 与底栏可见性共用）
+  /// 工具段收起进度 0..1（分类行 heightFactor 与底栏可见性共用）
   double get barProgress =>
       _barExtent <= 0 ? 0.0 : (_barOffset / _barExtent).clamp(0.0, 1.0);
 
-  /// chip→标题飞行进度（barProgress 的语义别名：单列出来方便日后
-  /// 独立调曲线而不牵动布局口径）
-  double get chipFlightProgress => barProgress;
+  // 从底行开始收起，标签收完后分类才让位给标题。两行始终共享原来的滚动总量。
+  double get categoryProgress =>
+      (1 - _barExtent * (1 - barProgress) / _navRowHeight).clamp(0.0, 1.0);
 
-  /// 可折叠总高（胶囊 48 + chips/标签行;列表 topInset 同源）
+  double get tagsProgress => (_barOffset / _tagsRowHeight).clamp(0.0, 1.0);
+
+  /// 可折叠总高（胶囊 48 + 分类/标签行;列表 topInset 同源）
   double get extent => _extent;
+
+  // 只在首条内容越过常驻栏边界时切换材质。分类列表各自保留滚动位置。
+  ScrollController? _activeList;
+  bool _underBar = false;
+  bool get underBar => _underBar;
+
+  bool get _hasUnderlap {
+    final positions = _activeList?.positions;
+    if (positions == null ||
+        positions.length != 1 ||
+        !positions.first.hasPixels) {
+      return false;
+    }
+    // 搜索吸附时首项可能短暂擦过栏底。进入时跨过一段列表留白才点亮，
+    // 返回时等首项完全退出再熄灭。模糊和整组高光共用这对边界。
+    final overlap = positions.first.pixels - _extent - _listTopGap;
+    return overlap > (_locked || _underBar ? 0 : _listTopGap);
+  }
+
+  void bindList(ScrollController? activeList) {
+    if (_activeList != activeList) {
+      _activeList?.removeListener(syncUnderlap);
+      _activeList = activeList?..addListener(syncUnderlap);
+      _underBar = false;
+    }
+    _underBar = _hasUnderlap;
+  }
+
+  void syncUnderlap() {
+    final next = _hasUnderlap;
+    if (_underBar == next) return;
+    _underBar = next;
+    notifyListeners();
+  }
 
   set extent(double value) {
     if (_extent == value) return;
@@ -296,14 +314,14 @@ class _HeaderCollapseController extends ChangeNotifier {
     _setBarOffset(next);
   }
 
-  /// 工具段 snap 到全显(0)或全隐([barExtent])。只动 overlay 的 chips
+  /// 工具段 snap 到全显(0)或全隐([barExtent])。只动 overlay 的 分类
   /// 行与底栏，列表内容不动。统一弹簧 + 继承 [velocity]（px/s，
   /// barOffset 增大方向为正）——快甩快收、慢松缓归，跟手段与动画段
   /// 速度连续。[duration] Duration.zero = 立即跳变（外部状态同步用）。
   void snapBar(double target, {double velocity = 0, Duration? duration}) {
     if (_locked) return;
     stopSnap();
-    if (duration == Duration.zero) {
+    if (reduceMotion || duration == Duration.zero) {
       _setBarOffset(target);
       return;
     }
@@ -342,14 +360,9 @@ class _HeaderCollapseController extends ChangeNotifier {
     snapBar(target, velocity: velocity);
   }
 
-  /// 可折叠段当前**可见高度**（tab 自己的折叠总量 [tabExtent] 口径）：
-  /// 骨架屏/错误页等非滚动态的顶部让位用 —— 它们没有滚动位置可与
-  /// 头部互动，让位必须实时贴着头部下缘（胶囊折叠时少让 48px，
-  /// 否则头部与内容之间露空洞）。与头部布局同源：胶囊段吃
-  /// rowProgress（收起 1:1/展开平滑，与胶囊行占位一致）、工具段吃
-  /// barProgress，收放/吸附全程贴合。
+  /// 非滚动态的占位与头部两段的可见高度一致。
   double visibleExtentFor(double tabExtent) {
-    final capsuleVisible = _capsuleRowHeight * (1.0 - rowProgress);
+    final capsuleVisible = _capsuleRowHeight * (1.0 - morphProgress);
     final rest = tabExtent - _capsuleRowHeight;
     final barVisible = rest > 0 ? rest * (1.0 - barProgress) : 0.0;
     return capsuleVisible + barVisible;
@@ -358,7 +371,7 @@ class _HeaderCollapseController extends ChangeNotifier {
   /// 折叠锚位：内容顶边不露空洞所需的最小滚动位置 = 头部收起总量
   /// （胶囊段 + 工具段，按 tab 自己的 [tabExtent] 折算）。列表 attach
   /// /切 tab 适配用 —— 只对齐 capsuleOffset 会漏工具段收起量
-  /// （chips 折叠时 pill 上方露 40px，截图实锤）。
+  /// （分类 折叠时 pill 上方露 40px，截图实锤）。
   double collapsedAnchorFor(double tabExtent) {
     final rest = tabExtent - _capsuleRowHeight;
     final barCollapsed = rest > 0 ? rest * barProgress : 0.0;
@@ -392,6 +405,7 @@ class _HeaderCollapseController extends ChangeNotifier {
   }
 
   void _setCapsuleOffset(double value, {bool instantMorph = false}) {
+    instantMorph = instantMorph || reduceMotion;
     if (_capsuleOffset != value) {
       _capsuleOffset = value;
       if (instantMorph) {
@@ -427,6 +441,7 @@ class _HeaderCollapseController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _activeList?.removeListener(syncUnderlap);
     stopSnap();
     _morphTicker?.dispose();
     super.dispose();
@@ -445,7 +460,7 @@ class _HeaderCollapseController extends ChangeNotifier {
 ///    顶部起手落点 > 36 才 commit 收起，否则回滚展开;深处起手落点
 ///    < 12 才 assist 全开，否则回滚收起锚位。胶囊是位置纯函数，
 ///    驱动列表即一体。
-/// 2. **深区工具段**：chips/底栏 half-open 且弹道自己送不到边时，
+/// 2. **深区工具段**：分类/底栏 half-open 且弹道自己送不到边时，
 ///    弹簧把**列表**滚到"工具段恰好到边"的位置——增量经 enterAlways
 ///    记账自然驱动工具段同步，栏沿与内容行相对静止（此前 ScrollEnd
 ///    → snapBar 是 overlay-only：栏收回去、列表下滑位移留在原地，
@@ -661,6 +676,7 @@ class _TabListScrollController extends ScrollController {
   _TabListScrollController({
     required this.initialOffsetResolver,
     required this.onAttachPosition,
+    super.onDetach,
   });
 
   final double Function() initialOffsetResolver;
@@ -700,13 +716,9 @@ class TopicsPage extends ConsumerStatefulWidget {
 
 class _TopicsPageState extends ConsumerState<TopicsPage>
     with TickerProviderStateMixin {
-  late TabController _tabController;
+  late FluxTabController _tabController;
 
-  // chip→标题一镜到底的三个测位 key：选中 chip 文字（起点）、标题
-  // 前缀零尺寸锚（终点）、头部根（参考系）
-  final GlobalKey _selectedChipKey = GlobalKey();
-  final GlobalKey _titlePrefixAnchorKey = GlobalKey();
-  final GlobalKey _headerRootKey = GlobalKey();
+  final GlobalKey _searchSourceKey = GlobalKey();
   late final ShortcutScopeBinding _tabShortcutBinding = ShortcutScopeBinding(
     ref: ref,
     scope: ShortcutScope.master,
@@ -760,11 +772,15 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       categoryId,
       () => _TabListScrollController(
         initialOffsetResolver: anchor,
+        onDetach: (_) => WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _headerController.syncUnderlap();
+        }),
         onAttachPosition: (position) {
           // attach 时布局未完成，帧末校验（覆盖 PageStorage 恢复出
           // 小于折叠锚位的陈旧位置等杂例）
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
+            _headerController.syncUnderlap();
             final target = anchor();
             if (target <= 0) return;
             if (!position.hasPixels || !position.hasContentDimensions) {
@@ -784,7 +800,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     super.initState();
     _visiblePinnedIds = ref.read(pinnedCategoriesProvider);
     _tabLength = 1 + _visiblePinnedIds.length;
-    _tabController = TabController(length: _tabLength, vsync: this);
+    _tabController = FluxTabController(length: _tabLength, vsync: this);
     _tabController.addListener(_handleTabChange);
     _headerController = _HeaderCollapseController(
       vsync: this,
@@ -800,8 +816,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     );
   }
 
-  /// 可折叠量：胶囊行恒在；chips 导航行仅有收藏分类时存在（无收藏时
-  /// 只有"全部"+"＋"是空壳，不值得占一行）；标签行仅选了标签时存在
+  /// 搜索行常驻，收藏分类和已选标签分别按需占行。
   static double _collapsibleExtentFor(List<int> pinnedIds, List<String> tags) =>
       _capsuleRowHeight +
       (pinnedIds.isEmpty ? 0.0 : _navRowHeight) +
@@ -942,7 +957,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     _tabController.removeListener(_handleTabChange);
     _tabController.dispose();
     _tabLength = desiredLength;
-    _tabController = TabController(length: _tabLength, vsync: this);
+    _tabController = FluxTabController(length: _tabLength, vsync: this);
     _tabController.addListener(_handleTabChange);
     _currentTabIndex = oldIndex < _tabLength ? oldIndex : 0;
     _tabController.index = _currentTabIndex;
@@ -982,23 +997,25 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     final controller = TextEditingController();
     showAppDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
+        scrollable: true,
         title: Text(context.l10n.topics_jumpToTopic),
-        content: TextField(
+        content: FluxTextField(
           controller: controller,
           keyboardType: TextInputType.number,
           autofocus: true,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             labelText: context.l10n.topics_topicId,
             hintText: context.l10n.topics_topicIdHint,
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               final id = int.tryParse(controller.text.trim());
               Navigator.pop(context);
@@ -1021,7 +1038,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     );
   }
 
-  /// 打开分类侧栏（☰ / chips 行 ＋）。宿主 DrawerController 挂在
+  /// 打开分类侧栏。宿主 DrawerController 挂在
   /// AdaptiveScaffold 顶层（全局手势），这里只发开启指令。
   void _openCategoryDrawer() {
     CategoryDrawerHost.open();
@@ -1040,7 +1057,9 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     final result = await showAppBottomSheet<List<String>>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      useSafeArea: true,
+      enableDrag: false,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => TagSelectionSheet(
         categoryId: categoryId,
         availableTags: availableTags,
@@ -1079,15 +1098,16 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     final label = _dismissLabel(currentFilter);
     showAppDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.topics_dismissConfirmTitle),
         content: Text(context.l10n.topics_dismissConfirmContent(label)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               Navigator.pop(context);
               _doDismiss();
@@ -1226,7 +1246,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     });
 
     // 外部写 barVisibility=1.0（main.dart 切底部 tab、书签工作台退出等）
-    // 时同步展开工具段，避免"底栏已显示、回到首页 chips 却还收着"的
+    // 时同步展开工具段，避免"底栏已显示、回到首页分类行却还收着"的
     // 错位。页面此时通常在 IndexedStack 后台，直接跳变不做动画。
     // 胶囊是位置纯函数不受影响（深处回来仍是图标态，正确语义）。
     ref.listen(barVisibilityProvider, (prev, next) {
@@ -1235,12 +1255,18 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       }
     });
 
-    // chips 行随有无收藏、标签行随有无标签动态存在，可折叠量跟着变
+    // 分类行随有无收藏、标签行随有无标签动态存在，可折叠量跟着变
     // （setter 的副作用推迟帧末，build 期调用安全）
+    _headerController.reduceMotion = isReducedMotionEnabled(context);
     _headerController.extent = _collapsibleExtentFor(pinnedIds, currentTags);
+    // 桌面顶栏始终遮住正文，不随列表首项越界切换材质。搜索仍由滚动驱动。
+    final desktop = FluxBarTheme.isDesktop(context);
+    _headerController.bindList(
+      desktop ? null : _listControllerFor(currentCategoryId),
+    );
 
     // 聚合筛选菜单（筛选/子过滤/排序/标签/忽略五合一）;折叠态标题
-    // 前缀承接 chips 收起后的"你在哪"信息（「水源 · 最新」）
+    // 分类行收起后，在排序文字前显示当前分类（「水源 · 最新」）。
     String? tabNameOf(int index) {
       if (index <= 0 || index - 1 >= pinnedIds.length) return null;
       return categoryMap?[pinnedIds[index - 1]]?.name;
@@ -1250,9 +1276,18 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       headerController: _headerController,
       tabController: _tabController,
       nameResolver: tabNameOf,
-      anchorKey: _titlePrefixAnchorKey,
     );
     final filterMenu = _buildFilterMenu(isLoggedIn, currentFilter, titlePrefix);
+    final actions = <Widget>[
+      if (isLoggedIn && !Responsive.showNavigationRail(context))
+        const NotificationIconButton(),
+      if (kDebugMode)
+        FluxIconButton(
+          icon: AppIcon(AppIcons.debug),
+          onPressed: () => _showTopicIdDialog(context),
+          label: context.l10n.topics_debugJump,
+        ),
+    ];
 
     return Listener(
       onPointerDown: (_) => _cancelSnap(cancelPointerScrollSession: true),
@@ -1261,117 +1296,65 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
           _onPointerScroll(event);
         }
       },
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _handleScrollNotification,
-        child: ScrollConfiguration(
-          // 禁用自动 Scrollbar（TabBarView 多 ScrollPosition 下 Scrollbar
-          // 会报错）与 overscroll indicator，保持既有视觉行为
-          behavior: ScrollConfiguration.of(context)
-              .copyWith(scrollbars: false, overscroll: false),
-          child: Stack(
-            children: [
-              // 列表区全屏，顶部让出常驻区（状态栏 + 紧凑工具栏）的恒定
-              // 高度;可折叠段（chips 导航行/标签行）悬浮在列表上方，
-              // 收放只动 overlay 自身，不牵动列表布局
-              Positioned.fill(
-                top: topPadding + _toolbarRowHeight,
-                child: DirectionalTabBarView(
-                  controller: _tabController,
-                  // 首缘越界转交抽屉跟手拖出（拉抽屉模式中 PageView
-                  // 冻结，回滑不切 tab）;其余走 clamping 默认
-                  physics: _pagerPhysics,
-                  children: [
-                    _buildTabPage(null, topicCategoryMap),
-                    for (final id in pinnedIds)
-                      _buildTabPage(id, topicCategoryMap),
-                  ],
-                ),
-              ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: _CollapsibleHeader(
-                  key: _headerRootKey,
-                  controller: _headerController,
-                  statusBarHeight: topPadding,
-                  toolbarChild: _buildToolbar(isLoggedIn, filterMenu),
-                  onSearchTap: _openSearch,
-                  searchProgress: _searchTransition,
-                  bellVisible:
-                      isLoggedIn && !Responsive.showNavigationRail(context),
-                  flightLabel: _ChipFlightLabel(
-                    headerController: _headerController,
-                    tabController: _tabController,
-                    nameResolver: tabNameOf,
-                    chipKey: _selectedChipKey,
-                    anchorKey: _titlePrefixAnchorKey,
-                    headerKey: _headerRootKey,
-                  ),
-                  collapsibleChild: Column(
+      // 按索引跳转或列表修正锚点可能仅发送尺寸变化通知。
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (event) {
+          if (event.metrics.axis == Axis.vertical) {
+            _headerController.syncUnderlap();
+          }
+          return false;
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: ScrollConfiguration(
+            // 禁用自动 Scrollbar（TabBarView 多 ScrollPosition 下 Scrollbar
+            // 会报错）与 overscroll indicator，保持既有视觉行为
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false, overscroll: false),
+            child: Stack(
+              children: [
+                // 列表铺满屏幕，常驻栏的高度由首项留出。滚动时正文能进入
+                // 栏后，头部的收放只影响上层，不改变列表的滚动行程。
+                Positioned.fill(
+                  child: DirectionalTabBarView(
+                    controller: _tabController,
+                    // 首缘越界转交抽屉跟手拖出（拉抽屉模式中 PageView
+                    // 冻结，回滑不切 tab）;其余走 clamping 默认
+                    physics: _pagerPhysics,
                     children: [
-                      // 无收藏分类时不显示 chips 行（只有"全部"+"＋"
-                      // 是空壳）;分类主入口在 ☰ 侧栏
-                      if (pinnedIds.isNotEmpty)
-                        _buildNavRow(pinnedIds, categoryMap),
-                      if (currentTags.isNotEmpty) _buildTagsRow(currentTags),
+                      _buildTabPage(null, topicCategoryMap),
+                      for (final id in pinnedIds)
+                        _buildTabPage(id, topicCategoryMap),
                     ],
                   ),
                 ),
-              ),
-            ],
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _CollapsibleHeader(
+                    controller: _headerController,
+                    desktop: desktop,
+                    statusBarHeight: topPadding,
+                    menu: FluxIconButton(
+                      icon: AppIcon(AppIcons.menu),
+                      onPressed: _openCategoryDrawer,
+                      label: context.l10n.topics_browseCategories,
+                    ),
+                    filterMenu: filterMenu,
+                    actions: actions,
+                    sourceKey: _searchSourceKey,
+                    onSearchTap: _openSearch,
+                    searchProgress: _searchTransition,
+                    categoryRow: pinnedIds.isEmpty
+                        ? null
+                        : _buildNavRow(pinnedIds, categoryMap),
+                    tagsRow: currentTags.isEmpty ? null : _buildTagsRow(currentTags),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-
-  /// 常驻工具栏（48px，永不折叠）。左=☰ 分类侧栏 + 聚合筛选菜单标题
-  /// 「最新 ▾」（Reddit `Home ▾` 模式），右=搜索落位格（折叠时张开
-  /// 迎接胶囊 morph 成的图标）+ 🔔。图标 glyph 统一默认 24（与全 app
-  /// AppBar 一致），compact 密度只收触控目标不缩 glyph;左右缘 8 +
-  /// compact 按钮内边 8 = glyph 距屏 16（M3 基线）。
-  Widget _buildToolbar(bool isLoggedIn, Widget filterMenu) {
-    return SizedBox(
-      height: _toolbarRowHeight,
-      // 首页标题栏承担顶栏职责：按钮与其他页面的 AppBar 同色
-      child: TopBarIconScope(
-        child: Row(
-          children: [
-            const SizedBox(width: 8),
-            // ☰ 全平台常显：分类侧栏的显性入口（侧栏走根 Navigator
-            // 路由，rail/底栏任何布局形态下都可用）
-            IconButton(
-              icon: AppIcon(AppIcons.menu),
-              onPressed: _openCategoryDrawer,
-              tooltip: context.l10n.topics_browseCategories,
-              visualDensity: VisualDensity.compact,
-            ),
-            // 标题区弹性化：窄面板（桌面 master-detail 列表栏）空间不足
-            // 时标题内部自行让步（前缀先缩，见 _TitleTabPrefix），刚性
-            // Row + Spacer 版在窄面板直接撑破右簇
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: filterMenu,
-              ),
-            ),
-            // 搜索落位格：展开态零宽（右簇紧凑无空洞），折叠时随 morph
-            // 同曲线张开迎接胶囊缩成的图标（胶囊本体在
-            // _CollapsibleHeader 的 overlay 层绘制，这里只占位）
-            _SearchSlotSpacer(controller: _headerController),
-
-            if (isLoggedIn && !Responsive.showNavigationRail(context))
-              const NotificationIconButton(compact: true),
-            if (kDebugMode)
-              IconButton(
-                icon: AppIcon(AppIcons.debug),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _showTopicIdDialog(context),
-                tooltip: context.l10n.topics_debugJump,
-              ),
-            const SizedBox(width: 8),
-          ],
         ),
       ),
     );
@@ -1407,30 +1390,47 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     }
   }
 
-  /// 分类 chips 导航行（可折叠段，40px，仅有收藏分类时存在）：
-  /// 全部 + 收藏分类 + ＋。TabBar 降为 chips（YouTube 首页同款），
-  /// 与 TabBarView 仍由 _tabController 双向同步；＋ 打开分类侧栏
-  /// （分类主入口，订阅设置也在侧栏分类行上）。
+  /// 收藏分类与正文翻页共用进度。抽屉由常驻菜单打开，无收藏时不占行。
   Widget _buildNavRow(List<int> pinnedIds, Map<int, Category>? categoryMap) {
-    return SizedBox(
-      height: _navRowHeight,
-      child: FadingEdgeScrollView(
-        child: _CategoryChipsRow(
-          tabController: _tabController,
-          pinnedIds: pinnedIds,
-          categoryMap: categoryMap,
-          onReselect: () => ref.read(scrollToTopProvider.notifier).trigger(),
-          onManageCategories: _openCategoryDrawer,
-          headerController: _headerController,
-          selectedChipKey: _selectedChipKey,
-        ),
-      ),
+    final theme = FluxTheme.of(context);
+    final scheme = theme.colorScheme;
+    final detail = context.themeStyle.detail;
+    final overprint = detail == DetailStyle.overprint;
+    final radius = context.shapes.borderRadius(FluxShapes.fullThreshold);
+    final highContrast = MediaQuery.highContrastOf(context);
+    return FluxTabBar.sliding(
+      controller: _tabController,
+      labels: [
+        S.current.common_all,
+        for (final id in pinnedIds) categoryMap?[id]?.name ?? '...',
+      ],
+      onReselect: () => ref.read(scrollToTopProvider.notifier).trigger(),
+      labelColor: overprint ? scheme.onPrimary : scheme.primary,
+      unselectedLabelColor: scheme.onSurfaceVariant,
+      indicatorColor: overprint
+          ? scheme.primary
+          : Color.alphaBlend(
+              scheme.primary.withValues(
+                alpha: theme.brightness == Brightness.dark ? .15 : .12,
+              ),
+              theme.colors.page,
+            ),
+      indicatorShape: overprint
+          ? OverprintBorder(ink: scheme.onSurface, borderRadius: radius)
+          : detailBorder(
+              detail,
+              scheme,
+              borderRadius: radius,
+              side: highContrast
+                  ? BorderSide(color: scheme.primary)
+                  : BorderSide.none,
+            ),
     );
   }
 
-  /// 已选标签行（可折叠段，仅选了标签时存在）：chips + 紧凑 ＋
+  /// 已选标签行，仅在筛选时显示。
   Widget _buildTagsRow(List<String> currentTags) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final currentCategoryId = _currentCategoryId();
     return SizedBox(
       height: _tagsRowHeight,
@@ -1462,9 +1462,9 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
                     ),
                   ),
                 ),
-              InkWell(
+              FluxPressable(
                 onTap: _openTagSelection,
-                customBorder: RoundedSuperellipseBorder(
+                shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(6),
                 ),
                 child: Container(
@@ -1558,7 +1558,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       // （ScrollEnd）后按落定 tab 的列表位置对齐一次（morph 跟随器
       // 补平滑过渡）。落定 tab **必须从 PageMetrics.page 推导**：
       // _currentTabIndex 由 TabController 监听器更新，与本通知存在
-      // 竞态（chip 点击在动画结束才更新、横滑在过半就更新）——
+      // 竞态（分类点击在动画结束才更新、横滑在过半就更新）——
       // 竞态输了就会按旧 tab 位置对齐，胶囊错误展开，随后又被
       // 收回 = "先显示再自动收起"。
       if (notification.metrics is PageMetrics) {
@@ -1815,6 +1815,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
         categoryId: categoryId,
         categoryMap: categoryMap,
         scrollController: _listControllerFor(categoryId),
+        barInset: MediaQuery.paddingOf(context).top + _toolbarRowHeight,
         topInset: _collapsibleExtentFor(_visiblePinnedIds, tags),
         headerController: _headerController,
         onLoginRequired: _goToLogin,
@@ -1826,57 +1827,37 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
 
 // ─── Collapsible Header ───
 
-/// overlay 顶栏：状态栏 + 常驻工具栏（☰ + 筛选标题 + 🔕·搜索落位·🔔）
-/// + 可折叠段（搜索胶囊行 → 分类 chips 行 → 条件标签行）。
-///
-/// ## 胶囊 morph（头部内一镜到底）
-///
-/// 胶囊不放在 Column 流里，而是 Stack overlay 层用 [Rect.lerp] 连续
-/// 定位：展开态 = 胶囊行内整行胶囊（40 高、圆角 20），折叠第一段
-/// (p1: 0→1) 中收缩宽度、上移，最终停进工具栏右簇的 40×40 落位格 ——
-/// 圆角恒定 20，宽度收到 40 时自然成圆形图标；hint 文字随 p1 淡出。
-/// Column 里只放一个高度随 p1 收缩的占位，chips/标签段在其下方
-/// 正常折叠（p2/p3）。
-///
-/// 两端 rect 全由行高/边距常量推算（不做运行时测量）：
-/// - 起点：left 12, top 状态栏+工具栏+4, size (W-24)×40
-/// - 终点：工具栏右簇落位格。从右往左：8(右缘) + [debug 40] +
-///   [🔔 40] + 4(间隔) → 落位格右缘；top = 状态栏+(48-40)/2。
-///   落位格是否有 🔔/debug 由 [bellVisible] 传入。
-///
-/// 收放由 [_HeaderCollapseController] 驱动，ListenableBuilder 每帧只
-/// 重组轻壳与 rect；工具栏/chips 等重 child 由 State.build 预构建，
-/// identical 短路。
+/// 首页的常驻行交给页面顶栏。搜索入口展开时单独占一行，收起后成为
+/// 操作组第一格，随整组参与页面转场。折叠只更新这一层的布局。
 class _CollapsibleHeader extends StatelessWidget {
   const _CollapsibleHeader({
-    super.key,
     required this.controller,
+    required this.desktop,
     required this.statusBarHeight,
-    required this.toolbarChild,
-    required this.collapsibleChild,
+    required this.menu,
+    required this.filterMenu,
+    required this.actions,
+    required this.sourceKey,
+    required this.categoryRow,
+    required this.tagsRow,
     required this.onSearchTap,
     required this.searchProgress,
-    required this.bellVisible,
-    this.flightLabel,
   });
 
   final _HeaderCollapseController controller;
+  final bool desktop;
   final double statusBarHeight;
 
-  /// 常驻工具栏（含 40×40 搜索落位空格）
-  final Widget toolbarChild;
+  final Widget menu;
+  final Widget filterMenu;
+  final List<Widget> actions;
+  final GlobalKey sourceKey;
 
-  /// 可折叠段（chips 导航行 + 条件标签行；胶囊行由本组件负责）
-  final Widget collapsibleChild;
+  final Widget? categoryRow;
+  final Widget? tagsRow;
 
   final Future<void> Function(SearchCapsuleOrigin) onSearchTap;
   final Animation<double> searchProgress;
-
-  /// 工具栏右簇是否有 🔔（决定落位格的横向位置）
-  final bool bellVisible;
-
-  /// chip→标题的飞行标签层（覆盖整头部，见 _ChipFlightLabel）
-  final Widget? flightLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1885,108 +1866,185 @@ class _CollapsibleHeader extends StatelessWidget {
       builder: (context, _) {
         // 收放/回弹期间每帧重组 —— 埋点验证它是否落在 jank 帧
         FrameJankMonitor.noteBuild('home:headerFrame');
-        // 三路进度（语义分治）：
-        // - 胶囊飞行 p1 = 低通平滑的 morph（rect 插值，快甩不瞬移）
-        // - 胶囊行占位 pRow = 收起 1:1/展开平滑（布局与内容严格同
-        //   步，快收时行先让开，内容顶边贴下缘滑行不被斩）
-        // - chips/标签段 pRest = enterAlways 工具段进度
-        final p1 = controller.morphProgress;
-        final pRow = controller.rowProgress;
-        final pRest = controller.barProgress;
+        final t = controller.morphProgress;
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            // morph 两端 rect（常量推算，见类文档）
-            const height = SearchCapsule.height;
+            final safe = MediaQuery.paddingOf(context);
+            final rtl = Directionality.of(context) == TextDirection.rtl;
+            final target = FluxTheme.of(context).density.minTarget;
             const inset = SearchCapsule.inset;
-            final top = statusBarHeight + (_toolbarRowHeight - height) / 2;
-            final expandedRect = Rect.fromLTWH(
-              inset,
-              top + _toolbarRowHeight,
-              width - 2 * inset,
-              height,
+            final top = statusBarHeight + _toolbarRowHeight;
+            final expanded = Rect.fromLTRB(
+              safe.left + inset,
+              top + (_capsuleRowHeight - SearchCapsule.height) / 2,
+              constraints.maxWidth - safe.right - inset,
+              top + (_capsuleRowHeight + SearchCapsule.height) / 2,
             );
-            // 右簇（从右缘往左）：8 边距 + [debug 40] + [🔔 40]（compact
-            // IconButton 触控目标 40，glyph 24）；再往左是落位 spacer
-            // （满宽 44 = 40 图标格 + 4 呼吸位），图标格贴住 🔔 左缘
-            final debugW = kDebugMode ? 40.0 : 0.0;
-            final bellW = bellVisible ? 40.0 : 0.0;
-            final slotRight = width - 8 - debugW - bellW;
-            final collapsedRect = Rect.fromLTWH(
-              slotRight - height,
-              top,
-              height,
-              height,
+            final collapsed = Rect.fromLTWH(
+              rtl
+                  ? expanded.left + actions.length * target
+                  : expanded.right - (actions.length + 1) * target,
+              statusBarHeight + (_toolbarRowHeight - target) / 2,
+              target,
+              target,
             );
-            final t = Curves.easeInOutCubic.transform(p1);
-            final capsuleRect = Rect.lerp(expandedRect, collapsedRect, t)!;
-            final capsule = SearchCapsule(
-              hintOpacity: (1.0 - t * 1.6).clamp(0.0, 1.0),
-              // 收起后图标与相邻按钮同宽，在 40 的触控区域里居中。
-              iconSize: 20 + 4 * t,
-              iconLeftPadding: 16 - 8 * t,
-              backgroundOpacity: (1.0 - (t - 0.55) / 0.4).clamp(0.0, 1.0),
+            // 先收窄再靠拢，移动中避开筛选文字。纵向位置始终跟随占位高度。
+            final docked = t == 1;
+            final across = Curves.easeOutCubic.transform(t);
+            final merge =
+                actions.isNotEmpty &&
+                !controller.reduceMotion &&
+                FluxTheme.of(context).shapes.max == null;
+            // 先给相邻的端帽留出距离，再交给操作组画同一条轮廓。
+            final edge = merge ? Curves.easeOutQuint.transform(t) : across;
+            final handoff = merge ? const Interval(.10, .36).transform(t) : 0.0;
+            final capsuleRect = Rect.fromLTRB(
+              ui.lerpDouble(
+                expanded.left,
+                collapsed.left,
+                rtl ? edge : across,
+              )!,
+              ui.lerpDouble(expanded.top, collapsed.top, t)!,
+              ui.lerpDouble(
+                expanded.right,
+                collapsed.right,
+                rtl ? across : edge,
+              )!,
+              ui.lerpDouble(expanded.bottom, collapsed.bottom, t)!,
+            );
+            final icon = FluxBarActionGroup.iconSizeFor(target);
+            final searchStart = FluxAdaptive.isPortraitPhone(context)
+                ? 0.0
+                : target + FluxSpacing.small;
+            // 打开搜索时，远端跟随输入框，近端从通知按钮脱开。
+            // 只让操作组重绘，反向手势直接读取同一个路由进度。
+            FluxBarDockFrame frame(double opening) {
+              final travel =
+                  (rtl
+                      ? expanded.right - capsuleRect.right
+                      : capsuleRect.left - expanded.left) -
+                  searchStart;
+              final gap = FluxSpacing.small * opening;
+              final bounds = Rect.fromLTRB(
+                capsuleRect.left + (rtl ? gap : -travel * opening),
+                capsuleRect.top,
+                capsuleRect.right + (rtl ? travel * opening : -gap),
+                capsuleRect.bottom,
+              );
+              return FluxBarDockFrame(
+                extent: target,
+                bounds: bounds.shift(-collapsed.center),
+                progress:
+                    const Interval(
+                      .36,
+                      1,
+                      curve: Curves.easeOutSine,
+                    ).transform(t) *
+                    (1 - const Interval(0, .46).transform(opening)),
+              );
+            }
+
+            final source = SearchCapsuleSource(
+              key: sourceKey,
+              progress: searchProgress,
+              onOpen: onSearchTap,
+              capsule: SearchCapsule(
+                hintOpacity: 1 - const Interval(0, .56).transform(across),
+                iconSize: ui.lerpDouble(20, icon, t)!,
+                iconLeftPadding: ui.lerpDouble(16, (target - icon) / 2, t)!,
+                // 使用侧边导航时，搜索可能是唯一操作。逐步过渡到按钮底色，
+                // 直到落位再交接绘制，避免最后一帧突然变色。
+                dockProgress: actions.isEmpty && !docked ? t : handoff,
+                backgroundOpacity: actions.isEmpty || merge
+                    ? (docked ? 0 : 1)
+                    : 1 - const Interval(.64, 1).transform(t),
+              ),
             );
 
+            final searchSpace = _capsuleRowHeight * (1.0 - t);
+            final extra = controller.visibleExtentFor(controller.extent);
+            final mode = desktop
+                ? FluxBarBackground.solid
+                : controller.underBar
+                ? FluxBarTheme.of(context).backgroundMode ??
+                      FluxBarBackground.blur
+                : null;
             return Stack(
               children: [
+                if (!desktop)
+                  Positioned.fill(
+                    child: mode == null
+                        ? const PageBackdrop()
+                        : const SizedBox.shrink(),
+                  ),
                 Column(
                   children: [
-                    // 页面底只垫到头部实体（窗檐在其下方，需要中间透出
-                    // 列表内容，不能被整块背景垫死）。有自定义背景时
-                    // 画对齐的背景副本，与页面连成一片
-                    PageBackdrop(
-                      child: Column(
-                        children: [
-                          SizedBox(height: statusBarHeight),
-                          // 常驻工具栏（搜索落位格在其右簇内空置）
-                          toolbarChild,
-                          // 胶囊行占位：高度随 pRow 收缩（胶囊本体在
-                          // overlay 层随 p1 飞行）
-                          SizedBox(height: _capsuleRowHeight * (1.0 - pRow)),
-                          // chips/标签段（全程保活不销毁内部横向滚动 State）：
-                          // **滑入式折叠**——窗口收缩时内容锚定底部，
-                          // 顶端被上方 bar 覆盖裁掉，读作"chips 滑入
-                          // bar 下方"（原 topCenter+Opacity = 原地压扁
-                          // 淡出，与谁都不衔接）。实色滑入不做透明度：
-                          // 被不透明 bar 覆盖本身就是消失语义;chips
-                          // 的上行与标题前缀的升入连成一条运动线
-                          // （分类名"迁入 bar"一镜到底）。完全折叠时
-                          // factor=0 归零占高并跳过绘制/命中/焦点/语义，
-                          // 同时保持横向滚动区 State 与滚动偏移不丢失。
-                          _CollapsibleBandBox(
-                            key: const ValueKey('home-collapsible-band'),
-                            factor: 1.0 - pRest,
-                            child: IgnorePointer(
-                              ignoring: pRest >= 1.0,
-                              child: ExcludeFocus(
-                                excluding: pRest >= 1.0,
-                                child: ExcludeSemantics(
-                                  excluding: pRest >= 1.0,
-                                  child: collapsibleChild,
+                    SizedBox(
+                      height: top + extra,
+                      child: FluxPageBar(
+                        toolbarHeight: _toolbarRowHeight,
+                        clipBehavior: merge ? Clip.none : Clip.hardEdge,
+                        backgroundMode: mode,
+                        backgroundColor: desktop
+                            ? FluxTheme.of(context).colorScheme.surface
+                            : FluxSwatches.transparent,
+                        scrolledUnderElevation: 0,
+                        leading: menu,
+                        centerTitle: false,
+                        titleSpacing: 0,
+                        title: filterMenu,
+                        actions: [
+                          if (handoff == 1)
+                            FluxBarActionDock(
+                              frame: searchProgress.drive(
+                                Animatable<FluxBarDockFrame>.fromCallback(
+                                  frame,
                                 ),
                               ),
-                            ),
-                          ),
-                          // 离线提示条：并入头部下缘，在线时零高
-                          const OfflineIndicator(),
+                              child: docked ? source : null,
+                            )
+                          else if (docked)
+                            SizedBox.square(dimension: target, child: source)
+                          else if (actions.isNotEmpty)
+                            SizedBox(width: target * (merge ? 0 : t)),
+                          ...actions,
                         ],
+                        // 搜索收拢可能落后于列表，分类行也会独立回弹。
+                        // 整个可见区域共用一次模糊，渐隐只发生在实际下沿。
+                        bottom: PreferredSize(
+                          preferredSize: Size.fromHeight(extra),
+                          child: Column(
+                            children: [
+                              SizedBox(height: searchSpace),
+                              Column(
+                                key: const ValueKey('home-collapsible-band'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (categoryRow case final row?)
+                                    _CollapsingToolRow(
+                                      progress: controller.categoryProgress,
+                                      child: row,
+                                    ),
+                                  if (tagsRow case final row?)
+                                    _CollapsingToolRow(
+                                      key: const ValueKey('home-tags-row'),
+                                      progress: controller.tagsProgress,
+                                      child: row,
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
+                    // 离线提示条：并入头部下缘，在线时零高
+                    const OfflineIndicator(),
                   ],
                 ),
-                // 打开搜索时以当前胶囊的实际尺寸为起点。
-                Positioned.fromRect(
-                  rect: capsuleRect,
-                  child: SearchCapsuleSource(
-                    progress: searchProgress,
-                    onOpen: onSearchTap,
-                    capsule: capsule,
-                  ),
-                ),
-                // chip→标题飞行标签（最上层，覆盖 chips 行与工具栏）
-                if (flightLabel != null) Positioned.fill(child: flightLabel!),
+                if (!docked)
+                  Positioned.fromRect(rect: capsuleRect, child: source),
               ],
             );
           },
@@ -1996,729 +2054,125 @@ class _CollapsibleHeader extends StatelessWidget {
   }
 }
 
-/// chip→标题的飞行标签：折叠时选中分类名从 chip 文字位**实测 rect**
-/// 连续插值到标题前缀落位（搜索胶囊 morph 同构的第二条一镜到底）。
-///
-/// 两端 GlobalKey 逐帧测位（chips 行横向可滚、标题宽度随筛选名变化，
-/// 静态推算必错位）;字号 13→17、字重 w500→w700、颜色 chip 前景→
-/// onSurface 全程 lerp。起点 rect 随 chips 行滑入 bar 同步上移（测
-/// 位天然带上），终点由 _TitleTabPrefix 的零尺寸锚提供。落位窗口
-/// [0.86, 0.98] 与前缀真名字交叉淡入交棒（rect 已重合，交接不可见）。
-/// 「全部」tab（index 0）无前缀不飞。
-class _ChipFlightLabel extends StatelessWidget {
-  const _ChipFlightLabel({
-    required this.headerController,
-    required this.tabController,
-    required this.nameResolver,
-    required this.chipKey,
-    required this.anchorKey,
-    required this.headerKey,
-  });
-
-  final _HeaderCollapseController headerController;
-  final TabController tabController;
-  final String? Function(int index) nameResolver;
-
-  /// 起点：选中 chip 的文字
-  final GlobalKey chipKey;
-
-  /// 终点：标题前缀的零尺寸锚
-  final GlobalKey anchorKey;
-
-  /// 参考系：头部根 RenderBox（飞行层与其重合，全局坐标转局部）
-  final GlobalKey headerKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        headerController,
-        tabController.animation ?? tabController,
-      ]),
-      builder: (context, _) {
-        final p = headerController.chipFlightProgress;
-        if (p <= 0.001 || p >= 0.98) return const SizedBox.shrink();
-
-        final index =
-            (tabController.animation?.value ?? tabController.index.toDouble())
-                .round()
-                .clamp(0, tabController.length - 1);
-        final name = nameResolver(index);
-        if (name == null) return const SizedBox.shrink();
-
-        // 逐帧实测两端（任一端未挂载/不可见则本帧不画，下一帧自愈）
-        final headerBox =
-            headerKey.currentContext?.findRenderObject() as RenderBox?;
-        final chipBox =
-            chipKey.currentContext?.findRenderObject() as RenderBox?;
-        final anchorBox =
-            anchorKey.currentContext?.findRenderObject() as RenderBox?;
-        if (headerBox == null ||
-            !headerBox.attached ||
-            chipBox == null ||
-            !chipBox.attached ||
-            anchorBox == null ||
-            !anchorBox.attached) {
-          return const SizedBox.shrink();
-        }
-        final chipTopLeft = chipBox.localToGlobal(
-          Offset.zero,
-          ancestor: headerBox,
-        );
-        final anchorTopLeft = anchorBox.localToGlobal(
-          Offset.zero,
-          ancestor: headerBox,
-        );
-
-        final t = Curves.easeInOutCubic.transform(p);
-        // 透明度包络：起飞段 [0,0.10] 淡入（与 chip 文字渐隐交叉，
-        // 避免两份文字瞬时叠亮）→ 飞行段全显 → 落位段 [0.86,0.98]
-        // 淡出（与前缀真名字淡入互补交棒）
-        final appear = (p / 0.10).clamp(0.0, 1.0);
-        final handoff = 1.0 - ((p - 0.86) / 0.12).clamp(0.0, 1.0);
-        final opacity = appear * handoff;
-        // 字排版两端参数（与 chip 文字/前缀文字样式严格同参）——
-        // 字号/字重/颜色随行程连续变深（13→17、w500→w700、chip
-        // 前景→onSurface）
-        final fontSize = ui.lerpDouble(13.0, 17.0, t)!;
-        final weight = FontWeight.lerp(FontWeight.w500, FontWeight.w700, t)!;
-        final color = Color.lerp(
-          colorScheme.onSecondaryContainer,
-          colorScheme.onSurface,
-          t,
-        )!;
-        // 终点基线对齐：锚是零尺寸点（挂在前缀 Row 的 centerLeft
-        // 侧），飞行文字以自身高度对 center 对齐;起点直接用 chip
-        // 文字 topLeft（同为文字框原点）
-        final endTop = anchorTopLeft.dy - fontSize * 1.2 / 2;
-        final pos = Offset(
-          ui.lerpDouble(chipTopLeft.dx, anchorTopLeft.dx, t)!,
-          ui.lerpDouble(chipTopLeft.dy, endTop, t)!,
-        );
-
-        return IgnorePointer(
-          child: Stack(
-            children: [
-              Positioned(
-                left: pos.dx,
-                top: pos.dy,
-                child: Opacity(
-                  opacity: opacity,
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: fontSize,
-                      height: 1.2,
-                      fontWeight: weight,
-                      color: color,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// 可折叠内容段的稳定单层容器：等价于 `ClipRect + Align(bottomCenter, heightFactor)`，
-/// 通过单层 [RenderProxyBox] 全程保持子树挂载不丢 State（含内部横向滚动偏移），
-/// 并在完全展开（`factor >= 1.0`）或完全隐藏（`factor <= 0.0`）时完全跳过裁剪离屏层。
-class _CollapsibleBandBox extends SingleChildRenderObjectWidget {
-  const _CollapsibleBandBox({
+/// 用实际滚动距离淡出整行。始终保留子树，横向浏览位置和焦点顺序不会因收放重建。
+class _CollapsingToolRow extends StatelessWidget {
+  const _CollapsingToolRow({
     super.key,
-    required this.factor,
-    required super.child,
+    required this.progress,
+    required this.child,
   });
 
-  final double factor;
-
-  @override
-  _RenderCollapsibleBandBox createRenderObject(BuildContext context) =>
-      _RenderCollapsibleBandBox(factor: factor);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderCollapsibleBandBox renderObject,
-  ) {
-    renderObject.factor = factor;
-  }
-}
-
-class _RenderCollapsibleBandBox extends RenderProxyBox {
-  _RenderCollapsibleBandBox({required double factor})
-    : _factor = factor.clamp(0.0, 1.0);
-
-  double _factor;
-
-  final LayerHandle<ClipRectLayer> _clipRectLayer =
-      LayerHandle<ClipRectLayer>();
-
-  set factor(double value) {
-    final clamped = value.clamp(0.0, 1.0);
-    if (_factor == clamped) return;
-    _factor = clamped;
-    markNeedsLayout();
-    markNeedsPaint();
-  }
-
-  @override
-  void performLayout() {
-    final child = this.child;
-    if (child == null) {
-      size = constraints.smallest;
-      return;
-    }
-    child.layout(constraints, parentUsesSize: true);
-    if (_factor >= 1.0) {
-      size = constraints.constrain(child.size);
-    } else if (_factor <= 0.0) {
-      size = constraints.constrain(Size(child.size.width, 0.0));
-    } else {
-      size = constraints.constrain(
-        Size(child.size.width, child.size.height * _factor),
-      );
-    }
-  }
-
-  double get _childOffsetY =>
-      child == null ? 0.0 : size.height - child!.size.height;
-
-  @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    if (_factor <= 0.0) return false;
-    return super.hitTest(result, position: position);
-  }
-
-  @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    final child = this.child;
-    if (child == null || _factor <= 0.0) return false;
-    if (_factor >= 1.0) {
-      return child.hitTest(result, position: position);
-    }
-    return result.addWithPaintOffset(
-      offset: Offset(0, _childOffsetY),
-      position: position,
-      hitTest: (BoxHitTestResult result, Offset transformed) =>
-          child.hitTest(result, position: transformed),
-    );
-  }
-
-  @override
-  void applyPaintTransform(RenderBox child, Matrix4 transform) {
-    if (_factor < 1.0) {
-      transform.multiply(Matrix4.translationValues(0.0, _childOffsetY, 0.0));
-    }
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    final child = this.child;
-    if (child == null || _factor <= 0.0) {
-      _clipRectLayer.layer = null;
-      return;
-    }
-    // 完全展开：零裁剪层直出绘制。
-    if (_factor >= 1.0) {
-      _clipRectLayer.layer = null;
-      context.paintChild(child, offset);
-      return;
-    }
-    final childOffset = Offset(0, _childOffsetY);
-    _clipRectLayer.layer = context.pushClipRect(
-      needsCompositing,
-      offset,
-      Offset.zero & size,
-      (PaintingContext context, Offset offset) {
-        context.paintChild(child, offset + childOffset);
-      },
-      oldLayer: _clipRectLayer.layer,
-    );
-  }
-
-  @override
-  void dispose() {
-    _clipRectLayer.layer = null;
-    super.dispose();
-  }
-}
-
-/// 列表顶部消隐纱：画在每个 tab 列表自身的 ClipRSuperellipse 内 —— 随横滑
-/// 一起移动（header 固定层版本在收起态罩住列表顶端 = 横滑"冻结带"
-/// + 糊掉包裹圆角，已废）。
-///
-/// 位置钉在头部下缘（seam = visibleExtentFor，逐帧跟随收放），
-/// 强度 = 本列表内容顶边越过 seam 的深度（8px 呼吸位内 0→1）：
-/// - 展开态静止在顶：内容顶边在 seam 下方呼吸位里，强度 0，首卡
-///   无纱（"顶部不应该有羽化"）
-/// - 收放 1:1 擦洗：内容顶边贴呼吸位滑行不被裁，强度 0，首卡圆角
-///   "顶上去"全程清晰;窗檐已删，chips 半高时不再有独立圆角弧在
-///   卡片上咬出豁口（"缺一块"）
-/// - 正常浏览（任意态深滚，内容真被 seam 裁切）：满强度 bg→透明
-///   消散，无硬切直角 —— composer 顶栏同款消散语言
-class _TopEdgeFade extends StatefulWidget {
-  const _TopEdgeFade({
-    required this.headerController,
-    required this.scrollController,
-    required this.topInset,
-  });
-
-  final _HeaderCollapseController headerController;
-  final ScrollController scrollController;
-  final double topInset;
-
-  @override
-  State<_TopEdgeFade> createState() => _TopEdgeFadeState();
-}
-
-typedef _TopEdgeFadeStateValue = ({double seam, double cut});
-
-class _TopEdgeFadeState extends State<_TopEdgeFade> {
-  static const _backdrop = PageBackdrop();
-
-  late _TopEdgeFadeStateValue _fadeState;
-  double? _cachedCut;
-  ShaderCallback? _cachedShaderCallback;
-
-  @override
-  void initState() {
-    super.initState();
-    _fadeState = _computeFadeState();
-    widget.headerController.addListener(_handleSourceChanged);
-    widget.scrollController.addListener(_handleSourceChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _TopEdgeFade oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.headerController, widget.headerController)) {
-      oldWidget.headerController.removeListener(_handleSourceChanged);
-      widget.headerController.addListener(_handleSourceChanged);
-    }
-    if (!identical(oldWidget.scrollController, widget.scrollController)) {
-      oldWidget.scrollController.removeListener(_handleSourceChanged);
-      widget.scrollController.addListener(_handleSourceChanged);
-    }
-    _fadeState = _computeFadeState();
-  }
-
-  @override
-  void dispose() {
-    widget.headerController.removeListener(_handleSourceChanged);
-    widget.scrollController.removeListener(_handleSourceChanged);
-    super.dispose();
-  }
-
-  _TopEdgeFadeStateValue _computeFadeState() {
-    final seam = widget.headerController.visibleExtentFor(widget.topInset);
-    final collapsed = widget.topInset - seam;
-    final pixels =
-        widget.scrollController.hasClients &&
-            widget.scrollController.positions.length == 1
-        ? widget.scrollController.position.pixels
-        : 0.0;
-    final rawCut = ((pixels - collapsed) / 8.0).clamp(0.0, 1.0);
-    // 非渐隐态统一归零，避免滚动/头部擦洗期间每帧重建或保留离屏 ShaderMask。
-    if (rawCut <= 0.004) {
-      return (seam: 0.0, cut: 0.0);
-    }
-    return (seam: seam, cut: rawCut);
-  }
-
-  void _handleSourceChanged() {
-    final next = _computeFadeState();
-    // 正常深滚期 seam 恒定、cut 恒为 1.0，或顶区 cut 恒为 0.0，直接短路零重建。
-    if (next == _fadeState) return;
-    setState(() => _fadeState = next);
-  }
-
-  ShaderCallback _shaderCallbackFor(double cut) {
-    if (_cachedCut == cut && _cachedShaderCallback != null) {
-      return _cachedShaderCallback!;
-    }
-    _cachedCut = cut;
-    final gradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      // 多停靠点近似 smoothstep（线性两点在梯度尾部有
-      // 可感的"边"），整体强度随 cut
-      colors: [
-        Colors.white.withValues(alpha: cut),
-        Colors.white.withValues(alpha: 0.85 * cut),
-        Colors.white.withValues(alpha: 0.5 * cut),
-        Colors.white.withValues(alpha: 0.15 * cut),
-        Colors.white.withValues(alpha: 0.0),
-      ],
-      stops: const [0.0, 0.25, 0.5, 0.75, 1.0],
-    );
-    return _cachedShaderCallback = gradient.createShader;
-  }
+  final double progress;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final (:seam, :cut) = _fadeState;
-    if (cut <= 0.0) return const SizedBox.shrink();
-    return Positioned(
-      top: seam,
-      left: 0,
-      right: 0,
-      height: 24,
+    final alpha =
+        1 - const Interval(0, .45, curve: Curves.easeInOut).transform(progress);
+    return Align(
+      // 占位随列表完整收起，前景仅上移收起距离的三成，避免文字被切穿。
+      alignment: const Alignment(0, -.4),
+      heightFactor: 1 - progress,
       child: IgnorePointer(
-        // 渐隐的是「页面底」本身：有自定义背景时是背景副本
-        child: ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: _shaderCallbackFor(cut),
-          child: _backdrop,
+        ignoring: alpha == 0,
+        child: ExcludeFocus(
+          excluding: alpha == 0,
+          child: Opacity(opacity: alpha, child: child),
         ),
       ),
     );
   }
 }
 
-/// 折叠态标题前缀：chips 收起后「你在哪个分类」迁入标题——
-/// 「水源 · 最新 ▾」。与 chips 淡出共用同一进度源（barProgress），
-/// 宽度 ClipRect+widthFactor 连续显隐，读作信息在两处间"交接"，
-/// 零新增常驻元素。折叠中横滑切 tab：名字快速淡切（与 chips 高亮
-/// 同款 round 判定;文字真跟手交叉会叠影）+ AnimatedSize 平滑宽差。
-/// 「全部」tab 无前缀（全部=无分类，前缀出现即有信息量），宽度
-/// 收敛到 0 而非跳没。
+/// 分类行收起后，分类名在筛选词前原位展开。先留出宽度再显示文字，
+/// 避免分类名横穿其他操作。切换分类时只替换前缀，保留筛选入口。
 class _TitleTabPrefix extends StatelessWidget {
   const _TitleTabPrefix({
     required this.headerController,
     required this.tabController,
     required this.nameResolver,
-    required this.anchorKey,
   });
 
   final _HeaderCollapseController headerController;
-  final TabController tabController;
-
-  /// tab index → 分类名（0/越界 = null，无前缀）
+  final FluxTabController tabController;
   final String? Function(int index) nameResolver;
-
-  /// 落位锚（零尺寸，常驻挂载）：chip→标题的飞行标签以此为终点
-  /// 测位（见 _CollapsibleHeader 飞行层）
-  final GlobalKey anchorKey;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    // 锚点必须常驻（p=0 时飞行层也可能在测终点——展开方向起飞点）
-    final anchor = SizedBox(key: anchorKey, width: 0, height: 0);
+    final reduced = isReducedMotionEnabled(context);
+    final colors = FluxTheme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: Listenable.merge([
         headerController,
         tabController.animation ?? tabController,
       ]),
       builder: (context, _) {
-        final pRaw = headerController.barProgress;
-        final p = Curves.easeInOutCubic.transform(pRaw);
-        // 展开态（chips 在场）标题只管筛选，前缀零存在
-        if (p <= 0.001) {
-          return Row(mainAxisSize: MainAxisSize.min, children: [anchor]);
-        }
-
+        final p =
+            headerController.categoryProgress *
+            const Interval(.65, 1).transform(headerController.morphProgress);
+        if (p == 0) return const SizedBox.shrink();
         final index =
             (tabController.animation?.value ?? tabController.index.toDouble())
                 .round()
                 .clamp(0, tabController.length - 1);
         final name = nameResolver(index);
-
-        // 名字交棒：飞行标签（_CollapsibleHeader 层）承担 0.86 之前
-        // 的呈现，真名字在落位窗口 [0.86, 0.98] 淡入接棒 —— 两者
-        // rect 已重合，交接不可见
-        final nameOpacity = ((pRaw - 0.86) / 0.12).clamp(0.0, 1.0);
         final label = name == null
-            ? const SizedBox.shrink(key: ValueKey('none'))
-            : Row(
+            ? const SizedBox.shrink()
+            : ConstrainedBox(
                 key: ValueKey(name),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: ConstrainedBox(
-                      // 长分类名截断：上限 110，窄面板下随外层 Flexible
-                      // 进一步收缩（省略号），空间永远先由前缀让出
-                      constraints: const BoxConstraints(maxWidth: 110),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                constraints: const BoxConstraints(maxWidth: 124),
+                child: Text.rich(
+                  TextSpan(
+                    text: name,
+                    children: [
+                      TextSpan(
+                        text: ' · ',
                         style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: nameOpacity >= 1.0
-                              ? colorScheme.onSurface
-                              : colorScheme.onSurface.withValues(
-                                  alpha: colorScheme.onSurface.a * nameOpacity,
-                                ),
+                          fontWeight: FontWeight.normal,
+                          color: colors.onSurfaceVariant,
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    child: Text(
-                      '·',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w400,
-                        color: colorScheme.onSurfaceVariant.withValues(
-                          alpha: 0.55,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               );
-
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            anchor,
-            Transform.translate(
-              // 「·」等余部轻微升入（12px）;名字本体的运动由飞行
-              // 标签承担（translate 在 ClipRect 外，途中不被裁）
-              offset: Offset(0, (1.0 - p) * 12),
-              child: ClipRect(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: p,
-                  child: Opacity(
-                    opacity: p,
-                    child: AnimatedSize(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.centerLeft,
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 160),
-                        switchInCurve: Curves.easeOut,
-                        switchOutCurve: Curves.easeIn,
-                        // 默认 layout 居中叠放，名字宽差时会左右晃;
-                        // 钉左缘
-                        layoutBuilder: (currentChild, previousChildren) =>
-                            Stack(
-                              alignment: Alignment.centerLeft,
-                              children: [...previousChildren, ?currentChild],
-                            ),
-                        child: label,
-                      ),
-                    ),
+        return ClipRect(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            widthFactor: const Interval(
+              .24,
+              .72,
+              curve: Curves.easeInOut,
+            ).transform(p),
+            heightFactor: 1,
+            child: Opacity(
+              opacity: const Interval(
+                .67,
+                .97,
+                curve: Curves.easeInOut,
+              ).transform(p),
+              child: AnimatedSize(
+                duration: reduced ? Duration.zero : FluxMotion.controlDuration,
+                alignment: AlignmentDirectional.centerStart,
+                curve: Curves.easeOutCubic,
+                child: AnimatedSwitcher(
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: AlignmentDirectional.centerStart,
+                    children: [...previous, ?current],
                   ),
+                  child: label,
                 ),
               ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// 工具栏搜索落位 spacer：展开态零宽（右簇紧凑无空洞），随折叠进度
-/// 张开到 44px（40 图标格 + 4 间隔），与胶囊 morph 同曲线 —— 🔔 等
-/// 右侧成员不动（Spacer 吸收），左侧的分类铃铛被自然推开。
-class _SearchSlotSpacer extends StatelessWidget {
-  const _SearchSlotSpacer({required this.controller});
-
-  final _HeaderCollapseController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final t = Curves.easeInOutCubic.transform(controller.morphProgress);
-        return SizedBox(width: 44 * t);
-      },
-    );
-  }
-}
-
-/// 分类 chips 导航行：全部 + 已 pin 分类 + ＋（管理入口）。
-///
-/// 与 [TabBarView] 共用同一个 [TabController]：点 chip →
-/// animateTo(index)；横滑列表 → 监听 controller.animation 高亮跟手
-/// 迁移（用四舍五入的 index 判定，滑过半即切换选中态，无需等
-/// settle）。选中 chip 重复点击触发 [onReselect]（回顶）。
-///
-/// chip 内不挂任何随选中态增减的附件（曾试过选中 chip 尾部长订阅
-/// 铃铛：宽度随选中迁移变化，整行弹宽必抖，已废）——分类的操作
-/// （订阅/收藏）统一在 ☰ 侧栏的分类行上。
-class _CategoryChipsRow extends StatelessWidget {
-  const _CategoryChipsRow({
-    required this.tabController,
-    required this.pinnedIds,
-    required this.categoryMap,
-    required this.onReselect,
-    required this.onManageCategories,
-    required this.headerController,
-    required this.selectedChipKey,
-  });
-
-  final TabController tabController;
-  final List<int> pinnedIds;
-  final Map<int, Category>? categoryMap;
-  final VoidCallback onReselect;
-  final VoidCallback onManageCategories;
-  final _HeaderCollapseController headerController;
-
-  /// 选中 chip 的文字测位 key：chip→标题飞行标签的起点
-  final GlobalKey selectedChipKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final labels = <String>[
-      S.current.common_all,
-      for (final id in pinnedIds) categoryMap?[id]?.name ?? '...',
-    ];
-
-    return AnimatedBuilder(
-      animation: Listenable.merge([
-        tabController.animation ?? tabController,
-        headerController,
-      ]),
-      builder: (context, _) {
-        final selected = (tabController.animation?.value ?? 0).round().clamp(
-          0,
-          labels.length - 1,
-        );
-        // 折叠中选中 chip 的名字交给飞行标签代言（本体文字渐隐，
-        // 药丸底随行滑入 bar 下）;「全部」tab 无前缀不飞，本体保留
-        final flying =
-            selected > 0 && headerController.chipFlightProgress > 0.001;
-        return ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          children: [
-            for (var i = 0; i < labels.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: _CategoryChip(
-                  label: labels[i],
-                  selected: i == selected,
-                  labelKey: i == selected ? selectedChipKey : null,
-                  // 前 40% 行程线性渐隐把呈现让给飞行标签（两者起点
-                  // rect 重合，交叉淡化不可见）
-                  labelOpacity: i == selected && flying
-                      ? (1.0 - headerController.chipFlightProgress / 0.4).clamp(
-                          0.0,
-                          1.0,
-                        )
-                      : 1.0,
-                  onTap: () {
-                    if (i == tabController.index) {
-                      onReselect();
-                    } else {
-                      tabController.animateTo(i);
-                    }
-                  },
-                ),
-              ),
-            // ＋：分类管理入口（pin/调序/订阅都在侧栏里）
-            _CategoryChip(
-              label: '＋',
-              selected: false,
-              isAction: true,
-              tooltip: S.current.topics_browseCategories,
-              onTap: onManageCategories,
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// 单个分类 chip：药丸形（YouTube 首页同款）——选中 = onSurface 反色
-/// 填充 + 加粗，未选中 = surfaceContainerHigh 灰底；[isAction] 的 ＋
-/// 入口用更淡的底色与次级前景，视觉上是"操作"不是"分类"
-class _CategoryChip extends StatelessWidget {
-  const _CategoryChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.isAction = false,
-    this.tooltip,
-    this.labelKey,
-    this.labelOpacity = 1.0,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final bool isAction;
-  final String? tooltip;
-
-  /// 文字测位 key（选中 chip：飞行标签起点）
-  final Key? labelKey;
-
-  /// 文字透明度（折叠中选中 chip 的名字交飞行标签代言时渐隐）
-  final double labelOpacity;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final Color bg;
-    final Color fg;
-    final overprint =
-        selected && context.themeStyle.detail == DetailStyle.overprint;
-    if (overprint) {
-      bg = colorScheme.primary;
-      fg = colorScheme.onPrimary;
-    } else if (selected) {
-      // 主题色系（曾用 onSurface 黑白反色，用户点名要主题色）：
-      // secondaryContainer = M3 filter chip 选中态标准用色
-      bg = colorScheme.secondaryContainer;
-      fg = colorScheme.onSecondaryContainer;
-    } else if (isAction) {
-      bg = colorScheme.surfaceContainerHighest.withValues(alpha: 0.35);
-      fg = colorScheme.onSurfaceVariant.withValues(alpha: 0.8);
-    } else {
-      bg = colorScheme.surfaceContainerHigh;
-      fg = colorScheme.onSurface.withValues(alpha: 0.85);
-    }
-    final radius = BorderRadius.all(context.shapes.radius(9999));
-    final chip = Material(
-      color: bg,
-      shape: overprint
-          ? OverprintBorder(ink: colorScheme.onSurface, borderRadius: radius)
-          : detailBorder(
-              selected ? context.themeStyle.detail : DetailStyle.plain,
-              colorScheme,
-              borderRadius: radius,
-            ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            key: labelKey,
-            style: TextStyle(
-              fontSize: 13,
-              height: 1.0,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: labelOpacity >= 1.0
-                  ? fg
-                  : fg.withValues(alpha: fg.a * labelOpacity),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
-    final sized = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: chip,
-    );
-    return tooltip == null ? sized : Tooltip(message: tooltip!, child: sized);
   }
 }
 
@@ -2739,6 +2193,9 @@ class _TopicList extends ConsumerStatefulWidget {
   /// 顶部恒定 inset（悬浮可折叠段的高度，随有无自定义 tab 变化）
   final double topInset;
 
+  /// 状态栏与工具栏合计高度，不参与折叠和吸附。
+  final double barInset;
+
   /// 头部收放控制器：骨架屏/错误页等非滚动态的顶部让位需实时贴着
   /// 头部下缘（visibleExtentFor），否则胶囊折叠时露 48px 空洞
   final _HeaderCollapseController headerController;
@@ -2748,6 +2205,7 @@ class _TopicList extends ConsumerStatefulWidget {
     required this.onLoginRequired,
     required this.scrollController,
     required this.topInset,
+    required this.barInset,
     required this.headerController,
     required this.categoryMap,
     required this.parentActive,
@@ -2777,7 +2235,7 @@ class _TopicListState extends ConsumerState<_TopicList>
         AutomaticKeepAliveClientMixin,
         TopicListUpdatesMixin<_TopicList>,
         RouteMotionHoldMixin<_TopicList, _TopicListPresentation> {
-  final _refreshIndicatorKey = GlobalKey<M3eRefreshIndicatorState>();
+  final _refreshIndicatorKey = GlobalKey<FluxRefreshIndicatorState>();
 
   /// overlay 头部架构下无 NestedScrollView 注入的 PrimaryScrollController，
   /// 回顶/键盘导航都走页面下发的控制器
@@ -2821,7 +2279,8 @@ class _TopicListState extends ConsumerState<_TopicList>
   Map<int, int> _topicIdToVisibleIndex = const {};
 
   void _syncVisibleTopics(List<Topic> topics, int rowOffset) {
-    if (identical(_visibleIndexSource, topics) && _topicRowOffset == rowOffset) {
+    if (identical(_visibleIndexSource, topics) &&
+        _topicRowOffset == rowOffset) {
       return;
     }
     _topicRowOffset = rowOffset;
@@ -2841,7 +2300,7 @@ class _TopicListState extends ConsumerState<_TopicList>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final environment = (
-      Theme.of(context),
+      FluxTheme.of(context),
       MediaQuery.sizeOf(context),
       MediaQuery.textScalerOf(context),
       Localizations.localeOf(context),
@@ -2894,8 +2353,10 @@ class _TopicListState extends ConsumerState<_TopicList>
     topRight: context.shapes.radius(12),
   );
 
-  /// overlay 头部可折叠段悬浮在列表上方，列表内容顶部让出的恒定 inset
-  double get _headerInset => widget.topInset;
+  double get _headerInset => widget.barInset + widget.topInset;
+  double get _visibleHeaderInset =>
+      widget.barInset +
+      widget.headerController.visibleExtentFor(widget.topInset);
 
   void scrollToTop() {
     if (!_scrollController.hasClients) return;
@@ -2933,8 +2394,7 @@ class _TopicListState extends ConsumerState<_TopicList>
     unawaited(_revealTopic(topic.id));
   }
 
-  double get _keyboardTopOffset =>
-      widget.headerController.visibleExtentFor(_headerInset) + 8;
+  double get _keyboardTopOffset => _visibleHeaderInset + _listTopGap;
 
   Future<void> _revealTopic(int topicId) async {
     if (!_listController.isAttached || !_scrollController.hasClients) return;
@@ -3215,8 +2675,15 @@ class _TopicListState extends ConsumerState<_TopicList>
       ascending: ref.watch(topicSortAscendingProvider),
       newNewView: newNewViewEnabled,
     );
+    final userId = ref.watch(
+      currentUserProvider.select((value) => value.value?.id),
+    );
+    final showRefresh = ref.watch(
+      preferencesProvider.select((p) => p.homeRefreshButton),
+    );
+    final hasFab = userId != null || showRefresh;
     final contentIdentity = (
-      ref.watch(currentUserProvider.select((value) => value.value?.id)),
+      userId,
       updateQuery.filter,
       updateQuery.subset,
       updateQuery.categoryId,
@@ -3237,7 +2704,7 @@ class _TopicListState extends ConsumerState<_TopicList>
       }
 
       // 以下 listener 仅当前 tab 需要
-      ref.listen(fabRefreshSignalProvider, (_, _) {
+      ref.listen(_refreshSignalProvider, (_, _) {
         _refreshIndicatorKey.currentState?.show();
       });
       // 回顶信号：头部展开由 _TopicsPageState 处理，列表回滚在这里
@@ -3360,9 +2827,9 @@ class _TopicListState extends ConsumerState<_TopicList>
           child: DesktopRefreshIndicator(
             refreshIndicatorKey: _refreshIndicatorKey,
             onSecondaryAction: miniAppPullEnabled
-                ? () => HomeMiniAppsLayer.of(
-                    context,
-                  ).open(scrollController: _scrollController)
+                ? () =>
+                      HomeMiniAppsLayer.of(context)
+                          .open(scrollController: _scrollController)
                 : null,
             externalReveal: miniAppPullEnabled,
             revealOffset: miniAppPullEnabled
@@ -3388,220 +2855,210 @@ class _TopicListState extends ConsumerState<_TopicList>
             },
             child: ClipRSuperellipse(
               borderRadius: _topBorderRadius,
-              child: Stack(
-                children: [
-                  NotificationListener<ScrollUpdateNotification>(
-                    onNotification: (notification) {
-                      if (notification.depth == 0) {
-                        _loadMoreNearEnd(notification.metrics);
-                      }
-                      return false;
-                    },
-                    child: PositionedStreamList(
-                      scrollController: _scrollController,
-                      listController: _listController,
-                      positionKey: ('topics', widget.categoryId),
-                      initialIndex: null,
-                      cacheExtent: 250,
-                      addAutomaticKeepAlives: false,
-                      itemKeys: [
-                        _topInsetKeyValue,
-                        _pillKeyValue,
-                        _filterHintKeyValue,
-                        if (showReadLater) _readLaterKeyValue,
-                        _pinnedHeaderKeyValue,
-                        for (final topic in topics) 'topic-${topic.id}',
-                        _footerKeyValue,
-                        _bottomInsetKeyValue,
-                      ],
-                      // 顶带吸附下沉在弹道层（继承惯性速度的弹簧 + 起手
-                      // 分治迟滞，见 _TopSnapScrollPhysics）
-                      physics: miniAppPullEnabled
-                          ? RefreshRevealScrollPhysics(
-                              holdLeadingEdge: () =>
-                                  _refreshIndicatorKey
-                                      .currentState
-                                      ?.isRevealing ??
-                                  false,
-                              parent: _TopSnapScrollPhysics(
-                                controller: widget.headerController,
-                                parent: const AlwaysScrollableScrollPhysics(),
-                              ),
-                            )
-                          : _TopSnapScrollPhysics(
-                              controller: widget.headerController,
-                              parent: const AlwaysScrollableScrollPhysics(),
-                            ),
-                      itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return SizedBox(height: _headerInset + 8);
-                        }
-                        if (index == 1) {
-                          if (!hasNewTopics) return const SizedBox.shrink();
-                          FrameJankMonitor.noteBuild('home:pill');
-                          return _buildNewTopicIndicator(
-                            context,
-                            newTopicCount,
-                            providerKey,
-                          );
-                        }
-                        if (index == 2) {
-                          return hasFilterHint
-                              ? KeywordFilterHintBar(
-                                  hiddenCount: hiddenCount,
-                                  hiddenByBlocked: hiddenByBlocked,
-                                )
-                              : const SizedBox.shrink();
-                        }
-                        if (showReadLater && index == _readLaterIndex) {
-                          return const ReadLaterFeedEntry();
-                        }
-                        if (index == topicRowOffset - 1) {
-                          if (_pinnedTopics.pinned.isEmpty) {
-                            return const SizedBox.shrink();
-                          }
-                          return PinnedTopicsHeader(
-                            count: _pinnedTopics.pinned.length,
-                            unreadCount: _pinnedTopics.unreadCount,
-                            expanded: _pinnedTopics.expanded,
-                            markingRead: _markingPinnedRead,
-                            onToggle: () => setState(_pinnedTopics.toggle),
-                            onMarkRead:
-                                ref.watch(currentUserProvider).value != null &&
-                                    _pinnedTopics.unreadCount > 0
-                                ? _markPinnedTopicsRead
-                                : null,
-                          );
-                        }
-                        if (index == topics.length + topicRowOffset + 1) {
-                          return SizedBox(
-                            height: 12 + MediaQuery.paddingOf(context).bottom,
-                          );
-                        }
-                        final topicIndex = index - topicRowOffset;
-                        if (topicIndex >= topics.length) {
-                          final notifier = ref.watch(
-                            topicListProvider(providerKey).notifier,
-                          );
-                          return PagedListFooter(
-                            hasMore: notifier.hasMore,
-                            isLoadingMore: notifier.isLoadingMore,
-                            isLoadMoreFailed: notifier.isLoadMoreFailed,
-                            onRetry: notifier.retryLoadMore,
-                          );
-                        }
-
-                        final topic = topics[topicIndex];
-                        // 置顶话题接在分组标题行（第 0 项）之后
-                        final TopicGroupSlot? group = topic.pinned
-                            ? (
-                                index: topicIndex + 1,
-                                count: _pinnedTopics.pinned.length + 1,
-                              )
-                            : null;
-                        final shouldHighlight = _highlightedTopicIds.contains(
-                          topic.id,
-                        );
-
-                        if (shouldHighlight) {
-                          final theme = Theme.of(context);
-                          // 卡片正常背景色（需与 TopicCard / CompactTopicCard 的默认 color 一致）
-                          final normalColor = PageBackgroundScope.contentColor(
-                            context,
-                            theme.cardTheme.color ??
-                                theme.colorScheme.surfaceContainerLow,
-                          );
-                          final highlightColor = theme
-                              .colorScheme
-                              .primaryContainer
-                              .withValues(alpha: 0.3);
-                          return TweenAnimationBuilder<Color?>(
-                            tween: ColorTween(
-                              begin: highlightColor,
-                              end: normalColor,
-                            ),
-                            duration: const Duration(milliseconds: 2000),
-                            curve: const Interval(
-                              0.2,
-                              1.0,
-                              curve: Curves.easeOut,
-                            ),
-                            onEnd: () => _highlightedTopicIds.remove(topic.id),
-                            builder: (context, color, _) {
-                              return buildTopicItem(
-                                context: context,
-                                topic: topic,
-                                group: group,
-                                isSelected: topic.id == selectedTopicId,
-                                onTap: () {
-                                  _syncKeyboardFocusToTopicId(topic.id);
-                                  _openTopic(topic);
-                                },
-                                enableLongPress: enableLongPress,
-                                highlightColor: color,
-                                categoryMap: widget.categoryMap,
-                                statsAvailableWidth: statsAvailableWidth,
-                              );
-                            },
-                          );
-                        }
-
-                        final signature = (
-                          topic: topic,
-                          group: group,
-                          isSelected: topic.id == selectedTopicId,
-                          enableLongPress: enableLongPress,
-                          category: _categorySignatureFor(topic),
-                          statsWidthTier: statsWidthTier,
-                          cardStyle: topicCardStyle,
-                          // 主题值指纹进签名:自绘卡的文字颜色在排版期
-                          // 烤死,obtain 发生在缓存短路点之外 —— 既在深浅色
-                          // 切换后换代,又避免 Theme.of 本地化缓存被挤出后
-                          // 产生同值新对象导致全列表缓存误失效。
-                          themeSig: TopicCardLayout.themeSignature(
-                            Theme.of(context),
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: (notification) {
+                  if (notification.depth == 0) {
+                    _loadMoreNearEnd(notification.metrics);
+                  }
+                  return false;
+                },
+                child: PositionedStreamList(
+                  scrollController: _scrollController,
+                  listController: _listController,
+                  positionKey: ('topics', widget.categoryId),
+                  initialIndex: null,
+                  cacheExtent: 250,
+                  addAutomaticKeepAlives: false,
+                  itemKeys: [
+                    _topInsetKeyValue,
+                    _pillKeyValue,
+                    _filterHintKeyValue,
+                    if (showReadLater) _readLaterKeyValue,
+                    _pinnedHeaderKeyValue,
+                    for (final topic in topics) 'topic-${topic.id}',
+                    _footerKeyValue,
+                    _bottomInsetKeyValue,
+                  ],
+                  // 顶带吸附下沉在弹道层（继承惯性速度的弹簧 + 起手
+                  // 分治迟滞，见 _TopSnapScrollPhysics）
+                  physics: miniAppPullEnabled
+                      ? RefreshRevealScrollPhysics(
+                          holdLeadingEdge: () =>
+                              _refreshIndicatorKey.currentState?.isRevealing ??
+                              false,
+                          parent: _TopSnapScrollPhysics(
+                            controller: widget.headerController,
+                            parent: const AlwaysScrollableScrollPhysics(),
                           ),
-                        );
-                        final cached = _topicItemCache[topic.id];
-                        if (cached != null && cached.signature == signature) {
-                          // Map 保持插入顺序，命中后移到尾部作为轻量 LRU。
-                          _topicItemCache.remove(topic.id);
-                          _topicItemCache[topic.id] = cached;
-                          return cached.widget;
-                        }
-                        final item = buildTopicItem(
-                          context: context,
-                          topic: topic,
-                          group: group,
-                          isSelected: topic.id == selectedTopicId,
-                          onTap: () {
-                            _syncKeyboardFocusToTopicId(topic.id);
-                            _openTopic(topic);
-                          },
-                          enableLongPress: enableLongPress,
-                          categoryMap: widget.categoryMap,
-                          statsAvailableWidth: statsAvailableWidth,
-                        );
-                        _topicItemCache[topic.id] = (
-                          signature: signature,
-                          widget: item,
-                        );
-                        while (_topicItemCache.length >
-                            _topicItemCacheCapacity) {
-                          _topicItemCache.remove(_topicItemCache.keys.first);
-                        }
-                        return item;
+                        )
+                      : _TopSnapScrollPhysics(
+                          controller: widget.headerController,
+                          parent: const AlwaysScrollableScrollPhysics(),
+                        ),
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return SizedBox(height: _headerInset + _listTopGap);
+                    }
+                    if (index == 1) {
+                      if (!hasNewTopics) return const SizedBox.shrink();
+                      FrameJankMonitor.noteBuild('home:pill');
+                      return _buildNewTopicIndicator(
+                        context,
+                        newTopicCount,
+                        providerKey,
+                      );
+                    }
+                    if (index == 2) {
+                      return hasFilterHint
+                          ? KeywordFilterHintBar(
+                              hiddenCount: hiddenCount,
+                              hiddenByBlocked: hiddenByBlocked,
+                            )
+                          : const SizedBox.shrink();
+                    }
+                    if (showReadLater && index == _readLaterIndex) {
+                      return const ReadLaterFeedEntry();
+                    }
+                    if (index == topicRowOffset - 1) {
+                      if (_pinnedTopics.pinned.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return PinnedTopicsHeader(
+                        count: _pinnedTopics.pinned.length,
+                        unreadCount: _pinnedTopics.unreadCount,
+                        expanded: _pinnedTopics.expanded,
+                        markingRead: _markingPinnedRead,
+                        onToggle: () => setState(_pinnedTopics.toggle),
+                        onMarkRead:
+                            ref.watch(currentUserProvider).value != null &&
+                                _pinnedTopics.unreadCount > 0
+                            ? _markPinnedTopicsRead
+                            : null,
+                      );
+                    }
+                    if (index == topics.length + topicRowOffset + 1) {
+                      final extra = hasFab
+                          ? BottomNavClearance.extraInset(
+                              context,
+                              extraHeight: userId != null && showRefresh
+                                  ? BottomNavClearance.quickRefreshHeight
+                                  : 0,
+                            )
+                          : 0.0;
+                      return SizedBox(
+                        height: 12 + MediaQuery.paddingOf(context).bottom + extra,
+                      );
+                    }
+                    final topicIndex = index - topicRowOffset;
+                    if (topicIndex >= topics.length) {
+                      final notifier = ref.watch(
+                        topicListProvider(providerKey).notifier,
+                      );
+                      return PagedListFooter(
+                        hasMore: notifier.hasMore,
+                        isLoadingMore: notifier.isLoadingMore,
+                        isLoadMoreFailed: notifier.isLoadMoreFailed,
+                        onRetry: notifier.retryLoadMore,
+                      );
+                    }
+
+                    final topic = topics[topicIndex];
+                    // 置顶话题接在分组标题行（第 0 项）之后
+                    final TopicGroupSlot? group = topic.pinned
+                        ? (
+                            index: topicIndex + 1,
+                            count: _pinnedTopics.pinned.length + 1,
+                          )
+                        : null;
+                    final shouldHighlight = _highlightedTopicIds.contains(
+                      topic.id,
+                    );
+
+                    if (shouldHighlight) {
+                      final theme = FluxTheme.of(context);
+                      // 卡片正常背景色（需与 TopicCard / CompactTopicCard 的默认 color 一致）
+                      final normalColor = PageBackgroundScope.contentColor(
+                        context,
+                        group == null
+                            ? TopicCardAppearance.of(theme).color
+                            : theme.cardTheme.color ??
+                                  theme.colorScheme.surfaceContainerLow,
+                      );
+                      final highlightColor = theme.colorScheme.primaryContainer
+                          .withValues(alpha: 0.3);
+                      return TweenAnimationBuilder<Color?>(
+                        tween: ColorTween(
+                          begin: highlightColor,
+                          end: normalColor,
+                        ),
+                        duration: const Duration(milliseconds: 2000),
+                        curve: const Interval(0.2, 1.0, curve: Curves.easeOut),
+                        onEnd: () => _highlightedTopicIds.remove(topic.id),
+                        builder: (context, color, _) {
+                          return buildTopicItem(
+                            context: context,
+                            topic: topic,
+                            group: group,
+                            isSelected: topic.id == selectedTopicId,
+                            onTap: () {
+                              _syncKeyboardFocusToTopicId(topic.id);
+                              _openTopic(topic);
+                            },
+                            enableLongPress: enableLongPress,
+                            highlightColor: color,
+                            categoryMap: widget.categoryMap,
+                            statsAvailableWidth: statsAvailableWidth,
+                          );
+                        },
+                      );
+                    }
+
+                    final signature = (
+                      topic: topic,
+                      group: group,
+                      isSelected: topic.id == selectedTopicId,
+                      enableLongPress: enableLongPress,
+                      category: _categorySignatureFor(topic),
+                      statsWidthTier: statsWidthTier,
+                      cardStyle: topicCardStyle,
+                      // 主题值指纹进签名:自绘卡的文字颜色在排版期
+                      // 烤死,obtain 发生在缓存短路点之外 —— 既在深浅色
+                      // 切换后换代,又避免 Theme.of 本地化缓存被挤出后
+                      // 产生同值新对象导致全列表缓存误失效。
+                      themeSig: TopicCardLayout.themeSignature(
+                        FluxTheme.of(context),
+                      ),
+                    );
+                    final cached = _topicItemCache[topic.id];
+                    if (cached != null && cached.signature == signature) {
+                      // Map 保持插入顺序，命中后移到尾部作为轻量 LRU。
+                      _topicItemCache.remove(topic.id);
+                      _topicItemCache[topic.id] = cached;
+                      return cached.widget;
+                    }
+                    final item = buildTopicItem(
+                      context: context,
+                      topic: topic,
+                      group: group,
+                      isSelected: topic.id == selectedTopicId,
+                      onTap: () {
+                        _syncKeyboardFocusToTopicId(topic.id);
+                        _openTopic(topic);
                       },
-                    ),
-                  ),
-                  // 顶部消隐纱：钉在头部下缘，内容被裁切时 bg→透明
-                  // 消散（在 ClipRSuperellipse 内 = 随本 tab 横滑一起走）
-                  _TopEdgeFade(
-                    headerController: widget.headerController,
-                    scrollController: _scrollController,
-                    topInset: widget.topInset,
-                  ),
-                ],
+                      enableLongPress: enableLongPress,
+                      categoryMap: widget.categoryMap,
+                      statsAvailableWidth: statsAvailableWidth,
+                    );
+                    _topicItemCache[topic.id] = (
+                      signature: signature,
+                      widget: item,
+                    );
+                    while (_topicItemCache.length > _topicItemCacheCapacity) {
+                      _topicItemCache.remove(_topicItemCache.keys.first);
+                    }
+                    return item;
+                  },
+                ),
               ),
             ),
           ),
@@ -3613,9 +3070,7 @@ class _TopicListState extends ConsumerState<_TopicList>
         child: ListenableBuilder(
           listenable: widget.headerController,
           builder: (context, _) => Padding(
-            padding: EdgeInsets.only(
-              top: widget.headerController.visibleExtentFor(widget.topInset),
-            ),
+            padding: EdgeInsets.only(top: _visibleHeaderInset),
             child: ErrorView(
               error: error,
               stackTrace: stack,
@@ -3625,7 +3080,7 @@ class _TopicListState extends ConsumerState<_TopicList>
         ),
       ),
     );
-    return AppLoadingSwitcher(
+    return FluxLoadingSwitcher(
       identity: presentationIdentity,
       loading: visibleTopicsAsync.isLoading && !visibleTopicsAsync.hasValue,
       loadingBuilder: (context) => ClipRSuperellipse(
@@ -3637,8 +3092,7 @@ class _TopicListState extends ConsumerState<_TopicList>
           listenable: widget.headerController,
           builder: (context, _) => TopicListSkeleton(
             padding: EdgeInsets.only(
-              top:
-                  widget.headerController.visibleExtentFor(widget.topInset) + 8,
+              top: _visibleHeaderInset + _listTopGap,
               bottom: 12,
             ),
           ),

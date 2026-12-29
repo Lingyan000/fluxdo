@@ -3,9 +3,9 @@ import 'dart:math' as math;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/read_later_item.dart';
@@ -44,9 +44,9 @@ class ReadLaterOverlay extends ConsumerStatefulWidget {
       final selected = await showAppGeneralDialog<ReadLaterItem>(
         context: context,
         barrierDismissible: true,
-        barrierLabel: MaterialLocalizations.of(context)
+        barrierLabel: ControlLocalizations.of(context)
             .modalBarrierDismissLabel,
-        barrierColor: Theme.of(context).colorScheme.scrim
+        barrierColor: FluxTheme.of(context).colorScheme.scrim
             .withValues(alpha: 0.6),
         transitionDuration: isReducedMotionEnabled(context)
             ? Duration.zero
@@ -110,7 +110,7 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
   final _directions = ValueNotifier((previous: false, next: false));
 
   /// 卡片弹入的弹簧曲线(与对话框入场同族,轻微过冲落座)
-  static final Curve _springCurve = M3eMotion.defaultSpatial.curveFor(
+  static final Curve _springCurve = FluxMotion.defaultSpatial.curveFor(
     const Duration(milliseconds: 340),
   );
 
@@ -167,8 +167,8 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
 
     final wide = Responsive.showNavigationRail(context);
     final rail = NavChromeMetrics.reservedWidth(showRailByBreakpoint: wide);
-    return Material(
-      type: MaterialType.transparency,
+    return FluxSurface(
+      kind: FluxSurfaceKind.clear,
       child: SafeArea(
         child: Padding(
           padding: EdgeInsets.only(left: rail),
@@ -208,7 +208,7 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
 
     // 最多十条，以内容最高的一张对齐卡底。小窗、横屏和大字号可纵向滚动。
     final behavior = ScrollConfiguration.of(context);
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final foreground = ColorContrast.onFilled(
       colors.scrim,
       bg: colors.surfaceContainerLowest,
@@ -273,7 +273,7 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
     required bool showArrows,
     required double step,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     return FadeTransition(
       opacity: _interval(0.0, 0.55),
@@ -312,10 +312,11 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
               if (showArrows) _buildScrollButtons(context, step, foreground),
               entrySwitch,
               const SizedBox(width: 4),
-              IconButton.filledTonal(
+              FluxIconButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: () => Navigator.of(context).pop(),
-                tooltip: context.l10n.common_close,
-                style: IconButton.styleFrom(
+                label: context.l10n.common_close,
+                style: FluxButtonStyle.fixed(
                   backgroundColor: colors.surfaceContainerHigh,
                   foregroundColor: colors.onSurface,
                 ),
@@ -389,8 +390,8 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
   }
 
   Widget _buildScrollButtons(BuildContext context, double step, Color color) {
-    final l10n = MaterialLocalizations.of(context);
-    final style = IconButton.styleFrom(
+    final l10n = ControlLocalizations.of(context);
+    final style = FluxButtonStyle.fixed(
       foregroundColor: color,
       disabledForegroundColor: color.withValues(alpha: 0.38),
     );
@@ -398,14 +399,14 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
       valueListenable: _directions,
       builder: (context, directions, _) => Row(
         children: [
-          IconButton(
-            tooltip: l10n.previousPageTooltip,
+          FluxIconButton(
+            label: l10n.previousPageTooltip,
             style: style,
             icon: AppIcon(AppIcons.chevronLeft),
             onPressed: directions.previous ? () => _move(step, -1) : null,
           ),
-          IconButton(
-            tooltip: l10n.nextPageTooltip,
+          FluxIconButton(
+            label: l10n.nextPageTooltip,
             style: style,
             icon: AppIcon(AppIcons.chevronRight),
             onPressed: directions.next ? () => _move(step, 1) : null,
@@ -430,7 +431,7 @@ class _ReadLaterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final style = context.themeStyle;
     final accent = context.emphasis.accent;
@@ -450,7 +451,7 @@ class _ReadLaterCard extends StatelessWidget {
       ),
     );
 
-    return Material(
+    return FluxSurface(
       color: background,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(24),
@@ -459,7 +460,7 @@ class _ReadLaterCard extends StatelessWidget {
             : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onOpen,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 180),
@@ -475,9 +476,9 @@ class _ReadLaterCard extends StatelessWidget {
                           ? time
                           : _ProgressPill(postNumber: postNumber),
                     ),
-                    IconButton(
+                    FluxIconButton(
                       onPressed: onRemove,
-                      tooltip: context.l10n.common_remove,
+                      label: context.l10n.common_remove,
                       icon: AppIcon(AppIcons.trash, size: 20),
                     ),
                   ],
@@ -529,7 +530,7 @@ class _ReadLaterCard extends StatelessWidget {
                               ),
                       ),
                       const SizedBox(width: 8),
-                      Tooltip(
+                      FluxTooltip(
                         message: context.l10n.readLater_continueReading,
                         child: DecoratedBox(
                           decoration: ShapeDecoration(
@@ -591,7 +592,7 @@ class _ProgressPill extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   child: Text(
                     context.l10n.readLater_readAt(postNumber),
-                    style: Theme.of(context).textTheme.labelLarge
+                    style: FluxTheme.of(context).textTheme.labelLarge
                         ?.copyWith(color: accent, fontWeight: FontWeight.w600),
                   ),
                 ),

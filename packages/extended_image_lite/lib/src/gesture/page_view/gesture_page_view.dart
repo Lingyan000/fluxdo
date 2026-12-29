@@ -6,13 +6,13 @@ import '../../gesture_detector/official.dart';
 import 'page_controller/official.dart';
 import 'widgets/sliver_fill.dart';
 
-import 'package:common_ui/common_ui.dart'
+import 'package:flux_ui/flux_ui.dart'
     show
         DirectionalHorizontalDragGestureRecognizer,
         HorizontalDragIntent,
         minPagingFlingVelocity;
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart';
 
 export 'page_controller/official.dart';

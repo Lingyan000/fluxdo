@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,7 +45,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: Consumer(
             builder: (context, ref, _) {
               final selected = ref.watch(selectedFollowingFeedProvider);
@@ -58,7 +60,7 @@ void main() {
                     itemBuilder: (_, i) => Text('row $i'),
                   ),
                   detail: selected.hasSelection
-                      ? const ColoredBox(color: Colors.blue)
+                      ? const ColoredBox(color: FluxSwatches.blue)
                       : null,
                   emptyDetail: const SizedBox.shrink(),
                 ),
@@ -100,7 +102,7 @@ void main() {
   Widget buildHost(ProviderContainer container) {
     return UncontrolledProviderScope(
       container: container,
-      child: MaterialApp(
+      child: AppWindow(
         home: Consumer(
           builder: (context, ref, _) {
             final selected = ref.watch(selectedFollowingFeedProvider);
@@ -108,12 +110,12 @@ void main() {
               stackProvider: selectedFollowingFeedProvider,
               child: MasterDetailLayout(
                 projectDetailWhenNarrow: true,
-                master: const Scaffold(body: Text('列表页')),
+                master: const FluxScaffold(body: Text('列表页')),
                 // 默认空态组件要查 l10n(TranslationProvider),测试环境
                 // 没有翻译树,给显式空态绕开。
                 emptyDetail: const SizedBox.shrink(),
                 detail: selected.hasSelection
-                    ? Scaffold(
+                    ? FluxScaffold(
                         body: Text(
                           '${selected.kind?.name}:'
                           '${selected.username ?? selected.topicId}',
@@ -211,7 +213,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: Consumer(
             builder: (context, ref, _) {
               final selected = ref.watch(selectedFollowingFeedProvider);
@@ -223,10 +225,10 @@ void main() {
                     blocking: isBlocked,
                     child: MasterDetailLayout(
                       projectDetailWhenNarrow: true,
-                      master: const Scaffold(body: Text('底层列表内容')),
+                      master: const FluxScaffold(body: Text('底层列表内容')),
                       emptyDetail: const SizedBox.shrink(),
                       detail: selected.hasSelection
-                          ? const Scaffold(body: Text('顶层详情内容'))
+                          ? const FluxScaffold(body: Text('顶层详情内容'))
                           : null,
                     ),
                   ),

@@ -1,9 +1,9 @@
 import 'dart:collection';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ContentTapTarget, ImageLinkScope;
 
@@ -16,7 +16,6 @@ import '../../../utils/image_paint_gate.dart';
 import '../../common/first_paint_probe.dart';
 import '../../common/hero_image.dart';
 import '../../common/image_capture_scope.dart';
-import '../../common/image_lift_menu.dart';
 import '../../common/scroll_image_loader.dart';
 import '../svg_view.dart';
 
@@ -79,7 +78,7 @@ class LazyImage extends StatefulWidget {
   final void Function(
     BuildContext source,
     ImageProvider image,
-    ImageMenuPress press,
+    FluxContextMenuPress press,
   )?
   onShowMenu;
 
@@ -308,7 +307,7 @@ class _LazyImageState extends State<LazyImage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final width = widget.width;
     final height = widget.height;
 
@@ -347,10 +346,10 @@ class _LazyImageState extends State<LazyImage> {
           ),
         ),
         child: RepaintBoundary(
-          // 首字节前无进度 = 不定态用 LoadingSpinner;有进度走 wavy 圆环
+          // 首字节前无进度 = 不定态用 FluxSpinner;有进度走 wavy 圆环
           child: progress == null
-              ? const LoadingSpinner(size: 24)
-              : M3eCircularProgress(value: progress, size: 24, strokeWidth: 2),
+              ? const FluxSpinner(size: 24)
+              : FluxCircularProgress(value: progress, size: 24, strokeWidth: 2),
         ),
       );
       return ImageCaptureScope.placeholder(context, placeholder);
@@ -493,7 +492,7 @@ class _LazyImageState extends State<LazyImage> {
 
     final showMenu = widget.onShowMenu;
     if (showMenu != null) {
-      imageWidget = ImageLiftSource(
+      imageWidget = FluxContextMenuSource(
         onShowMenu: (source, press) => showMenu(source, provider, press),
         child: imageWidget,
       );

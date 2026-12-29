@@ -1,12 +1,12 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart'
-    show UiShapesContext, AppEmptyIcon, AppEmptyState;
+import 'package:common_ui/common_ui.dart' show AppEmptyIcon, UiShapesContext;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../widgets/settings/settings_presentation.dart';
+import '../../widgets/settings/settings_tiles.dart';
 import '../../models/topic.dart';
 import '../../providers/cloud_bookmark_providers.dart';
 import '../../providers/discourse_providers.dart';
@@ -27,7 +27,6 @@ class BookmarkMigrationPage extends ConsumerStatefulWidget {
 }
 
 class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
-  final ScrollController _scrollController = ScrollController();
   final List<Topic> _loadedTopics = [];
   final Set<int> _selectedTopicIds = {};
   final TextEditingController _overrideCategoryController =
@@ -56,7 +55,6 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
     Future.microtask(_refreshImportedIds);
     _loadNextPage();
   }
@@ -64,23 +62,22 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
   @override
   void dispose() {
     _cancelImportAll = true;
-    _scrollController.dispose();
     _overrideCategoryController.dispose();
     _extraTagController.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (!_scrollController.hasClients || _loadingPage || !_hasMore || _isBusy) {
-      return;
-    }
-    if (_loadError != null) return;
-    final remaining =
-        _scrollController.position.maxScrollExtent -
-        _scrollController.position.pixels;
-    if (remaining <= 320) {
+  bool _onScroll(ScrollUpdateNotification event) {
+    if (event.depth == 0 &&
+        event.metrics.axis == Axis.vertical &&
+        event.metrics.extentAfter <= 320 &&
+        !_loadingPage &&
+        _hasMore &&
+        !_isBusy &&
+        _loadError == null) {
       _loadNextPage();
     }
+    return false;
   }
 
   Future<void> _refreshImportedIds() async {
@@ -326,37 +323,39 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    final inset = SettingsPresentation.pageInsetOf(context);
     final selectableCount = _loadedTopics
         .where((t) => !_importedTopicIds.contains(t.id))
         .length;
 
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: context.l10n.bookmarkSync_importFromForum,
-        actions: [
-          IconButton(
-            tooltip: context.l10n.cloudBookmark_migrateBatchOptions,
-            icon: AppIcon(
-              _showBatchOptions ? AppIcons.chevronUp : AppIcons.tune,
-              size: 20,
-            ),
-            onPressed: _isBusy
-                ? null
-                : () => setState(() => _showBatchOptions = !_showBatchOptions),
+    return SettingsScaffold(
+      title: context.l10n.bookmarkSync_importFromForum,
+      actions: [
+        FluxIconButton(
+          label: context.l10n.cloudBookmark_migrateBatchOptions,
+          icon: AppIcon(
+            _showBatchOptions ? AppIcons.chevronUp : AppIcons.tune,
+            size: 20,
           ),
-          if (selectableCount > 0)
-            TextButton(
-              onPressed: _isBusy ? null : _toggleSelectAllLoaded,
-              child: Text(context.l10n.cloudBookmark_migrateSelectPage),
-            ),
-        ],
-      ),
+          onPressed: _isBusy
+              ? null
+              : () => setState(() => _showBatchOptions = !_showBatchOptions),
+        ),
+        if (selectableCount > 0)
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: _isBusy ? null : _toggleSelectAllLoaded,
+            child: Text(context.l10n.cloudBookmark_migrateSelectPage),
+          ),
+      ],
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: inset + FluxSpacing.medium,
+              vertical: 6,
+            ),
             child: Row(
               children: [
                 AppIcon(
@@ -366,12 +365,8 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
+                  child: SettingsNote(
                     context.l10n.cloudBookmark_migrateSafetyNote,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      height: 1.35,
-                    ),
                   ),
                 ),
               ],
@@ -380,23 +375,23 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
 
           if (_showBatchOptions)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
               child: Column(
                 children: [
-                  TextField(
+                  FluxTextField(
                     controller: _overrideCategoryController,
                     enabled: !_isBusy,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       isDense: true,
                       labelText:
                           context.l10n.cloudBookmark_migrateOverrideCategory,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  TextField(
+                  FluxTextField(
                     controller: _extraTagController,
                     enabled: !_isBusy,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       isDense: true,
                       labelText: context.l10n.cloudBookmark_migrateExtraTag,
                     ),
@@ -407,7 +402,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
 
           if (_importingAll)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -421,7 +416,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                   children: [
                     Row(
                       children: [
-                        const LoadingSpinner(size: 16),
+                        const FluxSpinner(size: 16),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -435,7 +430,8 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                             ),
                           ),
                         ),
-                        TextButton(
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: () =>
                               setState(() => _cancelImportAll = true),
                           child: Text(context.l10n.common_cancel),
@@ -443,7 +439,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    const LinearProgressIndicator(),
+                    const FluxLinearProgress(minHeight: 4),
                   ],
                 ),
               ),
@@ -451,7 +447,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
 
           Expanded(
             child: _loadedTopics.isEmpty && _loadingPage
-                ? const Center(child: LoadingSpinner())
+                ? const Center(child: FluxSpinner())
                 : _loadedTopics.isEmpty && _loadError != null
                 ? Center(
                     child: Padding(
@@ -467,7 +463,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          FilledButton(
+                          FluxButton(
                             onPressed: _loadNextPage,
                             child: Text(context.l10n.common_retry),
                           ),
@@ -476,100 +472,103 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                     ),
                   )
                 : _loadedTopics.isEmpty
-                ? AppEmptyState(
+                ? FluxEmptyState(
                     icon: AppEmptyIcon(AppIcons.bookmarks),
                     title: context.l10n.bookmarks_empty,
                   )
-                : ListView.separated(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
-                    itemCount:
-                        _loadedTopics.length +
-                        ((_hasMore || _loadError != null) ? 1 : 0),
-                    separatorBuilder: (_, _) => const SizedBox(height: 6),
-                    itemBuilder: (context, index) {
-                      if (index == _loadedTopics.length) {
-                        if (_loadError != null) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Center(
-                              child: OutlinedButton.icon(
-                                onPressed: _isBusy ? null : _loadNextPage,
-                                icon: AppIcon(AppIcons.reload, size: 18),
-                                label: Text(context.l10n.common_retry),
+                : NotificationListener<ScrollUpdateNotification>(
+                    onNotification: _onScroll,
+                    child: ListView.separated(
+                      padding: EdgeInsets.fromLTRB(inset, 6, inset, 24),
+                      itemCount:
+                          _loadedTopics.length +
+                          ((_hasMore || _loadError != null) ? 1 : 0),
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (context, index) {
+                        if (index == _loadedTopics.length) {
+                          if (_loadError != null) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: FluxButton(
+                                  variant: FluxButtonVariant.outlined,
+                                  onPressed: _isBusy ? null : _loadNextPage,
+                                  icon: AppIcon(AppIcons.reload, size: 18),
+                                  child: Text(context.l10n.common_retry),
+                                ),
                               ),
-                            ),
+                            );
+                          }
+                          return const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Center(child: FluxSpinner(size: 20)),
                           );
                         }
-                        return const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Center(child: LoadingSpinner(size: 20)),
+                        final topic = _loadedTopics[index];
+                        final alreadyImported = _importedTopicIds.contains(
+                          topic.id,
                         );
-                      }
-                      final topic = _loadedTopics[index];
-                      final alreadyImported = _importedTopicIds.contains(
-                        topic.id,
-                      );
-                      final selected = _selectedTopicIds.contains(topic.id);
-                      final origName = normalizeBookmarkName(
-                        topic.bookmarkName,
-                      );
+                        final selected = _selectedTopicIds.contains(topic.id);
+                        final origName = normalizeBookmarkName(
+                          topic.bookmarkName,
+                        );
 
-                      return Material(
-                        color: alreadyImported
-                            ? theme.colorScheme.surfaceContainerLowest
-                            : theme.colorScheme.surfaceContainerLow,
-                        borderRadius: context.shapes.borderRadius(12),
-                        child: CheckboxListTile(
-                          value: alreadyImported ? true : selected,
-                          onChanged: (alreadyImported || _isBusy)
-                              ? null
-                              : (checked) {
-                                  setState(() {
-                                    if (checked == true) {
-                                      _selectedTopicIds.add(topic.id);
-                                    } else {
-                                      _selectedTopicIds.remove(topic.id);
-                                    }
-                                  });
-                                },
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text(
-                            topic.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: alreadyImported
-                                  ? theme.colorScheme.onSurfaceVariant
-                                  : null,
+                        return FluxSurface(
+                          color: alreadyImported
+                              ? theme.colorScheme.surfaceContainerLowest
+                              : theme.colorScheme.surfaceContainerLow,
+                          borderRadius: context.shapes.borderRadius(12),
+                          child: FluxCheckboxRow(
+                            value: alreadyImported ? true : selected,
+                            onChanged: (alreadyImported || _isBusy)
+                                ? null
+                                : (checked) {
+                                    setState(() {
+                                      if (checked == true) {
+                                        _selectedTopicIds.add(topic.id);
+                                      } else {
+                                        _selectedTopicIds.remove(topic.id);
+                                      }
+                                    });
+                                  },
+                            controlPosition: FluxControlPosition.leading,
+                            title: Text(
+                              topic.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w500,
+                                color: alreadyImported
+                                    ? theme.colorScheme.onSurfaceVariant
+                                    : null,
+                              ),
                             ),
+                            subtitle: alreadyImported
+                                ? Text(
+                                    context
+                                        .l10n
+                                        .cloudBookmark_migrateAlreadyImported,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                  )
+                                : (origName != null
+                                      ? Text(
+                                          origName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        )
+                                      : null),
                           ),
-                          subtitle: alreadyImported
-                              ? Text(
-                                  context
-                                      .l10n
-                                      .cloudBookmark_migrateAlreadyImported,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.primary,
-                                  ),
-                                )
-                              : (origName != null
-                                    ? Text(
-                                        origName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: theme
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                            ),
-                                      )
-                                    : null),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
           ),
 
@@ -580,14 +579,15 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
               child: _selectedTopicIds.isEmpty
                   ? SizedBox(
                       width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: (_isBusy || (_loadedTopics.isEmpty && !_hasMore))
+                      child: FluxButton(
+                        onPressed:
+                            (_isBusy || (_loadedTopics.isEmpty && !_hasMore))
                             ? null
                             : _startImportAll,
                         icon: _importingAll
-                            ? const LoadingSpinner(size: 16)
+                            ? const FluxSpinner(size: 16)
                             : AppIcon(AppIcons.download, size: 18),
-                        label: Text(
+                        child: Text(
                           _importingAll
                               ? context.l10n.cloudBookmark_migrateAllRunning
                               : context.l10n.cloudBookmark_migrateAllButton,
@@ -596,24 +596,22 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                     )
                   : Row(
                       children: [
-                        OutlinedButton.icon(
+                        FluxButton(
+                          variant: FluxButtonVariant.outlined,
                           onPressed: _isBusy ? null : _startImportAll,
                           icon: AppIcon(AppIcons.download, size: 18),
-                          label: Text(
+                          child: Text(
                             context.l10n.cloudBookmark_migrateAllShort,
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: FilledButton.icon(
+                          child: FluxButton(
                             onPressed: _isBusy ? null : _startImportSelected,
                             icon: _importingSelected
-                                ? const LoadingSpinner(size: 16)
-                                : AppIcon(
-                                    AppIcons.inbox,
-                                    size: 18,
-                                  ),
-                            label: Text(
+                                ? const FluxSpinner(size: 16)
+                                : AppIcon(AppIcons.inbox, size: 18),
+                            child: Text(
                               _importingSelected
                                   ? context.l10n.cloudBookmark_migrateProgress(
                                       _importDone,

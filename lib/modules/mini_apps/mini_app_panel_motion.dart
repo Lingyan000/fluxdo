@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../services/browser_tabs.dart';
 import '../../widgets/browser/browser_dock_motion.dart';

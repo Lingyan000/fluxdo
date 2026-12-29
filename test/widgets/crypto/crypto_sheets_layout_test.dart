@@ -4,7 +4,8 @@
 /// 快捷条遮挡）由这些用例守护。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -13,7 +14,7 @@ import 'package:fluxdo/widgets/crypto/crypto_algorithm_field.dart';
 import 'package:fluxdo/providers/secret_store_provider.dart';
 import 'package:fluxdo/services/crypto/crypto_toolbox.dart';
 import 'package:fluxdo/services/storage/secret_store.dart';
-import 'package:common_ui/common_ui.dart' show AppSheetScaffold, AppSheetStyle;
+import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo/widgets/crypto/crypto_decrypt_sheet.dart';
 import 'package:fluxdo/widgets/crypto/crypto_encrypt_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,17 +22,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 Widget _wrap(Widget child,
     {Size size = const Size(390, 844), String? title}) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       locale: const Locale('zh'),
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: AppLocaleUtils.supportedLocales,
       home: MediaQuery(
         data: MediaQueryData(size: size),
-        child: Scaffold(
+        child: FluxScaffold(
           body: Align(
             alignment: Alignment.bottomCenter,
-            child: AppSheetScaffold(
-              style: AppSheetStyle.card,
+            child: FluxSheetScaffold(
+              style: FluxSheetVariant.card,
               title: title,
               child: child,
             ),

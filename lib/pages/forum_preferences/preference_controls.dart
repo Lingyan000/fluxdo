@@ -1,11 +1,12 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../l10n/s.dart';
+import '../../models/category.dart';
 import '../../models/forum_preferences.dart';
 import '../../models/user.dart';
 import '../../widgets/common/flair_badge.dart';
@@ -15,33 +16,10 @@ import '../../utils/dialog_utils.dart';
 import '../../utils/error_utils.dart';
 import '../../utils/url_helper.dart';
 import '../../utils/time_utils.dart';
+import '../../widgets/common/category_selection_sheet.dart';
 import '../../widgets/common/tag_selection_sheet.dart';
 import '../../widgets/common/cached_image.dart';
 import '../chat/new_chat_sheet.dart';
-
-Future<bool> confirmPreferenceAction(
-  BuildContext context,
-  String title, {
-  String? message,
-}) async =>
-    await showAppDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: message == null ? null : Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(context.l10n.common_cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(context.l10n.common_confirm),
-          ),
-        ],
-      ),
-    ) ??
-    false;
 
 /// 提交在弹窗内执行，失败时保留输入，防止重新填写验证码或邮箱。
 Future<bool> editPreferenceValue(
@@ -117,7 +95,8 @@ class _PreferenceValueDialogState extends State<_PreferenceValueDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
-    child: AlertDialog(
+    child: FluxAlertDialog(
+      scrollable: true,
       title: Text(widget.title),
       content: SizedBox(
         width: 420,
@@ -130,14 +109,17 @@ class _PreferenceValueDialogState extends State<_PreferenceValueDialog> {
                 padding: const EdgeInsets.only(bottom: 16),
                 child: Text(widget.help!),
               ),
-            TextField(
+            FluxTextField(
               controller: _controller,
               autofocus: true,
               obscureText: widget.obscure,
               enableSuggestions: !widget.obscure,
               autocorrect: !widget.obscure,
               enabled: !_saving,
-              decoration: InputDecoration(errorText: _error, errorMaxLines: 5),
+              decoration: FluxInputDecoration(
+                errorText: _error,
+                errorMaxLines: 5,
+              ),
               onSubmitted: (_) {
                 if (!_saving) _save();
               },
@@ -146,11 +128,12 @@ class _PreferenceValueDialogState extends State<_PreferenceValueDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: _saving ? null : () => Navigator.of(context).pop(false),
           child: Text(context.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: _saving ? null : _save,
           child: Text(
             _saving ? context.l10n.common_loading : context.l10n.common_save,
@@ -206,7 +189,7 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
           (item) => item.value.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(widget.title),
       content: SizedBox(
         width: 440,
@@ -217,8 +200,8 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
         child: Column(
           children: [
             if (widget.choices.length > 8)
-              TextField(
-                decoration: InputDecoration(
+              FluxTextField(
+                decoration: FluxInputDecoration(
                   prefixIcon: AppIcon(AppIcons.magnifier),
                   hintText: context.l10n.common_search,
                 ),
@@ -231,7 +214,7 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
                 itemBuilder: (context, index) {
                   final item = entries[index];
                   if (!widget.multiple) {
-                    return ListTile(
+                    return FluxListRow(
                       leading: widget.leadingBuilder?.call(item.key),
                       title: Text(item.value),
                       selected: _selected.contains(item.key),
@@ -241,7 +224,7 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
                       onTap: () => Navigator.of(context).pop([item.key]),
                     );
                   }
-                  return CheckboxListTile(
+                  return FluxCheckboxRow(
                     contentPadding: EdgeInsets.zero,
                     title: Text(item.value),
                     value: _selected.contains(item.key),
@@ -260,12 +243,13 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: Text(context.l10n.common_cancel),
         ),
         if (widget.multiple)
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(context).pop(_selected.toList()),
             child: Text(context.l10n.common_confirm),
           ),
@@ -327,19 +311,17 @@ class _PreferenceControlState extends State<PreferenceControl> {
     final now = DateTime.now();
     final previous = _birthday;
     final first = DateTime(1900);
-    final date = await showAppDialog<DateTime>(
+    final date = await showAppDatePicker(
       context: context,
-      builder: (_) => DatePickerDialog(
-        initialDate:
-            previous != null &&
-                !previous.isAfter(now) &&
-                !previous.isBefore(first)
-            ? previous
-            : DateTime(now.year - 20, now.month, now.day),
-        firstDate: first,
-        lastDate: now,
-        initialEntryMode: DatePickerEntryMode.calendarOnly,
-      ),
+      initialDate:
+          previous != null &&
+              !previous.isAfter(now) &&
+              !previous.isBefore(first)
+          ? previous
+          : DateTime(now.year - 20, now.month, now.day),
+      firstDate: first,
+      lastDate: now,
+      allowInput: false,
     );
     if (date != null && mounted) {
       widget.onChanged(
@@ -357,7 +339,9 @@ class _PreferenceControlState extends State<PreferenceControl> {
       final selected = await showAppBottomSheet<List<String>>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: Colors.transparent,
+        useSafeArea: true,
+        enableDrag: false,
+        backgroundColor: FluxSwatches.transparent,
         builder: (_) => TagSelectionSheet(
           title: field.label,
           availableTags: const [],
@@ -368,16 +352,30 @@ class _PreferenceControlState extends State<PreferenceControl> {
       if (selected != null && mounted) widget.onChanged(selected);
       return;
     }
-    final choices = <Object, String>{...field.choices};
     if (field.kind == ForumPreferenceKind.categories) {
-      for (final category
-          in (widget.data.site['categories'] as List? ?? []).whereType<Map>()) {
-        choices[category['id'] as Object] = '${category['name']}';
-      }
+      final raw = widget.data.site['categories'] as List? ?? [];
+      final selected = await showAppBottomSheet<List<int>>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        enableDrag: false,
+        backgroundColor: FluxSwatches.transparent,
+        builder: (_) => CategorySubscriptionSheet(
+          title: field.label,
+          categories: [
+            for (final category in raw.whereType<Map>())
+              Category.fromJson(Map<String, dynamic>.from(category)),
+          ],
+          selected: [
+            for (final id in widget.value as List) ?int.tryParse('$id'),
+          ],
+        ),
+      );
+      if (selected != null && mounted) widget.onChanged(selected);
+      return;
     }
-    final multiple =
-        field.kind == ForumPreferenceKind.categories ||
-        field.kind == ForumPreferenceKind.multiChoice;
+    final choices = <Object, String>{...field.choices};
+    final multiple = field.kind == ForumPreferenceKind.multiChoice;
     final values = multiple || field.kind == ForumPreferenceKind.theme
         ? List<Object>.from(widget.value as List)
         : [if (widget.value != null) widget.value as Object];
@@ -457,9 +455,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
     });
     widget.onBusy(true);
     try {
-      final selected = await FilePicker.pickFile(
-        type: FileType.image,
-      );
+      final selected = await FilePicker.pickFile(type: FileType.image);
       final path = selected?.path;
       if (path == null || !mounted) return;
       final result = await DiscourseService().uploadFile(
@@ -486,19 +482,19 @@ class _PreferenceControlState extends State<PreferenceControl> {
     switch (field.kind) {
       case ForumPreferenceKind.birthday:
         final birthday = _birthday;
-        return ListTile(
+        return FluxListRow(
           contentPadding: EdgeInsets.zero,
           leading: AppIcon(AppIcons.cake),
           title: Text(field.label),
           subtitle: Text(
             birthday == null
                 ? context.l10n.forumPrefs_none
-                : MaterialLocalizations.of(context).formatCompactDate(birthday),
+                : ControlLocalizations.of(context).formatCompactDate(birthday),
           ),
           trailing: birthday == null
               ? AppIcon(AppIcons.chevronRight)
-              : IconButton(
-                  tooltip: context.l10n.common_clear,
+              : FluxIconButton(
+                  label: context.l10n.common_clear,
                   onPressed: () => widget.onChanged(''),
                   icon: AppIcon(AppIcons.close),
                 ),
@@ -509,14 +505,14 @@ class _PreferenceControlState extends State<PreferenceControl> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ListTile(
+            FluxListRow(
               contentPadding: EdgeInsets.zero,
               title: Text(field.label),
               subtitle: users.isEmpty
                   ? Text(context.l10n.forumPrefs_none)
                   : null,
-              trailing: IconButton(
-                tooltip: context.l10n.common_add,
+              trailing: FluxIconButton(
+                label: context.l10n.common_add,
                 icon: AppIcon(AppIcons.addUser),
                 onPressed: _pickUsers,
               ),
@@ -528,7 +524,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
                 runSpacing: 4,
                 children: [
                   for (final username in users)
-                    InputChip(
+                    FluxInputChip(
                       label: Text('@$username'),
                       onDeleted: () =>
                           widget.onChanged([...users]..remove(username)),
@@ -538,27 +534,25 @@ class _PreferenceControlState extends State<PreferenceControl> {
           ],
         );
       case ForumPreferenceKind.toggle:
-        return ListTileTheme.merge(
+        return FluxSwitchRow(
           contentPadding: EdgeInsets.zero,
-          child: M3eSwitchListTile(
-            title: Text(field.label),
-            subtitle: field.help == null ? null : Text(field.help!),
-            value: widget.value == true || widget.value == 'true',
-            onChanged: widget.onChanged,
-          ),
+          title: Text(field.label),
+          subtitle: field.help == null ? null : Text(field.help!),
+          value: widget.value == true || widget.value == 'true',
+          onChanged: widget.onChanged,
         );
       case ForumPreferenceKind.flair:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ListTile(
+            FluxListRow(
               contentPadding: EdgeInsets.zero,
               leading: _flairPreview(widget.value, withAvatar: true),
               title: Text(field.label),
               subtitle: Text(
                 field.choices[widget.value] ?? context.l10n.forumPrefs_none,
               ),
-              trailing: AppIcon(AppIcons.chevronDown),
+              trailing: AppIcon(AppIcons.unfold),
               onTap: _pick,
             ),
             if (field.help != null)
@@ -566,8 +560,8 @@ class _PreferenceControlState extends State<PreferenceControl> {
                 padding: const EdgeInsets.only(top: 4, bottom: 8),
                 child: Text(
                   field.help!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  style: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
+                    color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -590,7 +584,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
                     .whereType<Map>())
               category['id'] as Object: '${category['name']}',
         };
-        return ListTile(
+        return FluxListRow(
           contentPadding: EdgeInsets.zero,
           title: Text(field.label),
           subtitle: Text(
@@ -603,7 +597,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
         );
       case ForumPreferenceKind.image:
         final hasImage = (widget.value as String).isNotEmpty;
-        final theme = Theme.of(context);
+        final theme = FluxTheme.of(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -612,7 +606,7 @@ class _PreferenceControlState extends State<PreferenceControl> {
             AspectRatio(
               key: ValueKey('image-preview-${field.id}'),
               aspectRatio: 2,
-              child: Material(
+              child: FluxSurface(
                 color: theme.colorScheme.surfaceContainerHighest,
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12),
@@ -624,12 +618,13 @@ class _PreferenceControlState extends State<PreferenceControl> {
                         url: UrlHelper.resolveUrl(widget.value as String),
                         fit: BoxFit.contain,
                         placeholder: (_) =>
-                            const Center(child: LoadingSpinner(size: 24)),
+                            const Center(child: FluxSpinner(size: 24)),
                         errorBuilder: (_, _, _) => Center(
-                          child: TextButton.icon(
+                          child: FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => setState(() => _imageRetry++),
                             icon: AppIcon(AppIcons.reload, size: 20),
-                            label: Text(context.l10n.common_loadFailedTapRetry),
+                            child: Text(context.l10n.common_loadFailedTapRetry),
                           ),
                         ),
                       )
@@ -660,17 +655,16 @@ class _PreferenceControlState extends State<PreferenceControl> {
                 Expanded(
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.outlined,
                       onPressed: _uploading ? null : _upload,
                       icon: _uploading
-                          ? const LoadingSpinner(size: 18)
+                          ? const FluxSpinner(size: 18)
                           : AppIcon(
-                              hasImage
-                                  ? AppIcons.compose
-                                  : AppIcons.addPhoto,
+                              hasImage ? AppIcons.compose : AppIcons.addPhoto,
                               size: 18,
                             ),
-                      label: Text(
+                      child: Text(
                         _uploading
                             ? context.l10n.common_loading
                             : hasImage
@@ -681,8 +675,8 @@ class _PreferenceControlState extends State<PreferenceControl> {
                   ),
                 ),
                 if (hasImage)
-                  IconButton(
-                    tooltip: context.l10n.common_remove,
+                  FluxIconButton(
+                    label: context.l10n.common_remove,
                     onPressed: _uploading
                         ? null
                         : () {
@@ -713,16 +707,16 @@ class _PreferenceControlState extends State<PreferenceControl> {
           help: field.help,
         );
       case ForumPreferenceKind.text || ForumPreferenceKind.multiline:
-        return TextFormField(
+        return FluxTextFormField(
           initialValue: widget.value?.toString() ?? '',
           keyboardType: field.key == 'website' ? TextInputType.url : null,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             labelText: field.label,
             helperText: field.help,
             helperMaxLines: 3,
             alignLabelWithHint: true,
             filled: false,
-            floatingLabelBehavior: FloatingLabelBehavior.always,
+            floatingLabelBehavior: FluxLabelBehavior.always,
             contentPadding: const EdgeInsets.symmetric(vertical: 12),
           ).withoutBorder(),
           minLines: field.kind == ForumPreferenceKind.multiline ? 4 : 1,
@@ -791,14 +785,12 @@ class _ScheduleControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      ListTileTheme.merge(
+      FluxSwitchRow(
         contentPadding: EdgeInsets.zero,
-        child: M3eSwitchListTile(
-          title: Text(label),
-          subtitle: help == null ? null : Text(help!),
-          value: value['enabled'] == true,
-          onChanged: (enabled) => onChanged({...value, 'enabled': enabled}),
-        ),
+        title: Text(label),
+        subtitle: help == null ? null : Text(help!),
+        value: value['enabled'] == true,
+        onChanged: (enabled) => onChanged({...value, 'enabled': enabled}),
       ),
       if (value['enabled'] == true)
         for (int day = 0; day < DateTime.daysPerWeek; day++)
@@ -806,11 +798,12 @@ class _ScheduleControl extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  MaterialLocalizations.of(context)
+                  ControlLocalizations.of(context)
                       .narrowWeekdays[(day + 1) % 7],
                 ),
               ),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => _edit(context, day, true),
                 child: Text(
                   value['day_${day}_start_time'] == -1
@@ -822,7 +815,8 @@ class _ScheduleControl extends StatelessWidget {
                 ),
               ),
               const Text('–'),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: value['day_${day}_start_time'] == -1
                     ? null
                     : () => _edit(context, day, false),

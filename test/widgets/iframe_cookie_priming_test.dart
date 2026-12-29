@@ -3,9 +3,10 @@ import 'dart:io' show Platform;
 import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
@@ -71,7 +72,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(IframeWidget),
-        matching: find.byType(InkWell),
+        matching: find.byType(FluxPressable),
       ),
     );
     await tester.pump();
@@ -80,9 +81,9 @@ void main() {
   Future<WebView> mount(WidgetTester tester, String url) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: IframeWidget(attributes: IframeAttributes(src: url)),
           ),
         ),
@@ -91,6 +92,81 @@ void main() {
     await activateIfNeeded(tester);
     return tester.widget<WebView>(find.byType(WebView));
   }
+
+  testWidgets('只有独立合成的内嵌网页需要避让悬浮栏', (tester) async {
+    await mount(tester, 'https://example.test/embed');
+    final clip = find.ancestor(
+      of: find.byType(WebView),
+      matching: find.byType(FluxPlatformViewClip),
+    );
+    expect(clip, WebView.usesTexture ? findsNothing : findsOneWidget);
+    if (!WebView.usesTexture) {
+      expect(
+        find.descendant(of: clip, matching: find.byType(ClipRSuperellipse)),
+        findsOneWidget,
+      );
+    }
+    expect(platform.mounts, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.all());
+
+  testWidgets('楼层补画经过顶栏时，嵌入网页只在栏下响应且不会重新挂载', (tester) async {
+    const url = 'https://example.test/embed';
+    platform.content = const Listener(behavior: HitTestBehavior.opaque);
+    final scroll = ScrollController();
+    final list = ListController();
+    addTearDown(scroll.dispose);
+    addTearDown(list.dispose);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: AppWindow(
+          home: FluxScaffold(
+            appBar: const PreferredSize(
+              preferredSize: Size.fromHeight(56),
+              child: SizedBox(height: 56),
+            ),
+            body: PositionedStreamList(
+              scrollController: scroll,
+              listController: list,
+              positionKey: 1,
+              initialIndex: 0,
+              leadingPaintExtent: 56,
+              cacheExtent: 300,
+              paintItemBackgrounds: true,
+              itemKeys: const ['media', 'post'],
+              itemBuilder: (_, index) => index == 0
+                  ? IframeWidget(
+                      attributes: IframeAttributes(src: url, height: 260),
+                    )
+                  : const SizedBox(height: 1000),
+            ),
+          ),
+        ),
+      ),
+    );
+    await activateIfNeeded(tester);
+    platform.view!.params.onWebViewCreated!(platform.controller);
+    platform.view!.params.onLoadStop!(platform.controller, Uri.parse(url));
+    await tester.pump();
+    final media = find.byType(FluxPlatformViewClip);
+    final box = tester.renderObject<RenderBox>(media);
+    final rect = tester.getRect(media);
+    final top = tester.getTopLeft(find.byType(PositionedStreamList)).dy;
+    bool hits(double y) => box.hitTest(
+      BoxHitTestResult(),
+      position: box.globalToLocal(Offset(rect.center.dx, y)),
+    );
+    for (final offset in [36.0, 145.0, 18.0]) {
+      scroll.jumpTo(offset);
+      await tester.pump();
+      expect(tester.getTopLeft(media).dy, lessThan(top - 1));
+      expect(hits(top - 1), isFalse);
+      expect(hits(top + 1), isTrue);
+      expect(tester.getSize(media), rect.size);
+      expect(platform.mounts, 1);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   test('所有嵌入共用同一策略，尺寸协议独立于来源和兼容脚本', () async {
     WebViewSettings.resetPolyfillForTesting();
@@ -199,8 +275,8 @@ void main() {
     addTearDown(url.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: SingleChildScrollView(
               child: SizedBox(
                 width: 360,
@@ -316,8 +392,8 @@ void main() {
     addTearDown(list.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: PositionedStreamList(
               scrollController: scroll,
               listController: list,
@@ -418,8 +494,8 @@ void main() {
     addTearDown(url.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: ValueListenableBuilder(
               valueListenable: url,
               builder: (_, src, _) =>
@@ -485,9 +561,9 @@ void main() {
     );
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: DirectionalPageView(
               controller: pages,
               children: [

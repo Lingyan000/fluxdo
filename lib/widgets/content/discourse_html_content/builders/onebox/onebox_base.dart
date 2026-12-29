@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../models/topic.dart';
@@ -26,7 +27,7 @@ class OneboxContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       margin: margin,
       decoration: ShapeDecoration(
@@ -36,9 +37,9 @@ class OneboxContainer extends StatelessWidget {
           side: BorderSide(color: theme.colorScheme.outlineVariant, width: 1),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(borderRadius),
         ),
         child: Padding(padding: padding, child: child),
@@ -66,7 +67,7 @@ class OneboxContainerWithHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final borderColor = theme.colorScheme.outlineVariant;
 
     return Container(
@@ -78,9 +79,9 @@ class OneboxContainerWithHeader extends StatelessWidget {
           side: BorderSide(color: borderColor, width: 1),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(borderRadius),
         ),
         child: Column(
@@ -120,7 +121,7 @@ class OneboxStatItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -158,7 +159,7 @@ class OneboxLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: ShapeDecoration(
@@ -277,7 +278,7 @@ class OneboxClickCount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: ShapeDecoration(
@@ -324,7 +325,7 @@ class OneboxSourceHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       children: [
         if (iconUrl != null && iconUrl!.isNotEmpty) ...[
@@ -373,7 +374,7 @@ class OneboxAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     if (imageUrl == null || imageUrl!.isEmpty) {
       return _buildFallback(theme);
@@ -391,7 +392,7 @@ class OneboxAvatar extends StatelessWidget {
     );
   }
 
-  Widget _buildFallback(ThemeData theme) {
+  Widget _buildFallback(FluxThemeData theme) {
     return Container(
       width: size,
       height: size,

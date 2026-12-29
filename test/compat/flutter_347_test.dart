@@ -1,8 +1,11 @@
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tools_anchor.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tools_panel.dart';
@@ -17,16 +20,16 @@ void main() {
         ComposerToolAction(
           id: 'bold',
           label: '加粗',
-          icon: const Icon(Icons.format_bold),
+          icon: const Icon(Symbols.format_bold),
           run: () {},
         ),
       ];
     addTearDown(anchor.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: ComposerExpandedTools(anchor: anchor),
           ),
         ),
@@ -43,7 +46,7 @@ void main() {
     const guard =
         '#if defined(IMPELLER_TARGET_OPENGLES) && '
         '!defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)';
-    const path = 'packages/common_ui/shaders/glass_surface.frag';
+    const path = 'packages/flux_ui/shaders/bar_variable_blur.frag';
     final shader = File(path).readAsStringSync();
     expect(shader, contains(guard), reason: path);
     expect(shader, isNot(contains('#ifdef IMPELLER_TARGET_OPENGLES')));

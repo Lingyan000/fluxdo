@@ -12,7 +12,8 @@ library;
 import 'package:common_ui/common_ui.dart' show UiShapesContext;
 
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -210,7 +211,7 @@ class _PostVotingCommentsViewState
     }
   }
 
-  Widget _commentRow(ThemeData theme, int index) {
+  Widget _commentRow(FluxThemeData theme, int index) {
     final comment = _comments[index];
     final muted = theme.colorScheme.onSurfaceVariant;
     final displayName = (comment.name?.trim().isNotEmpty == true)
@@ -296,7 +297,7 @@ class _PostVotingCommentsViewState
 
   /// 桌面内联 composer(官方网页形态):textarea + 字数/错误 flash +
   /// 「发表/取消」按钮;Ctrl/Cmd+Enter 提交。
-  Widget _inlineComposer(ThemeData theme) {
+  Widget _inlineComposer(FluxThemeData theme) {
     final length = _composerController.text.length;
     final tooShort = length > 0 && length < _minLength;
     final tooLong = length > _maxLength;
@@ -314,16 +315,16 @@ class _PostVotingCommentsViewState
               const SingleActivator(LogicalKeyboardKey.enter, meta: true):
                   _submitInline,
             },
-            child: TextField(
+            child: FluxTextField(
               controller: _composerController,
               focusNode: _composerFocus,
               minLines: 3,
               maxLines: 8,
               style: theme.textTheme.bodySmall,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: S.current.postVoting_commentHint,
                 isDense: true,
-                border: OutlineInputBorder(
+                border: FluxOutlineBorder(
                   borderRadius: context.shapes.borderRadius(4),
                 ),
               ),
@@ -348,27 +349,28 @@ class _PostVotingCommentsViewState
           const SizedBox(height: 6),
           Row(
             children: [
-              FilledButton.icon(
+              FluxButton(
                 onPressed: canSubmit ? _submitInline : null,
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
+                style: FluxButtonStyle.fixed(
+                  density: FluxDensity.compact,
                 ),
                 icon: _isSubmitting
                     ? const SizedBox(
                         width: 14,
                         height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     : AppIcon(AppIcons.reply, size: 16),
-                label: Text(S.current.postVoting_commentSubmit),
+                child: Text(S.current.postVoting_commentSubmit),
               ),
               const SizedBox(width: 4),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _isSubmitting
                     ? null
                     : () => setState(() => _composerOpen = false),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
+                style: FluxButtonStyle.fixed(
+                  density: FluxDensity.compact,
                 ),
                 child: Text(S.current.common_cancel),
               ),
@@ -379,16 +381,17 @@ class _PostVotingCommentsViewState
     );
   }
 
-  Widget _footer(ThemeData theme) {
+  Widget _footer(FluxThemeData theme) {
     // 桌面内联 composer 展开时替换 actions 行(官方 expanded 同款)
     if (_composerOpen) return _inlineComposer(theme);
     return Row(
       children: [
         if (!widget.topicClosed)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _openComposer,
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
+            style: FluxButtonStyle.fixed(
+              density: FluxDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             child: Text(
@@ -398,17 +401,18 @@ class _PostVotingCommentsViewState
           ),
         const Spacer(),
         if (_remaining > 0)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _isLoadingMore ? null : _loadMore,
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
+            style: FluxButtonStyle.fixed(
+              density: FluxDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             child: _isLoadingMore
                 ? const SizedBox(
                     width: 12,
                     height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: FluxCircularProgress(size: 36, strokeWidth: 2),
                   )
                 : Text(
                     S.current.postVoting_commentsMore(_remaining),
@@ -421,8 +425,8 @@ class _PostVotingCommentsViewState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final divider = Divider(
+    final theme = FluxTheme.of(context);
+    final divider = FluxDivider(
       height: 1,
       thickness: 0.5,
       color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),

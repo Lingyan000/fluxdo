@@ -3,13 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:dio/dio.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' as content;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../../support/material_ui_finders.dart';
+import '../../support/flux_ui_finders.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_host.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_installer.dart';
 import 'package:fluxdo/modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
@@ -533,9 +535,9 @@ Future<void> main() async {
         );
       }
       return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorObservers: [appRouteObserver],
-        home: Scaffold(body: child is MetaversePluginSurfaceView && child.page != null ? child : SingleChildScrollView(child: child)),
+        home: FluxScaffold(body: child is MetaversePluginSurfaceView && child.page != null ? child : SingleChildScrollView(child: child)),
       ),
       );
     }
@@ -591,7 +593,7 @@ Future<void> main() async {
 
       // 界面是宿主的 Flutter 组件，不是 WebView。
       expect(find.text('当前积分'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, '刷新'), findsOneWidget);
+      expect(findFluxButton(FluxButtonVariant.tonal, '刷新'), findsOneWidget);
       // 凭证由宿主附带；脚本没有传任何请求头。
       final request = api.requests.single;
       expect(request.uri.toString(), 'https://api.example.com/v1/balance');
@@ -643,7 +645,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       )));
       await settle(tester, () => find.text('标题 1').evaluate().isNotEmpty);
       expect(find.text('1'), findsOneWidget);
-      await tester.tap(findMaterialTooltip('增加'));
+      await tester.tap(findFluxTooltip('增加'));
       await settle(tester, () => delegate.pages.isNotEmpty);
       expect(find.text('标题 2'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
@@ -828,7 +830,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await settle(
         tester,
         () => delegate.payments.length == 1 && service.requests.length == 5 &&
-            tester.widget<TextButton>(find.widgetWithText(TextButton, '取消订单')).onPressed != null,
+            tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.plain, '取消订单')).onPressed != null,
       );
       await settle(tester, () => find.text('取消订单').evaluate().isNotEmpty);
       await tester.ensureVisible(find.text('取消订单'));
@@ -844,8 +846,8 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       expect(delegate.payments, ['pay:FIX-1']);
       expect(delegate.opened, isEmpty);
       delegate.paymentResult = null;
-      await settle(tester, () => tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, '立即支付')).onPressed != null);
+      await settle(tester, () => tester.widget<FluxButton>(
+        findFluxButton(FluxButtonVariant.filled, '立即支付')).onPressed != null);
       await tester.ensureVisible(find.text('立即支付'));
       await tester.tap(find.text('立即支付'));
       await settle(
@@ -853,8 +855,8 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         () =>
             delegate.payments.length == 2 &&
             tester
-                    .widget<FilledButton>(
-                      find.widgetWithText(FilledButton, '立即支付'),
+                    .widget<FluxButton>(
+                      findFluxButton(FluxButtonVariant.filled, '立即支付'),
                     )
                     .onPressed !=
                 null,
@@ -930,7 +932,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         await settle(tester, () => service.requests.any((r) => r.path.endsWith('/external-link')));
         final request = service.requests.where((r) => r.path.endsWith('/external-link')).single;
         expect(request.headers['Authorization'], authorized ? 'Bearer fixture-session' : isNull);
-        expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '查看兑换方式')).onPressed, isNull);
+        expect(tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '查看兑换方式')).onPressed, isNull);
         expect(delegate.opened, isEmpty);
         service.waitExternalLink!.complete();
         await settle(tester, () => delegate.opened.isNotEmpty);
@@ -1011,7 +1013,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         page: 'product',
         params: const {'id': 'd553779c-83ef-48e4-98c5-a8446c78d5ec'},
       )));
-      final action = find.widgetWithText(FilledButton, '查看兑换方式');
+      final action = findFluxButton(FluxButtonVariant.filled, '查看兑换方式');
       await settle(tester, () => action.evaluate().isNotEmpty);
       await tester.tap(action);
       await settle(tester, () => service.requests.any((r) => r.path.endsWith('/external-link')));
@@ -1022,7 +1024,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       service.waitExternalLink!.complete();
-      await settle(tester, () => tester.widget<FilledButton>(action).onPressed != null);
+      await settle(tester, () => tester.widget<FluxButton>(action).onPressed != null);
       expect(delegate.opened, isEmpty);
       await tester.tap(action);
       await settle(tester, () => delegate.opened.isNotEmpty);
@@ -1055,8 +1057,8 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         await settle(tester, () => find.text(stock == -1 ? '登录后兑换' : '已售罄').evaluate().isNotEmpty);
         expect(
           tester
-                  .widget<FilledButton>(
-                    find.widgetWithText(FilledButton, stock == -1 ? '登录后兑换' : '已售罄'),
+                  .widget<FluxButton>(
+                    findFluxButton(FluxButtonVariant.filled, stock == -1 ? '登录后兑换' : '已售罄'),
                   )
                   .onPressed !=
               null,
@@ -1103,7 +1105,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await settle(tester, () => quote.evaluate().isNotEmpty);
       expect(find.textContaining('当前可购 2 件'), findsOneWidget);
       await settle(tester, () => find.text('1.00 LDC').evaluate().isNotEmpty);
-      final none = find.widgetWithText(ListTile, '不使用优惠券');
+      final none = find.widgetWithText(FluxListRow, '不使用优惠券');
       await tester.ensureVisible(none);
       await tester.tap(none);
       await settle(tester, () => find.text('1.00 LDC').evaluate().isEmpty);
@@ -1123,10 +1125,10 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await settle(
         tester,
         () =>
-            find.widgetWithText(ListTile, '不使用优惠券').evaluate().isNotEmpty &&
+            find.widgetWithText(FluxListRow, '不使用优惠券').evaluate().isNotEmpty &&
             find
                 .descendant(
-                  of: find.widgetWithText(ListTile, '不使用优惠券'),
+                  of: find.widgetWithText(FluxListRow, '不使用优惠券'),
                   matching: find.byWidgetPredicate(
                     (w) => w is MetaversePluginIcon && w.name == 'check_circle',
                   ),
@@ -1146,7 +1148,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         tester,
         () => find.textContaining('优惠券已不可用').evaluate().isNotEmpty,
       );
-      expect(find.widgetWithText(ListTile, '不使用优惠券'), findsOneWidget);
+      expect(find.widgetWithText(FluxListRow, '不使用优惠券'), findsOneWidget);
       expect(find.text('24.00 LDC'), findsNWidgets(2));
       final posted = service.requests.where((r) => r.method == 'POST').toList();
       expect(posted.map((r) => jsonDecode(r.data)['quantity']), [1, 1, 2, 2]);
@@ -1207,7 +1209,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await tester.pumpAndSettle();
       expect(find.text('2'), findsOneWidget);
       expect(
-        tester.widget<IconButton>(findAppIconButton(AppIcons.add)).onPressed,
+        tester.widget<FluxIconButton>(findAppIconButton(AppIcons.add)).onPressed,
         isNotNull,
       );
       expect(service.requests, hasLength(1));
@@ -1253,10 +1255,10 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
           await settle(tester, () {
             final control = find.ancestor(
               of: button,
-              matching: find.bySubtype<ButtonStyleButton>(),
+              matching: find.bySubtype<FluxButton>(),
             );
             return control.evaluate().isNotEmpty &&
-                tester.widget<ButtonStyleButton>(control).onPressed != null;
+                tester.widget<FluxButton>(control).onPressed != null;
           });
           await tester.ensureVisible(button);
           await tester.tap(button);
@@ -1340,9 +1342,9 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         final navigator = GlobalKey<NavigatorState>();
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigator,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: SingleChildScrollView(
                   child: MetaversePluginSurfaceView(
                     host: host,
@@ -1367,7 +1369,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
             tester,
             () => find.text('1.00 LDC').evaluate().isNotEmpty,
           );
-          final none = find.widgetWithText(ListTile, '不使用优惠券');
+          final none = find.widgetWithText(FluxListRow, '不使用优惠券');
           await tester.ensureVisible(none);
           await tester.tap(none);
           await settle(tester, () => find.text('1.00 LDC').evaluate().isEmpty);
@@ -1381,7 +1383,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
             .map((text) => text.data)
             .toList();
         final route = InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('详情')),
+          builder: (_) => const FluxScaffold(body: Text('详情')),
         );
         unawaited(navigator.currentState!.push(route));
         await tester.pumpAndSettle();
@@ -1409,7 +1411,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         await authorizeShop();
       });
       final navigator = GlobalKey<NavigatorState>();
-      Widget surface(String page) => Scaffold(
+      Widget surface(String page) => FluxScaffold(
         body: SingleChildScrollView(
           child: MetaversePluginSurfaceView(
             host: host,
@@ -1421,7 +1423,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       );
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(navigatorKey: navigator, home: surface('orders')),
+          child: AppWindow(navigatorKey: navigator, home: surface('orders')),
         ),
       );
       await settle(tester, () => find.text('买家商品 1').evaluate().isNotEmpty);
@@ -1464,12 +1466,12 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       final root = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: root,
             navigatorObservers: [appRouteObserver],
             home: Navigator(
               onGenerateRoute: (_) => InteractionPageRoute(
-                builder: (_) => Scaffold(
+                builder: (_) => FluxScaffold(
                   body: SingleChildScrollView(
                     child: MetaversePluginSurfaceView(
                       host: host,
@@ -1486,7 +1488,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       );
       await settle(tester, () => find.text('待付款').evaluate().isNotEmpty);
       final next = InteractionPageRoute<void>(
-        builder: (_) => const Scaffold(body: Text('离开订单页')),
+        builder: (_) => const FluxScaffold(body: Text('离开订单页')),
       );
       unawaited(root.currentState!.push(next));
       await tester.pumpAndSettle();
@@ -1585,7 +1587,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
           () => find.text('仅用于离线测试的交付说明').evaluate().isNotEmpty,
         );
         service.expired = true;
-        await tester.tap(findMaterialTooltip('刷新订单'));
+        await tester.tap(findFluxTooltip('刷新订单'));
         await settle(tester, () => find.text('士多会话已失效。').evaluate().isNotEmpty);
         expect(find.text('FIX-1'), findsNothing);
         expect(find.text('仅用于离线测试的交付说明'), findsNothing);
@@ -1640,7 +1642,8 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
               page: 'market',
               builder: (context, content, render) => Column(
                 children: [
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => openMetaverseLink(context, link),
                     child: const Text('帖子链接'),
                   ),
@@ -1659,7 +1662,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         shop.requests.where((r) => r.uri.host == 'packages.example.org'),
         hasLength(3),
       );
-      await tester.tap(findMaterialTooltip('筛选商品'));
+      await tester.tap(findFluxTooltip('筛选商品'));
       final low = find.text('低价');
       await settle(tester, () => low.evaluate().isNotEmpty);
       await tester.pumpAndSettle();
@@ -1675,9 +1678,9 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
               (r) => r.uri.queryParameters['sortOrder'] == 'ASC',
             ),
       );
-      await settle(tester, () => find.widgetWithText(ChoiceChip, '低价').evaluate().isEmpty && find.text('测试商品').evaluate().isNotEmpty);
+      await settle(tester, () => find.widgetWithText(FluxChoiceChip, '低价').evaluate().isEmpty && find.text('测试商品').evaluate().isNotEmpty);
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ChoiceChip, '低价'), findsNothing);
+      expect(find.widgetWithText(FluxChoiceChip, '低价'), findsNothing);
       final productReads = shop.requests
           .where((r) => r.uri.path == '/api/shop/products')
           .length;
@@ -1687,11 +1690,11 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         await tester.ensureVisible(find.text('帖子链接'));
         await tester.tap(find.text('帖子链接'));
         await settle(tester, () => find.byType(content.FluxdoRender).evaluate().isNotEmpty);
-        expect(find.byType(width < 600 ? BottomSheet : Dialog), findsOneWidget);
+        expect(find.byType(width < 600 ? FluxBottomSheet : FluxDialog), findsOneWidget);
         expect(find.text('登录后兑换'), findsOneWidget);
-        final shell = find.byType(AppSheetScaffold);
+        final shell = find.byType(FluxSheetScaffold);
         expect(
-          tester.widget<AppSheetScaffold>(shell).showDragHandle,
+          tester.widget<FluxSheetScaffold>(shell).showDragHandle,
           width < 600,
         );
         if (width < 600) {
@@ -1701,9 +1704,9 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
           );
         } else {
           await tester.tap(
-            findMaterialTooltip(
-              MaterialLocalizations.of(tester.element(shell))
-                  .modalBarrierDismissLabel,
+            findFluxTooltip(
+              ControlLocalizations.of(tester.element(shell))
+                  .closeButtonTooltip,
             ),
           );
         }
@@ -1780,7 +1783,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         await tester.runAsync(() => install(script: ''));
         final surface = (await tester.runAsync(() => host.open(kind: 'card')))!;
         await tester.pumpWidget(app(const SizedBox()));
-        host.attachSurface(surface, tester.element(find.byType(Scaffold)));
+        host.attachSurface(surface, tester.element(find.byType(FluxScaffold)));
         const options = {'title':'确认','message':'请确认操作','confirmLabel':'继续'};
         await expectLater(host.call('dialogs.confirm', options), throwsA(isA<MetaversePluginCallException>()));
         delegate.onConfirm = () async {
@@ -1816,7 +1819,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await tester.runAsync(() => install(script: ''));
       final surface = (await tester.runAsync(() => host.open(kind: 'card')))!;
       await tester.pumpWidget(app(const SizedBox()));
-      host.attachSurface(surface, tester.element(find.byType(Scaffold)));
+      host.attachSurface(surface, tester.element(find.byType(FluxScaffold)));
       host.dispatchUserEvent(surface, 'refresh', const {});
       final token = await host.call('navigation.prepare', {'page': 'order'});
       await host.call('credentials.request', {'name': 'account'});
@@ -1849,7 +1852,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await tester.runAsync(() => install(script: ''));
       final surface = (await tester.runAsync(() => host.open(kind: 'card')))!;
       await tester.pumpWidget(app(const SizedBox()));
-      host.attachSurface(surface, tester.element(find.byType(Scaffold)));
+      host.attachSurface(surface, tester.element(find.byType(FluxScaffold)));
       host.dispatchUserEvent(surface, 'refresh', const {});
       final token = await host.call('navigation.prepare', {'page':'order','replace':true});
       await host.call('navigate', {'page':'order','replace':true,'continuation':token});
@@ -1874,7 +1877,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         await tester.runAsync(() => install(script: ''));
         final surface = (await tester.runAsync(() => host.open(kind: 'card')))!;
         await tester.pumpWidget(app(const SizedBox()));
-        host.attachSurface(surface, tester.element(find.byType(Scaffold)));
+        host.attachSurface(surface, tester.element(find.byType(FluxScaffold)));
         host.dispatchUserEvent(surface, 'refresh', const {});
         final token = await host.call('navigation.prepare', {'page': 'order'});
         switch (invalidate) {

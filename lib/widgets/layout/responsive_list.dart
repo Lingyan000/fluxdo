@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import '../../utils/responsive.dart';
 
 /// 响应式列表/网格组件

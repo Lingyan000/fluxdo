@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,22 +21,17 @@ class NotificationIconButton extends ConsumerWidget {
     final unreadCount = ref.watch(
       notificationCountStateProvider.select((s) => s.allUnread),
     );
-    return IconButton(
+    return FluxIconButton(
       onPressed: () {
         NotificationQuickPanel.show(context);
       },
-      visualDensity: compact ? VisualDensity.compact : null,
-      style: compact
-          ? IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            )
-          : null,
-      icon: Badge(
+      density: compact ? FluxDensity.compact : null,
+      icon: FluxBadge(
         isLabelVisible: unreadCount > 0,
         label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
         child: icon ?? AppIcon(AppIcons.notification),
       ),
-      tooltip: context.l10n.common_notification,
+      label: context.l10n.common_notification,
     );
   }
 }

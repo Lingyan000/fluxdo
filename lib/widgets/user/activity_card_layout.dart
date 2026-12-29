@@ -1,6 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/responsive.dart';
 import '../topic/topic_card.dart' show TopicCardInteractiveSurface;
@@ -73,15 +72,15 @@ class ActivityCardFrame extends StatelessWidget {
               .dependOnInheritedWidgetOfExactType<_ActivityCardScope>()
               ?.compact ??
           constraints.maxWidth < Breakpoints.mobile;
-      final theme = Theme.of(context);
-      final style = SegmentedCardStyle.of(context);
+      final theme = FluxTheme.of(context);
+      final style = FluxListGroupStyle.of(context);
       Widget buildCard(BuildContext context) {
         final content = Padding(
           padding: const EdgeInsets.all(16),
           child: child,
         );
         final baseColor = compact
-            ? Colors.transparent
+            ? FluxSwatches.transparent
             : PageBackgroundScope.contentColor(
                 context,
                 theme.cardTheme.color ??
@@ -95,7 +94,7 @@ class ActivityCardFrame extends StatelessWidget {
                 baseColor,
               )
             : baseColor;
-        return SegmentedCardItem(
+        return FluxListItem(
           index: position.index,
           count: position.count,
           gap: 4,
@@ -107,7 +106,7 @@ class ActivityCardFrame extends StatelessWidget {
                   onTap: onTap!,
                   onLongPress: onLongPress,
                   onPreviewIntent: onPreviewIntent,
-                  borderRadius: SegmentedCardItem.borderRadiusOf(
+                  borderRadius: FluxListItem.borderRadiusOf(
                     context,
                     index: position.index,
                     count: position.count,
@@ -118,9 +117,9 @@ class ActivityCardFrame extends StatelessWidget {
         );
       }
 
-      if (compact && style.mode != SegmentedCardMode.flat) {
-        return SegmentedCardStyleScope(
-          style: style.copyWith(mode: SegmentedCardMode.flat),
+      if (compact && style.mode != FluxListMode.flat) {
+        return FluxListGroupStyleScope(
+          style: style.copyWith(mode: FluxListMode.flat),
           child: Builder(builder: buildCard),
         );
       }

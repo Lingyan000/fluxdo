@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/deep_link_service.dart';
 
@@ -47,7 +48,7 @@ void main() {
     BuildContext? capturedContext;
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Builder(
           builder: (context) {
             capturedContext = context;
@@ -70,7 +71,7 @@ void main() {
     final observer = _RecordingNavigatorObserver();
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorObservers: [observer],
         home: Builder(
           builder: (context) {
@@ -98,7 +99,7 @@ void main() {
     final observer = _RecordingNavigatorObserver();
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorObservers: [observer],
         home: Builder(
           builder: (context) {
@@ -126,7 +127,7 @@ void main() {
     final observer = _RecordingNavigatorObserver();
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorObservers: [observer],
         home: Builder(
           builder: (context) {

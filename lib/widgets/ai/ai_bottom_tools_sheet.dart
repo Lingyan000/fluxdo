@@ -1,10 +1,10 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
-import '../common/app_bottom_sheet.dart';
 
 /// 弹出 AI 输入区的"+"号工具菜单
 ///
@@ -21,7 +21,7 @@ Future<void> showAiBottomToolsSheet({
   return showAppBottomSheet<void>(
     context: context,
     showDragHandle: false,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (ctx) => _AiBottomToolsSheet(
       onCamera: onCamera,
       onPhotos: onPhotos,
@@ -49,7 +49,7 @@ class _AiBottomToolsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Row(
@@ -119,7 +119,7 @@ class _ToolCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final baseColor = active
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.surfaceContainerHigh;
@@ -129,19 +129,19 @@ class _ToolCard extends StatelessWidget {
               ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
               : theme.colorScheme.onSurface);
 
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(14),
+    );
     return Expanded(
       child: SizedBox(
         height: 80,
-        child: Material(
-          color: baseColor,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(14),
-          ),
-          child: InkWell(
-            onTap: onTap,
-            customBorder: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(14),
-            ),
+        child: FluxPressable(
+          cardPress: true,
+          onTap: onTap,
+          shape: shape,
+          child: FluxSurface(
+            color: baseColor,
+            shape: shape,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

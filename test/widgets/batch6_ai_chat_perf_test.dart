@@ -6,8 +6,11 @@ import 'dart:ui' as ui;
 
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_input.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_message_item.dart';
@@ -16,7 +19,6 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:http/http.dart' as http;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -199,9 +201,9 @@ class _FakePageAiChatService extends AiChatService {
 
 Widget _wrapTestApp(Widget child, {MediaQueryData? mediaQuery}) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
-      home: Scaffold(
+      home: FluxScaffold(
         body: mediaQuery != null
             ? MediaQuery(data: mediaQuery, child: child)
             : child,
@@ -1227,7 +1229,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               home: const AiChatPage(topicId: 701, embedded: true),
             ),
@@ -1356,7 +1358,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               home: const MediaQuery(
                 data: MediaQueryData(size: Size(400, 600)),
@@ -1395,7 +1397,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byKey(ValueKey(streamingId)),
-          matching: find.byType(Checkbox),
+          matching: find.byType(FluxCheckbox),
         ),
       );
       await tester.pump();

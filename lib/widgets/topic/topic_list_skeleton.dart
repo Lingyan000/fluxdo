@@ -1,7 +1,9 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../common/skeleton.dart';
+import 'topic_card_appearance.dart';
 
 /// 话题列表骨架屏
 class TopicListSkeleton extends StatelessWidget {
@@ -37,15 +39,19 @@ class _TopicCardSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: PageBackgroundScope.isContentTransparent(context)
-          ? Colors.transparent
-          : null,
-      margin: const EdgeInsets.only(bottom: 8),
+    final appearance = TopicCardAppearance.of(FluxTheme.of(context));
+    return FluxCard(
+      color: appearance.background(context),
+      margin: EdgeInsets.only(bottom: appearance.gap),
       clipBehavior: Clip.antiAlias,
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(10)),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(appearance.radius),
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: appearance.verticalPadding,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -96,9 +102,9 @@ class _MessageCardSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return FluxCard(
       color: PageBackgroundScope.isContentTransparent(context)
-          ? Colors.transparent
+          ? FluxSwatches.transparent
           : null,
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,

@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/hero_visibility_controller.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
@@ -41,7 +42,7 @@ void main() {
     addTearDown(ctrl.dispose);
     ctrl.value = t;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Center(
           child: SizedBox(
             width: box.width,
@@ -98,7 +99,7 @@ void main() {
 
     Future<Rect> paintIn(Size box) async {
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: Center(
             child: SizedBox(
               width: box.width,

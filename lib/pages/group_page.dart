@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/category.dart';
@@ -56,7 +57,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   final _headerKey = GlobalKey();
-  late final TabController _tabs;
+  late final FluxTabController _tabs;
   late final AnimationController _contentFade;
   late GroupSection _section;
   late GroupActivityFilter _activityFilter;
@@ -113,7 +114,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
       _activityFilter = GroupActivityFilter.posts;
     }
     _categoryId = widget.initialCategoryId;
-    _tabs = TabController(
+    _tabs = FluxTabController(
       length: GroupSection.values.length,
       vsync: this,
       initialIndex: _section.index,
@@ -425,15 +426,16 @@ class _GroupPageState extends ConsumerState<GroupPage>
       if (!joining && !group.publicAdmission) {
         final confirmed = await showAppDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
+          builder: (context) => FluxAlertDialog(
             title: Text(context.l10n.group_leave),
             content: Text(context.l10n.group_leaveConfirm),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(context).pop(false),
                 child: Text(context.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: () => Navigator.of(context).pop(true),
                 child: Text(context.l10n.group_leave),
               ),
@@ -504,7 +506,8 @@ class _GroupPageState extends ConsumerState<GroupPage>
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        backgroundColor: Colors.transparent,
+        enableDrag: false,
+        backgroundColor: FluxSwatches.transparent,
         builder: (sheetContext) => CategorySelectionSheet.filter(
           categories: choices.values.toList(),
           selectedCategory: choices[_categoryId],
@@ -559,20 +562,19 @@ class _GroupPageState extends ConsumerState<GroupPage>
   Widget build(BuildContext context) {
     final group = _group;
     final currentUser = ref.watch(currentUserProvider).value;
-    return Scaffold(
+    return FluxScaffold(
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(kToolbarHeight),
+        preferredSize: const Size.fromHeight(FluxPageBar.standardHeight),
         child: PageBackdrop(
           child: Center(
             child: ConstrainedBox(
               constraints: _pageConstraints,
-              child: AppBar(
+              child: FluxPageBar(
                 titleSpacing: 24,
                 title: Text(context.l10n.userProfile_groups),
-                actionsPadding: const EdgeInsets.only(right: 16),
                 actions: [
-                  IconButton(
-                    tooltip: context.l10n.group_allGroups,
+                  FluxIconButton(
+                    label: context.l10n.group_allGroups,
                     icon: AppIcon(AppIcons.people),
                     onPressed: () => Navigator.of(context).push(
                       InteractionPageRoute(builder: (_) => const GroupsPage()),
@@ -594,8 +596,8 @@ class _GroupPageState extends ConsumerState<GroupPage>
               child: group == null
                   ? _error != null
                         ? ErrorView(error: _error!, onRetry: _loadGroup)
-                        : const Center(child: LoadingSpinner())
-                  : M3eRefreshIndicator(
+                        : const Center(child: FluxSpinner())
+                  : FluxRefreshIndicator(
                       onRefresh: _mutating ? () async {} : _loadGroup,
                       child: CustomScrollView(
                         controller: _scrollController,
@@ -613,18 +615,9 @@ class _GroupPageState extends ConsumerState<GroupPage>
                                   32 +
                                   MediaQuery.textScalerOf(context).scale(16),
                               child: PageBackdrop(
-                                child: TabBar(
+                                child: FluxTabBar.segmented(
                                   controller: _tabs,
-                                  isScrollable:
-                                      MediaQuery.textScalerOf(context)
-                                          .scale(14) >
-                                      20,
-                                  tabAlignment:
-                                      MediaQuery.textScalerOf(context)
-                                              .scale(14) >
-                                          20
-                                      ? TabAlignment.start
-                                      : TabAlignment.fill,
+                                  trackPadding: EdgeInsets.zero,
                                   tabs: [
                                     for (final (icon, label) in [
                                       (
@@ -640,18 +633,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                                         context.l10n.group_permissions,
                                       ),
                                     ])
-                                      Tab(
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            ExcludeSemantics(
-                                              child: AppIcon(icon, size: 18),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(label),
-                                          ],
-                                        ),
-                                      ),
+                                      FluxTab(text: label, icon: AppIcon(icon)),
                                   ],
                                 ),
                               ),
@@ -687,11 +669,12 @@ class _GroupPageState extends ConsumerState<GroupPage>
   }
 
   Widget _buildHeader(UserGroupDetail group, User? currentUser) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final disabled = _loading || _mutating;
     final actions = <Widget>[
       if (currentUser != null && group.messageable)
-        OutlinedButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.outlined,
           onPressed: disabled
               ? null
               : () => showReplySheet(
@@ -699,28 +682,29 @@ class _GroupPageState extends ConsumerState<GroupPage>
                   targetUsername: group.group.name,
                 ),
           icon: AppIcon(AppIcons.mail, size: 18),
-          label: Text(context.l10n.group_message),
+          child: Text(context.l10n.group_message),
         ),
       if (group.isMember && group.publicExit)
-        OutlinedButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.outlined,
           onPressed: disabled ? null : _changeMembership,
           icon: AppIcon(AppIcons.logout, size: 18),
-          label: Text(context.l10n.group_leave),
+          child: Text(context.l10n.group_leave),
         )
       else if (!group.isMember && group.publicAdmission)
-        FilledButton.icon(
+        FluxButton(
           onPressed: disabled ? null : _changeMembership,
           icon: AppIcon(AppIcons.groupAdd, size: 18),
-          label: Text(context.l10n.group_join),
+          child: Text(context.l10n.group_join),
         )
       else if (!group.isMember && group.allowMembershipRequests)
-        FilledButton.icon(
+        FluxButton(
           onPressed: disabled || _requestSent ? null : _requestMembership,
           icon: AppIcon(
             _requestSent ? AppIcons.check : AppIcons.addUser,
             size: 18,
           ),
-          label: Text(
+          child: Text(
             _requestSent
                 ? context.l10n.group_requestSent
                 : context.l10n.group_request,
@@ -824,7 +808,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
   Widget _emptySliver({required String title, AppIconSpec? icon}) =>
       SliverFillRemaining(
         hasScrollBody: false,
-        child: AppEmptyState(
+        child: FluxEmptyState(
           title: title,
           icon: AppIcon(icon ?? AppIcons.people),
         ),
@@ -838,10 +822,10 @@ class _GroupPageState extends ConsumerState<GroupPage>
   }) => SliverFillRemaining(
     hasScrollBody: false,
     child: loading
-        ? const Center(child: LoadingSpinner())
+        ? const Center(child: FluxSpinner())
         : error != null
         ? ErrorView(error: error, onRetry: retry)
-        : AppEmptyState(title: empty, icon: AppEmptyIcon(AppIcons.inbox)),
+        : FluxEmptyState(title: empty, icon: AppEmptyIcon(AppIcons.inbox)),
   );
 
   Widget _buildMemberColumns() => Padding(
@@ -855,12 +839,13 @@ class _GroupPageState extends ConsumerState<GroupPage>
           cellPadding: EdgeInsets.zero,
           children: [
             for (final order in GroupMemberOrder.values)
-              TextButton(
-                style: TextButton.styleFrom(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
+                style: FluxButtonStyle.fixed(
                   alignment: Alignment.centerLeft,
                   minimumSize: const Size(0, 48),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  foregroundColor: Theme.of(context)
+                  foregroundColor: FluxTheme.of(context)
                       .colorScheme
                       .onSurfaceVariant,
                 ),
@@ -914,8 +899,8 @@ class _GroupPageState extends ConsumerState<GroupPage>
           child: Row(
             children: [
               Expanded(
-                child: InputFieldShell(
-                  child: TextField(
+                child: FluxInputShell(
+                  child: FluxTextField(
                     controller: _searchController,
                     enabled: !_loading,
                     onChanged: _onSearchChanged,
@@ -925,14 +910,13 @@ class _GroupPageState extends ConsumerState<GroupPage>
                       _searchDebounce?.cancel();
                       _loadMembers();
                     },
-                    decoration: InputDecoration(
-                      visualDensity: VisualDensity.standard,
+                    decoration: FluxInputDecoration(
                       hintText: context.l10n.group_searchMembers,
                       prefixIcon: AppIcon(AppIcons.magnifier),
                       suffixIcon: _query.isEmpty
                           ? null
-                          : IconButton(
-                              tooltip: context.l10n.common_clear,
+                          : FluxIconButton(
+                              label: context.l10n.common_clear,
                               onPressed: () {
                                 _searchController.clear();
                                 _onSearchChanged('');
@@ -944,7 +928,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                 ),
               ),
               const SizedBox(width: 8),
-              SwipeDismissiblePopupMenuButton<({GroupMemberOrder? order})>(
+              FluxMenuButton<({GroupMemberOrder? order})>(
                 tooltip: context.l10n.group_sortMembers,
                 enabled: !_loading,
                 icon: AppIcon(AppIcons.sort),
@@ -958,7 +942,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                     null,
                     ...GroupMemberOrder.values,
                   ])
-                    CheckedPopupMenuItem(
+                    FluxCheckedMenuItem(
                       value: (order: order),
                       checked: order == _memberOrder,
                       child: Text(_memberOrderLabel(order)),
@@ -966,8 +950,8 @@ class _GroupPageState extends ConsumerState<GroupPage>
                 ],
               ),
               if (_memberOrder != null)
-                IconButton(
-                  tooltip: _ascending
+                FluxIconButton(
+                  label: _ascending
                       ? context.l10n.group_ascending
                       : context.l10n.group_descending,
                   onPressed: _loading
@@ -992,7 +976,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
         SliverToBoxAdapter(child: _buildMemberColumns()),
         SliverList.builder(
           itemCount: _members.length,
-          itemBuilder: (context, index) => SegmentedCardItem(
+          itemBuilder: (context, index) => FluxListItem(
             index: index,
             count: _members.length,
             gap: 3,
@@ -1047,14 +1031,15 @@ class _GroupPageState extends ConsumerState<GroupPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              M3eButtonGroup<GroupActivityFilter>(
+              FluxButtonGroup<GroupActivityFilter>.connected(
+                minTargetHeight: 0,
                 selected: _activityFilter,
                 scrollable: true,
                 items: [
                   for (final filter in GroupActivityFilter.values)
                     if (filter != GroupActivityFilter.mentions ||
                         _mentionsEnabled)
-                      M3eButtonGroupItem(
+                      FluxButtonGroupItem(
                         value: filter,
                         label: Text(_activityLabel(filter)),
                       ),
@@ -1066,14 +1051,15 @@ class _GroupPageState extends ConsumerState<GroupPage>
                 },
               ),
               const SizedBox(height: 8),
-              TextButton.icon(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _loading ? null : _selectCategory,
                 icon: AppIcon(
                   AppIcons.filter,
                   size: 18,
                   fill: _categoryId == null ? 0 : 1,
                 ),
-                label: Text(
+                child: Text(
                   categoryLabel,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -1144,7 +1130,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
         padding: const EdgeInsets.symmetric(vertical: 16),
         sliver: SliverList.builder(
           itemCount: _permissions.length,
-          itemBuilder: (context, index) => SegmentedCardItem(
+          itemBuilder: (context, index) => FluxListItem(
             index: index,
             count: _permissions.length,
             gap: 3,

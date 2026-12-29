@@ -1,8 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -65,7 +64,7 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
           ),
         ),
       if (timerText != null)
-        Tooltip(
+        FluxTooltip(
           message: TimeUtils.formatTooltipTime(timer!.executeAt),
           child: _NoticeRow(icon: AppIcons.clock, text: timerText),
         ),
@@ -80,11 +79,11 @@ class _TopicStatusNoticesState extends ConsumerState<TopicStatusNotices> {
 
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: SegmentedCardGroup(
+      child: FluxListGroup(
         animateChanges: false,
         color: PageBackgroundScope.contentColor(
           context,
-          Theme.of(context).colorScheme.surfaceContainerLow,
+          FluxTheme.of(context).colorScheme.surfaceContainerLow,
         ),
         children: notices,
       ),
@@ -171,7 +170,7 @@ class _NoticeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(

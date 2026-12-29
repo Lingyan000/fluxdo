@@ -24,7 +24,7 @@ Widget _buildStatistics(BuildContext context, DataSource source) {
       final rows = math.max(1, (count / capacity).ceil());
       final columns = math.max(1, (count / rows).ceil());
       final itemWidth = math.max(0.0, (width - 12 * (columns - 1)) / columns);
-      final theme = Theme.of(context);
+      final theme = FluxTheme.of(context);
       final valueStyle = theme.textTheme.headlineSmall
           ?.copyWith(fontWeight: FontWeight.w600);
       final labelStyle = theme.textTheme.labelMedium?.copyWith(
@@ -85,7 +85,7 @@ Widget _buildStatistics(BuildContext context, DataSource source) {
 Widget _buildAmount(BuildContext context, DataSource source) {
   final original = _text(source, ['original']);
   final unit = _text(source, ['unit']);
-  final theme = Theme.of(context);
+  final theme = FluxTheme.of(context);
   return Wrap(
     spacing: 6,
     crossAxisAlignment: WrapCrossAlignment.center,
@@ -128,14 +128,14 @@ Widget _buildQuantityInput(BuildContext context, DataSource source) {
     (trigger) =>
         (int next) => trigger({'value': next}),
   );
-  return Material(
-    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+  return FluxSurface(
+    color: FluxTheme.of(context).colorScheme.surfaceContainerHighest,
     borderRadius: context.shapes.borderRadius(12),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          tooltip: context.l10n.metaverse_quantityDecrease,
+        FluxIconButton(
+          label: context.l10n.metaverse_quantityDecrease,
           onPressed: enabled && onChanged != null && value > min
               ? () => onChanged(value - 1)
               : null,
@@ -146,11 +146,11 @@ Widget _buildQuantityInput(BuildContext context, DataSource source) {
           child: Text(
             '$value',
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleSmall,
+            style: FluxTheme.of(context).textTheme.titleSmall,
           ),
         ),
-        IconButton(
-          tooltip: context.l10n.metaverse_quantityIncrease,
+        FluxIconButton(
+          label: context.l10n.metaverse_quantityIncrease,
           onPressed: enabled && onChanged != null && value < max
               ? () => onChanged(value + 1)
               : null,
@@ -240,7 +240,7 @@ class _PluginMarkdownState extends State<_PluginMarkdown> {
     cookedHtml: markup,
     trimTopMargin: true,
     trimBottomMargin: true,
-    baseTextStyle: Theme.of(context).textTheme.bodyMedium
+    baseTextStyle: FluxTheme.of(context).textTheme.bodyMedium
         ?.copyWith(height: 1.6),
     linkHandler: (_, url) => widget.onLink?.call(url),
     imageContentBuilder: (_, image, _) => ConstrainedBox(

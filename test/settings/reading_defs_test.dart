@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -23,9 +25,8 @@ Future<List<SettingsModel>> _pumpAndCollectReadingItems(
   late List<SettingsModel> items;
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
         home: MediaQuery(
           data: MediaQueryData(size: size),
@@ -79,8 +80,8 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
-            home: Scaffold(body: SettingsRenderer(model: entry)),
+          child: AppWindow(
+            home: FluxScaffold(body: SettingsRenderer(model: entry)),
           ),
         ),
       ),
@@ -104,7 +105,18 @@ void main() {
       desktopOverride: true,
     );
 
-    expect(items.map((item) => item.id), contains('bookmarksOpenMode'));
+    final l10n = tester.element(find.byType(Navigator)).l10n;
+    final bookmarks = items.singleWhere(
+      (item) => item.id == 'bookmarksOpenMode',
+    );
+    expect(
+      bookmarks.matchesQuery(l10n.reading_bookmarksOpenModeTabbedWorkspace),
+      isTrue,
+    );
+    final gestures = items.singleWhere(
+      (item) => item.id == 'progressGesturesEnabled',
+    );
+    expect(gestures.matchesQuery(l10n.progressGesture_dragToLocate), isTrue);
   });
 
   testWidgets('桌面窄屏显示默认打开标签页方式设置', (tester) async {

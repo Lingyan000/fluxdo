@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../l10n/s.dart';
@@ -57,8 +57,8 @@ class StickerSearchView extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => AppSheetScaffold(
+      backgroundColor: FluxSwatches.transparent,
+      builder: (sheetContext) => FluxSheetScaffold(
         showCloseButton: false,
         contentPadding: EdgeInsets.zero,
         maxHeightFactor: 0.8,
@@ -115,7 +115,7 @@ class _StickerSearchViewState extends State<StickerSearchView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final sections = _query.isEmpty
         ? const <StickerSearchSection>[]
         : widget.search(_query);

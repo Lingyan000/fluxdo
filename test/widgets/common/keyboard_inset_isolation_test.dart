@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Metrics extends StatelessWidget {
@@ -28,8 +29,8 @@ void main() {
     final active = ValueNotifier(0);
     addTearDown(active.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: ValueListenableBuilder<int>(
             valueListenable: active,
             builder: (context, index, _) => IndexedStack(
@@ -66,7 +67,7 @@ void main() {
     tester.view.padding = const FakeViewPadding(bottom: 24);
     tester.view.viewPadding = const FakeViewPadding(bottom: 24);
     await tester.pumpWidget(
-      const MaterialApp(
+      const AppWindow(
         home: KeyboardInsetIsolation(
           active: false,
           child: _Metrics('background'),
@@ -91,9 +92,9 @@ void main() {
     setupView(tester);
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
-        home: const Scaffold(
+        home: const FluxScaffold(
           body: KeyboardInsetIsolation(child: _Metrics('home')),
         ),
       ),
@@ -118,8 +119,8 @@ void main() {
     final focus = FocusNode();
     addTearDown(focus.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Row(
             children: [
               const Expanded(
@@ -133,7 +134,7 @@ void main() {
                   requireFocus: true,
                   child: Column(
                     children: [
-                      TextField(focusNode: focus),
+                      FluxTextField(focusNode: focus),
                       const Expanded(child: _Metrics('right')),
                     ],
                   ),
@@ -163,11 +164,11 @@ void main() {
     setupView(tester);
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
         home: Navigator(
-          onGenerateRoute: (_) => MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(
+          onGenerateRoute: (_) => InteractionPageRoute<void>(
+            builder: (_) => const FluxScaffold(
               body: KeyboardInsetIsolation(child: _Metrics('nested')),
             ),
           ),

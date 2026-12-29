@@ -17,6 +17,18 @@ class FluxShapes {
   /// 圆角上限（含胶囊），null 表示不封顶。
   final double? max;
 
+  static FluxShapes interpolate(FluxShapes a, FluxShapes b, double t) {
+    if (a == b) return a;
+    final left = a.max;
+    final right = b.max;
+    return FluxShapes(
+      scale: a.scale + (b.scale - a.scale) * t,
+      max: left == null || right == null
+          ? (t < .5 ? left : right)
+          : left + (right - left) * t,
+    );
+  }
+
   bool get isStandard => scale == 1.0 && max == null;
 
   /// 设计值 [design] 换算后的圆角半径。

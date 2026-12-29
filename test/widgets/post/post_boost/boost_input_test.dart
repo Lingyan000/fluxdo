@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,9 +31,8 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const _BoostInputTestHost(),
           ),
@@ -46,7 +47,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    await tester.enterText(find.byType(TextField), text);
+    await tester.enterText(find.byType(FluxTextField), text);
     await tester.pump();
     final expectedIcon = visibleLengthWithEmojiShortcodes(text) > 16
         ? AppIcons.reply
@@ -56,7 +57,7 @@ void main() {
         of: find.byWidgetPredicate(
           (w) => w is AppIcon && w.icon == expectedIcon,
         ),
-        matching: find.byType(IconButton),
+        matching: find.byType(FluxIconButton),
       ),
     );
     await tester.pump();
@@ -105,6 +106,6 @@ class _BoostInputTestHostState extends State<_BoostInputTestHost> {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: SizedBox.expand());
+    return const FluxScaffold(body: SizedBox.expand());
   }
 }

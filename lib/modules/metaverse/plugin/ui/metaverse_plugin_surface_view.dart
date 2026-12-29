@@ -2,8 +2,8 @@ import '../../../../pages/app_logs_page.dart';
 import 'metaverse_plugin_management_page.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:collection/collection.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:rfw/rfw.dart';
 import '../../../../navigation/nav_action_bus.dart';
 
@@ -227,7 +227,7 @@ class _MetaversePluginSurfaceViewState extends State<MetaversePluginSurfaceView>
     if (surface == null || widgets == null) {
       return wrap(const Padding(
         padding: EdgeInsets.symmetric(vertical: 32),
-        child: Center(child: LoadingSpinner(size: 28)),
+        child: Center(child: FluxSpinner(size: 28)),
       ));
     }
     final manifest = widget.host.manifest;
@@ -260,9 +260,9 @@ class MetaversePluginErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(mainAxisSize: MainAxisSize.min, children: [
       ErrorView(error: message, title: context.l10n.metaverse_runtimeFailed, onRetry: onRetry),
-      if (pluginId != null) TextButton(onPressed: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => AppLogsPage(pluginId: pluginId))),
+      if (pluginId != null) FluxButton(variant: FluxButtonVariant.plain, onPressed: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => AppLogsPage(pluginId: pluginId))),
         child: Text(context.l10n.metaverse_diagnostics)),
-      if (pluginId != null) TextButton(onPressed: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => MetaversePluginSettingsPage(pluginId: pluginId!))),
+      if (pluginId != null) FluxButton(variant: FluxButtonVariant.plain, onPressed: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => MetaversePluginSettingsPage(pluginId: pluginId!))),
         child: Text(context.l10n.metaverse_pluginManage)),
     ]);
   }
@@ -276,7 +276,7 @@ class MetaverseHostList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Wrap(
       spacing: 6,
       runSpacing: 6,

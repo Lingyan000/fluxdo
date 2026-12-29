@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_panel_motion.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_panel_shell.dart';
@@ -21,11 +22,12 @@ void main() {
       var allowed = true, minimized = 0, taps = 0;
       late MiniAppPanelMotion motion;
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: nav,
           navigatorObservers: [RouteInteractionObserver()],
-          home: Scaffold(
-            body: TextButton(
+          home: FluxScaffold(
+            body: FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
                 motion = MiniAppPanelMotion(
                   nav.currentState!,
@@ -40,7 +42,6 @@ void main() {
                 };
                 showAppBottomSheet<void>(
                   context: nav.currentContext!,
-                  blur: false,
                   enableDrag: false,
                   isScrollControlled: true,
                   transitionAnimationController: motion.controller,
@@ -54,11 +55,18 @@ void main() {
                     onHeightChanged: motion.updateExtent,
                     builder: (_) => Column(
                       children: [
-                        SizedBox(
-                          height: 56,
-                          child: TextButton(
-                            onPressed: () => taps++,
-                            child: const Text('顶栏按钮'),
+                        MiniAppPanelDragRegion(
+                          motion: motion,
+                          child: SizedBox(
+                            height: 80,
+                            width: double.infinity,
+                            child: Center(
+                              child: FluxButton(
+                                variant: FluxButtonVariant.plain,
+                                onPressed: () => taps++,
+                                child: const Text('顶栏按钮'),
+                              ),
+                            ),
                           ),
                         ),
                         Expanded(
@@ -103,8 +111,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(scroll.offset, greaterThan(100));
       expect(tester.getTopLeft(panel), origin);
-      // 足够距离但没有甩动速度，仍按位置收起。
-      final drag = await tester.startGesture(origin + const Offset(180, 12));
+      // 工具栏增高时，下沿仍是可拖区域，正文保持滚动。慢拉按距离收起。
+      final toolbar = find.ancestor(
+        of: find.text('顶栏按钮'),
+        matching: find.byType(MiniAppPanelDragRegion),
+      );
+      final drag = await tester.startGesture(
+        tester.getBottomLeft(toolbar) + const Offset(180, -5),
+      );
       await drag.moveBy(const Offset(0, 24));
       await tester.pump();
       await drag.moveBy(const Offset(0, 250));

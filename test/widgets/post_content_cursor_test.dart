@@ -1,13 +1,15 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('正文图片、带链接图片和空白处切换平台光标', (tester) async {
@@ -53,8 +55,8 @@ void main() {
     final render = FluxdoRenderCallbacks.generic(heroTagNamespace: 'cursor');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: FluxdoRender(
               cookedHtml:
                   '<div class="lightbox-wrapper"><a class="lightbox" href="$url">'
@@ -85,7 +87,7 @@ void main() {
     await mouse.moveTo(tester.getCenter(images.first));
     expect(calls.last, zoom);
     await mouse.moveTo(
-      tester.getBottomRight(find.byType(Scaffold)) - const Offset(1, 1),
+      tester.getBottomRight(find.byType(FluxScaffold)) - const Offset(1, 1),
     );
     expect(calls.last, 'system/basic');
     await mouse.moveTo(tester.getCenter(images.first));

@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,7 +23,7 @@ void main() {
         overrides: [
           aiSharedPreferencesProvider.overrideWithValue(prefs),
         ],
-        child: const MaterialApp(
+        child: const AppWindow(
           home: AiProviderListPage(),
         ),
       ),

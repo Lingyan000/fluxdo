@@ -7,12 +7,6 @@ typedef UiEmptyIconBuilder = Widget Function(
   required bool detail,
 });
 
-typedef UiLoadingBuilder = Widget Function(
-  BuildContext context,
-  double size, {
-  Color? color,
-});
-
 /// 下拉和收起时 `pullProgress` 在 0..1 之间，松手进入刷新后为 null。
 typedef UiRefreshBuilder = Widget Function(
   BuildContext context,
@@ -28,7 +22,6 @@ class UiDecor extends InheritedWidget {
   const UiDecor({
     super.key,
     this.emptyIcon,
-    this.loadingIndicator,
     this.refreshIndicator,
     this.rotateRefreshOnOverpull = true,
     this.expandedRefreshIndicator,
@@ -37,9 +30,6 @@ class UiDecor extends InheritedWidget {
 
   /// 只有明确表示内容为空或分栏待选的 [AppEmptyIcon] 会使用这个插槽。
   final UiEmptyIconBuilder? emptyIcon;
-
-  /// 不定进度的加载图案。保留业务指定的尺寸和前景色。
-  final UiLoadingBuilder? loadingIndicator;
 
   /// 需要在下拉、等待和收起时保留同一个图案时提供。
   final UiRefreshBuilder? refreshIndicator;
@@ -56,7 +46,6 @@ class UiDecor extends InheritedWidget {
   @override
   bool updateShouldNotify(UiDecor oldWidget) =>
       emptyIcon != oldWidget.emptyIcon ||
-      loadingIndicator != oldWidget.loadingIndicator ||
       refreshIndicator != oldWidget.refreshIndicator ||
       rotateRefreshOnOverpull != oldWidget.rotateRefreshOnOverpull ||
       expandedRefreshIndicator != oldWidget.expandedRefreshIndicator;

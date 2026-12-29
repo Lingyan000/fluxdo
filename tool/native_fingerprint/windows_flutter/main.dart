@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import 'package:fluxdo/services/network/fingerprint/windows_h3_probe_environment.dart';
@@ -10,7 +10,7 @@ import 'package:fluxdo/services/network/fingerprint/windows_h3_probe_environment
 // 最小 Flutter 宿主直接使用生产环境管理类，主控制器在探针创建/销毁期间保持存活。
 void main(List<String> arguments) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MaterialApp(home: SizedBox.shrink()));
+  runApp(const SizedBox.shrink());
   WidgetsBinding.instance.addPostFrameCallback(
     (_) => unawaited(runProbe(arguments)),
   );

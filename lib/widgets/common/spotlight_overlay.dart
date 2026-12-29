@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 /// 高亮引导遮罩
@@ -124,7 +125,7 @@ class _SpotlightWidgetState extends State<_SpotlightWidget>
   @override
   Widget build(BuildContext context) {
     final screenSize = MediaQuery.sizeOf(context);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 判断提示文字放在高亮区域上方还是下方
     final spaceBelow = screenSize.height - widget.targetRect.bottom;
@@ -176,7 +177,7 @@ class _SpotlightWidgetState extends State<_SpotlightWidget>
                         padding: const EdgeInsets.only(bottom: 8),
                         child: AppIcon(
                           AppIcons.down,
-                          color: Colors.white.withValues(alpha: 0.8),
+                          color: FluxSwatches.white.withValues(alpha: 0.8),
                           size: 20,
                         ),
                       ),
@@ -223,7 +224,7 @@ class _SpotlightPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = Colors.black.withValues(alpha: 0.6);
+    final paint = Paint()..color = FluxSwatches.black.withValues(alpha: 0.6);
 
     // 全屏路径
     final fullPath = Path()

@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -7,7 +10,7 @@ import 'package:fluxdo/plugins/plugins.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 包一层 ProviderScope + 本地化 + MaterialApp，并回抄内层 context
+/// 包一层 ProviderScope + 本地化 + AppWindow，并回抄内层 context
 ///
 /// showAppDialog 会读取模糊偏好，必须有 ProviderScope。
 Widget _host(
@@ -17,13 +20,12 @@ Widget _host(
   return ProviderScope(
     overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
     child: TranslationProvider(
-      child: MaterialApp(
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      child: AppWindow(
         supportedLocales: AppLocaleUtils.supportedLocales,
         home: Builder(
           builder: (context) {
             captureContext(context);
-            return const Scaffold(body: SizedBox());
+            return const FluxScaffold(body: SizedBox());
           },
         ),
       ),
@@ -46,7 +48,7 @@ Map<String, dynamic> _topicJson({Object? replyCost}) => {
   'reply_cost': ?replyCost,
 };
 
-/// 在真实 MaterialApp 里跑插件钩子，返回钩子结果
+/// 在真实 AppWindow 里跑插件钩子，返回钩子结果
 ///
 /// [onDialog] 在确认框出现后被调用，用于点「确定」或「取消」。
 Future<bool> _runHook(
@@ -148,13 +150,13 @@ void main() {
     testWidgets('无 reply_cost 时直接放行且不弹框', (tester) async {
       final allowed = await _runHook(tester, extras: const {});
       expect(allowed, isTrue);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
     });
 
     testWidgets('reply_cost <= 0 时直接放行', (tester) async {
       final allowed = await _runHook(tester, extras: const {'reply_cost': 0});
       expect(allowed, isTrue);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
     });
 
     testWidgets('编辑帖子时不拦截（对齐 editingPost）', (tester) async {
@@ -164,7 +166,7 @@ void main() {
         isEditing: true,
       );
       expect(allowed, isTrue);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
     });
 
     testWidgets('reply_cost > 0 且用户确认时放行', (tester) async {
@@ -173,7 +175,7 @@ void main() {
         extras: const {'reply_cost': 20},
         onDialog: (t) async {
           expect(find.textContaining('20'), findsOneWidget);
-          await t.tap(find.byType(FilledButton));
+          await t.tap(findFluxButton(FluxButtonVariant.filled));
         },
       );
       expect(allowed, isTrue);
@@ -184,7 +186,7 @@ void main() {
         tester,
         extras: const {'reply_cost': 20},
         onDialog: (t) async {
-          await t.tap(find.byType(TextButton));
+          await t.tap(findFluxButton(FluxButtonVariant.plain));
         },
       );
       expect(allowed, isFalse);

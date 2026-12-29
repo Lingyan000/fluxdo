@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../providers/app_icon_provider.dart';
 import 'preheat_logo_motion.dart';
@@ -95,7 +96,7 @@ class _PreheatLogoState extends State<PreheatLogo>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final spec = PreheatLogo.specOf(widget.style);
     return AnimatedBuilder(
       animation: Listenable.merge([widget.entry, _glowIn, _glow]),

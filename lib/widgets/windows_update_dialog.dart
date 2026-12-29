@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/s.dart';
@@ -126,7 +127,7 @@ class _WindowsUpdateDialogState extends State<WindowsUpdateDialog> {
 
     return PopScope(
       canPop: false,
-      child: AlertDialog(
+      child: FluxAlertDialog(
         title: Text(l10n.update_now),
         content: SizedBox(
           width: 360,
@@ -137,7 +138,7 @@ class _WindowsUpdateDialogState extends State<WindowsUpdateDialog> {
               Text(message),
               if (_error == null && _download == null) ...[
                 const SizedBox(height: 20),
-                LinearProgressIndicator(value: _progress),
+                FluxLinearProgress(minHeight: 4, value: _progress),
                 if (_progress != null) ...[
                   const SizedBox(height: 8),
                   Text('${(_progress! * 100).round()}%'),
@@ -145,37 +146,41 @@ class _WindowsUpdateDialogState extends State<WindowsUpdateDialog> {
               ],
               if (_installing) ...[
                 const SizedBox(height: 20),
-                const LinearProgressIndicator(),
+                const FluxLinearProgress(minHeight: 4, ),
               ],
             ],
           ),
         ),
         actions: [
           if (!_installing) ...[
+            if (_download != null)
+              FluxButton(
+                onPressed: _install,
+                child: Text(l10n.update_windowsInstallRestart),
+              )
+            else if (_error != null)
+              FluxButton(
+                onPressed: _startDownload,
+                child: Text(l10n.common_retry),
+              ),
             if (_error != null)
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => launchUrl(
                   Uri.parse(widget.releaseUrl),
                   mode: LaunchMode.externalApplication,
                 ),
                 child: Text(l10n.common_viewDetails),
               ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(
-                _download == null ? l10n.common_cancel : l10n.common_later,
+            FluxDialogAction.cancel(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(
+                  _download == null ? l10n.common_cancel : l10n.common_later,
+                ),
               ),
             ),
-            if (_download != null)
-              FilledButton(
-                onPressed: _install,
-                child: Text(l10n.update_windowsInstallRestart),
-              )
-            else if (_error != null)
-              FilledButton(
-                onPressed: _startDownload,
-                child: Text(l10n.common_retry),
-              ),
           ],
         ],
       ),

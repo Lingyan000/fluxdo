@@ -28,13 +28,10 @@ workspace:
   - packages/fluxdo_ocr
   - packages/fluxdo_render
   - packages/fluxdo_plugin_runtime
-  - packages/m3e_ui
   - packages/pangutext
   - packages/paper_shaders
 
 dependencies:
-  cupertino_ui: ^1.1.7
-  material_ui: ^1.11.1
   desktop_multi_window: ^0.3.1
   flutter:
     sdk: flutter
@@ -94,6 +91,8 @@ dependencies:
   shared_preferences: ^2.5.6
   flutter_displaymode: ^0.7.0  # Android 高刷新率支持
   dynamic_color: ^2.1.0
+  # 与 Flutter SDK 锁定的配色算法版本一致。
+  material_color_utilities: ^0.13.0
   scroll_to_index: ^3.0.1
   positioned_sliver_list: 0.2.5
   visibility_detector: ^0.4.0+2
@@ -115,8 +114,6 @@ dependencies:
     path: packages/flux_ui
   common_ui:
     path: packages/common_ui
-  m3e_ui:
-    path: packages/m3e_ui
   paper_shaders:
     path: packages/paper_shaders
   fluxdo_render:
@@ -146,12 +143,10 @@ dependencies:
   # MediaCompatService 本地副本文件名(sha1(url),确定性、重启可复用)
   crypto: ^3.0.8
   hive_ce: ^2.23.3
-  hive_ce_flutter: ^2.5.0
   dns_client: ^1.3.1
   # 安卓读取 Java 系统属性（系统代理），随配置下发给网络核心
   jni: ^1.1.2
   package_info_plus: ^10.2.2
-  pro_image_editor: ^14.29.0
   fluxdo_ocr:
     path: packages/fluxdo_ocr
   yaml: ^3.1.4
@@ -250,6 +245,14 @@ dependency_overrides:
   # 若直接运行 `flutter pub get` 报以下路径不存在，请先执行 `dart tool/package_patch.dart`。
   # 原理、新增补丁与升级指南见 tool/package_patches/README.md。
   # ---------------------------------------------------------------------------
+  # 状态容器只需要 Flutter Widgets，远程组件由宿主提供。
+  flutter_riverpod:
+    path: .tooling/patched_packages/flutter_riverpod
+  rfw:
+    path: .tooling/patched_packages/rfw
+  # 系统动态色只调用平台通道，配色和缓存由主题层统一处理。
+  dynamic_color:
+    path: .tooling/patched_packages/dynamic_color
   # 为 AnimatedSvgPainter 开放通用渲染扩展钩子 SvgRenderExtension，
   # 具体性能优化与滤镜逻辑由本仓 lib/services/svg_render_hooks.dart 维护。
   full_svg_flutter:
@@ -267,6 +270,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  path_provider_platform_interface: ^2.1.3 # 文件和语音面板测试使用独立临时目录
   analyzer: ^14.7.0 # 从实际组件实现生成插件参数契约
   jovial_svg_transformer: ^1.0.5
   melos: ^8.6.0
@@ -282,6 +286,8 @@ flutter:
   config:
     enable-swift-package-manager: false
   uses-material-design: true
+  shaders:
+    - shaders/about_sky.frag
   assets:
     - path: assets/icons/
       transformers: &svgToSi
@@ -304,6 +310,7 @@ flutter:
     - assets/licenses/
     - assets/themes/
     - assets/fonts/catalog.json
+    - CHANGELOG.md
     - assets/festivals/
 
 

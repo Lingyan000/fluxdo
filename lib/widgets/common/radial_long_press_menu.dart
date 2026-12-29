@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -449,7 +450,7 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final up = widget.direction == RadialMenuDirection.up;
     final mid = (widget.sweepStart + widget.sweepEnd) / 2;
@@ -570,7 +571,7 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
     double p,
     double revealRadius,
   ) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     // 与底盘同一套几何：偏角从角中线按 p 展开，半径同步长大
     final mid = (widget.sweepStart + widget.sweepEnd) / 2;
     final phi = mid + (_itemPhi(index) - mid) * p;
@@ -609,7 +610,7 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
     final opacity = _labelOpacity * fadeT;
     if (opacity <= 0) return null;
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final mq = MediaQuery.of(context);
     final up = widget.direction == RadialMenuDirection.up;
     final tilt = _labelPhi.value.clamp(-_labelMaxTilt, _labelMaxTilt);
@@ -628,7 +629,7 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
         ),
         child: Opacity(
           opacity: opacity,
-          child: Material(
+          child: FluxSurface(
             color: theme.colorScheme.inverseSurface,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(24),
@@ -668,14 +669,14 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
         child: IgnorePointer(child: custom(context, rect, opacity)),
       );
     }
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final size = math.min(rect.shortestSide, _itemSize);
     return Positioned.fromRect(
       rect: Rect.fromCenter(center: rect.center, width: size, height: size),
       child: IgnorePointer(
         child: Opacity(
           opacity: opacity,
-          child: Material(
+          child: FluxSurface(
             color: theme.colorScheme.primary,
             shape: context.shapes.circle(),
             elevation: 4,
@@ -854,7 +855,7 @@ class _RadialDialPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = bandWidth
         ..strokeCap = StrokeCap.round
-        ..color = Colors.black.withValues(alpha: 0.18 * progress)
+        ..color = FluxSwatches.black.withValues(alpha: 0.18 * progress)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
     );
     canvas.drawArc(

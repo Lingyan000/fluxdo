@@ -1,23 +1,109 @@
 import 'package:flutter/widgets.dart';
 
 import 'action_surface.dart';
+import 'flux_list_item.dart';
+import 'flux_pressable.dart';
 import 'flux_switch.dart';
 import 'flux_theme.dart';
 
-/// 通用列表行。省略 [onTap] 时只布局，允许尾部放独立操作。
+/// 列表和复合表单共用的内容区。值放不下时整块换行，说明和控件各占一行。
+/// 这里只安排布局，点击、焦点和语义由所在行或独立控件处理。
+class FluxRowContent extends StatelessWidget {
+  const FluxRowContent({
+    super.key,
+    required this.title,
+    this.value,
+    this.subtitle,
+    this.control,
+    this.spacing = 12,
+    this.overflowSpacing = 2,
+  });
+
+  final Widget title;
+  final Widget? value;
+  final Widget? subtitle;
+  final Widget? control;
+  final double spacing;
+  final double overflowSpacing;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (value == null)
+        title
+      else
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          spacing: spacing,
+          overflowSpacing: overflowSpacing,
+          children: [title, value!],
+        ),
+      ?subtitle,
+      ?control,
+    ],
+  );
+}
+
+enum FluxRowAlignment { center, top }
+
+enum FluxControlPosition { leading, trailing }
+
+/// 同一区域的行密度和控件位置，显式行参数优先。
+class FluxListStyle extends InheritedTheme {
+  const FluxListStyle({
+    super.key,
+    this.dense,
+    this.controlPosition,
+    required super.child,
+  });
+
+  final bool? dense;
+  final FluxControlPosition? controlPosition;
+
+  static FluxListStyle? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FluxListStyle>();
+
+  @override
+  Widget wrap(BuildContext context, Widget child) => FluxListStyle(
+    dense: dense,
+    controlPosition: controlPosition,
+    child: child,
+  );
+
+  @override
+  bool updateShouldNotify(FluxListStyle oldWidget) =>
+      oldWidget.dense != dense || oldWidget.controlPosition != controlPosition;
+}
+
+/// 通用列表行。省略主操作时只布局，允许尾部按钮保留独立焦点与反馈。
 /// [value] 在标题旁显示，空间不足时整块移到下一行。
 class FluxListRow extends StatelessWidget {
   const FluxListRow({
     super.key,
-    required this.title,
+    this.title = const SizedBox.shrink(),
     this.subtitle,
     this.value,
     this.leading,
     this.trailing,
     this.onTap,
     this.enabled = true,
+    this.excludeStateSemantics = false,
     this.focusNode,
     this.autofocus = false,
+    this.dense,
+    this.density,
+    this.contentPadding,
+    this.titleAlignment,
+    this.selected = false,
+    this.selectedColor,
+    this.selectedFill,
+    this.shape,
+    this.minHeight,
+    this.minLeadingWidth = 0,
+    this.gap = FluxSpacing.medium,
+    this.isThreeLine = false,
   });
 
   final Widget title;
@@ -27,85 +113,149 @@ class FluxListRow extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool enabled;
+
+  /// 由开关、复选框等外层控件朗读状态时，保留行内标题和辅助操作的语义。
+  final bool excludeStateSemantics;
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool? dense;
+  final FluxDensity? density;
+  final EdgeInsetsGeometry? contentPadding;
+  final FluxRowAlignment? titleAlignment;
+  final bool selected;
+  final Color? selectedColor;
+  final Color? selectedFill;
+  final ShapeBorder? shape;
+  final double? minHeight;
+  final double minLeadingWidth;
+  final double gap;
+  final bool isThreeLine;
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final colors = theme.colors;
-    final secondary = enabled ? colors.secondary : colors.disabled;
-    // 触控单行 56、双行 72。紧凑密度随热区缩减，放大字体时由内容撑高。
-    final minHeight = theme.density.minTarget + (subtitle == null ? 8 : 24);
+    final active = selectedColor ?? colors.selected;
+    final secondary = !enabled
+        ? colors.disabled
+        : selected
+        ? active
+        : colors.secondary;
+    final tight = dense ?? FluxListStyle.maybeOf(context)?.dense ?? false;
+    final target = (density ?? theme.density).minTarget;
+    final height =
+        minHeight ??
+        target +
+            (isThreeLine
+                ? 40
+                : subtitle == null
+                ? 8
+                : 24) -
+            (tight ? 8 : 0);
+    final top = titleAlignment == FluxRowAlignment.top;
     final heading = DefaultTextStyle(
-      style: theme.text.rowTitle.copyWith(
-        color: enabled ? colors.foreground : colors.disabled,
+      style: (tight ? theme.text.body : theme.text.rowTitle).copyWith(
+        color: !enabled
+            ? colors.disabled
+            : selected
+            ? active
+            : colors.foreground,
       ),
       child: title,
     );
-    final layout = IconTheme.merge(
-      data: IconThemeData(color: secondary, size: 20),
+    Widget accessory(Widget widget, {bool first = false}) {
+      if (first && minLeadingWidth > 0) {
+        widget = ConstrainedBox(
+          constraints: BoxConstraints(minWidth: minLeadingWidth),
+          child: widget,
+        );
+      }
+      if (top) {
+        return Padding(padding: const EdgeInsets.only(top: 8), child: widget);
+      }
+      return widget;
+    }
+
+    Widget layout = IconTheme.merge(
+      data: IconThemeData(
+        color: enabled && !selected ? colors.accent : secondary,
+        size: 20,
+      ),
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(
-          start: FluxSpacing.medium,
-          end: FluxSpacing.large,
-        ),
+        padding:
+            contentPadding ??
+            const EdgeInsetsDirectional.only(
+              start: FluxSpacing.medium,
+              end: FluxSpacing.large,
+            ),
         child: Row(
-          spacing: FluxSpacing.medium,
+          spacing: gap,
+          crossAxisAlignment: top
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
           children: [
-            ?leading,
+            if (leading != null) accessory(leading!, first: true),
             Expanded(
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: minHeight),
+                constraints: BoxConstraints(minHeight: height),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: FluxSpacing.small,
+                  padding: EdgeInsets.symmetric(
+                    vertical: tight ? 4 : FluxSpacing.small,
                   ),
                   child: Align(
                     heightFactor: 1,
-                    // 双行按 5:7 分配剩余空间，换行时仍保留上下最小间距。
-                    alignment: subtitle == null
+                    alignment: top
+                        ? Alignment.topCenter
+                        : subtitle == null
                         ? Alignment.center
                         : const Alignment(0, -1 / 6),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (value == null)
-                          heading
-                        else
-                          OverflowBar(
-                            alignment: MainAxisAlignment.spaceBetween,
-                            spacing: 12,
-                            overflowSpacing: 2,
-                            children: [
-                              heading,
-                              DefaultTextStyle(
-                                style: theme.text.body.copyWith(
-                                  color: secondary,
-                                ),
-                                child: value!,
+                    child: FluxRowContent(
+                      title: heading,
+                      value: value == null
+                          ? null
+                          : DefaultTextStyle(
+                              style: theme.text.body.copyWith(color: secondary),
+                              child: value!,
+                            ),
+                      subtitle: subtitle == null
+                          ? null
+                          : DefaultTextStyle(
+                              style: theme.text.detail.copyWith(
+                                color: secondary,
                               ),
-                            ],
-                          ),
-                        if (subtitle != null)
-                          DefaultTextStyle(
-                            style: theme.text.detail.copyWith(color: secondary),
-                            child: subtitle!,
-                          ),
-                      ],
+                              child: subtitle!,
+                            ),
                     ),
                   ),
                 ),
               ),
             ),
-            ?trailing,
+            if (trailing != null) accessory(trailing!),
           ],
         ),
       ),
     );
-    if (onTap == null) return layout;
-    return FluxActionSurface(
+    if (shape != null || (selected && selectedFill != null)) {
+      layout = DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: shape ?? const RoundedRectangleBorder(),
+          color: selected ? selectedFill : null,
+        ),
+        child: layout,
+      );
+    }
+    if (onTap == null) {
+      if (!excludeStateSemantics && (selected || !enabled)) {
+        return Semantics(
+          selected: selected ? true : null,
+          enabled: enabled,
+          child: layout,
+        );
+      }
+      return layout;
+    }
+    return FluxListAction(
+      selected: selected,
       onTap: enabled ? onTap : null,
       focusNode: focusNode,
       autofocus: autofocus,
@@ -113,6 +263,9 @@ class FluxListRow extends StatelessWidget {
     );
   }
 }
+
+Widget _listFeedback(Set<WidgetState> states, Widget child) =>
+    FluxListFeedback(states: states, child: child);
 
 /// 文案和开关共用一次提交、一个焦点和一个读屏操作，滑动仍由开关处理。
 class FluxSwitchRow extends StatelessWidget {
@@ -124,7 +277,13 @@ class FluxSwitchRow extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.secondaryAction,
+    this.switchStyle,
     this.focusNode,
+    this.controlPosition,
+    this.contentPadding,
+    this.dense,
+    this.density,
+    this.shape,
   });
 
   final Widget title;
@@ -133,33 +292,57 @@ class FluxSwitchRow extends StatelessWidget {
 
   /// 独立的辅助操作，例如帮助。保留自己的焦点和语义。
   final Widget? secondaryAction;
+  final FluxSwitchStyle? switchStyle;
   final bool value;
   final ValueChanged<bool>? onChanged;
+  final FluxControlPosition? controlPosition;
+  final EdgeInsetsGeometry? contentPadding;
+  final bool? dense;
+  final FluxDensity? density;
+  final ShapeBorder? shape;
   final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
     final change = onChanged;
+    final first =
+        (controlPosition ?? FluxListStyle.maybeOf(context)?.controlPosition) ==
+        FluxControlPosition.leading;
+    final control = ExcludeFocus(
+      child: ExcludeSemantics(
+        child: FluxSwitch(value: value, onChanged: change, style: switchStyle),
+      ),
+    );
+    final accessory = leading == null
+        ? null
+        : IconTheme.merge(
+            data: IconThemeData(fill: value ? 1 : 0),
+            child: leading!,
+          );
     return FluxActionSurface(
       toggled: value,
       focusNode: focusNode,
       onTap: change == null ? null : () => change(!value),
+      feedbackBuilder: _listFeedback,
       child: FluxListRow(
+        excludeStateSemantics: true,
         title: title,
         subtitle: subtitle,
-        leading: leading,
+        dense: dense,
+        density: density,
+        contentPadding: contentPadding,
+        shape: shape,
+        leading: first ? control : accessory,
         enabled: change != null,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ?secondaryAction,
-            ExcludeFocus(
-              child: ExcludeSemantics(
-                child: FluxSwitch(value: value, onChanged: change),
+        trailing: first && secondaryAction == null
+            ? accessory
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ?secondaryAction,
+                  if (first) ?accessory else control,
+                ],
               ),
-            ),
-          ],
-        ),
       ),
     );
   }

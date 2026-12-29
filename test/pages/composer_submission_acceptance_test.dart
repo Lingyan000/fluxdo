@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/plugins/site_plugin.dart';
 import 'package:fluxdo/plugins/plugin_context.dart';
 import 'package:fluxdo/plugins/plugin_registry.dart';
@@ -10,7 +11,6 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_upload_dialog.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
@@ -38,9 +38,11 @@ import 'package:fluxdo/widgets/markdown_editor/composer_view_mode_switcher.dart'
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_composer_editor.dart';
 import 'package:fluxdo/widgets/post/reply_sheet.dart';
+import 'package:fluxdo/widgets/topic/topic_editor_helpers.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/image_upload_dialog.dart';
 import '../helpers/memory_draft_store.dart';
 
 const _raw = '这是符合最小长度要求的原始正文，用来验证实际发布请求。';
@@ -81,6 +83,7 @@ Future<void> _pumpPage(
   bool openRoute = false,
   bool waitForEditor = true,
   bool rich = true,
+  bool canTagTopics = false,
   MemoryDraftStore? draftStore,
   Future<void>? postLoad,
   Future<void>? draftLoad,
@@ -148,7 +151,7 @@ Future<void> _pumpPage(
         ],
       ),
       tagsProvider.overrideWith((_) async => []),
-      canTagTopicsProvider.overrideWith((_) async => false),
+      canTagTopicsProvider.overrideWith((_) async => canTagTopics),
     ],
   );
   addTearDown(container.dispose);
@@ -156,15 +159,15 @@ Future<void> _pumpPage(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: openRoute
-              ? Scaffold(
+              ? FluxScaffold(
                   body: Builder(
-                    builder: (context) => TextButton(
+                    builder: (context) => FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () {
                         if (page is ReplySheet) {
                           showAppBottomSheet<void>(
@@ -245,6 +248,69 @@ class _DelayedSubmitPlugin extends SitePlugin {
 }
 
 void main() {
+  for (final rich in [false, true]) {
+    testWidgets('从预览发布时定位缺失属性，逐项补齐后撤下提示 rich=$rich', (tester) async {
+      final requests = <RequestOptions>[];
+      await _pumpPage(
+        tester,
+        const CreateTopicPage(initialTitle: _title, initialContent: _raw),
+        requests,
+        rich: rich,
+        canTagTopics: true,
+      );
+      ComposerMetaBar bar() =>
+          tester.widget<ComposerMetaBar>(find.byType(ComposerMetaBar));
+      final preview = find.byType(ComposerPreviewButton);
+      bool previewing() =>
+          tester.widget<ComposerPreviewButton>(preview).previewing;
+      final submit = find.byKey(const ValueKey('composer-header-submit'));
+      expect(bar().showValidation, isFalse);
+      await tester.tap(preview);
+      await tester.pumpAndSettle();
+      expect(previewing(), isTrue);
+      // 等待预览的原生渲染队列完成，避免在测试时钟内触发看门狗。
+      await tester.runAsync(() => DiscourseCookService().cook(_raw));
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(previewing(), isFalse);
+      expect(
+        find.text(S.current.createTopic_selectCategory).hitTestable(),
+        findsOneWidget,
+      );
+
+      bar().onCategorySelected(
+        Category.fromJson({
+          'id': 2,
+          'name': '测试分类',
+          'color': '4b73e6',
+          'permission': 1,
+          'minimum_required_tags': 3,
+        }),
+      );
+      await tester.pump();
+      expect(find.text(S.current.createTopic_selectCategory), findsNothing);
+      bar().onTagsChanged(['a']);
+      await tester.pump();
+      expect(
+        find.text(S.current.topic_remainingTags(2)).hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(
+        requests.where((r) => r.method == 'POST' && r.path == '/posts.json'),
+        isEmpty,
+      );
+      bar().onTagsChanged(['a', 'b', 'c']);
+      await tester.pump();
+      expect(find.text(S.current.topic_remainingTags(2)), findsNothing);
+      expect(find.text('a'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 6));
+    });
+  }
+
   for (final editTopic in [false, true]) {
     Widget page() => editTopic
         ? _editPage()
@@ -264,7 +330,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('打开编辑器'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(find.byType(ReplySheet), findsNothing);
       expect(find.byType(EditTopicPage), findsNothing);
       loading.complete();
@@ -280,7 +346,7 @@ void main() {
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.text('打开编辑器'), findsOneWidget);
-        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(FluxAlertDialog), findsNothing);
         expect(find.byType(ReplySheet), findsNothing);
         expect(find.byType(EditTopicPage), findsNothing);
       });
@@ -307,7 +373,7 @@ void main() {
         );
         await tester.tap(find.text(S.current.createTopic_continueEditing));
         await tester.pumpAndSettle();
-        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(FluxAlertDialog), findsNothing);
         final content = rich
             ? tester
                   .widget<RichComposerEditor>(find.byType(RichComposerEditor))
@@ -402,7 +468,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(RichComposerEditor), findsNothing);
       if (changed) {
-        await tester.enterText(find.byType(TextFormField), '修改后的话题标题');
+        await tester.enterText(find.byType(FluxTextFormField), '修改后的话题标题');
       }
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -432,13 +498,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('composer-header-submit')));
     await tester.pumpAndSettle();
     expect(find.byType(ReplySheet), findsNothing);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(await route.popped, isA<Post>());
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('真实回复弹框关闭前保存最后一次输入', (tester) async {
     final store = MemoryDraftStore();
+    final requests = <RequestOptions>[];
     await _pumpPage(
       tester,
       const ReplySheet(
@@ -446,17 +513,21 @@ void main() {
         initialContent: _raw,
         initialContentIsComplete: true,
       ),
-      [],
+      requests,
       openRoute: true,
       draftStore: store,
     );
     _append(tester, '关闭前最后一次输入');
-    await tester.tap(find.byType(CloseButton));
+    await tester.tap(find.byType(AppCloseButton));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    // 推进测试时钟，处理本地写入完成后排队的云端保存请求。
+    await tester.pump(Duration.zero);
     expect(find.byType(ReplySheet), findsNothing);
+    final saves = requests.where(
+      (request) => request.method == 'POST' && request.path == '/drafts.json',
+    );
+    expect(saves, isNotEmpty);
+    expect((saves.last.data as Map)['data'], contains('关闭前最后一次输入'));
     expect(store.entry?.data.reply, contains('关闭前最后一次输入'));
     expect(tester.takeException(), isNull);
   });
@@ -482,7 +553,7 @@ void main() {
       expect(find.text(S.current.composer_discardChangesBody), findsOneWidget);
       await tester.tap(find.text(S.current.createTopic_continueEditing));
       await tester.pumpAndSettle();
-      expect(find.byType(CloseButton).hitTestable(), findsOneWidget);
+      expect(find.byType(AppCloseButton).hitTestable(), findsOneWidget);
       expect(find.byType(RichComposerEditor), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -528,7 +599,7 @@ void main() {
         ),
         isEmpty,
       );
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(store.entry?.data.reply, _raw);
       expect(store.writes, 1);
       expect(tester.takeException(), isNull);
@@ -541,18 +612,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final directory = await tester.runAsync(
-        () => Directory.systemTemp.createTemp('composer-upload-'),
-      );
-      final image = File('${directory!.path}/空标题.png');
-      await tester.runAsync(
-        () => image.writeAsBytes(
-          base64Decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',
-          ),
-        ),
-      );
-      addTearDown(() => directory.delete(recursive: true));
+      final image = await createPickedImage(tester, '空标题.png');
       const picker = MethodChannel('plugins.flutter.io/image_picker');
       var picked = 0;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, (
@@ -584,18 +644,14 @@ void main() {
         requests,
         expectedRaw: body,
       );
-      final title = find.byType(TextFormField).first;
-      expect(tester.widget<TextFormField>(title).controller!.text, isEmpty);
+      final title = find.byType(FluxTextFormField).first;
+      expect(tester.widget<FluxTextFormField>(title).controller!.text, isEmpty);
       final before = tester.getTopLeft(title).dy;
       await tester.tap(find.byTooltip('上传图片').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump();
+      await pumpUntilImageUploadDialog(tester);
       expect(picked, 1);
-      expect(find.byType(ImageUploadDialog), findsOneWidget);
       Navigator.of(tester.element(find.byType(ImageUploadDialog)))
           .pop(ImageUploadResult(path: image.path, originalName: '空标题.png'));
       await tester.pump();
@@ -651,7 +707,7 @@ void main() {
     final requests = <RequestOptions>[];
     await _pumpPage(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: ReplySheet(
           topicId: 11,
           initialContent: _raw,
@@ -727,7 +783,7 @@ void main() {
       final requests = <RequestOptions>[];
       await _pumpPage(
         tester,
-        Scaffold(
+        FluxScaffold(
           body: ReplySheet(
             topicId: privateMessage ? null : 11,
             editPost: privateMessage ? null : Post.fromJson(_postJson),

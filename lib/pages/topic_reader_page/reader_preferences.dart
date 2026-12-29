@@ -1,8 +1,9 @@
 import 'dart:convert';
 
 // ignore: depend_on_referenced_packages
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers/theme_provider.dart';
@@ -85,7 +86,7 @@ class ReaderPalette {
   final bool isCustomLight;
 
   static ReaderPalette resolve(
-    ThemeData theme,
+    FluxThemeData theme,
     ReaderPaperTheme paperTheme,
   ) {
     final scheme = theme.colorScheme;
@@ -135,7 +136,7 @@ class ReaderPalette {
   }
 
   /// 纸张色块预览的亮色样例背景。
-  static Color previewColorOf(ReaderPaperTheme paperTheme, ColorScheme scheme) {
+  static Color previewColorOf(ReaderPaperTheme paperTheme, FluxPalette scheme) {
     return switch (paperTheme) {
       ReaderPaperTheme.followTheme => scheme.surface,
       ReaderPaperTheme.paper => const Color(0xFFF5EFE4),
@@ -191,8 +192,7 @@ class ReaderPreferences {
     return switch (fontChoice) {
       FontChoice.follow => null,
       FontChoice.system =>
-        Typography.material2021(platform: platform).black.bodyMedium?.fontFamily ??
-            '',
+        FluxTypeScale.systemFamily(platform) ?? '',
       final id => loadedFonts.contains(id) ? FontCatalog.byId(id)?.family : null,
     };
   }

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import '../../../../../providers/selected_topic_provider.dart';
 import 'onebox_base.dart';
@@ -6,7 +7,7 @@ import 'onebox_base.dart';
 /// 构建用户 onebox 卡片
 Widget buildUserOnebox({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
 }) {
   // 提取头像

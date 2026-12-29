@@ -6,8 +6,10 @@ import 'package:flutter/widgets.dart';
 
 import 'flux_motion.dart';
 import 'flux_shapes.dart';
+import 'flux_input_tracker.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
+import 'single_pointer_drag.dart';
 
 /// 宿主适配已有开关时使用。普通调用方直接沿用 [FluxTheme]。
 @immutable
@@ -15,12 +17,17 @@ final class FluxSwitchStyle {
   const FluxSwitchStyle({
     this.trackColor,
     this.thumbColor,
+    this.indicatorBuilder,
     this.density,
     this.padding,
   });
 
   final WidgetStateProperty<Color?>? trackColor;
   final WidgetStateProperty<Color?>? thumbColor;
+
+  /// 自定义轨道与滑块的绘制。位置为从关到开的进度，焦点与禁用态由外层统一处理。
+  final Widget Function(BuildContext context, double position, double press)?
+  indicatorBuilder;
   final FluxDensity? density;
   final EdgeInsetsGeometry? padding;
 }
@@ -194,11 +201,9 @@ class _FluxSwitchState extends State<FluxSwitch> with TickerProviderStateMixin {
                             if (!_dragging) _pressTo(0);
                           },
                       ),
-                  _SwitchDragRecognizer:
-                      GestureRecognizerFactoryWithHandlers<
-                        _SwitchDragRecognizer
-                      >(
-                        () => _SwitchDragRecognizer(),
+                  SinglePointerDrag:
+                      GestureRecognizerFactoryWithHandlers<SinglePointerDrag>(
+                        () => SinglePointerDrag(),
                         (recognizer) => recognizer
                           ..gestureSettings = gestureSettings
                           ..dragStartBehavior = DragStartBehavior.down
@@ -247,97 +252,84 @@ class _FluxSwitchState extends State<FluxSwitch> with TickerProviderStateMixin {
     final lift = _press.value;
     final colors = theme.colors;
     final style = widget.style;
-    Color? resolve(WidgetStateProperty<Color?>? property, bool selected) =>
-        property?.resolve({
-          if (!_enabled) WidgetState.disabled,
-          if (selected) WidgetState.selected,
-        });
-    final track = Color.lerp(
-      resolve(style?.trackColor, false) ?? colors.panelHighest,
-      resolve(style?.trackColor, true) ?? colors.selected,
-      t,
-    )!;
-    final thumb = Color.lerp(
-      resolve(style?.thumbColor, false) ?? colors.outline,
-      resolve(style?.thumbColor, true) ?? colors.onSelected,
-      t,
-    )!;
-    final stretch = math.sin(math.pi * t);
-    final thumbWidth = _thumbSize + stretch * 6 + lift * 8;
-    final thumbHeight = _thumbSize - stretch * 2 + lift * 6;
-    final centerX = _trackSize.height / 2 + _travel * (rtl ? 1 - t : t);
     final radius = theme.shapes.borderRadius(FluxShapes.fullThreshold);
+    final children = <Widget>[];
+    if (style?.indicatorBuilder case final builder?) {
+      children.add(
+        SizedBox.fromSize(
+          size: _trackSize,
+          child: IgnorePointer(child: builder(context, t, lift)),
+        ),
+      );
+    } else {
+      Color? resolve(WidgetStateProperty<Color?>? property, bool selected) =>
+          property?.resolve({
+            if (!_enabled) WidgetState.disabled,
+            if (selected) WidgetState.selected,
+          });
+      final track = Color.lerp(
+        resolve(style?.trackColor, false) ?? colors.panelHighest,
+        resolve(style?.trackColor, true) ?? colors.selected,
+        t,
+      )!;
+      final thumb = Color.lerp(
+        resolve(style?.thumbColor, false) ?? colors.outline,
+        resolve(style?.thumbColor, true) ?? colors.onSelected,
+        t,
+      )!;
+      final stretch = math.sin(math.pi * t);
+      final thumbWidth = _thumbSize + stretch * 6 + lift * 8;
+      final thumbHeight = _thumbSize - stretch * 2 + lift * 6;
+      final centerX = _trackSize.height / 2 + _travel * (rtl ? 1 - t : t);
+      children.add(
+        Container(
+          width: _trackSize.width,
+          height: _trackSize.height,
+          decoration: BoxDecoration(color: track, borderRadius: radius),
+        ),
+      );
+      children.add(
+        Positioned(
+          left: centerX - thumbWidth / 2,
+          top: (height - thumbHeight) / 2,
+          child: Container(
+            width: thumbWidth,
+            height: thumbHeight,
+            decoration: BoxDecoration(
+              color: thumb,
+              borderRadius: radius,
+              boxShadow: [
+                if (lift > 0)
+                  BoxShadow(
+                    color: colors.shadow.withValues(alpha: .15 * lift),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (_focused && _enabled && FluxInputTracker.showFocusOf(context)) {
+      children.add(
+        Container(
+          width: _trackSize.width,
+          height: _trackSize.height + 4,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: colors.selected, width: 2),
+          ),
+        ),
+      );
+    }
     return Opacity(
       opacity: _enabled ? 1 : .38,
       child: Stack(
         clipBehavior: Clip.none,
         alignment: Alignment.center,
-        children: [
-          Container(
-            width: _trackSize.width,
-            height: _trackSize.height,
-            decoration: BoxDecoration(color: track, borderRadius: radius),
-          ),
-          Positioned(
-            left: centerX - thumbWidth / 2,
-            top: (height - thumbHeight) / 2,
-            child: Container(
-              width: thumbWidth,
-              height: thumbHeight,
-              decoration: BoxDecoration(
-                color: thumb,
-                borderRadius: radius,
-                boxShadow: [
-                  if (lift > 0)
-                    BoxShadow(
-                      color: colors.shadow.withValues(alpha: .15 * lift),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          if (_focused && _enabled)
-            Container(
-              width: _trackSize.width,
-              height: _trackSize.height + 4,
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                border: Border.all(color: colors.selected, width: 2),
-              ),
-            ),
-        ],
+        children: children,
       ),
     );
-  }
-}
-
-/// 第二根手指不能接管正在进行的拖动。
-class _SwitchDragRecognizer extends HorizontalDragGestureRecognizer {
-  int? _pointer;
-  @override
-  bool isPointerAllowed(PointerEvent event) =>
-      _pointer == null && super.isPointerAllowed(event);
-  @override
-  void addAllowedPointer(PointerDownEvent event) {
-    _pointer = event.pointer;
-    super.addAllowedPointer(event);
-  }
-
-  @override
-  void handleEvent(PointerEvent event) {
-    if (event is PointerCancelEvent && event.pointer == _pointer) {
-      // Flutter 的已获胜 drag 会把 PointerCancel 也交给 onEnd。
-      // 先撤销展示和提交状态，避免系统取消被误当作用户松手。
-      onCancel?.call();
-    }
-    super.handleEvent(event);
-  }
-
-  @override
-  void didStopTrackingLastPointer(int pointer) {
-    super.didStopTrackingLastPointer(pointer);
-    _pointer = null;
   }
 }

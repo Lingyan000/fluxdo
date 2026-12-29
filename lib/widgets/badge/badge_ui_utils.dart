@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../models/badge.dart';
@@ -9,7 +10,7 @@ import '../../../../../l10n/s.dart';
 
 class BadgeUIUtils {
   static bool _isDark(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark;
+    return FluxTheme.of(context).brightness == Brightness.dark;
   }
 
   // ---------------------------------------------------------------------------
@@ -93,12 +94,12 @@ class BadgeUIUtils {
     BuildContext context,
     BadgeType type,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = _isDark(context);
     final borderColor = getBadgeColor(context, type);
 
     return ShapeDecoration(
-      gradient: getBadgeGradient(context, type, background: theme.cardColor),
+      gradient: getBadgeGradient(context, type, background: theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow),
       shadows: [
         BoxShadow(
           color: borderColor.withValues(alpha: isDark ? 0.1 : 0.08),

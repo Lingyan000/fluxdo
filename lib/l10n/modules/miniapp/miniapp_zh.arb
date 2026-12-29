@@ -166,7 +166,7 @@
   "miniApp_launchPreparing": "正在为你准备应用",
   "miniApp_launchFailed": "这次没能打开应用",
   "miniApp_permissionChoice": "请根据上方用途选择是否允许",
-  "miniApp_pullSetting": "下拉打开应用广场",
+  "miniApp_pullSetting": "首页继续下拉打开应用广场",
   "miniApp_pullSettingDescription": "首页深拉进入应用广场；关闭后仅下拉刷新，仍可从“我的”进入",
   "miniApp_contentLabel": "微应用",
   "miniApp_contentHint": "打开即可使用，收起后可继续阅读帖子",

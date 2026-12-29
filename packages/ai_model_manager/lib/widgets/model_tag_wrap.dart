@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../l10n/ai_l10n.dart';
@@ -14,8 +15,8 @@ class ModelTagWrap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = FluxTheme.of(context).colorScheme;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
     final chips = <Widget>[];
 
     // IO 模态 pill：输入 icon → 输出 icon
@@ -53,7 +54,7 @@ class ModelTagWrap extends StatelessWidget {
     );
   }
 
-  Widget _buildIoPill(BuildContext context, ColorScheme cs, bool isDark) {
+  Widget _buildIoPill(BuildContext context, FluxPalette cs, bool isDark) {
     final color = cs.tertiary;
     final inputMods = model.input.isEmpty ? const [Modality.text] : model.input;
     final outputMods =
@@ -71,7 +72,7 @@ class ModelTagWrap extends StatelessWidget {
         .join(', ');
     final tooltip = '$inputLabel → $outputLabel';
 
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       child: Semantics(
         label: tooltip,
@@ -135,7 +136,7 @@ class ModelTagWrap extends StatelessWidget {
     required Color color,
     required bool isDark,
   }) {
-    return Tooltip(
+    return FluxTooltip(
       message: label,
       child: Semantics(
         label: label,

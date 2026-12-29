@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -289,9 +291,9 @@ void main() {
       addTearDown(notifier.dispose);
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: const Scaffold(body: SizedBox.shrink()),
+            home: const FluxScaffold(body: SizedBox.shrink()),
           ),
         ),
       );
@@ -363,9 +365,9 @@ void main() {
       addTearDown(notifier.dispose);
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: const Scaffold(body: SizedBox.shrink()),
+            home: const FluxScaffold(body: SizedBox.shrink()),
           ),
         ),
       );

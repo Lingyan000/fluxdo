@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
@@ -426,12 +428,11 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
         .toList();
 
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         scrollBehavior: appScrollBehavior,
         locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(
+        home: FluxScaffold(
           body: BookmarksListContent(
             bookmarksAsync: AsyncValue.data(topics),
             bookmarkNameSuggestions: const <String>[],

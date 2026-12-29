@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
@@ -296,7 +299,7 @@ class _TopicTimelineTrackState extends State<TopicTimelineTrack>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final reduceMotion =
         MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.reduceMotionOf(context);
@@ -480,7 +483,7 @@ class TopicTimelineSpeedLabel extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         child: Text(
           speed == 1 ? '×1' : '×1/${(1 / speed).round()}',
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          style: FluxTheme.of(context).textTheme.labelSmall?.copyWith(
             color: accent,
             fontWeight: FontWeight.w600,
             fontFeatures: const [FontFeature.tabularFigures()],
@@ -491,15 +494,13 @@ class TopicTimelineSpeedLabel extends StatelessWidget {
   }
 }
 
-/// 时间线弹窗：左侧选中楼层的信息（楼层号、日期、作者与摘要、快捷跳转），
-/// 右侧 [TopicTimelineTrack]
+/// 短话题用横向滑杆，精细定位保留带日期与减速区的时间线。
 class TopicTimelineSheet extends StatefulWidget {
   const TopicTimelineSheet({
     super.key,
     required this.infoSource,
     required this.currentIndex,
     required this.onJumpToIndex,
-    required this.topPadding,
     this.title,
   });
 
@@ -511,8 +512,6 @@ class TopicTimelineSheet extends StatefulWidget {
   /// 确认跳转，参数是 stream 索引
   final ValueChanged<int> onJumpToIndex;
 
-  /// 状态栏高度（从父 context 传入，弹层内部 padding.top 会被清零）
-  final double topPadding;
   final String? title;
 
   @override
@@ -544,11 +543,15 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
   }
 
   void _onInfoChanged() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(
+        () => _selectedIndex = _selectedIndex.clamp(1, _total < 1 ? 1 : _total),
+      );
+    }
   }
 
   void _select(int index) {
-    final clamped = index.clamp(1, _total);
+    final clamped = index.clamp(1, _total < 1 ? 1 : _total);
     if (clamped == _selectedIndex) return;
     setState(() => _selectedIndex = clamped);
   }
@@ -568,7 +571,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
       );
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNode.requestFocus();
+      if (mounted && _isEditing) _focusNode.requestFocus();
     });
   }
 
@@ -582,77 +585,103 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
   }
 
   void _commitJump() {
+    if (_isEditing) _commitEdit();
     widget.onJumpToIndex(_selectedIndex);
     Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final mediaQuery = MediaQuery.of(context);
-    final bottomInset = mediaQuery.viewInsets.bottom;
-    final screenHeight = mediaQuery.size.height;
-    final contentHeight = (screenHeight * 0.7).clamp(
-      0.0,
-      screenHeight - widget.topPadding - bottomInset,
-    );
+    final theme = FluxTheme.of(context);
+    final l10n = context.l10n;
     final info = widget.infoSource.infoAt(_selectedIndex);
     final lastRead = widget.infoSource.lastReadIndex;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        height: contentHeight,
-        decoration: ShapeDecoration(
-          color: theme.colorScheme.surface,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.vertical(top: context.shapes.radius(28)),
-          ),
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
+      title: l10n.shortcuts_jumpToPost,
+      actions: [
+        FluxButton(
+          onPressed: _total > 0 ? _commitJump : null,
+          child: Text(l10n.topic_jump),
         ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              const SizedBox(height: 12),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: ShapeDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.2,
-                  ),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(2),
-                  ),
-                ),
-              ),
-              if (widget.title != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-                  child: EmojiText(
-                    widget.title!,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+      ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 为相邻停靠点留出至少 3dp。更多楼层使用可变速的纵向轨道。
+          final compact =
+              box.maxWidth < 480 && (_total - 1) * 3 <= box.maxWidth - 32;
+          final jumps = _jumpTargets(context, lastRead);
+          if (compact) {
+            return SingleChildScrollView(
+              child: Column(
+                children: [
+                  const SizedBox(height: 6),
+                  _buildNumber(theme),
+                  if (_total > 1) ...[
+                    FluxSlider(
+                      horizontalPadding: 8,
+                      min: 1,
+                      max: _total.toDouble(),
+                      value: _selectedIndex.toDouble(),
+                      divisions: _total - 1,
+                      semanticLabel: l10n.topic_currentFloor,
+                      formatValue: (v) => v.round().toString(),
+                      onChanged: (v) => _select(v.round()),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('1', style: theme.textTheme.bodySmall),
+                        Text('$_total', style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  // 等待摘要和切换楼层时保留两行，避免滑杆在手指下移动。
+                  SizedBox(
+                    width: double.infinity,
+                    height:
+                        24 +
+                        2 *
+                            (MediaQuery.textScalerOf(context).scale(
+                                      theme.textTheme.bodyMedium!.fontSize!,
+                                    ) *
+                                    1.45)
+                                .ceilToDouble(),
+                    child: _preview(info, theme, maxLines: 2),
                   ),
-                ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 20, 12),
+                  const SizedBox(height: 10),
+                  jumps,
+                ],
+              ),
+            );
+          }
+          final height = math.min(
+            box.maxHeight,
+            MediaQuery.sizeOf(context).height * .58,
+          );
+          final font = MediaQuery.textScalerOf(context).scale(16);
+          return SingleChildScrollView(
+            child: Column(
+              children: [
+                if (widget.title case final title?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: EmojiText(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                SizedBox(
+                  height: math.max(170 + font * 6, height - 96),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: _buildInfoPanel(context, theme, info, lastRead),
-                      ),
-                      const SizedBox(width: 12),
+                      Expanded(child: _buildInfoPanel(context, theme, info)),
+                      const SizedBox(width: 10),
                       TopicTimelineTrack(
-                        // 窄屏让出宽度给左侧信息，但留够侧边日期标签
-                        width: (MediaQuery.sizeOf(context).width * 0.3).clamp(
-                          112.0,
-                          148.0,
-                        ),
+                        width: (box.maxWidth * .32).clamp(94.0, 148.0),
                         totalCount: _total,
                         selectedIndex: _selectedIndex,
                         currentIndex: widget.currentIndex,
@@ -668,40 +697,63 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                     ],
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: Text(context.l10n.common_cancel),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: _commitJump,
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: context.shapes.borderRadius(16),
-                          ),
-                        ),
-                        child: Text(
-                          context.l10n.topic_jump,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                const SizedBox(height: 10),
+                jumps,
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _jumpTargets(BuildContext context, int? lastRead) {
+    if (_total < 2) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    return FluxButtonGroup<int>.connected(
+      selected: _selectedIndex,
+      onSelected: _select,
+      itemPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+      items: [
+        FluxButtonGroupItem(value: 1, label: Text(l10n.topic_timelineTop)),
+        if (lastRead != null && lastRead > 1 && lastRead < _total)
+          FluxButtonGroupItem(
+            value: lastRead,
+            label: Text(l10n.topic_timelineLastRead),
+          ),
+        FluxButtonGroupItem(
+          value: _total,
+          label: Text(l10n.topic_timelineLatest),
+        ),
+      ],
+    );
+  }
+
+  Widget _preview(
+    TopicPositionInfo info,
+    FluxThemeData theme, {
+    required int maxLines,
+  }) {
+    final excerpt = info.excerpt;
+    if (excerpt == null) return const SizedBox.shrink();
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: theme.colorScheme.surfaceContainerHigh,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(12),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          heightFactor: 1,
+          child: EmojiText(
+            excerpt,
+            inline: true,
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
           ),
         ),
       ),
@@ -710,9 +762,8 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
 
   Widget _buildInfoPanel(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     TopicPositionInfo info,
-    int? lastRead,
   ) {
     final l10n = context.l10n;
     final speed = _dragSpeed;
@@ -720,7 +771,6 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
       if (info.date != null) TimeUtils.formatSmartDate(info.date),
       ?info.username,
     ].join(' · ');
-    final excerpt = info.excerpt;
     final muted = theme.colorScheme.onSurfaceVariant;
 
     return LayoutBuilder(
@@ -761,59 +811,12 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
             // 次：该楼摘要。摘要区占满中间、卡片在区内顶部对齐，摘要长短
             // 变化时下方的快捷跳转不跟着移动
             Expanded(
-              child: excerpt == null
-                  ? const SizedBox.shrink()
-                  : Align(
-                      alignment: Alignment.topLeft,
-                      child: DecoratedBox(
-                        decoration: ShapeDecoration(
-                          color: theme.colorScheme.surfaceContainerHigh,
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: context.shapes.borderRadius(12),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          // 摘要由 cooked 还原，短代码已是 cook 判定过的表情
-                          child: EmojiText(
-                            excerpt,
-                            inline: true,
-                            maxLines: 6,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              height: 1.45,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: _preview(info, theme, maxLines: 6),
+              ),
             ),
             const SizedBox(height: 8),
-            // 弱：快捷跳转与提示
-            Wrap(
-              spacing: 4,
-              children: [
-                _jumpButton(
-                  theme,
-                  AppIcons.toTop,
-                  l10n.topic_timelineTop,
-                  () => _select(1),
-                ),
-                if (lastRead != null && lastRead < _total)
-                  _jumpButton(
-                    theme,
-                    AppIcons.bookmark,
-                    l10n.topic_timelineLastRead,
-                    () => _select(lastRead),
-                  ),
-                _jumpButton(
-                  theme,
-                  AppIcons.toBottom,
-                  l10n.topic_timelineLatest,
-                  () => _select(_total),
-                ),
-              ],
-            ),
             if (needsFineHint)
               Opacity(
                 opacity: speed == null ? 1 : 0,
@@ -832,9 +835,9 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
   }
 
   /// 上下步进：一组紧凑的按钮，逐楼微调
-  Widget _buildStepper(BuildContext context, ThemeData theme) {
+  Widget _buildStepper(BuildContext context, FluxThemeData theme) {
     final l10n = context.l10n;
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadius.all(context.shapes.radius(9999)),
@@ -842,16 +845,16 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
+          FluxIconButton(
             onPressed: _selectedIndex > 1 ? () => _step(-1) : null,
-            tooltip: l10n.progressGesture_action_previousPost,
-            visualDensity: VisualDensity.compact,
+            label: l10n.progressGesture_action_previousPost,
+            density: FluxDensity.compact,
             icon: AppIcon(AppIcons.chevronUp),
           ),
-          IconButton(
+          FluxIconButton(
             onPressed: _selectedIndex < _total ? () => _step(1) : null,
-            tooltip: l10n.progressGesture_action_nextPost,
-            visualDensity: VisualDensity.compact,
+            label: l10n.progressGesture_action_nextPost,
+            density: FluxDensity.compact,
             icon: AppIcon(AppIcons.chevronDown),
           ),
         ],
@@ -859,26 +862,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
     );
   }
 
-  Widget _jumpButton(
-    ThemeData theme,
-    AppIconSpec icon,
-    String label,
-    VoidCallback onPressed,
-  ) {
-    return TextButton.icon(
-      onPressed: onPressed,
-      icon: AppIcon(icon, size: 16),
-      label: Text(label),
-      style: TextButton.styleFrom(
-        foregroundColor: theme.colorScheme.onSurfaceVariant,
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        textStyle: theme.textTheme.labelMedium,
-      ),
-    );
-  }
-
-  Widget _buildNumber(ThemeData theme) {
+  Widget _buildNumber(FluxThemeData theme) {
     const tabular = [FontFeature.tabularFigures()];
     final numberStyle = theme.textTheme.displaySmall?.copyWith(
       color: theme.colorScheme.primary,
@@ -895,13 +879,13 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
         textBaseline: TextBaseline.alphabetic,
         children: [
           Flexible(
-            child: TextField(
+            child: FluxTextField(
               controller: _textController,
               focusNode: _focusNode,
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               style: numberStyle,
-              decoration: const InputDecoration(
+              decoration: const FluxInputDecoration(
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(vertical: 4),
               ),
@@ -940,18 +924,16 @@ Future<void> showTopicTimelineSheet({
   required ValueChanged<int> onJumpToIndex,
   String? title,
 }) {
-  // 在弹层外部取状态栏高度：弹层内部会清零 padding.top
-  final topPadding = MediaQuery.of(context).padding.top;
   return showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    backgroundColor: FluxSwatches.transparent,
     builder: (context) => TopicTimelineSheet(
       infoSource: infoSource,
       currentIndex: currentIndex,
       onJumpToIndex: onJumpToIndex,
       title: title,
-      topPadding: topPadding,
     ),
   );
 }

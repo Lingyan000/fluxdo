@@ -39,8 +39,8 @@
   "dataManagement_clearAndLogout": "清除並退出登錄",
   "dataManagement_clearCookieContent": "清除 Cookie 後需要重新登錄，確定要繼續嗎？",
   "dataManagement_clearCookieTitle": "清除 Cookie 緩存",
-  "dataManagement_clearOnExit": "退出時清除圖片緩存",
-  "dataManagement_clearOnExitDesc": "下次啓動時自動清除圖片緩存",
+  "dataManagement_clearOnExit": "啟動時清除圖片快取",
+  "dataManagement_clearOnExitDesc": "再次查看圖片時可能需要重新下載。",
   "dataManagement_clearSelected": "清理所選 ({size})",
   "@dataManagement_clearSelected": {
     "placeholders": {

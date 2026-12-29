@@ -3,7 +3,8 @@ import 'dart:collection';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../theme/app_colors.dart';
 import 'highlight/highlight_native_bindings.dart';
@@ -264,12 +265,15 @@ class HighlighterService {
     final existing = _inFlight[key];
     if (existing != null) return existing;
 
-    final future = _pool.highlight(code, language).then((result) {
-      _addToCache(key, result);
-      return result;
-    }).whenComplete(() {
-      _inFlight.remove(key);
-    });
+    final future = _pool
+        .highlight(code, language)
+        .then((result) {
+          _addToCache(key, result);
+          return result;
+        })
+        .whenComplete(() {
+          _inFlight.remove(key);
+        });
     _inFlight[key] = future;
     return future;
   }
@@ -290,7 +294,8 @@ class HighlighterService {
     table[HighlightSlot.keyword] = syntax['keyword'];
     table[HighlightSlot.type] = syntax['title.class_'] ?? syntax['type'];
     table[HighlightSlot.builtin] = syntax['built_in'] ?? syntax['type'];
-    table[HighlightSlot.function] = syntax['title.function_'] ?? syntax['title'];
+    table[HighlightSlot.function] =
+        syntax['title.function_'] ?? syntax['title'];
     table[HighlightSlot.string] = syntax['string'];
     table[HighlightSlot.number] = syntax['number'] ?? syntax['literal'];
     table[HighlightSlot.comment] = syntax['comment'];
@@ -408,7 +413,8 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
   @override
   void didUpdateWidget(HighlightCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.code != widget.code || oldWidget.language != widget.language) {
+    if (oldWidget.code != widget.code ||
+        oldWidget.language != widget.language) {
       _cachedTextSpan = null;
       _initOrLoad();
     }
@@ -448,7 +454,8 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final baseStyle = widget.textStyle ?? HighlighterService.instance.firaCodeStyle;
+    final baseStyle =
+        widget.textStyle ?? HighlighterService.instance.firaCodeStyle;
     final syntax = context.appColors.syntax;
 
     final spans = _spans;
@@ -474,7 +481,7 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
     return Container(
       color: widget.backgroundColor,
       padding: widget.padding,
-      child: SelectableText.rich(textSpan),
+      child: FluxSelectableText.rich(textSpan),
     );
   }
 }

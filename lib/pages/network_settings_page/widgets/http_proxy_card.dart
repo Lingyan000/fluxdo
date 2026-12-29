@@ -1,240 +1,147 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/doh/network_settings_service.dart';
-import '../../../utils/dialog_utils.dart';
 import '../../../services/network/proxy/proxy_settings_service.dart';
 import '../../../services/network/proxy/shadowsocks_uri_parser.dart';
 import '../../../services/network/vpn_auto_toggle_service.dart';
 import '../../../services/toast_service.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import '../../../utils/dialog_utils.dart';
+import '../../../widgets/settings/settings_tiles.dart';
+import 'network_setting_rows.dart';
 
 class HttpProxyCard extends StatelessWidget {
   const HttpProxyCard({super.key});
 
-  @override
-  Widget build(BuildContext context) {
-    final proxyService = ProxySettingsService.instance;
-    final networkService = NetworkSettingsService.instance;
-    final vpnService = VpnAutoToggleService.instance;
-
-    return AnimatedBuilder(
-      animation: Listenable.merge([
-        proxyService.notifier,
-        proxyService.isTesting,
-        proxyService.testResultNotifier,
-        networkService.notifier,
-        vpnService.enabledNotifier,
-        vpnService.vpnActiveNotifier,
-        vpnService.suppressionNotifier,
-      ]),
-      builder: (context, _) {
-        final proxySettings = proxyService.notifier.value;
-        final dohEnabled = networkService.notifier.value.dohEnabled;
-        final isSuppressedByVpn = vpnService.enabled && vpnService.isProxySuppressed;
-        return _HttpProxyCardInner(
-          proxySettings: proxySettings,
-          dohEnabled: dohEnabled,
-          isSuppressedByVpn: isSuppressedByVpn,
-        );
-      },
-    );
-  }
-}
-
-class _HttpProxyCardInner extends StatelessWidget {
-  const _HttpProxyCardInner({
-    required this.proxySettings,
-    required this.dohEnabled,
-    this.isSuppressedByVpn = false,
-  });
-
-  final ProxySettings proxySettings;
-  final bool dohEnabled;
-  final bool isSuppressedByVpn;
+  static const settingId = 'httpProxy';
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final proxyService = ProxySettingsService.instance;
-
-    return AnimatedBuilder(
-      animation: Listenable.merge([
-        proxyService.isTesting,
-        proxyService.testResultNotifier,
+    final proxy = ProxySettingsService.instance;
+    final network = NetworkSettingsService.instance;
+    final vpn = VpnAutoToggleService.instance;
+    final theme = FluxTheme.of(context);
+    final l = context.l10n;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        proxy.notifier,
+        proxy.isTesting,
+        proxy.testResultNotifier,
+        network.notifier,
+        network.isApplying,
+        vpn.enabledNotifier,
+        vpn.vpnActiveNotifier,
+        vpn.suppressionNotifier,
       ]),
       builder: (context, _) {
-        final isTesting = proxyService.isTesting.value;
-        final testResult = proxyService.testResultNotifier.value;
-        // VPN 活跃 + 自动切换开启 = 接管期，代理开关在此期间一律锁定
-        final vpnLocked = VpnAutoToggleService.instance.enabled &&
-            VpnAutoToggleService.instance.vpnActive;
-
-        return SegmentedCardGroup(
-          color: proxySettings.enabled
-              ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.3)
-              : null,
+        final settings = proxy.current;
+        final testing = proxy.isTesting.value;
+        final result = proxy.testResultNotifier.value;
+        final managed = vpn.enabled && vpn.vpnActive;
+        final applying = network.isApplying.value || network.pendingStart;
+        return NetworkSettingRows(
           children: [
-            M3eSwitchListTile(
-              title: Text(context.l10n.httpProxy_title),
-              subtitle: Text(
-                vpnLocked
-                    ? (isSuppressedByVpn
-                        ? context.l10n.httpProxy_suppressedByVpn
-                        : context.l10n.vpnToggle_lockedHint)
-                    : proxySettings.enabled
-                        ? context.l10n.httpProxy_enabledDesc(proxySettings.protocol.displayName)
-                        : context.l10n.httpProxy_disabledDesc,
-              ),
-              secondary: AppIcon(
-                AppIcons.key,
-                color: (vpnLocked ? isSuppressedByVpn : proxySettings.enabled)
-                    ? context.emphasis.selected
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              // VPN 接管期间：开关照常可拨，但操作的是"VPN 断开后是否启用"的意图标记，
-              // 不立即生效（功能仍由自动切换接管）。
-              value: vpnLocked ? isSuppressedByVpn : proxySettings.enabled,
-              onChanged: vpnLocked
-                  ? (value) =>
-                      VpnAutoToggleService.instance.setProxySuppressed(value)
-                  : (value) async {
-                      if (value && !proxySettings.hasServer) {
-                        final saved = await _showProxyConfigDialog(
-                          context,
-                          proxySettings,
-                        );
-                        if (!saved) {
-                          return;
-                        }
-                      }
-
-                      await proxyService.setEnabled(value);
-                      if (!value) {
-                        return;
-                      }
-
-                      final previous = proxyService.testResultNotifier.value;
-                      final shouldRetest = previous == null ||
-                          !previous.success ||
-                          DateTime.now().difference(previous.testedAt) >
-                              const Duration(seconds: 30);
-                      if (shouldRetest) {
-                        await _runProxyTest(showToast: true);
-                      }
-                    },
+            SettingsSwitchTile(
+              title: l.networkStatus_proxyApp,
+              status: managed
+                  ? SettingsNote(
+                      vpn.isProxySuppressed
+                          ? l.httpProxy_suppressedByVpn
+                          : l.vpnToggle_lockedHint,
+                    )
+                  : null,
+              value: managed ? vpn.isProxySuppressed : settings.enabled,
+              onChanged: applying
+                  ? null
+                  : (value) => _setEnabled(context, value),
             ),
-            if (proxySettings.hasServer || proxySettings.enabled) ...[
-              ListTile(
-                leading: AppIcon(AppIcons.storage),
-                title: Text(context.l10n.httpProxy_server),
-                subtitle: Text(
-                  proxySettings.host.isNotEmpty
-                      ? _buildProxySummary(proxySettings)
-                      : context.l10n.common_notConfigured,
+            if (settings.hasServer || settings.enabled) ...[
+              SettingsActionTile(
+                title: l.httpProxy_server,
+                status: SettingsNote(
+                  settings.hasServer
+                      ? _buildProxySummary(settings)
+                      : l.common_notConfigured,
                 ),
                 trailing: AppIcon(AppIcons.compose, size: 20),
-                onTap: () => _showProxyConfigDialog(context, proxySettings),
+                enabled: !applying && !testing,
+                onTap: () async {
+                  if (await _showProxyConfigDialog(context, settings)) {
+                    await _runProxyTest();
+                  }
+                },
               ),
-              if (!proxySettings.isShadowsocks &&
-                  proxySettings.username != null &&
-                  proxySettings.username!.isNotEmpty)
-                ListTile(
-                  leading: AppIcon(AppIcons.profile),
-                  title: Text(context.l10n.httpProxy_auth),
-                  subtitle: Text(context.l10n.httpProxy_username(proxySettings.username!)),
-                ),
-              Column(
-                children: [
-                  ListTile(
-                    leading: AppIcon(
-                      _resolveTestIcon(isTesting, testResult),
-                      color: _resolveTestColor(theme, isTesting, testResult),
-                    ),
-                    title: Text(context.l10n.httpProxy_testAvailability),
-                    subtitle: Text(
-                      _buildTestSubtitle(
-                        isTesting: isTesting,
-                        testResult: testResult,
-                        protocol: proxySettings.protocol,
-                      ),
-                    ),
-                    trailing: isTesting
-                        ? const LoadingSpinner(size: 18)
-                        : TextButton(
-                            onPressed: () => _runProxyTest(showToast: true),
-                            child: Text(context.l10n.common_test),
-                          ),
-                    onTap: isTesting ? null : () => _runProxyTest(showToast: true),
-                  ),
-                  if (proxySettings.enabled && dohEnabled)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Row(
-                        children: [
-                          AppIcon(
-                            AppIcons.nodes,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              context.l10n.httpProxy_dohProxyHint,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ],
-            if (!proxySettings.enabled)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    AppIcon(
-                      AppIcons.about,
-                      size: 16,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        context.l10n.httpProxy_disabledHint,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+              if (settings.hasServer)
+                SettingsActionTile(
+                  title: l.httpProxy_testAvailability,
+                  status: testing
+                      ? SettingsNote(
+                          settings.isShadowsocks
+                              ? l.httpProxy_testingSsConfig
+                              : l.httpProxy_testingProxy,
+                        )
+                      : result == null
+                      ? null
+                      : SettingsNote(
+                          '${_testMessage(result)} · ${_formatTime(result.testedAt)}',
                         ),
-                      ),
-                    ),
-                  ],
+                  trailing: testing
+                      ? const FluxSpinner(size: 18)
+                      : AppIcon(
+                          switch (result?.success) {
+                            null => AppIcons.checklist,
+                            true => AppIcons.checkCircle,
+                            false => AppIcons.error,
+                          },
+                          color: result?.success == false
+                              ? theme.colorScheme.error
+                              : theme.colorScheme.primary,
+                        ),
+                  enabled: !applying && !testing,
+                  onTap: _runProxyTest,
                 ),
-              ),
+            ],
           ],
         );
       },
     );
   }
 
-  Future<ProxyTestResult> _runProxyTest({required bool showToast}) async {
-    final proxyService = ProxySettingsService.instance;
-    final result = await proxyService.testCurrentAvailability();
-    if (showToast) {
-      if (result.success) {
-        final latency =
-            result.latency == null ? '' : ' · ${result.latency!.inMilliseconds}ms';
-        ToastService.showSuccess('${result.detail}$latency');
-      } else {
-        ToastService.showError(result.detail);
-      }
+  Future<void> _setEnabled(BuildContext context, bool value) async {
+    final proxy = ProxySettingsService.instance;
+    final vpn = VpnAutoToggleService.instance;
+    final configuring = value && !proxy.current.hasServer;
+    if (configuring && !await _showProxyConfigDialog(context, proxy.current)) {
+      return;
     }
-    return result;
+    // 填写服务器期间 VPN 状态可能改变，保存后再判断是否只记录恢复意图。
+    if (vpn.enabled && vpn.vpnActive) {
+      await vpn.setProxySuppressed(value);
+      if (!configuring) return;
+    } else {
+      await proxy.setEnabled(value);
+    }
+    if (!value || proxy.isTesting.value) return;
+    final previous = proxy.testResultNotifier.value;
+    if (previous == null ||
+        !previous.success ||
+        DateTime.now().difference(previous.testedAt) >
+            const Duration(seconds: 30)) {
+      await _runProxyTest();
+    }
+  }
+
+  Future<void> _runProxyTest() async {
+    final result = await ProxySettingsService.instance
+        .testCurrentAvailability();
+    if (result.success) {
+      ToastService.showSuccess(_testMessage(result));
+    } else {
+      ToastService.showError(result.detail);
+    }
   }
 
   Future<bool> _showProxyConfigDialog(
@@ -246,13 +153,16 @@ class _HttpProxyCardInner extends StatelessWidget {
     final portController = TextEditingController(
       text: proxySettings.port > 0 ? proxySettings.port.toString() : '',
     );
-    final usernameController =
-        TextEditingController(text: proxySettings.username ?? '');
-    final passwordController =
-        TextEditingController(text: proxySettings.password ?? '');
+    final usernameController = TextEditingController(
+      text: proxySettings.username ?? '',
+    );
+    final passwordController = TextEditingController(
+      text: proxySettings.password ?? '',
+    );
 
     var selectedProtocol = proxySettings.protocol;
-    var requireAuth = !proxySettings.isShadowsocks &&
+    var requireAuth =
+        !proxySettings.isShadowsocks &&
         ((proxySettings.username?.isNotEmpty ?? false) ||
             (proxySettings.password?.isNotEmpty ?? false));
     var selectedCipher = proxySettings.cipher.isNotEmpty
@@ -268,20 +178,18 @@ class _HttpProxyCardInner extends StatelessWidget {
                 selectedProtocol == UpstreamProxyProtocol.shadowsocks;
             final isShadowsocks2022 =
                 ProxySettingsService.isShadowsocks2022Cipher(selectedCipher);
-            return AlertDialog(
+            return FluxAlertDialog(
               title: Text(dialogContext.l10n.httpProxy_configTitle),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AppDropdownFormField<UpstreamProxyProtocol>(
+                    FluxDropdownFormField<UpstreamProxyProtocol>(
                       initialValue: selectedProtocol,
-                      decoration: InputDecoration(
-                        labelText: dialogContext.l10n.httpProxy_protocol,
-                      ),
+                      label: dialogContext.l10n.httpProxy_protocol,
                       items: UpstreamProxyProtocol.values
                           .map(
-                            (item) => AppDropdownItem<UpstreamProxyProtocol>(
+                            (item) => FluxDropdownItem<UpstreamProxyProtocol>(
                               value: item,
                               label: item.displayName,
                             ),
@@ -308,7 +216,8 @@ class _HttpProxyCardInner extends StatelessWidget {
                       const SizedBox(height: 8),
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
+                        child: FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: () async {
                             final imported = await _showImportShadowsocksDialog(
                               dialogContext,
@@ -324,29 +233,32 @@ class _HttpProxyCardInner extends StatelessWidget {
                             });
                             ToastService.showSuccess(
                               imported.remarks?.isNotEmpty == true
-                                  ? S.current.httpProxy_importedNode(imported.remarks!)
+                                  ? S.current.httpProxy_importedNode(
+                                      imported.remarks!,
+                                    )
                                   : S.current.httpProxy_ssImportSuccess,
                             );
                           },
                           icon: AppIcon(AppIcons.download),
-                          label: Text(S.current.httpProxy_importSsLink),
+                          child: Text(S.current.httpProxy_importSsLink),
                         ),
                       ),
                     ],
                     const SizedBox(height: 12),
-                    TextField(
+                    FluxTextField(
                       controller: hostController,
-                      decoration: InputDecoration(
+                      decoration: FluxInputDecoration(
                         labelText: dialogContext.l10n.httpProxy_serverAddress,
-                        hintText: dialogContext.l10n.httpProxy_serverAddressHint,
+                        hintText:
+                            dialogContext.l10n.httpProxy_serverAddressHint,
                       ),
                       keyboardType: TextInputType.url,
                       textInputAction: TextInputAction.next,
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    FluxTextField(
                       controller: portController,
-                      decoration: InputDecoration(
+                      decoration: FluxInputDecoration(
                         labelText: dialogContext.l10n.httpProxy_port,
                         hintText: dialogContext.l10n.httpProxy_portHint,
                       ),
@@ -355,14 +267,12 @@ class _HttpProxyCardInner extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     if (isShadowsocks) ...[
-                      AppDropdownFormField<String>(
+                      FluxDropdownFormField<String>(
                         initialValue: selectedCipher,
-                        decoration: InputDecoration(
-                          labelText: dialogContext.l10n.httpProxy_cipher,
-                        ),
+                        label: dialogContext.l10n.httpProxy_cipher,
                         items: ProxySettingsService.supportedShadowsocksCiphers
                             .map(
-                              (item) => AppDropdownItem<String>(
+                              (item) => FluxDropdownItem<String>(
                                 value: item,
                                 label: item,
                               ),
@@ -378,11 +288,12 @@ class _HttpProxyCardInner extends StatelessWidget {
                         },
                       ),
                       const SizedBox(height: 12),
-                      TextField(
+                      FluxTextField(
                         controller: passwordController,
-                        decoration: InputDecoration(
-                          labelText:
-                              isShadowsocks2022 ? dialogContext.l10n.httpProxy_keyBase64Psk : dialogContext.l10n.httpProxy_password,
+                        decoration: FluxInputDecoration(
+                          labelText: isShadowsocks2022
+                              ? dialogContext.l10n.httpProxy_keyBase64Psk
+                              : dialogContext.l10n.httpProxy_password,
                           hintText: isShadowsocks2022
                               ? dialogContext.l10n.httpProxy_base64PskHint
                               : null,
@@ -390,29 +301,34 @@ class _HttpProxyCardInner extends StatelessWidget {
                         obscureText: true,
                       ),
                     ] else ...[
-                      CheckboxListTile(
+                      FluxCheckboxRow(
                         value: requireAuth,
                         onChanged: (value) {
                           setState(() {
-                            requireAuth = value ?? false;
+                            requireAuth = value;
                           });
                         },
                         title: Text(dialogContext.l10n.httpProxy_requireAuth),
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        controlAffinity: ListTileControlAffinity.leading,
+                        controlPosition: FluxControlPosition.leading,
                       ),
                       if (requireAuth) ...[
                         const SizedBox(height: 8),
-                        TextField(
+                        FluxTextField(
                           controller: usernameController,
-                          decoration: InputDecoration(labelText: dialogContext.l10n.httpProxy_usernameLabel),
+                          decoration: FluxInputDecoration(
+                            labelText:
+                                dialogContext.l10n.httpProxy_usernameLabel,
+                          ),
                           textInputAction: TextInputAction.next,
                         ),
                         const SizedBox(height: 12),
-                        TextField(
+                        FluxTextField(
                           controller: passwordController,
-                          decoration: InputDecoration(labelText: dialogContext.l10n.httpProxy_password),
+                          decoration: FluxInputDecoration(
+                            labelText: dialogContext.l10n.httpProxy_password,
+                          ),
                           obscureText: true,
                         ),
                       ],
@@ -421,16 +337,19 @@ class _HttpProxyCardInner extends StatelessWidget {
                 ),
               ),
               actions: [
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => Navigator.pop(dialogContext, false),
                   child: Text(dialogContext.l10n.common_cancel),
                 ),
-                FilledButton(
+                FluxButton(
                   onPressed: () {
                     final host = hostController.text.trim();
                     final portText = portController.text.trim();
                     if (host.isEmpty || portText.isEmpty) {
-                      ToastService.showInfo(S.current.httpProxy_fillServerAndPort);
+                      ToastService.showInfo(
+                        S.current.httpProxy_fillServerAndPort,
+                      );
                       return;
                     }
                     final port = int.tryParse(portText);
@@ -441,17 +360,19 @@ class _HttpProxyCardInner extends StatelessWidget {
                     if (isShadowsocks) {
                       final normalizedCipher =
                           ProxySettingsService.normalizeShadowsocksCipher(
-                        selectedCipher,
-                      );
+                            selectedCipher,
+                          );
                       if (normalizedCipher.isEmpty) {
-                        ToastService.showError(S.current.httpProxy_selectSsCipher);
+                        ToastService.showError(
+                          S.current.httpProxy_selectSsCipher,
+                        );
                         return;
                       }
                       final secretError =
                           ProxySettingsService.validateShadowsocksSecret(
-                        cipher: normalizedCipher,
-                        secret: passwordController.text.trim(),
-                      );
+                            cipher: normalizedCipher,
+                            secret: passwordController.text.trim(),
+                          );
                       if (secretError != null) {
                         ToastService.showError(secretError);
                         return;
@@ -483,7 +404,6 @@ class _HttpProxyCardInner extends StatelessWidget {
             : (requireAuth ? passwordController.text.trim() : null),
         cipher: isShadowsocks ? selectedCipher : null,
       );
-      await _runProxyTest(showToast: true);
     }
 
     hostController.dispose();
@@ -500,11 +420,12 @@ class _HttpProxyCardInner extends StatelessWidget {
     final value = await showAppDialog<String>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
+        return FluxAlertDialog(
+          scrollable: true,
           title: Text(dialogContext.l10n.httpProxy_importSsLink),
-          content: TextField(
+          content: FluxTextField(
             controller: linkController,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: dialogContext.l10n.httpProxy_ssLink,
               hintText: 'ss://...',
             ),
@@ -512,11 +433,12 @@ class _HttpProxyCardInner extends StatelessWidget {
             maxLines: 4,
           ),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.pop(dialogContext),
               child: Text(dialogContext.l10n.common_cancel),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, linkController.text.trim()),
               child: Text(dialogContext.l10n.common_import),
@@ -544,53 +466,19 @@ class _HttpProxyCardInner extends StatelessWidget {
 
   String _buildProxySummary(ProxySettings settings) {
     if (settings.isShadowsocks) {
-      final cipher = settings.cipher.trim().isEmpty ? S.current.httpProxy_cipherNotSet : settings.cipher;
+      final cipher = settings.cipher.trim().isEmpty
+          ? S.current.httpProxy_cipherNotSet
+          : settings.cipher;
       return '${settings.protocol.displayName} · ${settings.host}:${settings.port} · $cipher';
     }
     return '${settings.protocol.displayName} · ${settings.host}:${settings.port}';
   }
 
-  AppIconSpec _resolveTestIcon(bool isTesting, ProxyTestResult? testResult) {
-    if (isTesting) {
-      return AppIcons.diagnose;
-    }
-    if (testResult == null) {
-      return AppIcons.checklist;
-    }
-    return testResult.success ? AppIcons.checkCircle : AppIcons.error;
-  }
-
-  Color? _resolveTestColor(
-    ThemeData theme,
-    bool isTesting,
-    ProxyTestResult? testResult,
-  ) {
-    if (isTesting || testResult == null) {
-      return theme.colorScheme.primary;
-    }
-    return testResult.success ? theme.colorScheme.primary : theme.colorScheme.error;
-  }
-
-  String _buildTestSubtitle({
-    required bool isTesting,
-    required ProxyTestResult? testResult,
-    required UpstreamProxyProtocol protocol,
-  }) {
-    if (isTesting) {
-      return protocol == UpstreamProxyProtocol.shadowsocks
-          ? S.current.httpProxy_testingSsConfig
-          : S.current.httpProxy_testingProxy;
-    }
-    if (testResult == null) {
-      return protocol == UpstreamProxyProtocol.shadowsocks
-          ? S.current.httpProxy_ssConfigSaved
-          : S.current.httpProxy_proxyAutoTest;
-    }
-
-    final latency = testResult.latency == null
-        ? ''
-        : ' · ${testResult.latency!.inMilliseconds}ms';
-    return '${testResult.detail}$latency · ${_formatTime(testResult.testedAt)}';
+  String _testMessage(ProxyTestResult result) {
+    final latency = result.latency;
+    return latency == null
+        ? result.detail
+        : '${result.detail} · ${latency.inMilliseconds}ms';
   }
 
   String _formatTime(DateTime time) {

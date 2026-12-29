@@ -5,7 +5,9 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/gestures.dart'
     show kMiddleMouseButton, kSecondaryMouseButton, PointerDeviceKind;
@@ -106,17 +108,17 @@ class _Harness {
             browserTabsProvider.overrideWithValue(tabs),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               debugShowCheckedModeBanner: false,
-              theme: ThemeData(
-                pageTransitionsTheme: const PageTransitionsTheme(
+              theme: FluxThemeData.standard(
+                extensions: [const AppRouteTransitions(
                   builders: {
                     TargetPlatform.android:
                         PredictiveBackCupertinoPageTransitionsBuilder(),
                   },
-                ),
+                )],
                 fontFamily: 'MiSans',
-                colorScheme: ColorScheme.fromSeed(
+                colorScheme: buildSeedPalette(
                   seedColor: const Color(0xff326b52),
                   brightness: brightness,
                 ),
@@ -136,7 +138,7 @@ class _Harness {
                   child: child!,
                 ),
               ),
-              home: Scaffold(
+              home: FluxScaffold(
                 key: const ValueKey('browser-test-background'),
                 body: LayoutBuilder(
                   builder: (context, constraints) {
@@ -144,7 +146,8 @@ class _Harness {
                     return Center(
                       child: BrowserEntryScope.topic(
                         child: Builder(
-                          builder: (context) => TextButton(
+                          builder: (context) => FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => startPage
                                 ? WebViewPage.openBrowser(context)
                                 : WebViewPage.open(context, _url),
@@ -368,7 +371,7 @@ void main() {
     await tester.pumpAndSettle();
     final blank = h.tabs.lastBrowserPage!;
     expect(h.tabs.browserPages, [first, blank, background]);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     final start =
         tester.getCenter(find.byKey(ObjectKey(background))) -
         const Offset(18, 0);
@@ -445,13 +448,13 @@ void main() {
     await tester.pumpAndSettle();
     await choose(
       'browser-menu',
-      find.widgetWithText(PopupMenuItem<String>, '新建页面'),
+      find.widgetWithText(FluxMenuItem<String>, '新建页面'),
     );
     expect(h.tabs.browserPages, hasLength(2));
     expect(h.tabs.lastBrowserPage, isNot(same(first)));
     await choose(
       'browser-tabs-button',
-      find.widgetWithText(CheckedPopupMenuItem<BrowserTabSession>, '恢复后的标题'),
+      find.widgetWithText(FluxCheckedMenuItem<BrowserTabSession>, '恢复后的标题'),
     );
     expect(h.tabs.lastBrowserPage, same(first));
     await h.dispose(tester);
@@ -505,7 +508,7 @@ void main() {
     expect(tester.getRect(origin), initial);
     final committed = await drag(100);
     expect(_address, findsOneWidget);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isFalse);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isFalse);
     final scrim = find.byKey(const ValueKey('browser-address-scrim'));
     final previewAlpha = tester.widget<ModalBarrier>(scrim).color!.a;
     expect(previewAlpha, greaterThan(0));
@@ -523,7 +526,7 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
     await tester.pumpAndSettle();
     expect(tester.getRect(origin), initial);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     expect(tester.testTextInput.isVisible, isTrue);
     final config = tester.testTextInput.setClientArgs!;
     expect(config['inputType']['name'], 'TextInputType.webSearch');
@@ -701,7 +704,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(_address, '旋转前的输入\n继续编辑');
     await tester.pump();
-    final controller = tester.widget<TextField>(_address).controller!;
+    final controller = tester.widget<FluxTextField>(_address).controller!;
     final before = controller.value;
     tester.view.physicalSize = const Size(844, 390);
     tester.view.padding = const FakeViewPadding(left: 28, right: 28);
@@ -714,7 +717,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(controller.value, before);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     final field = tester.getRect(_address);
     expect(field.left, greaterThanOrEqualTo(28));
     expect(field.right, lessThanOrEqualTo(844 - 28));
@@ -740,7 +743,7 @@ void main() {
       composing: TextRange(start: 11, end: 15),
     );
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
-    final controller = tester.widget<TextField>(_address).controller!;
+    final controller = tester.widget<FluxTextField>(_address).controller!;
     final connections = tester.testTextInput.log
         .where((call) => call.method == 'TextInput.setClient')
         .length;
@@ -765,7 +768,7 @@ void main() {
       same(editable),
     );
     expect(controller.value, before);
-    expect(tester.widget<TextField>(_address).expands, isTrue);
+    expect(tester.widget<FluxTextField>(_address).expands, isTrue);
     expect(tester.getRect(_address).height, greaterThan(compact.height * 3));
     expect(
       tester
@@ -798,7 +801,7 @@ void main() {
     expect(caret(), atRest);
     expect(controller.value, before);
     expect(tester.getRect(_address), compact);
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     expect(
       tester.state<EditableTextState>(find.byType(EditableText)),
       same(editable),
@@ -838,7 +841,7 @@ void main() {
     await tester.pumpAndSettle();
     await h.navigator.currentState!.maybePop();
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(_address).controller!.text, longUrl);
+    expect(tester.widget<FluxTextField>(_address).controller!.text, longUrl);
     expect(tester.getSize(_address).height, 48);
     final render = tester
         .state<EditableTextState>(find.byType(EditableText))
@@ -851,13 +854,13 @@ void main() {
       (Offset.zero & render.size).inflate(1).contains(caret.center),
       isTrue,
     );
-    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
     await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('清除'));
     await tester.pump();
     final submit = find.byKey(const ValueKey('browser-expanded-submit'));
-    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(tester.widget<FluxButton>(submit).onPressed, isNull);
     await tester.enterText(_address, '多行搜索\n保留上下文');
     await tester.pump();
     await tester.tap(submit);
@@ -1218,7 +1221,7 @@ void main() {
       expect(tester.getRect(native), readingRect);
     }
     await tester.pumpAndSettle();
-    final input = tester.widget<TextField>(_address);
+    final input = tester.widget<FluxTextField>(_address);
     expect(input.focusNode!.hasFocus, isTrue);
     expect(
       input.controller!.selection,
@@ -2120,7 +2123,7 @@ void main() {
       await tester.pumpAndSettle();
       final button = find.byKey(const ValueKey('browser-search-engine'));
       final area = tester.getRect(button);
-      expect(area.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+      expect(area.height, greaterThanOrEqualTo(FluxSpacing.touchTarget));
       final inside = Offset(area.left + 5, area.center.dy);
       final corner = area.topLeft + const Offset(2, 9);
       final padding = Offset(area.center.dx, area.top + 2);
@@ -2168,7 +2171,7 @@ void main() {
       await expectPillFeedback();
       await mouse.up();
       await tester.pumpAndSettle();
-      final choices = find.byType(CheckedPopupMenuItem<BrowserSearchEngine>);
+      final choices = find.byType(FluxCheckedMenuItem<BrowserSearchEngine>);
       expect(choices, findsNWidgets(BrowserSearchEngine.values.length));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -2219,8 +2222,8 @@ void main() {
         find.descendant(of: engine, matching: find.text('DuckDuckGo')),
         findsOneWidget,
       );
-      expect(tester.widget<TextField>(_address).controller!.text, '搜索测试');
-      expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<FluxTextField>(_address).controller!.text, '搜索测试');
+      expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
       expect(h.platform.controller.loadRequests, isEmpty);
       await gesture.removePointer();
       await h.dispose(tester);
@@ -2240,14 +2243,14 @@ void main() {
     await tester.pumpAndSettle();
     final history = find.ancestor(
       of: find.text('Dart 语言指南'),
-      matching: find.byType(ListTile),
+      matching: find.byType(FluxListRow),
     );
     await tester.tap(
-      find.descendant(of: history, matching: find.byType(IconButton)),
+      find.descendant(of: history, matching: find.byType(FluxIconButton)),
     );
     await tester.pumpAndSettle();
     expect(
-      tester.widget<TextField>(_address).controller!.text,
+      tester.widget<FluxTextField>(_address).controller!.text,
       'https://dart.dev/',
     );
     expect(h.platform.controller.loads, 1);
@@ -2349,7 +2352,7 @@ void main() {
           find.byKey(const ValueKey('browser-collapse-address')),
         );
         await tester.pumpAndSettle();
-        expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+        expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
         tester.view.viewInsets = const FakeViewPadding();
         await tester.tap(find.byKey(const ValueKey('browser-leading')));
         await tester.pumpAndSettle();
@@ -2489,7 +2492,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 32));
         await captureDragFrame();
       }
-      expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<FluxTextField>(_address).focusNode!.hasFocus, isTrue);
       await tester.tap(find.byKey(const ValueKey('browser-leading')));
       for (var step = 0; step < 9; step++) {
         await tester.pump(const Duration(milliseconds: 32));
@@ -2632,33 +2635,33 @@ class _PreviewArticle extends StatelessWidget {
   const _PreviewArticle();
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).colorScheme.surface,
+    color: FluxTheme.of(context).colorScheme.surface,
     child: ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Text('阅读 · 设计', style: Theme.of(context).textTheme.labelLarge),
+        Text('阅读 · 设计', style: FluxTheme.of(context).textTheme.labelLarge),
         const SizedBox(height: 20),
-        Text('让浏览更轻松', style: Theme.of(context).textTheme.headlineLarge),
+        Text('让浏览更轻松', style: FluxTheme.of(context).textTheme.headlineLarge),
         const SizedBox(height: 16),
         Text(
           '在阅读长文时，你可能想先看看引用的资料，再回到原文继续读。',
-          style: Theme.of(context).textTheme.bodyLarge,
+          style: FluxTheme.of(context).textTheme.bodyLarge,
         ),
         const SizedBox(height: 28),
         Container(
           height: 200,
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.secondaryContainer,
+            color: FluxTheme.of(context).colorScheme.secondaryContainer,
             borderRadius: BorderRadius.circular(24),
           ),
           child: Icon(
             Symbols.travel_explore_rounded,
             size: 88,
-            color: Theme.of(context).colorScheme.primary,
+            color: FluxTheme.of(context).colorScheme.primary,
           ),
         ),
         const SizedBox(height: 28),
-        Text('随时继续阅读', style: Theme.of(context).textTheme.titleLarge),
+        Text('随时继续阅读', style: FluxTheme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         const Text('记下读到的位置，回来时就能接着读下去。'),
       ],

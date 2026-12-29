@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import '../../../pages/image_viewer_page.dart';
 import '../../../services/discourse/discourse_service.dart';
 import '../../../utils/image_format.dart';

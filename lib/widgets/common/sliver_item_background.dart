@@ -7,14 +7,33 @@ class SliverItemBackgrounds extends SingleChildRenderObjectWidget {
   const SliverItemBackgrounds({
     super.key,
     required SliverMultiBoxAdaptorWidget sliver,
+    this.leadingPaintExtent = 0,
   }) : super(child: sliver);
+
+  final double leadingPaintExtent;
 
   @override
   RenderProxySliver createRenderObject(BuildContext context) =>
-      _RenderSliverItemBackgrounds();
+      _RenderSliverItemBackgrounds()..leadingPaintExtent = leadingPaintExtent;
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderProxySliver renderObject,
+  ) {
+    (renderObject as _RenderSliverItemBackgrounds).leadingPaintExtent =
+        leadingPaintExtent;
+  }
 }
 
 class _RenderSliverItemBackgrounds extends RenderProxySliver {
+  double _leadingPaintExtent = 0;
+  set leadingPaintExtent(double value) {
+    if (value == _leadingPaintExtent) return;
+    _leadingPaintExtent = value;
+    markNeedsPaint();
+  }
+
   final _items = <RenderBox, RenderItemBackground>{};
   final _paint = Paint()..isAntiAlias = false;
 
@@ -31,13 +50,27 @@ class _RenderSliverItemBackgrounds extends RenderProxySliver {
         final extent = constraints.axis == Axis.vertical
             ? row.size.height
             : row.size.width;
-        if (start + extent <= 0) continue;
+        if (start + extent <= -_leadingPaintExtent) continue;
         // 取实际内容范围，避开宽屏两侧留白以及同一行内的额外标题。
         final origin = item.localToGlobal(Offset.zero, ancestor: this);
         context.canvas.drawRect(
           (offset + origin) & item.size,
           _paint..color = item.color,
         );
+      }
+    }
+    // 视口只绘制与正文有交集的行。补画完全越过上沿、仍与栏相交的缓存行，
+    // 避免最后一个像素滚出时，整块颜色从栏后突然消失。不补建、不重复绘制。
+    if (_leadingPaintExtent > 0 &&
+        constraints.axisDirection == AxisDirection.down) {
+      final list = child! as RenderSliverMultiBoxAdaptor;
+      for (var row = list.firstChild; row != null; row = list.childAfter(row)) {
+        final start = list.childMainAxisPosition(row);
+        final end = start + row.size.height;
+        if (end > 0) break;
+        if (end > -_leadingPaintExtent) {
+          context.paintChild(row, offset + Offset(0, start));
+        }
       }
     }
     super.paint(context, offset);

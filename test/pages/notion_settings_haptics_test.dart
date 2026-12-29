@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +12,6 @@ import 'package:fluxdo/providers/notion_config_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/services/notion/notion_config.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _DelayedRepository extends NotionConfigRepository {
@@ -57,9 +58,8 @@ void main() {
           notionConfigRepositoryProvider.overrideWithValue(repository),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const NotionSettingsPage(),
           ),
@@ -67,7 +67,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final group = find.byType(M3eButtonGroup<NotionSyncScope>);
+    final group = find.byType(FluxSegmentedControl<NotionSyncScope>);
     final target = find.text(tester.element(group).l10n.export_firstPostOnly);
     await tester.ensureVisible(target);
     await tester.pumpAndSettle();
@@ -81,14 +81,14 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
     expect(
-      tester.widget<M3eButtonGroup<NotionSyncScope>>(group).selected,
+      tester.widget<FluxSegmentedControl<NotionSyncScope>>(group).selected,
       NotionSyncScope.allPosts,
     );
     expect(feedback, isEmpty);
     repository.saved.complete();
     await tester.pumpAndSettle();
     expect(
-      tester.widget<M3eButtonGroup<NotionSyncScope>>(group).selected,
+      tester.widget<FluxSegmentedControl<NotionSyncScope>>(group).selected,
       NotionSyncScope.firstPostOnly,
     );
     expect(feedback, ['HapticFeedbackType.selectionClick']);

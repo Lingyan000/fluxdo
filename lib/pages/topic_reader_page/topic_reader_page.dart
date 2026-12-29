@@ -4,10 +4,10 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -93,9 +93,9 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
 
   /// 记忆化阅读主题：开启纸张配色或独立阅读字体时按配置值复用同一 ThemeData，
   /// 避免任意 rebuild 重复 copyWith 击穿正文缓存或挤出全局本地化主题缓存。
-  ThemeData? _cachedBaseThemeRaw;
+  FluxThemeData? _cachedBaseThemeRaw;
   Object? _cachedReaderThemeKey;
-  ThemeData? _cachedReaderTheme;
+  FluxThemeData? _cachedReaderTheme;
 
   /// 稳定化的正文交互回调（按 post + callbacks 复用，防止父组件 rebuild 时
   /// 因内联闭包不 identical 击穿 FluxdoRender._cachedColumn）。
@@ -681,17 +681,14 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
 
   void _showNarrowTocSheet(ReaderDocument doc) {
     final palette = ReaderPalette.resolve(
-      Theme.of(context),
+      FluxTheme.of(context),
       ref.read(readerPreferencesProvider).paperTheme,
     );
     AppBottomSheet.showDraggable<void>(
       context: context,
       title: context.l10n.reader_toc,
-      showDragHandle: true,
       showTitleDivider: true,
       initialSize: 0.65,
-      minSize: 0.45,
-      maxSize: 0.9,
       bodyBuilder: (sheetCtx, scrollController) {
         return ReaderTocPanel(
           headings: doc.headings,
@@ -739,8 +736,8 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     return '$percent%';
   }
 
-  ThemeData _effectiveReaderTheme(
-    ThemeData baseTheme,
+  FluxThemeData _effectiveReaderTheme(
+    FluxThemeData baseTheme,
     ReaderPalette palette,
     ReaderPreferences prefs,
     Set<String> loadedFonts,
@@ -782,16 +779,16 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     if (palette.isCustomLight) {
       final scheme = baseTheme.colorScheme;
       themed = themed.copyWith(
-        scaffoldBackgroundColor: palette.background,
-        colorScheme: scheme.copyWith(
-          surface: palette.background,
-          surfaceContainerLowest: palette.background,
-          surfaceContainerLow: palette.surface,
-          surfaceContainer: palette.surface,
-          onSurface: palette.ink,
-          onSurfaceVariant: palette.mutedInk,
-          outlineVariant: palette.outline,
-        ),
+        page: palette.background,
+        colorScheme: scheme.withRoles({
+          FluxColorRole.surface: palette.background,
+          FluxColorRole.surfaceContainerLowest: palette.background,
+          FluxColorRole.surfaceContainerLow: palette.surface,
+          FluxColorRole.surfaceContainer: palette.surface,
+          FluxColorRole.onSurface: palette.ink,
+          FluxColorRole.onSurfaceVariant: palette.mutedInk,
+          FluxColorRole.outlineVariant: palette.outline,
+        }),
       );
     }
 
@@ -806,12 +803,9 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         tableWidthMode: baseRenderStyle.tableWidthMode,
         tableScrollPhysics: baseRenderStyle.tableScrollPhysics,
       );
-      final extensions = Map<Object, ThemeExtension<dynamic>>.from(
-        themed.extensions,
-      )..[FluxdoRenderStyle] = updatedRenderStyle;
       themed = themed.copyWith(
         textTheme: themed.textTheme.apply(fontFamily: overrideFamily),
-        extensions: extensions.values,
+        extensions: [...themed.extensions.values, updatedRenderStyle],
       );
     }
     _cachedBaseThemeRaw = baseTheme;
@@ -834,7 +828,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
   Widget _buildReader(BuildContext context) {
     final prefs = ref.watch(readerPreferencesProvider);
     final loadedFonts = ref.watch(themeProvider.select((t) => t.loadedFonts));
-    final baseTheme = Theme.of(context);
+    final baseTheme = FluxTheme.of(context);
     final palette = ReaderPalette.resolve(baseTheme, prefs.paperTheme);
     final readerTheme = _effectiveReaderTheme(
       baseTheme,
@@ -848,12 +842,12 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
 
     final doc = _document;
     if (doc == null) {
-      return Theme(
+      return FluxTheme(
         data: readerTheme,
-        child: Scaffold(
+        child: FluxScaffold(
           backgroundColor: scaffoldBackground,
-          appBar: AppBar(
-            leading: BackButton(
+          appBar: FluxPageBar(
+            leading: AppBackButton(
               key: const ValueKey('reader_top_back'),
               onPressed: () => Navigator.of(context).pop(),
             ),
@@ -864,7 +858,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             ),
           ),
           body: _isLoadingFirstPost
-              ? const Center(child: LoadingSpinner.standard())
+              ? const Center(child: FluxSpinner.standard())
               : ErrorView(
                   error: _loadError ?? StateError('Unable to load post'),
                   onRetry: _loadFirstPost,
@@ -985,7 +979,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             ),
           ),
 
-          // 轻触呼出的底部玻璃胶囊（有标题时「目录 | 排版」，无标题时仅「排版」）
+          // 轻触呼出的底部操作胶囊（有标题时「目录 | 排版」，无标题时仅「排版」）
           Positioned(
             left: 0,
             right: 0,
@@ -1007,7 +1001,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             MediaQuery.reduceMotionOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 280);
-    final sidebarCurve = M3eMotion.defaultSpatial.curveFor(
+    final sidebarCurve = FluxMotion.defaultSpatial.curveFor(
       const Duration(milliseconds: 280),
     );
 
@@ -1079,9 +1073,9 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
       );
     }
 
-    return Theme(
+    return FluxTheme(
       data: readerTheme,
-      child: Scaffold(
+      child: FluxScaffold(
         backgroundColor: scaffoldBackground,
         body: body,
       ),
@@ -1139,7 +1133,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     Set<String> loadedFonts,
     TargetPlatform platform,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final titleStyle = prefs.resolveHeadingStyle(
       (theme.textTheme.headlineSmall ?? const TextStyle()).copyWith(
@@ -1168,7 +1162,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SelectableText.rich(
+          FluxSelectableText.rich(
             TextSpan(
               style: titleStyle,
               children: EmojiText.buildEmojiSpans(
@@ -1197,7 +1191,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             ],
           ),
           const SizedBox(height: 22),
-          Divider(
+          FluxDivider(
             height: 1,
             thickness: 0.6,
             color: palette.outline.withValues(alpha: 0.55),
@@ -1338,7 +1332,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     ReaderFooterItem item,
     ReaderPalette palette,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
@@ -1349,7 +1343,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
           Row(
             children: [
               Expanded(
-                child: Divider(
+                child: FluxDivider(
                   height: 1,
                   thickness: 0.6,
                   color: palette.outline.withValues(alpha: 0.6),
@@ -1365,7 +1359,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
                 ),
               ),
               Expanded(
-                child: Divider(
+                child: FluxDivider(
                   height: 1,
                   thickness: 0.6,
                   color: palette.outline.withValues(alpha: 0.6),
@@ -1374,14 +1368,15 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             ],
           ),
           const SizedBox(height: 18),
-          FilledButton.tonalIcon(
+          FluxButton(
+            variant: FluxButtonVariant.tonal,
             key: const ValueKey('reader_footer_back_to_discussion'),
             onPressed: () {
               _markInteractiveTap();
               Navigator.of(context).pop();
             },
             icon: AppIcon(AppIcons.chat, size: 18),
-            label: Text(
+            child: Text(
               item.replyCount > 0
                   ? l10n.reader_backToDiscussionCount(item.replyCount)
                   : l10n.reader_backToDiscussion,

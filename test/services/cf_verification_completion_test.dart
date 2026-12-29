@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 
-import 'package:common_ui/common_ui.dart' show AppSvgAsset;
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,7 +50,7 @@ void main() {
     bool reduceMotion = false,
     bool accessibleNavigation = false,
     double textScale = 1,
-    ThemeData? darkTheme,
+    FluxThemeData? darkTheme,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -61,10 +63,9 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             darkTheme: darkTheme,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -662,7 +663,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip(S.current.common_exit));
     await tester.pump();
-    await tester.tap(find.widgetWithText(TextButton, S.current.common_exit));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, S.current.common_exit));
     await tester.pump();
     expect(reports.single.stage, CfVerificationStage.cancelled);
     expect(reports.single.interactionRequested, isTrue);
@@ -1017,7 +1018,7 @@ console.log(JSON.stringify(calls));
         .ancestor(
           of: mark,
           matching: find.byWidgetPredicate(
-            (widget) => widget is Material && widget.shape != null,
+            (widget) => widget is FluxSurface && widget.shape != null,
           ),
         )
         .first;
@@ -1062,7 +1063,7 @@ console.log(JSON.stringify(calls));
         final page = tester.getRect(browser);
         expect(hint, findsNothing);
         expect(tester.getRect(surface), card);
-        expect(tester.widget<Material>(surface).borderOnForeground, isFalse);
+        expect(tester.widget<FluxSurface>(surface).borderOnForeground, isFalse);
         expect(page.height, greaterThan(card.height / 2));
         expect(
           page.top,
@@ -1099,14 +1100,14 @@ console.log(JSON.stringify(calls));
     }
 
     testWidgets('后台转到前台后沿用同一个 WebView，验证页底色跟随弹框主题', (tester) async {
-      final darkTheme = ThemeData.dark();
+      final darkTheme = FluxThemeData.standard(brightness: Brightness.dark, );
       const customSurface = Color(0xff162f36);
       await mount(
         tester,
         [],
         accessibleNavigation: true,
         darkTheme: darkTheme.copyWith(
-          colorScheme: darkTheme.colorScheme.copyWith(surface: customSurface),
+          colorScheme: darkTheme.colorScheme.withRoles({FluxColorRole.surface: customSurface}),
         ),
       );
       final page = platform.webView!.params;
@@ -1135,7 +1136,7 @@ console.log(JSON.stringify(calls));
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      expect(tester.widget<Material>(surface).color, customSurface);
+      expect(tester.widget<FluxSurface>(surface).color, customSurface);
       expect(platform.controller.pagePaletteScripts.last, contains('#162f36'));
       expect(tester.element(browser), same(original));
       await tester.tap(find.byTooltip(S.current.common_help));
@@ -1270,7 +1271,7 @@ console.log(JSON.stringify(calls));
       await tester.tap(find.byTooltip(S.current.common_help));
       await tester.pump();
       expect(find.text(S.current.cf_helpTitle), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       await tester.tap(find.text(S.current.common_gotIt));
       await tester.pump();
       await tester.tap(find.text(S.current.cf_retryVerify));
@@ -1307,6 +1308,16 @@ console.log(JSON.stringify(calls));
       }
     });
 
+    testWidgets('Cloudflare 图标模式沿用当前图标主题的前景色', (tester) async {
+      await tester.pumpWidget(
+        const AppWindow(home: FluxScaffold(body: CloudflareMark.icon())),
+      );
+      final icon = find.byType(AppSvgAsset);
+      final tint = tester.widget<AppSvgAsset>(icon).tint;
+      expect(tint, isNotNull);
+      expect(tint, IconTheme.of(tester.element(icon)).color);
+    });
+
     testWidgets('从网络设置进入同一弹框，系统返回逐层关闭帮助和退出确认', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -1314,25 +1325,16 @@ console.log(JSON.stringify(calls));
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
+              builder: (_, child) => child!,
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: const Scaffold(body: CfVerifyCard()),
+              home: const FluxScaffold(body: CfVerifyCard()),
             ),
           ),
         ),
       );
-      final settingIcon = find.descendant(
-        of: find.byType(CloudflareMark),
-        matching: find.byType(AppSvgAsset),
-      );
-      expect(
-        tester.widget<AppSvgAsset>(settingIcon).tint,
-        IconTheme.of(tester.element(settingIcon)).color,
-      );
-      expect(tester.widget<AppSvgAsset>(settingIcon).tint, isNotNull);
-      await tester.tap(find.byType(CloudflareMark));
+      await tester.tap(find.text(S.current.cfVerify_title));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
@@ -1353,14 +1355,14 @@ console.log(JSON.stringify(calls));
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.text(S.current.cf_abandonVerifyTitle), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.text(S.current.cf_abandonVerifyTitle), findsNothing);
       expect(dialog, findsOneWidget);
       await tester.tap(find.byTooltip(S.current.common_exit));
       await tester.pump();
-      await tester.tap(find.widgetWithText(TextButton, S.current.common_exit));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, S.current.common_exit));
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();

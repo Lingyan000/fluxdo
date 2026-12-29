@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
@@ -21,7 +22,6 @@ import '../../utils/html_to_markdown.dart';
 import '../../utils/quote_builder.dart';
 import '../common/positioned_stream_list.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../utils/fluxdo_render_callbacks.dart';
 import 'post_item/quote_selection_helper.dart';
@@ -72,7 +72,9 @@ void showPostRepliesSheet({
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    enableDrag: false,
+    backgroundColor: FluxSwatches.transparent,
     builder: (context) => _PostRepliesSheetContent(
       post: post,
       topicId: topicId,
@@ -349,40 +351,37 @@ class _PostRepliesSheetContentState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.7,
-      minChildSize: 0.4,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) {
-        return AppSheetScaffold(
-          expandToFill: true,
-          showTitleDivider: true,
-          contentPadding: EdgeInsets.zero,
-          title: '#${widget.post.postNumber} ${context.l10n.post_detail}',
-          child: widget.onJumpToPost == null
-              ? _buildContent(context, theme, scrollController)
-              : QuoteNavigationScope(
-                  topicId: widget.topicId,
-                  onJump: _jumpToPost,
-                  child: _buildContent(context, theme, scrollController),
-                ),
-        );
-      },
+    return FluxResizableSheet.scrollable(
+      initialSize: 0.7,
+      showTitleDivider: true,
+      title: Text('#${widget.post.postNumber} ${context.l10n.post_detail}'),
+      builder: (context, scrollController) => widget.onJumpToPost == null
+          ? _buildContent(context, theme, scrollController)
+          : QuoteNavigationScope(
+              topicId: widget.topicId,
+              onJump: _jumpToPost,
+              child: _buildContent(context, theme, scrollController),
+            ),
     );
   }
 
   Widget _buildContent(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     ScrollController scrollController,
   ) {
-    if (_isLoading) return const Center(child: LoadingSpinner());
+    if (_isLoading) {
+      return FluxSheetPlaceholder(
+        controller: scrollController,
+        child: const FluxSpinner(),
+      );
+    }
 
     if (_error != null) {
-      return Center(
+      return FluxSheetPlaceholder(
+        controller: scrollController,
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -390,7 +389,8 @@ class _PostRepliesSheetContentState
             children: [
               Text(_error!, style: theme.textTheme.bodyMedium),
               const SizedBox(height: 12),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () {
                   setState(() {
                     _isLoading = true;
@@ -457,7 +457,7 @@ class _PostRepliesSheetContentState
   }
 
   /// 回复分隔标题
-  Widget _buildRepliesDivider(ThemeData theme) {
+  Widget _buildRepliesDivider(FluxThemeData theme) {
     final totalCount = _allReplyIds.isNotEmpty
         ? _allReplyIds.length
         : widget.post.replyCount;
@@ -488,7 +488,7 @@ class _PostRepliesSheetContentState
   }
 
   /// 帖子卡片（当前帖子 & 直接回复共用）
-  Widget _buildPostCard(ThemeData theme, Post post) {
+  Widget _buildPostCard(FluxThemeData theme, Post post) {
     final isHighlighted = _highlightPostNumber == post.postNumber;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
@@ -507,7 +507,7 @@ class _PostRepliesSheetContentState
   }
 
   /// 嵌套回复卡片（回复的回复，缩进 + 左边框）
-  Widget _buildNestedReplyCard(ThemeData theme, Post reply) {
+  Widget _buildNestedReplyCard(FluxThemeData theme, Post reply) {
     final isHighlighted = _highlightPostNumber == reply.postNumber;
     return Padding(
       padding: const EdgeInsets.only(left: 20),
@@ -570,7 +570,7 @@ class _PostRepliesSheetContentState
             ).render(
               cookedHtml: parsed.preprocessed,
               parsedNodes: parsed.nodes,
-              baseTextStyle: Theme.of(context).textTheme.bodySmall
+              baseTextStyle: FluxTheme.of(context).textTheme.bodySmall
                   ?.copyWith(fontSize: 14, height: 1.5),
               compact: true,
               selectionEnabled: _isLoggedIn,
@@ -624,21 +624,22 @@ class _PostRepliesSheetContentState
     );
   }
 
-  Widget _buildLoadMore(ThemeData theme) {
+  Widget _buildLoadMore(FluxThemeData theme) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Center(
-        child: TextButton.icon(
+        child: FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: _isLoadingMore ? null : _loadMore,
           icon: _isLoadingMore
               ? const SizedBox(
                   width: 12,
                   height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: FluxCircularProgress(size: 36, strokeWidth: 2),
                 )
               : AppIcon(AppIcons.chevronDown, size: 16),
-          label: Text(S.current.post_loadMoreReplies),
-          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+          style: FluxButtonStyle.fixed(density: FluxDensity.compact),
+          child: Text(S.current.post_loadMoreReplies),
         ),
       ),
     );

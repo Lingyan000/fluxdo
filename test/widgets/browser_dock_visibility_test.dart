@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/navigation/browser_dock_observer.dart';
 
@@ -7,17 +9,17 @@ void main() {
     final navigator = GlobalKey<NavigatorState>();
     final observer = BrowserDockObserver();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
         navigatorObservers: [observer],
-        home: const Scaffold(),
+        home: const FluxScaffold(),
       ),
     );
     expect(observer.hidden.value, isFalse);
     navigator.currentState!.push(
-      MaterialPageRoute<void>(
+      InteractionPageRoute<void>(
         settings: const RouteSettings(name: browserPageRouteName),
-        builder: (_) => const Scaffold(),
+        builder: (_) => const FluxScaffold(),
       ),
     );
     // 不先 pump：进入的第一帧布局必须已收到隐藏通知。
@@ -32,16 +34,16 @@ void main() {
     final navigator = GlobalKey<NavigatorState>();
     final observer = BrowserDockObserver();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
         navigatorObservers: [observer],
-        home: const Scaffold(),
+        home: const FluxScaffold(),
       ),
     );
     navigator.currentState!.push(
-      MaterialPageRoute<void>(
+      InteractionPageRoute<void>(
         settings: const RouteSettings(name: miniAppPageRouteName),
-        builder: (_) => const Scaffold(),
+        builder: (_) => const FluxScaffold(),
       ),
     );
     expect(observer.hidden.value, isFalse);

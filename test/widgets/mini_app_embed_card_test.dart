@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app.dart';
@@ -15,11 +17,11 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestUser extends CurrentUserNotifier {
@@ -57,10 +59,10 @@ void main() {
 
   final themes = ThemeResolver.resolve(
     spec: ThemeRegistry.material,
-    mode: ThemeMode.system,
+    mode: FluxThemeMode.system,
     black: false,
-    seed: Colors.blue,
-    variant: DynamicSchemeVariant.tonalSpot,
+    seed: FluxSwatches.blue,
+    variant: SeedVariant.tonalSpot,
   );
 
   late SharedPreferences prefs;
@@ -83,13 +85,13 @@ void main() {
     ProviderContainer? container,
   }) {
     final app = TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         debugShowCheckedModeBanner: false,
         navigatorKey: navigatorKey,
-        theme: ThemeData(
+        theme: FluxThemeData.standard(
           colorScheme: themes.light,
           extensions: const [
-            SegmentedCardStyle(mode: SegmentedCardMode.segmented),
+            FluxListGroupStyle(mode: FluxListMode.segmented),
           ],
         ),
         home: MediaQuery(
@@ -97,7 +99,7 @@ void main() {
             size: Size(width, 844),
             textScaler: TextScaler.linear(textScale),
           ),
-          child: Scaffold(
+          child: FluxScaffold(
             body: SingleChildScrollView(
               child: Align(
                 alignment: Alignment.topCenter,

@@ -1,8 +1,8 @@
 import 'dart:ui' show lerpDouble;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../services/navigation/app_route_observer.dart';
 import '../../services/navigation/browser_dock_observer.dart';
@@ -355,7 +355,7 @@ class _BrowserRouteSurface extends StatelessWidget {
                                   width: 32,
                                   height: 4,
                                   decoration: BoxDecoration(
-                                    color: Theme.of(context)
+                                    color: FluxTheme.of(context)
                                         .colorScheme
                                         .onSurfaceVariant
                                         .withValues(alpha: .42),
@@ -406,7 +406,7 @@ class _BrowserDockTransitionState extends State<BrowserDockTransition> {
   void _bind() {
     _motion = CurvedAnimation(
       parent: widget.animation,
-      curve: M3eMotion.defaultSpatial.curveFor(
+      curve: FluxMotion.defaultSpatial.curveFor(
         const Duration(milliseconds: 420),
       ),
       reverseCurve: Curves.easeInOutCubic,

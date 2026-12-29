@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +16,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub 仓库卡片
   static Widget buildRepo({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -145,7 +146,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub 代码文件卡片
   static Widget buildBlob({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -204,9 +205,9 @@ class GithubOneboxBuilder {
             side: BorderSide(color: borderColor),
           ),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: () => _launchUrl(context, url),
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Column(
@@ -224,8 +225,8 @@ class GithubOneboxBuilder {
                   ),
                   decoration: BoxDecoration(
                     color: isDark
-                        ? Colors.white.withValues(alpha: 0.05)
-                        : Colors.black.withValues(alpha: 0.03),
+                        ? FluxSwatches.white.withValues(alpha: 0.05)
+                        : FluxSwatches.black.withValues(alpha: 0.03),
                     border: Border(bottom: BorderSide(color: borderColor)),
                   ),
                   child: Row(
@@ -273,14 +274,14 @@ class GithubOneboxBuilder {
                       ],
                       // 复制按钮
                       if (codeText.isNotEmpty)
-                        InkWell(
+                        FluxPressable(
                           onTap: () {
                             Clipboard.setData(ClipboardData(text: codeText));
                             ToastService.showSuccess(
                               S.current.common_codeCopied,
                             );
                           },
-                          customBorder: RoundedSuperellipseBorder(
+                          shape: RoundedSuperellipseBorder(
                             borderRadius: context.shapes.borderRadius(4),
                           ),
                           child: Padding(
@@ -359,7 +360,7 @@ class GithubOneboxBuilder {
   /// 构建简化的 blob 卡片（用于回退）
   static Widget _buildSimpleBlobCard({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     required String url,
     List<LinkCount>? linkCounts,
@@ -429,7 +430,7 @@ class GithubOneboxBuilder {
       return HighlighterService.instance.buildHighlightView(
         codeText,
         language: language,
-        backgroundColor: Colors.transparent,
+        backgroundColor: FluxSwatches.transparent,
         padding: const EdgeInsets.all(12),
       );
     } catch (e) {
@@ -441,7 +442,7 @@ class GithubOneboxBuilder {
           style: TextStyle(
             fontFamily: 'monospace',
             fontSize: 12,
-            color: isDark ? Colors.white70 : Colors.black87,
+            color: isDark ? FluxSwatches.white70 : FluxSwatches.black87,
           ),
         ),
       );
@@ -457,7 +458,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Issue 卡片
   static Widget buildIssue({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -608,7 +609,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Pull Request 卡片
   static Widget buildPullRequest({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -786,7 +787,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub 评论卡片（PR/Issue 下的评论）
   static Widget buildComment({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -925,7 +926,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Commit 卡片
   static Widget buildCommit({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1035,7 +1036,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Gist 卡片
   static Widget buildGist({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1076,9 +1077,9 @@ class GithubOneboxBuilder {
           side: BorderSide(color: borderColor),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: () => _launchUrl(context, url),
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Column(
@@ -1096,8 +1097,8 @@ class GithubOneboxBuilder {
                 ),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? Colors.white.withValues(alpha: 0.05)
-                      : Colors.black.withValues(alpha: 0.03),
+                      ? FluxSwatches.white.withValues(alpha: 0.05)
+                      : FluxSwatches.black.withValues(alpha: 0.03),
                   border: Border(bottom: BorderSide(color: borderColor)),
                 ),
                 child: Row(
@@ -1143,7 +1144,7 @@ class GithubOneboxBuilder {
                     scrollDirection: Axis.horizontal,
                     child: HighlighterService.instance.buildHighlightView(
                       codeText,
-                      backgroundColor: Colors.transparent,
+                      backgroundColor: FluxSwatches.transparent,
                       padding: const EdgeInsets.all(12),
                     ),
                   ),
@@ -1158,7 +1159,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Folder 卡片
   static Widget buildFolder({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -1283,7 +1284,7 @@ class GithubOneboxBuilder {
   /// 构建 GitHub Actions 卡片
   static Widget buildActions({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {

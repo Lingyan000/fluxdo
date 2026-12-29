@@ -4,11 +4,11 @@ import '../../services/toast_service.dart';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/shortcut_binding.dart';
@@ -149,7 +149,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
     if (PlatformUtils.isDesktop) {
       return ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-        child: Scrollbar(
+        child: FluxScrollbar(
           controller: _scroll,
           thumbVisibility: true,
           child: child,
@@ -273,7 +273,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       if (previous != next) _accountChanged();
     });
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final loggedIn = ref.watch(currentUserProvider).value != null;
     final recents = ref.watch(miniAppRecentsProvider);
     final sorts = {
@@ -282,7 +282,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       'rating': l.miniApp_rating,
       'used': l.miniApp_used,
     };
-    return Scaffold(
+    return FluxScaffold(
       body: SafeArea(
         bottom: false,
         child: Center(
@@ -305,16 +305,13 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: SearchBar(
+                  child: FluxSearchBar(
                     controller: _search,
                     focusNode: _searchFocus,
                     hintText: l.miniApp_search,
                     leading: AppIcon(AppIcons.magnifier),
                     constraints: const BoxConstraints(minHeight: 48),
-                    backgroundColor: WidgetStatePropertyAll(
-                      theme.colorScheme.surfaceContainerLow,
-                    ),
-                    elevation: const WidgetStatePropertyAll(0),
+                    backgroundColor: theme.colorScheme.surfaceContainerLow,
                     onChanged: _queryChanged,
                     onSubmitted: (_) {
                       FocusScope.of(context).unfocus();
@@ -322,8 +319,8 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                     },
                     trailing: [
                       if (_search.text.isNotEmpty)
-                        IconButton(
-                          tooltip: l.common_clear,
+                        FluxIconButton(
+                          label: l.common_clear,
                           icon: AppIcon(AppIcons.close),
                           onPressed: () {
                             _search.clear();
@@ -375,14 +372,15 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                                   if (loggedIn)
                                     SizedBox(
                                       width: 400,
-                                      child: M3eButtonGroup<bool>(
+                                      child: FluxButtonGroup<bool>.connected(
+                                        minTargetHeight: 0,
                                         items: [
-                                          M3eButtonGroupItem(
+                                          FluxButtonGroupItem(
                                             value: false,
                                             label: Text(l.miniApp_discover),
                                             icon: AppIcon(AppIcons.compass),
                                           ),
-                                          M3eButtonGroupItem(
+                                          FluxButtonGroupItem(
                                             value: true,
                                             label: Text(l.miniApp_favorites),
                                             icon: AppIcon(AppIcons.bookmark),
@@ -411,23 +409,18 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                                               ),
                                         ),
                                       ),
-                                      SwipeDismissiblePopupMenuButton<String>(
+                                      FluxMenuButton<String>(
                                         key: const ValueKey(
                                           'mini-app-sort-menu',
                                         ),
                                         tooltip: l.miniApp_sort,
-                                        position: PopupMenuPosition.under,
-                                        shape: RoundedSuperellipseBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
+                                        position: FluxMenuPosition.under,
                                         initialValue: _directory.sort,
                                         onSelected: (value) =>
                                             _filter(sort: value),
                                         itemBuilder: (_) => [
                                           for (final entry in sorts.entries)
-                                            CheckedPopupMenuItem(
+                                            FluxCheckedMenuItem(
                                               value: entry.key,
                                               checked:
                                                   entry.key == _directory.sort,
@@ -487,18 +480,20 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                                       child:
                                           _directory.loadingMore ||
                                               _directory.loading
-                                          ? const LoadingSpinner.standard()
+                                          ? const FluxSpinner.standard()
                                           : _directory.error != null
-                                          ? TextButton.icon(
+                                          ? FluxButton(
+                                              variant: FluxButtonVariant.plain,
                                               onPressed: () =>
                                                   _directory.hasMore
                                                   ? _directory.loadMore()
                                                   : _directory.refresh(),
                                               icon: AppIcon(AppIcons.reload),
-                                              label: Text(l.miniApp_retry),
+                                              child: Text(l.miniApp_retry),
                                             )
                                           : _directory.hasMore
-                                          ? TextButton(
+                                          ? FluxButton(
+                                              variant: FluxButtonVariant.plain,
                                               onPressed: _directory.loadMore,
                                               child: Text(l.miniApp_loadMore),
                                             )
@@ -537,7 +532,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
     if (_directory.loading && apps.isEmpty) {
       return const SliverFillRemaining(
         hasScrollBody: false,
-        child: Center(child: LoadingSpinner()),
+        child: Center(child: FluxSpinner()),
       );
     }
     if (apps.isEmpty && _directory.error != null) {
@@ -582,7 +577,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
               padding: const EdgeInsets.only(bottom: 3),
               sliver: SliverList.builder(
                 itemCount: apps.length,
-                itemBuilder: (context, index) => SegmentedCardItem(
+                itemBuilder: (context, index) => FluxListItem(
                   index: index,
                   count: apps.length,
                   gap: 3,

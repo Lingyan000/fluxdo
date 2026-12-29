@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../services/auth_session.dart';
@@ -16,10 +16,8 @@ import '../../utils/relative_time_clock.dart';
 import '../../utils/svg_utils.dart';
 import '../common/animated_avatar_overlay.dart';
 import '../common/smart_avatar.dart' show isSquareAvatarUrl;
-import 'topic_card.dart' show TopicCardInteractiveSurface, topicCardBorder;
-import 'topic_card_appearance.dart';
+import 'topic_card.dart' show buildTopicCardFrame;
 import 'topic_card_layout.dart';
-import '../../theme/theme_style.dart';
 
 /// 标题 emoji 短代码 → 图片 URL(自绘卡排版层注入;顶层函数,避免
 /// 每个调用点手写 EmojiHandler 单例访问)
@@ -79,13 +77,6 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
   @override
   Widget build(BuildContext context) {
     final layout = widget.layout;
-    final cardRadius = context.shapes.borderRadius(10);
-    final theme = Theme.of(context);
-    final surfaces = context.themeStyle.surfaces;
-    final bgColor = widget.isSelected
-        ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
-        : (widget.highlightColor ??
-              PageBackgroundScope.contentColor(context, layout.cardColor));
     // 动图头像混合岛:layout.animatedAvatarUrl 非空(开关开启且用户有
     // 动图)时挂播放 overlay 钉在 avatarRect,画布先画静态模板小图
     // (几 KB 秒出)顶住观感;overlay 首帧就绪后画布停画静态层,防
@@ -102,44 +93,23 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
             },
           )
         : null;
-    Widget card = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: bgColor,
-        shape: topicCardBorder(
-          theme,
-          cardRadius,
-          selected: widget.isSelected,
-          outlined: surfaces.hasOutline,
-        ),
-      ),
-      child: TopicCardInteractiveSurface(
-        borderRadius: cardRadius,
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        onPreviewIntent: widget.onPreviewIntent,
-        onMiddleClick: widget.onMiddleClick,
-        child: _PaintedTopicCardLeaf(
-          layout: layout,
-          paintStaticAvatar:
-              animatedUrl == null || animatedUrl != _readyAnimatedUrl,
-          child: avatarOverlay,
-        ),
+    return buildTopicCardFrame(
+      context,
+      appearance: layout.appearance,
+      selected: widget.isSelected,
+      hasBand: layout.hasBand,
+      highlightColor: widget.highlightColor,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      onPreviewIntent: widget.onPreviewIntent,
+      onMiddleClick: widget.onMiddleClick,
+      child: _PaintedTopicCardLeaf(
+        layout: layout,
+        paintStaticAvatar:
+            animatedUrl == null || animatedUrl != _readyAnimatedUrl,
+        child: avatarOverlay,
       ),
     );
-    if (layout.hasBand) {
-      card = ClipRSuperellipse(borderRadius: cardRadius, child: card);
-    }
-    card = Padding(padding: const EdgeInsets.only(bottom: 8), child: card);
-    // 平铺风格：卡片不画容器，相邻话题之间在间距正中画一道细线
-    if (surfaces == SurfaceStyle.flat) {
-      card = CustomPaint(
-        foregroundPainter: TopicDividerPainter(
-          theme.colorScheme.outlineVariant,
-        ),
-        child: card,
-      );
-    }
-    return card;
   }
 }
 
@@ -281,9 +251,9 @@ class _RenderTopicCard extends RenderBox
     // 列表格子真实宽不同,估错 = 右对齐元素画出卡外)。真实约束宽在
     // 此才可知,差 >0.5px 触发一次按宽重排(结果缓存,后续帧零成本)
     _layout.ensureWidth(constraints.maxWidth);
-    // cardHeight 含底部 8px 卡间距(由外层 Padding 提供),内容体扣除
+    // 间距由卡片外层提供，正文只占用卡身高度。
     size = constraints.constrain(
-      Size(constraints.maxWidth, _layout.cardHeight - 8),
+      Size(constraints.maxWidth, _layout.contentHeight),
     );
     // 动图头像子节点(SmartAvatar 混合岛):钉在 avatarRect
     final c = child;

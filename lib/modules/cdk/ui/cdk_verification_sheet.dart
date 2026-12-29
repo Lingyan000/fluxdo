@@ -3,9 +3,9 @@ import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/cookie/webview_cookie_priming.dart';
@@ -194,7 +194,7 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final t = Theme.of(context);
+    final t = FluxTheme.of(context);
     final p = widget.project;
     final attempt = _attempt;
     void onEvent(CdkVerificationEvent event) =>
@@ -278,14 +278,15 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                               ),
                             ),
                           ),
-                          TextButton.icon(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => launchExternalLink(
                               context,
                               '${CdkClient.origin}/receive/${p.id}',
                               mode: LinkOpenMode.inApp,
                             ),
                             icon: AppIcon(AppIcons.webView),
-                            label: Text(l.cdk_openWebsite),
+                            child: Text(l.cdk_openWebsite),
                           ),
                         ],
                         const SizedBox(height: 16),
@@ -296,7 +297,8 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                         Wrap(
                           spacing: 8,
                           children: [
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: () => launchExternalLink(
                                 context,
                                 'https://www.hcaptcha.com/privacy',
@@ -304,7 +306,8 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
                               ),
                               child: Text(l.cdk_captchaPrivacy),
                             ),
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: () => launchExternalLink(
                                 context,
                                 'https://www.hcaptcha.com/terms',
@@ -322,11 +325,11 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: Row(
               children: [
-                TextButton(onPressed: _cancel, child: Text(l.common_cancel)),
+                FluxButton(variant: FluxButtonVariant.plain, onPressed: _cancel, child: Text(l.common_cancel)),
                 const SizedBox(width: 16),
                 if (!_running)
                   Expanded(
-                    child: FilledButton(
+                    child: FluxButton(
                       onPressed: _begin,
                       child: Text(failed ? l.common_retry : l.common_confirm),
                     ),
@@ -408,7 +411,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
     if (!mounted || !await _trusted(controller)) return;
     await widget.client.check();
     if (!mounted) return;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final background = theme.colorScheme.surface
         .toARGB32()
         .toRadixString(16)
@@ -425,7 +428,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
   @override
   Widget build(BuildContext context) {
     if (!_primed) return const SizedBox.expand();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final background = theme.colorScheme.surface
         .toARGB32()
         .toRadixString(16)

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show GlyphPrebaker;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -50,7 +52,7 @@ Category _makeCategory() => Category(
 TopicCardLayout _obtainRichLayout({
   required String identity,
   required Topic topic,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required Category category,
   double width = 360,
 }) {
@@ -105,12 +107,12 @@ void main() {
   testWidgets('普通与置顶话题的未读数保留各自字号和内边距', (tester) async {
     for (final compact in [false, true]) {
       for (final detail in DetailStyle.values) {
-        final theme = ThemeData(
+        final theme = FluxThemeData.standard(
           extensions: [ThemeStyle(detail: detail)],
-          textTheme: const TextTheme(labelSmall: TextStyle(fontSize: 13)),
+          textTheme: const FluxTypeScale(labelSmall: TextStyle(fontSize: 13)),
         );
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             theme: theme,
             themeAnimationDuration: Duration.zero,
             home: Center(child: TopicUnreadCount(125, compact: compact)),
@@ -138,7 +140,7 @@ void main() {
     TopicCardLayout layoutFor(DetailStyle detail) => _obtainRichLayout(
       identity: 'topic:detail',
       topic: topic,
-      theme: ThemeData(extensions: [ThemeStyle(detail: detail)]),
+      theme: FluxThemeData.standard(extensions: [ThemeStyle(detail: detail)]),
       category: category,
     );
     final plain = layoutFor(DetailStyle.plain);
@@ -152,7 +154,7 @@ void main() {
     final count = _obtainRichLayout(
       identity: 'topic:detail',
       topic: topic.copyWith(unread: 125),
-      theme: ThemeData(
+      theme: FluxThemeData.standard(
         extensions: const [ThemeStyle(detail: DetailStyle.dial)],
       ),
       category: category,
@@ -164,16 +166,16 @@ void main() {
   test('套印保留未读槽位，画报独立排版并在切换字体后重新测量', () {
     final topic = _makeTopic(1);
     final category = _makeCategory();
-    TopicCardLayout layout(ThemeData theme) => _obtainRichLayout(
+    TopicCardLayout layout(FluxThemeData theme) => _obtainRichLayout(
       identity: 'topic:print',
       topic: topic,
       theme: theme,
       category: category,
     );
-    final plain = layout(ThemeData());
+    final plain = layout(FluxThemeData.standard());
     final height = plain.cardHeight;
     final top = plain.titleOffset.dy;
-    final stamp = ThemeData(
+    final stamp = FluxThemeData.standard(
       extensions: const [ThemeStyle(detail: DetailStyle.overprint)],
     );
     final overprint = layout(stamp);
@@ -183,7 +185,7 @@ void main() {
       stamp.colorScheme.primary,
     ]);
     expect(overprint.bandColor, stamp.colorScheme.onSurface);
-    final magazine = ThemeData(
+    final magazine = FluxThemeData.standard(
       extensions: const [ThemeStyle(detail: DetailStyle.editorial)],
     );
     final editorial = layout(magazine);
@@ -202,7 +204,7 @@ void main() {
   });
 
   test('evictAll、同 key 覆写与缓存淘汰均立即释放离屏布局的全部原生 Paragraph', () {
-    final theme = ThemeData.light();
+    final theme = FluxThemeData.standard();
     final category = _makeCategory();
 
     // 1. 同 identity 覆写（新 Topic 实例导致 stamp 变化）
@@ -274,7 +276,7 @@ void main() {
   });
 
   test('ensureWidth 与 refreshTime 原地重排释放全部旧 Paragraph 且保留新 Paragraph', () {
-    final theme = ThemeData.light();
+    final theme = FluxThemeData.standard();
     final category = _makeCategory();
 
     final layout = _obtainRichLayout(
@@ -322,7 +324,7 @@ void main() {
   testWidgets('在屏 PaintedTopicCard 持有期间不被提前释放，切卡与卸载后立即释放', (
     tester,
   ) async {
-    final theme = ThemeData.light();
+    final theme = FluxThemeData.standard();
     final category = _makeCategory();
 
     final layout1 = _obtainRichLayout(
@@ -334,9 +336,9 @@ void main() {
     final paragraphs1 = _collectParagraphs(layout1);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         theme: theme,
-        home: Scaffold(
+        home: FluxScaffold(
           body: SizedBox(
             width: 360,
             child: PaintedTopicCard(layout: layout1),
@@ -353,9 +355,9 @@ void main() {
     expect(paragraphs1.every((p) => !p.debugDisposed), isTrue);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         theme: theme,
-        home: Scaffold(
+        home: FluxScaffold(
           body: SizedBox(
             width: 360,
             child: PaintedTopicCard(layout: layout1, isSelected: true),
@@ -376,9 +378,9 @@ void main() {
     final paragraphs2 = _collectParagraphs(layout2);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         theme: theme,
-        home: Scaffold(
+        home: FluxScaffold(
           body: SizedBox(
             width: 360,
             child: PaintedTopicCard(layout: layout2),
@@ -407,7 +409,7 @@ void main() {
   testWidgets('复用同一个已卸载的 PaintedTopicCard Widget 在同键替换与缓存淘汰后重挂载绘制零异常', (
     tester,
   ) async {
-    final theme = ThemeData.light();
+    final theme = FluxThemeData.standard();
     final category = _makeCategory();
     final boundaryKey = GlobalKey();
 
@@ -424,9 +426,9 @@ void main() {
     // 模拟列表页 _topicItemCache / bookmarks 缓存复用同一个 Widget 实例
     final cachedCard = PaintedTopicCard(layout: layout);
 
-    Widget wrapCard() => MaterialApp(
+    Widget wrapCard() => AppWindow(
       theme: theme,
-      home: Scaffold(
+      home: FluxScaffold(
         body: RepaintBoundary(
           key: boundaryKey,
           child: SizedBox(width: 360, child: cachedCard),
@@ -438,7 +440,7 @@ void main() {
     await tester.pumpWidget(wrapCard());
     expect(tester.takeException(), isNull);
     expect(layout.debugRefCount, 1);
-    expect(find.byType(ClipRSuperellipse), findsOneWidget);
+    expect(find.descendant(of: find.byKey(boundaryKey), matching: find.byType(ClipRSuperellipse)), findsOneWidget);
 
     // 2. 滚出卸载，归还最后一份引用
     await tester.pumpWidget(const SizedBox.shrink());
@@ -466,7 +468,7 @@ void main() {
     expect(layout.isDisposed, isFalse);
     expect(layout.debugRefCount, 1);
     expect(
-      find.byType(ClipRSuperellipse),
+      find.descendant(of: find.byKey(boundaryKey), matching: find.byType(ClipRSuperellipse)),
       findsOneWidget,
       reason: '色带裁剪标记 hasBand 在释放复苏后仍须保持一致',
     );
@@ -516,7 +518,7 @@ void main() {
   testWidgets('预热字形排队期间触发 evictAll 时安全清空待烤队列，不产生 Use-After-Free', (
     tester,
   ) async {
-    final theme = ThemeData.light();
+    final theme = FluxThemeData.standard();
     final category = _makeCategory();
     final topics = [
       for (var i = 0; i < 4; i++) _makeTopic(200 + i),
@@ -534,7 +536,7 @@ void main() {
     };
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         theme: theme,
         home: CardPrewarmScope<Topic>(
           items: topics,
@@ -542,7 +544,7 @@ void main() {
           warmItem: (context, topic) => _obtainRichLayout(
             identity: 'prewarm:${topic.id}',
             topic: topic,
-            theme: Theme.of(context),
+            theme: FluxTheme.of(context),
             category: category,
           ),
           child: const SizedBox.expand(),

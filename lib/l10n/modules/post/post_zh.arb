@@ -47,7 +47,7 @@
       }
     }
   },
-  "nested_defaultView": "默认使用树形视图",
+  "nested_defaultView": "打开话题时使用树形视图",
   "nested_defaultViewDesc": "进入话题时自动切换到树形视图",
   "nested_contextBanner": "正在查看部分回复的上下文",
   "nested_contextViewFullTopic": "查看完整话题",
@@ -107,6 +107,13 @@
   },
   "post_deviceSourceTitle": "帖子来源",
   "post_detail": "帖子详情",
+  "post_assignPost": "指定帖子",
+  "post_copyCookedHtml": "复制 cooked HTML",
+  "post_copySignature": "复制签名",
+  "post_debugLength": "调试 · {length} 个字符",
+  "@post_debugLength": { "placeholders": { "length": { "type": "int" } } },
+  "post_debugCopied": "已复制 {length} 个字符",
+  "@post_debugCopied": { "placeholders": { "length": { "type": "int" } } },
   "post_discardConfirm": "你想放弃你的帖子吗？",
   "post_discardTitle": "放弃帖子",
   "post_editPostTitle": "编辑帖子 #{postNumber}",

@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -206,16 +209,15 @@ Future<void> _pumpHost(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7)),
           ),
-          home: Scaffold(resizeToAvoidBottomInset: false, body: child),
+          home: FluxScaffold(resizeToAvoidBottomInset: false, body: child),
         ),
       ),
     ),
@@ -1245,7 +1247,7 @@ void main() {
       await tester.pump();
 
       // 移动端原地替换底栏，绝不弹 AlertDialog
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(
         find.byKey(const ValueKey('composer-replaced-toolbar-image-alt')),
         findsOneWidget,
@@ -1256,7 +1258,7 @@ void main() {
       );
 
       final inputFinder = find.byKey(const ValueKey('composer-image-alt-input'));
-      final textField = tester.widget<TextField>(inputFinder);
+      final textField = tester.widget<FluxTextField>(inputFinder);
       expect(textField.controller!.text, '初始描述');
       // 验证自动全选
       expect(textField.controller!.selection.baseOffset, 0);
@@ -1369,13 +1371,13 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(
         find.byKey(const ValueKey('composer-inline-alt-bar')),
         findsOneWidget,
       );
       final inputFinder = find.byKey(const ValueKey('composer-image-alt-input'));
-      final field = tester.widget<TextField>(inputFinder);
+      final field = tester.widget<FluxTextField>(inputFinder);
       expect(field.controller!.selection.baseOffset, 0);
       expect(field.controller!.selection.extentOffset, '桌面旧描述'.length);
 
@@ -1517,7 +1519,8 @@ void main() {
       await _pumpHost(
         tester,
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               result = await showComposerAltEditor(context, '第一行\r\n第二行');
             },
@@ -1529,7 +1532,7 @@ void main() {
       await tester.tap(find.text('打开弹窗'));
       await tester.pumpAndSettle();
       final input = find.byKey(const ValueKey('composer-image-alt-input'));
-      expect(tester.widget<TextField>(input).controller!.text, '第一行 第二行');
+      expect(tester.widget<FluxTextField>(input).controller!.text, '第一行 第二行');
       await tester.enterText(input, '兼容保存文本');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();

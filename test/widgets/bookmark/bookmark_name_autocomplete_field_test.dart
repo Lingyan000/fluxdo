@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/bookmark/bookmark_name_autocomplete_field.dart';
@@ -10,8 +12,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: BookmarkNameAutocompleteField(
             controller: controller,
             suggestions: const [
@@ -33,7 +35,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byType(TextFormField));
+    await tester.tap(find.byType(FluxTextFormField));
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).last, const Offset(0, -400));
     await tester.pumpAndSettle();
@@ -47,8 +49,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: BookmarkNameAutocompleteField(
             controller: controller,
             suggestions: const ['image', 'beta', 'icon'],
@@ -59,7 +61,7 @@ void main() {
       ),
     );
 
-    await tester.enterText(find.byType(TextFormField), 'i');
+    await tester.enterText(find.byType(FluxTextFormField), 'i');
     await tester.pumpAndSettle();
 
     expect(find.text('image'), findsOneWidget);
@@ -77,8 +79,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: BookmarkNameAutocompleteField(
             controller: controller,
             suggestions: const ['image', 'icon', 'beta'],
@@ -89,7 +91,7 @@ void main() {
       ),
     );
 
-    await tester.enterText(find.byType(TextFormField), 'i');
+    await tester.enterText(find.byType(FluxTextFormField), 'i');
     await tester.pumpAndSettle();
 
     expect(find.text('image'), findsOneWidget);
@@ -107,8 +109,8 @@ void main() {
     addTearDown(controller.dispose);
 
     Widget buildField(Iterable<String> suggestions) {
-      return MaterialApp(
-        home: Scaffold(
+      return AppWindow(
+        home: FluxScaffold(
           body: BookmarkNameAutocompleteField(
             controller: controller,
             suggestions: suggestions,
@@ -121,7 +123,7 @@ void main() {
 
     await tester.pumpWidget(buildField(const <String>[]));
 
-    await tester.enterText(find.byType(TextFormField), 'i');
+    await tester.enterText(find.byType(FluxTextFormField), 'i');
     await tester.pumpAndSettle();
 
     expect(find.text('image'), findsNothing);

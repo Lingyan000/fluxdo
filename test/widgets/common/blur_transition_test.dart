@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   Widget host(
@@ -8,10 +9,10 @@ void main() {
     bool disableAnimations = false,
     bool reduceMotion = false,
     bool highContrast = false,
-    GlassSettings settings = const GlassSettings(),
-  }) => GlassSettingsScope(
+    BlurSettings settings = const BlurSettings(),
+  }) => BlurSettingsScope(
     settings: settings,
-    child: MaterialApp(
+    child: AppWindow(
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
           disableAnimations: disableAnimations,
@@ -20,7 +21,7 @@ void main() {
         ),
         child: child!,
       ),
-      home: Scaffold(body: Center(child: child)),
+      home: FluxScaffold(body: Center(child: child)),
     ),
   );
 
@@ -88,8 +89,8 @@ void main() {
 
   testWidgets('关闭应用模糊或启用高对比度时关闭模糊滤镜但仍完成切换', (tester) async {
     for (final cfg in const [
-      (GlassSettings(enabled: false), false),
-      (GlassSettings(enabled: true), true),
+      (BlurSettings(enabled: false), false),
+      (BlurSettings(enabled: true), true),
     ]) {
       await tester.pumpWidget(
         host(
@@ -117,6 +118,49 @@ void main() {
       expect(activeBlurFilters(tester), isEmpty);
       await tester.pumpAndSettle();
       expect(find.text('done'), findsOneWidget);
+    }
+  });
+
+  testWidgets('淡入放在滤镜外，缩放无需第二次过滤，越界进度不触发模糊或重建内容', (tester) async {
+    final controller = AnimationController.unbounded(vsync: const TestVSync());
+    addTearDown(controller.dispose);
+    var builds = 0;
+    await tester.pumpWidget(
+      host(
+        BlurFadeTransition(
+          animation: controller,
+          initialScale: .9,
+          child: Builder(
+            builder: (_) {
+              builds++;
+              return const Text('content');
+            },
+          ),
+        ),
+      ),
+    );
+    final root = find.byType(BlurFadeTransition);
+    final fade = find.descendant(
+      of: root,
+      matching: find.byType(FadeTransition),
+    );
+    final transform = find.descendant(
+      of: fade,
+      matching: find.byType(Transform),
+    );
+    expect(
+      find.descendant(of: transform, matching: find.byType(ImageFiltered)),
+      findsOneWidget,
+    );
+    for (final t in [-.1, .5, .95, 1.0, 1.1]) {
+      controller.value = t;
+      await tester.pump();
+      final scale = tester.widget<Transform>(transform);
+      expect(scale.filterQuality, isNull);
+      final expected = t > 0 && t < 1 ? .9 + .1 * t : 1.0;
+      expect(scale.transform.entry(0, 0), closeTo(expected, .0001));
+      expect(activeBlurFilters(tester), hasLength(t == .5 ? 1 : 0));
+      expect(builds, 1);
     }
   });
 

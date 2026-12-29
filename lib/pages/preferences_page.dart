@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../l10n/s.dart';
 import '../settings/definitions/preferences_defs.dart';

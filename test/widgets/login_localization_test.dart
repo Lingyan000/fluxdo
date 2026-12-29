@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -30,10 +32,9 @@ void main() {
     await tester.pumpWidget(
       TranslationProvider(
         child: Builder(
-          builder: (context) => MaterialApp(
+          builder: (context) => AppWindow(
             locale: TranslationProvider.of(context).flutterLocale,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: const LoginPage(),
           ),
         ),
@@ -54,7 +55,7 @@ void main() {
     expect(find.text('用户名 / 邮箱'), findsNothing);
     expect(find.byTooltip('Show password'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField).first, 'demo@example.test');
+    await tester.enterText(find.byType(FluxTextField).first, 'demo@example.test');
     await tester.tap(find.byTooltip('Show password'));
     await tester.pump();
     expect(find.byTooltip('Hide password'), findsOneWidget);

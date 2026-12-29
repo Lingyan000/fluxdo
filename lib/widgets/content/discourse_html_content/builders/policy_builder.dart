@@ -1,7 +1,8 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ContentTapTarget, RenderStateSlot;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:html/dom.dart' as dom;
@@ -34,7 +35,7 @@ import '../current_post_scope.dart';
 Widget buildPolicy({
   required BuildContext context,
   String? nodeId,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dom.Element element,
   required Post post,
   // 落地 provider 时按它找活跃话题实例(activeParamsFor);
@@ -292,7 +293,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -312,14 +313,14 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
     );
   }
 
-  Widget _buildBody(ThemeData theme) {
+  Widget _buildBody(FluxThemeData theme) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       child: widget.htmlBuilder(widget.bodyHtml, null),
     );
   }
 
-  Widget _buildFooter(ThemeData theme) {
+  Widget _buildFooter(FluxThemeData theme) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -367,23 +368,24 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
     );
   }
 
-  Widget _buildActions(ThemeData theme) {
+  Widget _buildActions(FluxThemeData theme) {
     final children = <Widget>[];
     if (_canAccept) {
       final isActive = !_accepted || _revoked;
       children.add(
         isActive
-            ? FilledButton.icon(
+            ? FluxButton(
                 onPressed: _isLoading ? null : _accept,
                 icon: _accepted && !_revoked
                     ? AppIcon(AppIcons.check, size: 16)
                     : const SizedBox.shrink(),
-                label: Text(widget.acceptLabel),
+                child: Text(widget.acceptLabel),
               )
-            : OutlinedButton.icon(
+            : FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: _isLoading ? null : _accept,
                 icon: AppIcon(AppIcons.check, size: 16),
-                label: Text(widget.acceptLabel),
+                child: Text(widget.acceptLabel),
               ),
       );
     }
@@ -392,21 +394,23 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
       final isActive = !_revoked || _accepted;
       children.add(
         isActive
-            ? FilledButton.tonalIcon(
+            ? FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: _isLoading ? null : _revoke,
                 icon: const SizedBox.shrink(),
-                label: Text(widget.revokeLabel),
-                style: FilledButton.styleFrom(
+                style: FluxButtonStyle.fixed(
                   foregroundColor: theme.colorScheme.error,
                   backgroundColor: theme.colorScheme.errorContainer.withValues(
                     alpha: 0.6,
                   ),
                 ),
+                child: Text(widget.revokeLabel),
               )
-            : OutlinedButton.icon(
+            : FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: _isLoading ? null : _revoke,
                 icon: AppIcon(AppIcons.check, size: 16),
-                label: Text(widget.revokeLabel),
+                child: Text(widget.revokeLabel),
               ),
       );
     }
@@ -416,7 +420,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
         const SizedBox(
           width: 14,
           height: 14,
-          child: CircularProgressIndicator(strokeWidth: 2),
+          child: FluxCircularProgress(size: 36, strokeWidth: 2),
         ),
       );
     }
@@ -429,7 +433,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
     );
   }
 
-  Widget _buildUserLists(ThemeData theme) {
+  Widget _buildUserLists(FluxThemeData theme) {
     // 已接受 / 未接受 两组，点击计数图标切换哪一组展开用户头像
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -480,16 +484,16 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
   }
 
   Widget _buildCountToggle(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required AppIconSpec icon,
     required int count,
     required bool active,
     required VoidCallback onTap,
     required Color color,
   }) {
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(14),
       ),
       child: Padding(
@@ -563,10 +567,10 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
     required bool isLoading,
     required VoidCallback onTap,
   }) {
-    final theme = Theme.of(context);
-    return InkWell(
+    final theme = FluxTheme.of(context);
+    return FluxPressable(
       onTap: isLoading ? null : onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
       ),
       child: Container(
@@ -583,7 +587,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
             ? const SizedBox(
                 width: 12,
                 height: 12,
-                child: CircularProgressIndicator(strokeWidth: 1.5),
+                child: FluxCircularProgress(size: 36, strokeWidth: 1.5),
               )
             : Text('+$remaining', style: theme.textTheme.labelSmall),
       ),

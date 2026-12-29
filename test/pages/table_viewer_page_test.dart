@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart'
-    show AppEmptyState, GlassSurfaceFrame, SwipeDismissiblePopupMenuButton;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/table_viewer_page.dart';
@@ -12,7 +13,6 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         TableCellData,
         TableNode,
         TextRun;
-import 'package:material_ui/material_ui.dart';
 
 import '../helpers/app_icon_finder.dart';
 
@@ -75,7 +75,7 @@ void main() {
     final table = buildSampleTable();
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: TableViewerPage(
             node: table,
             cellFactory: NodeFactory(compact: true),
@@ -88,7 +88,7 @@ void main() {
 
     // 使用公共下拉菜单组件
     expect(
-      find.byWidgetPredicate((w) => w is SwipeDismissiblePopupMenuButton),
+      find.byWidgetPredicate((w) => w is FluxMenuButton),
       findsOneWidget,
     );
 
@@ -103,7 +103,7 @@ void main() {
     final yA = tester.getTopLeft(findCellText('项目A')).dy;
     expect(yC, lessThan(yA));
 
-    // 2. 点击数值列单元格选中：底部玻璃卡显示坐标、复制行按钮与数值列自动汇总，再次点击取消
+    // 2. 点击数值列单元格选中：底部操作卡显示坐标、复制行按钮与数值列自动汇总，再次点击取消
     await tester.tap(findCellText('+50'));
     await tester.pumpAndSettle();
     expect(findAppIcon(AppIcons.tableRows), findsOneWidget);
@@ -129,21 +129,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // 5. 打开表内搜索并过滤「项目A」，再输入不匹配词触发公共 AppEmptyState
+    // 5. 打开表内搜索并过滤「项目A」，再输入不匹配词触发公共 FluxEmptyState
     await tester.tap(findAppIcon(AppIcons.magnifier));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '项目A');
+    await tester.enterText(find.byType(FluxTextField), '项目A');
     await tester.pumpAndSettle();
     expect(findCellText('项目A'), findsOneWidget);
     expect(findCellText('项目C'), findsNothing);
 
-    await tester.enterText(find.byType(TextField), '不存在的关键词');
+    await tester.enterText(find.byType(FluxTextField), '不存在的关键词');
     await tester.pumpAndSettle();
-    expect(find.byType(AppEmptyState), findsOneWidget);
+    expect(find.byType(FluxEmptyState), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('选中与取消选中单元格时表头高度、数据行位置零抖动，且底部复用单一玻璃外壳', (
+  testWidgets('选中与取消选中单元格时表头高度、数据行位置零抖动，且底部复用单一外壳', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -154,7 +154,7 @@ void main() {
     final table = buildSampleTable();
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: TableViewerPage(
             node: table,
             cellFactory: NodeFactory(compact: true),
@@ -178,12 +178,12 @@ void main() {
     final rowARectBefore = tester.getRect(findCellText('项目A'));
     final rowCRectBefore = tester.getRect(findCellText('项目C'));
     final col2Before = tester.getRect(findCellText('这是项目A的详细描述内容文本'));
-    expect(find.byType(GlassSurfaceFrame), findsOneWidget);
+    expect(find.byType(FluxBlurSurface), findsOneWidget);
 
-    // 1. 点击冻结首列单元格「项目A」选中，在动画中间帧与结束后都检验零位移 + 单一玻璃壳
+    // 1. 点击冻结首列单元格「项目A」选中，在动画中间帧与结束后都检验零位移 + 单一外壳
     await tester.tap(findCellText('项目A'));
     await tester.pump(const Duration(milliseconds: 60));
-    expect(find.byType(GlassSurfaceFrame), findsOneWidget);
+    expect(find.byType(FluxBlurSurface), findsOneWidget);
     expect(findAppIcon(AppIcons.tableRows), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));
@@ -195,7 +195,7 @@ void main() {
     expect(hScrollWidget.controller!.offset, equals(initialHOffset));
 
     await tester.pumpAndSettle();
-    expect(find.byType(GlassSurfaceFrame), findsOneWidget);
+    expect(find.byType(FluxBlurSurface), findsOneWidget);
     expect(findAppIcon(AppIcons.tableRows), findsOneWidget);
     expect(find.text('项目A'), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
@@ -209,7 +209,7 @@ void main() {
     // 2. 切换选中另一列单元格，继续验证零位移
     await tester.tap(findCellText('这是项目A的详细描述内容文本'));
     await tester.pump(const Duration(milliseconds: 60));
-    expect(find.byType(GlassSurfaceFrame), findsOneWidget);
+    expect(find.byType(FluxBlurSurface), findsOneWidget);
     expect(find.text('这是项目A的详细描述内容文本'), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));
@@ -218,7 +218,7 @@ void main() {
     // 3. 点击底部详情卡关闭按钮取消选中，验证动画过程和结束后零回弹跳动
     await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump(const Duration(milliseconds: 60));
-    expect(find.byType(GlassSurfaceFrame), findsOneWidget);
+    expect(find.byType(FluxBlurSurface), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));
     expect(tester.getRect(findCellText('项目C')), equals(rowCRectBefore));
@@ -228,7 +228,7 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    expect(find.byType(GlassSurfaceFrame), findsOneWidget);
+    expect(find.byType(FluxBlurSurface), findsOneWidget);
     expect(findAppIcon(AppIcons.tableRows), findsNothing);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));

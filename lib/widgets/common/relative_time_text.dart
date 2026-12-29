@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../utils/relative_time_clock.dart';
 import '../../utils/time_utils.dart';
@@ -106,6 +107,6 @@ class _RelativeTimeTextState extends State<RelativeTimeText> {
         Text(displayText, style: widget.style);
 
     if (tooltipText.isEmpty) return child;
-    return Tooltip(message: tooltipText, preferBelow: true, child: child);
+    return FluxTooltip(message: tooltipText, preferBelow: true, child: child);
   }
 }

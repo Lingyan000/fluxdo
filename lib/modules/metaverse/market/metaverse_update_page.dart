@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/toast_service.dart';
@@ -62,10 +62,10 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
       title: context.l10n.metaverse_updateFrequency,
       showDragHandle: true,
       builder: (context) => SingleChildScrollView(
-        child: SegmentedCardGroup(
+        child: FluxListGroup(
           children: [
             for (final frequency in MetaverseUpdateFrequency.values)
-              ListTile(
+              FluxListRow(
                 title: Text(metaverseUpdateFrequencyLabel(context, frequency)),
                 selected: frequency == current,
                 trailing: frequency == current
@@ -91,26 +91,33 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
     final driver = ref.watch(metaverseUpdateDriverProvider);
     final plugins = ref.watch(metaversePluginsProvider);
     final market = ref.watch(metaverseMarketProvider);
-    return Scaffold(
-      appBar: AppBar(title: Text(l.metaverse_autoUpdates)),
-      body: updates.when(
-        loading: () => const Center(child: LoadingSpinner()),
-        error: (_, _) => AppEmptyState(
-          icon: AppIcon(AppIcons.error),
-          title: l.metaverse_updateFailed,
-          action: TextButton(
-            onPressed: () => ref.invalidate(metaverseUpdatesProvider),
-            child: Text(l.common_retry),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(l.metaverse_autoUpdates)),
+      scrollBody: (topInset) => updates.when(
+        loading: () => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: const Center(child: FluxSpinner()),
+        ),
+        error: (_, _) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: FluxEmptyState(
+            icon: AppIcon(AppIcons.error),
+            title: l.metaverse_updateFailed,
+            action: FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: () => ref.invalidate(metaverseUpdatesProvider),
+              child: Text(l.common_retry),
+            ),
           ),
         ),
         data: (state) => ListView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
           children: [
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
-                M3eSwitchListTile(title: Text(l.metaverse_updatePreview), subtitle: Text(l.metaverse_updatePreviewNote),
+                FluxSwitchRow(title: Text(l.metaverse_updatePreview), subtitle: Text(l.metaverse_updatePreviewNote),
                   value: state.preview, onChanged: _busy ? null : (value) => _run(() => ref.read(metaverseUpdatesProvider.notifier).setPreview(value))),
-                ListTile(
+                FluxListRow(
                   leading: AppIcon(AppIcons.clock),
                   title: Text(l.metaverse_updateFrequency),
                   subtitle: Text(
@@ -119,7 +126,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                   trailing: AppIcon(AppIcons.chevronRight),
                   onTap: _busy ? null : () => _frequency(state.frequency),
                 ),
-                ListTile(
+                FluxListRow(
                   title: Text(l.metaverse_updateLastCheck),
                   subtitle: Text(
                     state.lastCheck == null
@@ -132,7 +139,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                   ),
                 ),
                 if (state.enabled && state.nextCheck > 0)
-                  ListTile(
+                  FluxListRow(
                     title: Text(l.metaverse_updateNextCheck),
                     subtitle: Text(
                       TimeUtils.formatDetailTime(
@@ -145,20 +152,21 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
             const SizedBox(height: 12),
             Text(
               l.metaverse_autoUpdateNote,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: FluxTheme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 12),
-            FilledButton.tonalIcon(
+            FluxButton(
+              variant: FluxButtonVariant.tonal,
               onPressed: _busy || state.checking || driver == null
                   ? null
                   : () => _run(() => driver.check(force: true)),
               icon: _busy || state.checking
                   ? const SizedBox.square(
                       dimension: 18,
-                      child: LoadingSpinner(),
+                      child: FluxSpinner(),
                     )
                   : AppIcon(AppIcons.reload),
-              label: Text(
+              child: Text(
                 state.checking
                     ? l.metaverse_updateChecking
                     : l.metaverse_updateCheckNow,
@@ -172,10 +180,10 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
             const SizedBox(height: 24),
             Text(
               l.metaverse_updateSelectNote,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: FluxTheme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 12),
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
                 for (final plugin in plugins)
                   Builder(
@@ -205,7 +213,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          M3eSwitchListTile(
+                          FluxSwitchRow(
                             title: Text(plugin.manifest.localizedName(context.l10n.localeName)),
                             subtitle: Text(
                               !supported
@@ -230,7 +238,8 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                           if (entry != null && report != null)
                             Align(
                               alignment: AlignmentDirectional.centerEnd,
-                              child: TextButton(
+                              child: FluxButton(
+                                variant: FluxButtonVariant.plain,
                                 onPressed: () => Navigator.of(context).push(
                                   InteractionPageRoute(
                                     builder: (_) =>
@@ -241,12 +250,13 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
                               ),
                             ),
                           if (report?['status'] == 'ready' && state.enabled && state.allows(plugin))
-                            Align(alignment: AlignmentDirectional.centerEnd, child: TextButton(
+                            Align(alignment: AlignmentDirectional.centerEnd, child: FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: _busy || driver == null ? null : () async {
-                                final yes = await showAppDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+                                final yes = await showAppDialog<bool>(context: context, builder: (ctx) => FluxAlertDialog(
                                   title: Text(l.metaverse_updateClose), content: Text(l.metaverse_updateCloseNote), actions: [
-                                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.common_cancel)),
-                                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.common_confirm)),
+                                    FluxButton(variant: FluxButtonVariant.plain, onPressed: () => Navigator.pop(ctx, false), child: Text(l.common_cancel)),
+                                    FluxButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.common_confirm)),
                                   ]));
                                 if (yes == true && mounted) await _run(() => driver.applyNow(plugin.id));
                               },
@@ -261,7 +271,7 @@ class _UpdatePageState extends ConsumerState<MetaverseUpdatePage> {
             const SizedBox(height: 16),
             Text(
               l.metaverse_updateBackgroundNote,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: FluxTheme.of(context).textTheme.bodySmall,
             ),
           ],
         ),

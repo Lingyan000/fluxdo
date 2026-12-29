@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/sticker.dart';
 import '../../services/discourse_cache_manager.dart';
@@ -56,7 +57,7 @@ class StickerGroupIcon extends StatelessWidget {
   }
 
   Widget _buildFallback(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: size,
       height: size,

@@ -21,7 +21,7 @@ extension _Panorama on _Sky {
 
       // 龙舟、飞鹊等主景延伸至安全区下沿以上。横屏隐藏状态栏时，
       // 将构图原点移入工具栏，保留上半幅，渐隐仍与页面对齐。
-      final horizon = math.max(top, kToolbarHeight / 2);
+      final horizon = math.max(top, FluxPageBar.standardHeight / 2);
       canvas.save();
       canvas.translate(0, horizon - top);
       draw(horizon);

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -370,16 +370,17 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   Future<void> _showImageModelMissingDialog() async {
     final result = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         icon: AppIcon(AppIcons.photo, color: context.emphasis.accent, size: 32),
         title: Text(S.current.ai_imageModelMissingTitle),
         content: Text(S.current.ai_imageModelMissingMessage),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(S.current.ai_imageModelMissingGoSettings),
           ),
@@ -512,7 +513,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final chatState = ref.watch(topicAiChatProvider(widget.topicId));
     final chatNotifier = ref.read(topicAiChatProvider(widget.topicId).notifier);
 
@@ -532,18 +533,18 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   /// 嵌入模式（PageView 中使用）：Scaffold + AppBar
   Widget _buildEmbedded(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     TopicAiChatState chatState,
     TopicAiChatNotifier chatNotifier,
   ) {
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         automaticallyImplyLeading: false,
         titleSpacing: 12,
         title: _selectionMode
             ? _buildSelectionToolbar(context, theme)
-            : _buildHeaderTitle(context, chatState, dense: true),
-        centerTitle: false,
+            : _buildHeaderTitle(context, chatState),
+        centerTitle: _selectionMode ? false : null,
         actions: _selectionMode
             ? null
             : _buildToolbarActions(context, theme, chatState, chatNotifier),
@@ -552,13 +553,9 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     );
   }
 
-  /// 头部标题：第一行会话标题（无则"AI 助手"），第二行当前模型（可点切换）
-  Widget _buildHeaderTitle(
-    BuildContext context,
-    TopicAiChatState chatState, {
-    required bool dense,
-  }) {
-    final theme = Theme.of(context);
+  /// 第一行显示会话标题，第二行显示当前模型名。
+  Widget _buildHeaderTitle(BuildContext context, TopicAiChatState chatState) {
+    final theme = FluxTheme.of(context);
     return Consumer(
       builder: (context, ref, _) {
         ref.watch(topicSelectedAiModelProvider(widget.topicId));
@@ -578,40 +575,32 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             ? session!.title!
             : context.l10n.ai_title;
 
-        return Row(
+        return Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: widget.embedded
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
           children: [
-            Flexible(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                      fontSize: dense ? 15 : 16,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (current != null)
-                    // AppBar 只显示当前模型名（不带图标，不点击 — 切换在底部）
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Text(
-                        current.model.name ?? current.model.id,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
+            Text(
+              title,
+              style: widget.embedded ? null : FluxBarTheme.titleOf(context),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
+            if (current != null)
+              // 顶栏只显示模型名，切换操作在底部。
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Text(
+                  current.model.name ?? current.model.id,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 11,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
           ],
         );
       },
@@ -621,7 +610,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   /// BottomSheet 模式（当前默认）
   Widget _buildSheet(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     TopicAiChatState chatState,
     TopicAiChatNotifier chatNotifier,
   ) {
@@ -669,11 +658,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                     : Row(
                         children: [
                           Expanded(
-                            child: _buildHeaderTitle(
-                              context,
-                              chatState,
-                              dense: false,
-                            ),
+                            child: _buildHeaderTitle(context, chatState),
                           ),
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -703,7 +688,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   /// 工具栏操作按钮（两种模式共用）
   List<Widget> _buildToolbarActions(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     TopicAiChatState chatState,
     TopicAiChatNotifier chatNotifier,
   ) {
@@ -718,13 +703,13 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
         },
       ),
       if (chatState.messages.isNotEmpty)
-        IconButton(
+        FluxIconButton(
           icon: AppIcon(AppIcons.solved),
-          tooltip: context.l10n.ai_multiSelectExport,
+          label: context.l10n.ai_multiSelectExport,
           iconSize: 20,
           onPressed: _enterSelectionMode,
         ),
-      SwipeDismissiblePopupMenuButton<String>(
+      FluxMenuButton<String>(
         icon: AppIcon(AppIcons.moreVert),
         tooltip: context.l10n.ai_moreTooltip,
         iconSize: 20,
@@ -739,9 +724,9 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
           }
         },
         itemBuilder: (context) => [
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'new_session',
-            child: ListTile(
+            child: FluxListRow(
               leading: AppIcon(AppIcons.addCommentBubble),
               title: Text(context.l10n.ai_newSession),
               dense: true,
@@ -749,9 +734,9 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             ),
           ),
           if (chatState.sessions.isNotEmpty)
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'history',
-              child: ListTile(
+              child: FluxListRow(
                 leading: AppIcon(AppIcons.history),
                 title: Text(context.l10n.ai_sessionHistory),
                 dense: true,
@@ -759,9 +744,9 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
               ),
             ),
           if (chatState.messages.isNotEmpty)
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'clear',
-              child: ListTile(
+              child: FluxListRow(
                 leading: AppIcon(AppIcons.trash),
                 title: Text(context.l10n.ai_clearChat),
                 dense: true,
@@ -776,7 +761,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   /// 聊天内容主体（两种模式共用）
   Widget _buildBody(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     TopicAiChatState chatState,
     TopicAiChatNotifier chatNotifier,
   ) {
@@ -784,7 +769,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
       children: [
         // 上下文加载提示
         if (_isLoadingContext)
-          M3eLinearProgress(color: theme.colorScheme.primary),
+          FluxLinearProgress(color: theme.colorScheme.primary),
 
         // 聊天主要内容区
         Expanded(
@@ -887,7 +872,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
         );
   }
 
-  Widget _buildEmptyState(BuildContext context, ThemeData theme) {
+  Widget _buildEmptyState(BuildContext context, FluxThemeData theme) {
     return Consumer(
       builder: (context, ref, _) {
         // 监听模型/模式相关 provider，让模式切换时空状态视觉跟着变
@@ -1066,14 +1051,14 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   }
 
   /// 多选模式工具栏
-  Widget _buildSelectionToolbar(BuildContext context, ThemeData theme) {
+  Widget _buildSelectionToolbar(BuildContext context, FluxThemeData theme) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            IconButton(
+            FluxIconButton(
               icon: AppIcon(AppIcons.close),
               iconSize: 20,
               onPressed: _exitSelectionMode,
@@ -1085,15 +1070,15 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             ),
           ],
         ),
-        FilledButton.icon(
+        FluxButton(
           onPressed: _selectedMessageIds.isEmpty
               ? null
               : _exportSelectedMessages,
           icon: AppIcon(AppIcons.photo, size: 18),
-          label: Text(context.l10n.ai_exportImage),
-          style: FilledButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           ),
+          child: Text(context.l10n.ai_exportImage),
         ),
       ],
     );
@@ -1107,7 +1092,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (ctx) {
         return _SessionHistorySheet(
           sessions: chatState.sessions,
@@ -1127,15 +1112,16 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   void _confirmClear(BuildContext context, TopicAiChatNotifier notifier) {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(context.l10n.ai_clearChatTitle),
         content: Text(context.l10n.ai_clearChatConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               notifier.clearMessages();
               Navigator.pop(ctx);
@@ -1376,10 +1362,10 @@ class _ModelLogoButton extends StatelessWidget {
       return Padding(padding: const EdgeInsets.all(4), child: iconWidget);
     }
 
-    return Tooltip(
+    return FluxTooltip(
       message: S.current.ai_selectModel,
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(20),
         ),
         onTap: () async {
@@ -1428,9 +1414,9 @@ class _SessionHistorySheetState extends State<_SessionHistorySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       showTitleDivider: true,
       contentPadding: EdgeInsets.zero,
@@ -1454,7 +1440,7 @@ class _SessionHistorySheetState extends State<_SessionHistorySheet> {
           final session = _sessions[index];
           final isCurrent = session.id == widget.currentSessionId;
 
-          return ListTile(
+          return FluxListRow(
             leading: AppIcon(
               AppIcons.comment,
               fill: isCurrent ? 1 : 0,
@@ -1479,7 +1465,7 @@ class _SessionHistorySheetState extends State<_SessionHistorySheet> {
             ),
             trailing: isCurrent
                 ? null
-                : IconButton(
+                : FluxIconButton(
                     icon: AppIcon(
                       AppIcons.trash,
                       size: 18,
@@ -1543,16 +1529,16 @@ class _ThinkingButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final config = ref.watch(aiThinkingConfigProvider);
     final isOn = config.isEnabled;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = isOn
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
 
-    return IconButton(
+    return FluxIconButton(
       onPressed: () => _showLevelSheet(context),
       icon: _IdeaIcon(asset: _svgAsset(config.level), color: color, size: 20),
-      tooltip: AiL10n.current.thinkingLevelLabel,
-      style: IconButton.styleFrom(
+      label: AiL10n.current.thinkingLevelLabel,
+      style: FluxButtonStyle.fixed(
         minimumSize: const Size(36, 36),
         padding: EdgeInsets.zero,
       ),
@@ -1617,10 +1603,10 @@ class _ThinkingButton extends StatelessWidget {
     String label,
     ThinkingLevel current,
   ) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final isSelected = level == current;
     final color = isSelected ? context.emphasis.selected : cs.onSurfaceVariant;
-    return ListTile(
+    return FluxListRow(
       leading: _IdeaIcon(asset: _svgAsset(level), color: color, size: 22),
       title: Text(
         label,
@@ -1640,9 +1626,9 @@ class _ThinkingButton extends StatelessWidget {
   }
 
   Widget _customTile(BuildContext context, ThinkingConfig current) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final isSelected = current.level == ThinkingLevel.custom;
-    return ListTile(
+    return FluxListRow(
       leading: AppIcon(
         AppIcons.tune,
         fill: isSelected ? 1 : 0,
@@ -1677,26 +1663,28 @@ class _ThinkingButton extends StatelessWidget {
     final controller = TextEditingController(text: '${current.customBudget}');
     showInteractionDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
+        scrollable: true,
         title: Text(AiL10n.current.thinkingCustom),
-        content: TextField(
+        content: FluxTextField(
           controller: controller,
           keyboardType: TextInputType.number,
           autofocus: true,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             hintText: '1024 - 64000',
-            border: OutlineInputBorder(
+            border: FluxOutlineBorder(
               borderRadius: context.shapes.borderRadius(4),
             ),
             suffixText: 'tokens',
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(AiL10n.current.cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               final val = int.tryParse(controller.text.trim());
               if (val != null && val >= 1024) {

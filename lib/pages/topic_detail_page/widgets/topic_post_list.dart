@@ -1,9 +1,9 @@
 import 'dart:async' show Timer;
-import 'package:common_ui/common_ui.dart';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../utils/idle_task.dart';
 
@@ -27,7 +27,6 @@ import '../controllers/topic_detail_controller.dart'
 import '../../../widgets/common/positioned_stream_list.dart';
 import '../../../widgets/post/post_item/widgets/post_voting_answer_header.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show
         BlockNode,
@@ -66,6 +65,7 @@ import 'table_slice_keep_alive.dart';
 class TopicPostList extends StatefulWidget {
   final TopicDetail detail;
   final AutoScrollController scrollController;
+  final double leadingPaintExtent;
   final ListController listController;
   final int positionRevision;
   final GlobalKey headerKey;
@@ -133,6 +133,9 @@ class TopicPostList extends StatefulWidget {
   /// 帖子流读到底后的内联回复入口（宽屏阅读栏形态下提供）
   final Widget? trailingReplyEntry;
 
+  /// 使用底栏时，目录与回顶按钮共用一列。宽屏目录位于侧栏。
+  final ValueListenable<bool>? tocVisibleListenable;
+
   /// 额外的末尾留白（宽屏停靠编辑器打开时的高度），编辑器开着也能把
   /// 最后的帖子滚到它上方
   final ValueListenable<double>? extraBottomInset;
@@ -158,6 +161,7 @@ class TopicPostList extends StatefulWidget {
     super.key,
     required this.detail,
     required this.scrollController,
+    this.leadingPaintExtent = 0,
     required this.listController,
     required this.positionRevision,
     required this.headerKey,
@@ -206,6 +210,7 @@ class TopicPostList extends StatefulWidget {
     this.onWithdrawPendingPost,
     this.onWithdrawAndEditPendingPost,
     this.trailingReplyEntry,
+    this.tocVisibleListenable,
     this.extraBottomInset,
     this.isActivitySort = false,
     this.onAnswerSortChanged,
@@ -486,7 +491,7 @@ class _TopicPostListState extends State<TopicPostList> {
     final topPadding =
         context.getInheritedWidgetOfExactType<MediaQuery>()?.data.padding.top ??
         MediaQuery.paddingOf(context).top;
-    final topBoundary = kToolbarHeight + topPadding;
+    final topBoundary = FluxPageBar.standardHeight + topPadding;
     final bottomBoundary = viewportHeight;
 
     // === 计算 eyeline 位置 ===
@@ -1161,6 +1166,7 @@ class _TopicPostListState extends State<TopicPostList> {
                 scrollController: scrollController,
                 listController: widget.listController,
                 paintItemBackgrounds: true,
+                leadingPaintExtent: widget.leadingPaintExtent,
                 positionKey: (
                   detail.id,
                   widget.positionRevision,
@@ -1260,7 +1266,18 @@ class _TopicPostListState extends State<TopicPostList> {
 
   Widget _buildTrailingRow(BuildContext context, int index) {
     if (index == 5) {
-      // 末尾留出底栏展开态的高度，读到底时最后的内容不被栏遮住
+      final tocVisible = widget.tocVisibleListenable;
+      if (tocVisible != null) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: tocVisible,
+          builder: (context, visible, _) => SizedBox(
+            height: TopicBottomBarMetrics.listBottomInset(
+              context,
+              hasSecondButton: visible,
+            ),
+          ),
+        );
+      }
       final base = TopicBottomBarMetrics.occupiedHeight(context);
       final extra = widget.extraBottomInset;
       if (extra == null) return SizedBox(height: base);
@@ -1833,8 +1850,8 @@ class _GapIndicatorState extends State<_GapIndicator> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
+    final theme = FluxTheme.of(context);
+    return FluxPressable(
       onTap: _loading
           ? null
           : () {
@@ -1863,7 +1880,8 @@ class _GapIndicatorState extends State<_GapIndicator> {
                 child: SizedBox(
                   width: 14,
                   height: 14,
-                  child: CircularProgressIndicator(
+                  child: FluxCircularProgress(
+                    size: 36,
                     strokeWidth: 2,
                     color: context.emphasis.accent,
                   ),
@@ -1938,7 +1956,7 @@ class _LoadMoreIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Padding(
       padding: EdgeInsets.symmetric(vertical: 16),
-      child: Center(child: LoadingSpinner.standard()),
+      child: Center(child: FluxSpinner.standard()),
     );
   }
 }

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/models/cdk_user_info.dart';
@@ -17,7 +19,6 @@ import 'package:fluxdo/services/cdk_oauth_service.dart';
 import 'package:fluxdo/services/ldc_oauth_service.dart';
 import 'package:fluxdo/services/network/exceptions/api_exception.dart';
 import 'package:fluxdo/services/network/exceptions/oauth_exception.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _userInfo = <String, dynamic>{
@@ -218,7 +219,7 @@ void main() {
         await initialize();
         late BuildContext capturedContext;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             home: Builder(
               builder: (context) {
                 capturedContext = context;
@@ -241,7 +242,7 @@ void main() {
         await initialize();
         late BuildContext capturedContext;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             home: Builder(
               builder: (context) {
                 capturedContext = context;
@@ -300,7 +301,7 @@ void main() {
 
         late BuildContext capturedContext;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             home: Builder(
               builder: (context) {
                 capturedContext = context;
@@ -335,7 +336,7 @@ void main() {
         await initialize();
         late BuildContext capturedContext;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             home: Builder(
               builder: (context) {
                 capturedContext = context;
@@ -398,7 +399,7 @@ void main() {
 
         late BuildContext capturedContext;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             home: Builder(
               builder: (context) {
                 capturedContext = context;

@@ -1,8 +1,11 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -18,7 +21,6 @@ import 'package:fluxdo/widgets/markdown_editor/emoji_picker.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
 import 'package:fluxdo/widgets/post/post_item/post_voting_comment_sheet.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_icon_finder.dart';
@@ -52,9 +54,8 @@ Future<void> _pumpHost(WidgetTester tester, Widget home) async {
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: home,
         ),
@@ -76,7 +77,7 @@ Future<void> _checkKeyboardDismiss(WidgetTester tester) async {
   final picker = find.byType(EmojiPicker);
   expect(find.byTooltip(':smile:'), findsOneWidget);
   final panelRect = tester.getRect(picker);
-  final inputRect = tester.getRect(find.byType(TextField));
+  final inputRect = tester.getRect(find.byType(FluxTextField));
   expect(panelRect.height, 320);
   var pickerBuilds = 0;
   final previous = debugOnRebuildDirtyWidget;
@@ -88,7 +89,7 @@ Future<void> _checkKeyboardDismiss(WidgetTester tester) async {
     for (final height in [240.0, 120.0, 12.0, 0.0]) {
       await _keyboardFrame(tester, height);
       expect(tester.getRect(picker), panelRect);
-      expect(tester.getRect(find.byType(TextField)), inputRect);
+      expect(tester.getRect(find.byType(FluxTextField)), inputRect);
     }
     expect(pickerBuilds, 0);
   } finally {
@@ -184,7 +185,7 @@ void main() {
     expect(body, findsNothing);
     expect(
       tester.getBottomLeft(message).dy,
-      lessThan(tester.getTopLeft(find.byType(TextField)).dy),
+      lessThan(tester.getTopLeft(find.byType(FluxTextField)).dy),
     );
     await tester.tap(message);
     await tester.pump();
@@ -283,7 +284,7 @@ void main() {
     );
     expect(
       tester.getBottomLeft(scroll).dy,
-      lessThan(tester.getTopLeft(find.byType(TextField)).dy),
+      lessThan(tester.getTopLeft(find.byType(FluxTextField)).dy),
     );
     await tester.tap(title);
     await tester.pump();
@@ -321,7 +322,7 @@ void main() {
 
   testWidgets('最近表情随面板切换连续收展，中途切回也从当前位置展开', (tester) async {
     await _openQuickReply(tester, recentEmoji: 'wave');
-    double inputTop() => tester.getTopLeft(find.byType(TextField)).dy;
+    double inputTop() => tester.getTopLeft(find.byType(FluxTextField)).dy;
     final expanded = inputTop();
     final collapsed = expanded + 44;
 
@@ -346,7 +347,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(inputTop(), collapsed);
 
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byType(FluxTextField));
     await tester.pump();
     expect(inputTop(), collapsed);
     await _keyboardFrame(tester, 120);
@@ -358,11 +359,15 @@ void main() {
   });
 
   testWidgets('Boost 点输入框可切换键盘，收键盘时不重建表情网格且切回键盘不塌底', (tester) async {
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = const Size(400, 840);
+    addTearDown(tester.view.display.reset);
     await _pumpHost(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => showBoostInputSheet(context),
             child: const Text('Boost'),
           ),
@@ -371,12 +376,12 @@ void main() {
     );
     await tester.tap(find.text('Boost'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byType(FluxTextField));
     await tester.pump();
     await _keyboardFrame(tester, 320);
     expect(tester.testTextInput.isVisible, isTrue);
     expect(find.byType(EmojiPicker), findsNothing);
-    final inputRect = tester.getRect(find.byType(TextField));
+    final inputRect = tester.getRect(find.byType(FluxTextField));
     await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
@@ -388,17 +393,43 @@ void main() {
     expect(find.byType(EmojiPicker), findsNothing);
     for (final height in [0.0, 80.0, 200.0, 320.0]) {
       await _keyboardFrame(tester, height);
-      expect(tester.getRect(find.byType(TextField)), inputRect);
+      expect(tester.getRect(find.byType(FluxTextField)), inputRect);
     }
+
+    // 系统收起键盘后，保留正文、输入连接和两端留白，面板底色延伸到手势区。
+    final editor = find.byType(EditableText);
+    final state = tester.state<EditableTextState>(editor);
+    await tester.enterText(editor, 'abc');
+    for (final height in [260.0, 100.0, 12.0, 0.0]) {
+      await _keyboardFrame(tester, height);
+      expect(tester.state<EditableTextState>(editor), same(state));
+      final surface = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(FluxSheetSurface),
+              matching: find.byType(FluxSurface),
+            )
+            .first,
+      );
+      final shell = tester.getRect(find.byType(FluxInputShell));
+      expect(surface.left, 0);
+      expect(surface.right, 400);
+      expect(surface.bottom, 840 - height);
+      expect(shell.center.dy, (surface.top + 840 - height.clamp(24, 320)) / 2);
+      expect(tester.getTopLeft(editor).dx - shell.left, 16);
+      expect(shell.right - tester.getTopRight(find.text('3/16')).dx, 16);
+    }
+    expect(state.widget.controller.text, 'abc');
     await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('问答评论弹层表情与键盘互切对齐键盘高度、收键盘不重建网格且切回不塌底', (tester) async {
     await _pumpHost(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => showPostVotingCommentSheet(
               context,
               postId: 1,
@@ -412,7 +443,7 @@ void main() {
     await tester.tap(find.text('Comment'));
     await tester.pumpAndSettle();
     await _keyboardFrame(tester, 320);
-    final inputRect = tester.getRect(find.byType(TextField));
+    final inputRect = tester.getRect(find.byType(FluxTextField));
 
     await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pumpAndSettle();
@@ -424,7 +455,7 @@ void main() {
     expect(find.byType(EmojiPicker), findsNothing);
     for (final height in [0.0, 80.0, 200.0, 320.0]) {
       await _keyboardFrame(tester, height);
-      expect(tester.getRect(find.byType(TextField)), inputRect);
+      expect(tester.getRect(find.byType(FluxTextField)), inputRect);
     }
     await tester.pumpWidget(const SizedBox());
   });

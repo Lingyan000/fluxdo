@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../constants.dart';
@@ -108,7 +109,7 @@ JSON.stringify({url: location.href,
 
   @override
   Widget build(BuildContext context) {
-    if (!_ready) return const Center(child: CircularProgressIndicator());
+    if (!_ready) return const Center(child: FluxCircularProgress(size: 36, ));
     return WebViewSettings.wrapWithScrollFix(
       buildAppWebView(
         initialSettings: WebViewSettings.visible,

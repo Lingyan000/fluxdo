@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../services/discourse_cache_manager.dart';
 import '../../../services/emoji_handler.dart';

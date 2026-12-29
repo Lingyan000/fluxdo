@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,12 +102,12 @@ class _ShortcutTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final bindings = ref.watch(shortcutProvider);
     final binding = bindings.firstWhere((b) => b.action == action);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: () => _showRecordKeyDialog(context, ref, binding),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -206,14 +207,14 @@ class _RecordKeyDialogState extends State<_RecordKeyDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
     return KeyboardListener(
       focusNode: _focusNode,
       autofocus: true,
       onKeyEvent: _onKeyEvent,
-      child: AlertDialog(
+      child: FluxAlertDialog(
         title: Text(shortcutActionLabel(widget.binding.action, l10n)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -288,23 +289,8 @@ class _RecordKeyDialogState extends State<_RecordKeyDialog> {
           ],
         ),
         actions: [
-          // 恢复默认
-          TextButton(
-            onPressed: () async {
-              await widget.parentRef
-                  .read(shortcutProvider.notifier)
-                  .resetBinding(widget.binding.action);
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: Text(l10n.shortcuts_resetOne),
-          ),
-          // 取消
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.common_cancel),
-          ),
           // 确认
-          FilledButton(
+          FluxButton(
             onPressed: _recorded != null && _conflict == null
                 ? () async {
                     await widget.parentRef
@@ -314,6 +300,25 @@ class _RecordKeyDialogState extends State<_RecordKeyDialog> {
                   }
                 : null,
             child: Text(l10n.common_confirm),
+          ),
+          // 恢复默认
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: () async {
+              await widget.parentRef
+                  .read(shortcutProvider.notifier)
+                  .resetBinding(widget.binding.action);
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: Text(l10n.shortcuts_resetOne),
+          ),
+          // 取消
+          FluxDialogAction.cancel(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.common_cancel),
+            ),
           ),
         ],
       ),
@@ -378,7 +383,7 @@ class _ShortcutMetaChip extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall
+        style: FluxTheme.of(context).textTheme.labelSmall
             ?.copyWith(color: color, fontWeight: FontWeight.w600),
       ),
     );

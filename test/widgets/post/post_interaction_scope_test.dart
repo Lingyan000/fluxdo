@@ -1,6 +1,9 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/services/auth_session.dart';
@@ -16,7 +19,6 @@ import 'package:fluxdo/widgets/post/post_interaction_scope.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/post_solution_banner.dart';
 import 'package:fluxdo/widgets/post/post_links.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 import '../../helpers/app_icon_finder.dart';
 
 Post _post(String html, {int id = 1}) => Post.fromJson({
@@ -34,10 +36,10 @@ Widget _app(
 }) {
   return ProviderScope(
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
-        theme: ThemeData(extensions: [AppColors.material(Brightness.light)]),
-        home: Scaffold(
+        theme: FluxThemeData.standard(extensions: [AppColors.material(Brightness.light)]),
+        home: FluxScaffold(
           body: PostInteractionScope(
             key: ValueKey(instance),
             post: post,
@@ -148,11 +150,25 @@ void main() {
         },
       ],
     });
+    final marks = find.byType(FluxCheckboxIndicator);
+    final checked = find.byWidgetPredicate(
+      (w) => w is FluxCheckboxIndicator && w.value,
+    );
     await tester.pumpWidget(_app(post));
+    expect(marks, findsNWidgets(2));
     await tester.tap(find.text('乙'));
+    await tester.pump();
+    expect(
+      tester.getSemantics(find.text('乙')),
+      isSemantics(isChecked: true, hasTapAction: true, isButton: false),
+    );
     await tester.pumpWidget(_app(post, visible: false));
     await tester.pumpWidget(_app(post));
-    expect(findAppIcon(AppIcons.boxChecked), findsOneWidget);
+    expect(checked, findsOneWidget);
+    expect(
+      tester.getCenter(checked).dy,
+      closeTo(tester.getCenter(find.text('乙')).dy, 1),
+    );
     expect(post.pollsVotes, isNull);
     await tester.tap(find.text(t.poll_viewResults));
     await tester.pumpAndSettle();
@@ -171,9 +187,12 @@ void main() {
     await tester.tap(find.text(t.poll_vote));
     await tester.pumpAndSettle();
     expect(
-      tester.getCenter(findAppIcon(AppIcons.boxChecked)).dy,
+      tester.getCenter(checked).dy,
       closeTo(tester.getCenter(find.text('甲')).dy, 1),
     );
+    await tester.tap(checked);
+    await tester.pump();
+    expect(checked, findsNothing, reason: '点选标记和点选文字都只应切换一次');
   });
 
   testWidgets('同一楼层的相关链接记住展开和显示全部', (tester) async {
@@ -243,7 +262,7 @@ void main() {
       section: Builder(
         builder: (context) => buildImageCarousel(
           context: context,
-          theme: Theme.of(context),
+          theme: FluxTheme.of(context),
           nodeId: 'gallery',
           images: [
             for (final url in urls) GridImageData(src: url, fullSrc: url),

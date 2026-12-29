@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
@@ -271,7 +272,7 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final mediaQuery = MediaQuery.of(context);
 
@@ -294,7 +295,7 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
                 child: GestureDetector(
                   onVerticalDragUpdate: _onVerticalDragUpdate,
                   onVerticalDragEnd: _onVerticalDragEnd,
-                  child: Material(
+                  child: FluxSurface(
                     elevation: 6,
                     shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(16),
@@ -340,15 +341,15 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
                           ),
                           const SizedBox(width: 8),
                           // 继续按钮
-                          FilledButton(
+                          FluxButton(
                             onPressed: widget.onConfirm,
-                            style: FilledButton.styleFrom(
+                            style: FluxButtonStyle.fixed(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 8,
                               ),
                               minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              target: FluxDensity.compact,
                               shape: RoundedSuperellipseBorder(
                                 borderRadius: context.shapes.borderRadius(20),
                               ),
@@ -368,7 +369,7 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
     );
   }
 
-  Widget _buildIcon(ColorScheme colorScheme) {
+  Widget _buildIcon(FluxPalette colorScheme) {
     if (widget.appIcon != null && widget.appIcon!.isNotEmpty) {
       return ClipRSuperellipse(
         borderRadius: context.shapes.borderRadius(10),

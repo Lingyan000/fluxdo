@@ -72,7 +72,7 @@ Widget _buildGridPage(BuildContext context, DataSource source) {
       if (items.isNotEmpty && loadMore != null && error.isEmpty)
         SliverToBoxAdapter(child: hasMore && !loadingMore
           ? Padding(padding: const EdgeInsets.only(top: 12), child: Center(
-              child: OutlinedButton(onPressed: loading ? null : loadMore,
+              child: FluxButton(variant: FluxButtonVariant.outlined, onPressed: loading ? null : loadMore,
                 child: Text(source.v<String>(['moreLabel']) ?? context.l10n.common_more)),
             ))
           : PagedListFooter(hasMore: hasMore, isLoadingMore: loadingMore,

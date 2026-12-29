@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
@@ -18,7 +22,6 @@ import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo_render/fluxdo_render.dart' as content;
-import 'package:material_ui/material_ui.dart';
 import 'package:rfw/formats.dart';
 import 'package:rfw/rfw.dart';
 
@@ -70,14 +73,14 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context)
                   .copyWith(textScaler: TextScaler.linear(scale)),
               child: ImmersiveInsetsHoldScope(child: child!),
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Builder(
                 builder: (context) {
                   Widget remote() => RemoteWidget(
@@ -91,10 +94,11 @@ void main() {
                         events.add((name: name, args: args)),
                   );
                   if (!modal) return remote();
-                  return TextButton(
+                  return FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => showAppDialog<void>(
                       context: context,
-                      builder: (_) => Dialog(
+                      builder: (_) => FluxDialog(
                         child: SizedBox(
                           width: 300,
                           height: 400,
@@ -140,15 +144,15 @@ void main() {
     data.updateAll({'enabled':true});
     await show(tester, 'IconButton(tooltip:"我的士多",enabled:data.enabled,child:Avatar(label:"测试用户",url:"https://images.example/avatar.png",size:28),onPressed:event "account" {})');
     await tester.pumpAndSettle();
-    final button = find.byType(IconButton);
+    final button = find.byType(FluxIconButton);
     expect(tester.getSize(button).width, greaterThanOrEqualTo(40));
-    expect(tester.widget<IconButton>(button).tooltip, '我的士多');
+    expect(tester.widget<FluxIconButton>(button).label, '我的士多');
     expect(find.byType(Image), findsOneWidget);
     await tester.tap(button);
     expect(events.single.name, 'account');
     data.update('enabled', false);
     await tester.pump();
-    expect(tester.widget<IconButton>(button).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(button).onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
   testWidgets('点裂图重试走强制下载通道，普通展示仍可使用缓存', (tester) async {
@@ -233,16 +237,16 @@ void main() {
   testWidgets('全宽按钮填满底栏，图标操作的加载与禁用阻止点击', (tester) async {
     data.updateAll({'loading':false,'enabled':true,'selected':false});
     await show(tester, 'PageLayout(loading:false,children:[IconButton(icon:"favorite",selected:data.selected,loading:data.loading,enabled:data.enabled,onPressed:event "save" {})],footer:Button(label:"确认",fullWidth:true,onPressed:event "confirm" {}))');
-    final button = find.byType(FilledButton);
+    final button = findFluxButton(FluxButtonVariant.filled);
     expect(tester.getRect(button).left, 16);
     expect(tester.getRect(button).right, 784);
-    await tester.tap(find.byType(IconButton));
+    await tester.tap(find.byType(FluxIconButton));
     expect(events.single.name, 'save');
     data.update('loading', true); await tester.pump();
-    expect(tester.widget<IconButton>(find.byType(IconButton)).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(find.byType(FluxIconButton)).onPressed, isNull);
     data.updateAll({'loading':false,'enabled':false,'selected':true}); await tester.pumpAndSettle();
-    expect(tester.widget<IconButton>(find.byType(IconButton)).isSelected, isTrue);
-    expect(tester.widget<IconButton>(find.byType(IconButton)).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(find.byType(FluxIconButton)).selected, isTrue);
+    expect(tester.widget<FluxIconButton>(find.byType(FluxIconButton)).onPressed, isNull);
     expect(events.length, 1);
   });
 
@@ -252,17 +256,17 @@ void main() {
       tester,
       'QuantityInput(value:data.value, min:1, max:2, enabled:data.enabled, onChanged:event "quantity" {})',
     );
-    final buttons = find.byType(IconButton);
-    expect(tester.widget<IconButton>(buttons.first).onPressed, isNull);
+    final buttons = find.byType(FluxIconButton);
+    expect(tester.widget<FluxIconButton>(buttons.first).onPressed, isNull);
     await tester.tap(buttons.last);
     expect(events.single.args['value'], 2);
     data.update('value', 2);
     await tester.pumpAndSettle();
-    expect(tester.widget<IconButton>(buttons.last).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(buttons.last).onPressed, isNull);
     data.update('enabled', false);
     await tester.pumpAndSettle();
     expect(
-      tester.widgetList<IconButton>(buttons).every((w) => w.onPressed == null),
+      tester.widgetList<FluxIconButton>(buttons).every((w) => w.onPressed == null),
       isTrue,
     );
   });
@@ -323,7 +327,7 @@ void main() {
     expect(viewer.imageUrl, isNull);
     expect(viewer.galleryImages, isNull);
     expect(viewer.imageLoader, isNotNull);
-    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(FluxDialog), findsNothing);
     expect(requests.map((u) => u.toString()), ['https://images.example/p.png']);
     expect(findAppIcon(AppIcons.download), findsOneWidget);
     final image = tester.widget<GestureImageView>(
@@ -356,7 +360,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(ImageViewerPage), findsOneWidget);
     final save = findAppIconButton(AppIcons.download);
-    expect(tester.widget<IconButton>(save).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(save).onPressed, isNull);
     await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     pending.complete(imageBytes);
@@ -411,7 +415,7 @@ void main() {
     expect(find.byType(GestureImageView), findsOneWidget);
     expect(
       tester
-          .widget<IconButton>(
+          .widget<FluxIconButton>(
             findAppIconButton(AppIcons.download),
           )
           .onPressed,
@@ -454,7 +458,7 @@ void main() {
     await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(FluxDialog), findsOneWidget);
     expect(find.byType(RemoteWidget), findsOneWidget);
     navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
@@ -495,7 +499,7 @@ void main() {
     addTearDown(()=>TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,null));
     data.update('value','first');await show(tester,'CopyButton(text:data.value,label:"复制订单号",iconOnly:true)');
     data.update('value','latest');await tester.pumpAndSettle();
-    final button=find.byWidgetPredicate((w)=>w is IconButton&&w.tooltip=='复制订单号');
+    final button=find.byWidgetPredicate((w)=>w is FluxIconButton&&w.label=='复制订单号');
     expect(tester.getSize(button).width,greaterThanOrEqualTo(48));
     await tester.tap(button);await tester.pumpAndSettle();expect(copied,'latest');
     fail=true;await tester.tap(button);await tester.pumpAndSettle();expect(tester.takeException(),isNull);
@@ -508,10 +512,10 @@ void main() {
     );
     data.update('rows', [for (var i = 0; i < 40; i++) '第 $i 项']);
     await tester.pumpAndSettle();
-    final before = tester.getTopLeft(find.byType(TextField));
+    final before = tester.getTopLeft(find.byType(FluxTextField));
     await tester.drag(find.text('第 0 项'), const Offset(0, -1200));
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(find.byType(TextField)), before);
+    expect(tester.getTopLeft(find.byType(FluxTextField)), before);
     expect(find.text('确认').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

@@ -1,7 +1,17 @@
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
-import '../../../widgets/settings/settings_list_style.dart';
+import '../../../settings/settings_model.dart';
+import '../../../widgets/settings/settings_group_page.dart';
+
+/// 同组的解释集中在一处，列表行只保留可操作的值和即时状态。
+SettingsHelpData networkHelp(List<(String, String)> entries) => (
+  summary: null,
+  items: [
+    for (final (title, body) in entries)
+      (icon: null, title: title, body: body, note: null),
+  ],
+);
 
 /// 关联设置共享一处搜索定位。列表已经提供外框，内部只分隔展开的子项。
 class NetworkSettingRows extends StatelessWidget {
@@ -11,11 +21,10 @@ class NetworkSettingRows extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final group = SegmentedCardGroup(children: children);
-    if (SettingsListScope.maybeOf(context) == null) return group;
-    return SegmentedCardStyleScope(
-      style: SegmentedCardStyle.of(context)
-          .copyWith(mode: SegmentedCardMode.flat),
+    final group = FluxListGroup(children: children);
+    if (SettingsGroupPage.maybeOf(context) == null) return group;
+    return FluxListGroupStyleScope(
+      style: FluxListGroupStyle.of(context).copyWith(mode: FluxListMode.flat),
       child: group,
     );
   }

@@ -3,13 +3,13 @@ import 'dart:collection' show UnmodifiableListView;
 import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ContentTapTarget;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../constants.dart';
 import '../../../../utils/layout_lock.dart';
@@ -20,6 +20,7 @@ import '../../../../services/navigation/app_route_observer.dart';
 import '../../../../services/embedded_browser_controller_pool.dart';
 import '../../../../services/dynamic_content_suspension_service.dart';
 import '../../../../services/webview_settings.dart';
+import '../../../../services/webview_surface_capture.dart';
 import '../../../browser/app_webview.dart';
 import '../../../../services/auth_session.dart';
 import '../../../../services/network/cookie/cookie_jar_service.dart';
@@ -192,6 +193,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   int _webViewEpoch = 0;
   // 仅在本次挂载内复用，加载遮罩变化时无需让插件重新构造平台视图参数。
   Widget? _webView;
+  FluxPlatformViewCapture? _captureBackdrop;
+  Stream<void>? _frameChanges;
   double _embedWidth = 0;
   double? _embedHeight;
   double? _pendingHeight;
@@ -361,8 +364,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       onRevoked: _deactivateWindowsWebView,
     );
     if (lease == null) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(S.current.common_pleaseWait)));
+      FluxMessenger.maybeOf(context)
+          ?.show(FluxMessage(content: Text(S.current.common_pleaseWait)));
       return;
     }
     _browserLease = lease;
@@ -414,13 +417,13 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
         left: 0,
         right: 0,
         child: Center(
-          child: Material(
-            color: Colors.black87,
+          child: FluxSurface(
+            color: FluxSwatches.black87,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(20),
             ),
-            child: InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            child: FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(20),
               ),
               onTap: _exitInteractMode,
@@ -435,12 +438,12 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                     AppIcon(
                       AppIcons.close,
                       size: 18,
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                     ),
                     const SizedBox(width: 6),
                     Text(
                       S.current.iframe_exitInteraction,
-                      style: TextStyle(color: Colors.white, fontSize: 13),
+                      style: TextStyle(color: FluxSwatches.white, fontSize: 13),
                     ),
                   ],
                 ),
@@ -486,9 +489,11 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
     final viewKey = ValueKey((url, reddit));
     if (_webView?.key != viewKey) {
       _webView = null;
+      _captureBackdrop = null;
+      _frameChanges = null;
       _embedHeight = null;
     }
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final deferWindowsWebView = _deferWindowsWebView;
     final showWebView = !deferWindowsWebView || _webViewActivated;
     final canMountWebView = showWebView && _webViewReady && !_webViewInitFailed;
@@ -583,6 +588,30 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                   onLoadStop: (controller, url) async {
                     if (!mounted || _webView?.key != viewKey) return;
                     if (!_isLoaded) {
+                      if (defaultTargetPlatform == TargetPlatform.android) {
+                        final sampler = WebViewBackdropSampler();
+                        _frameChanges = controller.frameChanges;
+                        _captureBackdrop = (region, retained) async {
+                          if (!mounted ||
+                              _routeOverlayed ||
+                              _didLockLayout ||
+                              !_isLoaded ||
+                              _hasError ||
+                              _webView?.key != viewKey ||
+                              DynamicContentSuspensionService
+                                  .instance
+                                  .suspended ||
+                              !TickerMode.valuesOf(context).enabled) {
+                            return null;
+                          }
+                          return sampler.capture(
+                            controller,
+                            region,
+                            MediaQuery.devicePixelRatioOf(context),
+                            retained: retained,
+                          );
+                        };
+                      }
                       setState(() => _isLoaded = true);
                       if (_pendingHeight != null) _scheduleHeightUpdate();
                     }
@@ -638,9 +667,9 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
             ),
           if (!showWebView)
             Positioned.fill(
-              child: Material(
+              child: FluxSurface(
                 color: theme.colorScheme.surfaceContainerHighest,
-                child: InkWell(
+                child: FluxPressable(
                   onTap: _activateWindowsWebView,
                   child: Center(
                     child: Column(
@@ -673,7 +702,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
           if (showWebView && !_isLoaded && !_hasError && !_webViewInitFailed)
             Container(
               color: theme.colorScheme.surfaceContainerHighest,
-              child: const Center(child: LoadingSpinner()),
+              child: const Center(child: FluxSpinner()),
             ),
           // WebView 初始化失败重试态（如 Windows Environment 创建失败）
           if (showWebView && _webViewInitFailed)
@@ -696,7 +725,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    FilledButton(
+                    FluxButton(
                       onPressed: _retryWebViewReady,
                       child: Text(S.current.common_retry),
                     ),
@@ -734,12 +763,12 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
               child: ContentTapTarget(
                 onTap: _enterInteractMode,
                 child: Container(
-                  color: Colors.black38,
+                  color: FluxSwatches.black38,
                   child: Center(
                     child: AppIcon(
                       AppIcons.fingerTap,
                       size: 48,
-                      color: Colors.white70,
+                      color: FluxSwatches.white70,
                     ),
                   ),
                 ),
@@ -748,6 +777,17 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
         ],
       ),
     );
+
+    // 网页本身保留圆角。顶栏使用的模糊底图需要在圆角裁切外与页面衔接。
+    if (!WebView.usesTexture) {
+      content = FluxPlatformViewClip(
+        frameChanges: _frameChanges,
+        capture: canMountWebView && _isLoaded && !_hasError && !_routeOverlayed
+            ? _captureBackdrop
+            : null,
+        child: content,
+      );
+    }
 
     Widget sizedContent;
 

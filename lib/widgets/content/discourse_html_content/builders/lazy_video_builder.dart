@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ContentTapTarget;
 import 'package:app_icons/app_icons.dart';
 
@@ -76,7 +77,7 @@ class _LazyVideoAttributes {
 /// 2. 点击后原地替换为 WebView iframe 播放视频
 Widget? buildLazyVideo({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   List<LinkCount>? linkCounts,
 }) {
@@ -142,7 +143,7 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final attrs = widget.videoAttrs;
 
     if (_isLoaded) {
@@ -153,13 +154,13 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
   }
 
   /// 阶段 1：缩略图卡片
-  Widget _buildThumbnail(ThemeData theme, _LazyVideoAttributes attrs) {
+  Widget _buildThumbnail(FluxThemeData theme, _LazyVideoAttributes attrs) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: ClipRSuperellipse(
         borderRadius: context.shapes.borderRadius(8),
         child: Container(
-          color: Colors.black,
+          color: FluxSwatches.black,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -192,7 +193,7 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                               child: AppIcon(
                                 AppIcons.video,
                                 size: 48,
-                                color: Colors.white54,
+                                color: FluxSwatches.white54,
                               ),
                             ),
                     ),
@@ -209,7 +210,7 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                       child: AppIcon(
                         AppIcons.play,
                         fill: 1,
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                         size: 32,
                       ),
                     ),
@@ -334,9 +335,9 @@ class _VideoThumbnailState extends State<_VideoThumbnail> {
       return const SizedBox.expand();
     },
     errorBuilder: (context, error, stackTrace) => Container(
-      color: Colors.black,
+      color: FluxSwatches.black,
       child: Center(
-        child: AppIcon(AppIcons.video, size: 48, color: Colors.white54),
+        child: AppIcon(AppIcons.video, size: 48, color: FluxSwatches.white54),
       ),
     ),
   );

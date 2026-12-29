@@ -1,8 +1,10 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/semantic_editor.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 // 真实 cook 严格相等，不放宽门禁或将支持项退回源码。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 
@@ -50,8 +52,8 @@ void main() {
       final state = session.editor..mode = EditorMode.ir;
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: FluxdoEditor(state: state)),
+        AppWindow(
+          home: FluxScaffold(body: FluxdoEditor(state: state)),
         ),
       );
       state.updateSelection(

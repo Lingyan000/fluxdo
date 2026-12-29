@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart' show FluxTheme;
+import 'package:flutter/widgets.dart';
 
 import '../typedef.dart';
 import 'gesture_controller.dart';
@@ -25,7 +26,7 @@ class ExtendedImageSlidePage extends StatefulWidget {
   ///The [child] contained by the ExtendedImageGesturePage.
   final Widget? child;
 
-  ///builder background when slide page
+  /// 自定义滑退背景。未提供时使用最近的 [FluxTheme] 表面色。
   final SlidePageBackgroundHandler? slidePageBackgroundHandler;
 
   ///customize scale of page when slide page
@@ -249,7 +250,7 @@ class ExtendedImageSlidePageState extends State<ExtendedImageSlidePage>
         defaultSlidePageBackgroundHandler(
           offset: offset,
           pageSize: pageSize,
-          color: Theme.of(context).colorScheme.surface,
+          color: FluxTheme.of(context).colors.surface,
           pageGestureAxis: widget.slideAxis,
         );
 

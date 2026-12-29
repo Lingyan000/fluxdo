@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 
@@ -31,7 +32,7 @@ enum ShareImageLayout {
 /// 预设的分享图片主题
 enum ShareImageTheme {
   /// 经典米黄色（浅色）
-  classic(bgColor: Color(0xFFF9F1E4), cardColor: Colors.white, isDark: false),
+  classic(bgColor: Color(0xFFF9F1E4), cardColor: FluxSwatches.white, isDark: false),
 
   /// 纯白色（浅色）
   light(
@@ -47,10 +48,10 @@ enum ShareImageTheme {
   black(bgColor: Color(0xFF000000), cardColor: Color(0xFF1A1A1A), isDark: true),
 
   /// 蓝色调（浅色）
-  blue(bgColor: Color(0xFFE8F4FC), cardColor: Colors.white, isDark: false),
+  blue(bgColor: Color(0xFFE8F4FC), cardColor: FluxSwatches.white, isDark: false),
 
   /// 绿色调（浅色）
-  green(bgColor: Color(0xFFE8F5E9), cardColor: Colors.white, isDark: false);
+  green(bgColor: Color(0xFFE8F5E9), cardColor: FluxSwatches.white, isDark: false);
 
   const ShareImageTheme({
     required this.bgColor,
@@ -104,7 +105,7 @@ class SharePosterColors {
       : palette.bgColor;
 
   late final bool dark =
-      ThemeData.estimateBrightnessForColor(paper) == Brightness.dark;
+      AdaptiveSurfaceColors.brightnessOf(paper) == Brightness.dark;
 
   late final Color accent = switch (layout) {
     ShareImageLayout.mountain =>
@@ -130,14 +131,14 @@ class SharePosterColors {
   };
 
   late final Color ink = Color.lerp(
-    dark ? Colors.white : const Color(0xff151515),
+    dark ? FluxSwatches.white : const Color(0xff151515),
     accent,
     .16,
   )!;
   late final Color muted = mix(paper, ink, .70);
   late final Color hairline = mix(paper, ink, .21);
   late final Color panel = original
-      ? (dark ? mix(paper, accent, .11) : mix(paper, Colors.white, .85))
+      ? (dark ? mix(paper, accent, .11) : mix(paper, FluxSwatches.white, .85))
       : palette.cardColor;
 
   Color mix(Color a, Color b, double amount) => Color.lerp(a, b, amount)!;

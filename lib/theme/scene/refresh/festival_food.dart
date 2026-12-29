@@ -102,11 +102,11 @@ extension _FestivalFood on _RefreshFrame {
       stroke(_dumpling, seam, 1, dark ? .82 : .86);
       gradient(_belly, const Offset(-2, -4.5), const Offset(0, 10), [
         light,
-        _mix(Colors.white, skin, .27),
+        _mix(FluxSwatches.white, skin, .27),
         skin,
         _mix(seam, skin, .68),
       ]);
-      final glow = _mix(light, Colors.white, .58);
+      final glow = _mix(light, FluxSwatches.white, .58);
       for (final (fold, edge) in _pleats) {
         fill(fold, seam, .71);
         stroke(edge, glow, 1.16, .96);
@@ -279,7 +279,7 @@ extension _FestivalFood on _RefreshFrame {
           metric,
           t - .14,
           t + .14,
-          Colors.white,
+          FluxSwatches.white,
           1.28,
           math.sin(math.pi * t),
         );

@@ -1,10 +1,10 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:paper_shaders/paper_shaders.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../l10n/s.dart';
 import '../providers/apk_update_provider.dart';
@@ -22,8 +22,8 @@ class DownloadProgressDialog extends ConsumerWidget {
     const double dialogHeight = 340;
     final state = ref.watch(apkUpdateProvider);
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
+    return FluxDialog(
+      backgroundColor: FluxSwatches.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(horizontal: 40),
       child: ClipRSuperellipse(
@@ -59,32 +59,32 @@ class DownloadProgressDialog extends ConsumerWidget {
   }
 
   Widget _buildMeshBackground(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colorScheme = FluxTheme.of(context).colorScheme;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
 
     final colors = isDark
         ? [
-            Color.lerp(colorScheme.primary, Colors.black, 0.6)!,
-            Color.lerp(colorScheme.secondary, Colors.black, 0.65)!,
-            Color.lerp(colorScheme.tertiary, Colors.black, 0.6)!,
-            Color.lerp(colorScheme.inversePrimary, Colors.black, 0.7)!,
+            Color.lerp(colorScheme.primary, FluxSwatches.black, 0.6)!,
+            Color.lerp(colorScheme.secondary, FluxSwatches.black, 0.65)!,
+            Color.lerp(colorScheme.tertiary, FluxSwatches.black, 0.6)!,
+            Color.lerp(colorScheme.inversePrimary, FluxSwatches.black, 0.7)!,
           ]
         : [
-            Color.lerp(colorScheme.primary, Colors.white, 0.65)!,
-            Color.lerp(colorScheme.secondary, Colors.white, 0.6)!,
-            Color.lerp(colorScheme.tertiary, Colors.white, 0.65)!,
-            Color.lerp(colorScheme.inversePrimary, Colors.white, 0.5)!,
+            Color.lerp(colorScheme.primary, FluxSwatches.white, 0.65)!,
+            Color.lerp(colorScheme.secondary, FluxSwatches.white, 0.6)!,
+            Color.lerp(colorScheme.tertiary, FluxSwatches.white, 0.65)!,
+            Color.lerp(colorScheme.inversePrimary, FluxSwatches.white, 0.5)!,
           ];
 
     return MeshGradient(colors: colors, distortion: 0.8, swirl: 0.1, speed: 1);
   }
 
   Color _contentColor(BuildContext context) {
-    return Theme.of(context).colorScheme.onSurface;
+    return FluxTheme.of(context).colorScheme.onSurface;
   }
 
   Color _subContentColor(BuildContext context) {
-    return Theme.of(context).colorScheme.onSurfaceVariant;
+    return FluxTheme.of(context).colorScheme.onSurfaceVariant;
   }
 
   Widget _buildMainProgress(BuildContext context, ApkUpdateState state) {
@@ -105,7 +105,7 @@ class DownloadProgressDialog extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
-          M3eLinearProgress(
+          FluxLinearProgress(
             value: state.progress / 100,
             color: color,
             trackColor: color.withValues(alpha: 0.1),
@@ -114,7 +114,7 @@ class DownloadProgressDialog extends ConsumerWidget {
       );
     } else if (status == ApkDownloadStatus.verifying ||
         status == ApkDownloadStatus.idle) {
-      return LoadingSpinner(size: 60, color: color);
+      return FluxSpinner(size: 60, color: color);
     } else {
       AppIconSpec icon;
       Color iconColor = color;
@@ -128,7 +128,7 @@ class DownloadProgressDialog extends ConsumerWidget {
           break;
         case ApkDownloadStatus.error:
           icon = AppIcons.error;
-          iconColor = Theme.of(context).colorScheme.error;
+          iconColor = FluxTheme.of(context).colorScheme.error;
           break;
         default:
           icon = AppIcons.download;
@@ -184,20 +184,22 @@ class DownloadProgressDialog extends ConsumerWidget {
         return Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
                 ref.read(apkUpdateProvider.notifier).reset();
                 Navigator.of(context).pop();
               },
-              style: TextButton.styleFrom(foregroundColor: subColor),
+              style: FluxButtonStyle.fixed(foregroundColor: subColor),
               child: Text(l10n.common_close),
             ),
             const SizedBox(width: 16),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: asset == null
                   ? null
                   : () => ref.read(apkUpdateProvider.notifier).start(asset),
-              style: TextButton.styleFrom(foregroundColor: color),
+              style: FluxButtonStyle.fixed(foregroundColor: color),
               child: Text(l10n.common_retry),
             ),
           ],
@@ -205,9 +207,10 @@ class DownloadProgressDialog extends ConsumerWidget {
 
       case ApkDownloadStatus.completed:
       case ApkDownloadStatus.installing:
-        return TextButton(
+        return FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
-          style: TextButton.styleFrom(foregroundColor: subColor),
+          style: FluxButtonStyle.fixed(foregroundColor: subColor),
           child: Text(l10n.common_close),
         );
 
@@ -217,19 +220,21 @@ class DownloadProgressDialog extends ConsumerWidget {
         return Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () async {
                 await ref.read(apkUpdateProvider.notifier).cancel();
                 if (context.mounted) Navigator.of(context).pop();
               },
-              style: TextButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 foregroundColor: subColor.withValues(alpha: 0.6),
               ),
               child: Text(l10n.common_cancel),
             ),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(context).pop(),
-              style: TextButton.styleFrom(foregroundColor: color),
+              style: FluxButtonStyle.fixed(foregroundColor: color),
               child: Text(l10n.update_continueInBackground),
             ),
           ],

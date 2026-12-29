@@ -4,7 +4,8 @@ import 'dart:isolate';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:image_picker/image_picker.dart';
@@ -176,7 +177,7 @@ class _AiChatInputState extends State<AiChatInput> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
     final canPickImage = widget.allowAttachments && !widget.isGenerating;
 
@@ -217,28 +218,28 @@ class _AiChatInputState extends State<AiChatInput> {
             const SizedBox(height: 6),
           ],
           // 输入框
-          TextField(
+          FluxTextField(
             controller: _controller,
             focusNode: _focusNode,
             maxLines: 5,
             minLines: 1,
             textInputAction: TextInputAction.newline,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               hintText: context.l10n.ai_inputHint,
               hintStyle: TextStyle(
                 color: theme.colorScheme.onSurfaceVariant.withValues(
                   alpha: 0.5,
                 ),
               ),
-              border: OutlineInputBorder(
+              border: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(20),
                 borderSide: BorderSide.none,
               ),
-              enabledBorder: OutlineInputBorder(
+              enabledBorder: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(20),
                 borderSide: BorderSide.none,
               ),
-              focusedBorder: OutlineInputBorder(
+              focusedBorder: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(20),
                 borderSide: BorderSide.none,
               ),
@@ -249,7 +250,7 @@ class _AiChatInputState extends State<AiChatInput> {
               isDense: true,
               filled: true,
               fillColor: theme.colorScheme.surface,
-              hoverColor: Colors.transparent,
+              hoverColor: FluxSwatches.transparent,
             ),
             onChanged: (_) => setState(() {}),
           ),
@@ -265,17 +266,17 @@ class _AiChatInputState extends State<AiChatInput> {
               const Spacer(),
               // + 号：默认无背景，只 hover/按下时才有色调；展开时旋转成 ×。
               // 尺寸跟发送按钮对齐（36×36 + icon 20）
-              IconButton(
+              FluxIconButton(
                 onPressed: widget.isGenerating ? null : _toggleTools,
                 icon: AnimatedRotation(
                   turns: _toolsExpanded ? 0.125 : 0,
                   duration: const Duration(milliseconds: 200),
                   child: AppIcon(AppIcons.add, size: 20),
                 ),
-                tooltip: _toolsExpanded
+                label: _toolsExpanded
                     ? context.l10n.common_close
                     : context.l10n.ai_toolsTooltip,
-                style: IconButton.styleFrom(
+                style: FluxButtonStyle.fixed(
                   minimumSize: const Size(36, 36),
                   padding: EdgeInsets.zero,
                 ),
@@ -285,21 +286,23 @@ class _AiChatInputState extends State<AiChatInput> {
               ),
               const SizedBox(width: 6),
               widget.isGenerating
-                  ? IconButton.filled(
+                  ? FluxIconButton(
+                      variant: FluxButtonVariant.filled,
                       onPressed: widget.onStop,
                       icon: AppIcon(AppIcons.stop, size: 20),
-                      style: IconButton.styleFrom(
+                      style: FluxButtonStyle.fixed(
                         backgroundColor: theme.colorScheme.errorContainer,
                         foregroundColor: theme.colorScheme.onErrorContainer,
                         minimumSize: const Size(36, 36),
                         padding: EdgeInsets.zero,
                       ),
-                      tooltip: context.l10n.ai_stopGenerate,
+                      label: context.l10n.ai_stopGenerate,
                     )
-                  : IconButton.filled(
+                  : FluxIconButton(
+                      variant: FluxButtonVariant.filled,
                       onPressed: _canSend ? _handleSend : null,
                       icon: AppIcon(AppIcons.up, size: 20),
-                      style: IconButton.styleFrom(
+                      style: FluxButtonStyle.fixed(
                         backgroundColor: _canSend
                             ? theme.colorScheme.primary
                             : theme.colorScheme.onSurface.withValues(
@@ -313,7 +316,7 @@ class _AiChatInputState extends State<AiChatInput> {
                         minimumSize: const Size(36, 36),
                         padding: EdgeInsets.zero,
                       ),
-                      tooltip: context.l10n.ai_sendTooltip,
+                      label: context.l10n.ai_sendTooltip,
                     ),
             ],
           ),
@@ -394,29 +397,29 @@ class _ToolCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final baseColor = active
         ? theme.colorScheme.primaryContainer
-        : (isDark ? Colors.white10 : const Color(0xFFF2F3F5));
+        : (isDark ? FluxSwatches.white10 : const Color(0xFFF2F3F5));
     final fg = active
         ? theme.colorScheme.onPrimaryContainer
         : (dimmed || onTap == null
               ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
               : theme.colorScheme.onSurface);
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(14),
+    );
     return Expanded(
       child: SizedBox(
         height: 72,
-        child: Material(
-          color: baseColor,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(14),
-          ),
-          child: InkWell(
-            onTap: onTap,
-            customBorder: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(14),
-            ),
+        child: FluxPressable(
+          cardPress: true,
+          onTap: onTap,
+          shape: shape,
+          child: FluxSurface(
+            color: baseColor,
+            shape: shape,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -462,19 +465,19 @@ class _PendingAttachmentTile extends StatelessWidget {
         Positioned(
           top: -4,
           right: -4,
-          child: Material(
-            color: Colors.black54,
+          child: FluxSurface(
+            color: FluxSwatches.black54,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(9999),
             ),
-            child: InkWell(
+            child: FluxPressable(
               onTap: onRemove,
-              customBorder: RoundedSuperellipseBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(9999),
               ),
               child: Padding(
                 padding: EdgeInsets.all(2),
-                child: AppIcon(AppIcons.close, size: 12, color: Colors.white),
+                child: AppIcon(AppIcons.close, size: 12, color: FluxSwatches.white),
               ),
             ),
           ),
@@ -526,7 +529,7 @@ class _PendingAttachmentTile extends StatelessWidget {
   Widget _placeholder(double size) => Container(
     width: size,
     height: size,
-    color: Colors.black12,
+    color: FluxSwatches.black12,
     child: AppIcon(AppIcons.photo),
   );
 }

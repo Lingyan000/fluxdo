@@ -4,7 +4,8 @@
 library;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 
@@ -21,14 +22,14 @@ class PostVotingAnswerHeader extends StatelessWidget {
   });
 
   Widget _pill(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required String label,
     required bool selected,
     required VoidCallback onTap,
   }) {
-    return InkWell(
+    return FluxPressable(
       onTap: selected ? null : onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: UiShapes.current.borderRadius(14),
       ),
       child: Container(
@@ -37,7 +38,7 @@ class PostVotingAnswerHeader extends StatelessWidget {
         decoration: ShapeDecoration(
           color: selected
               ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
-              : Colors.transparent,
+              : FluxSwatches.transparent,
           shape: RoundedSuperellipseBorder(
             borderRadius: UiShapes.current.borderRadius(14),
           ),
@@ -58,7 +59,7 @@ class PostVotingAnswerHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
       decoration: BoxDecoration(

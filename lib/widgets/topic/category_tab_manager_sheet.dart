@@ -1,8 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../models/category.dart';
 import '../../providers/discourse_providers.dart';
@@ -88,19 +88,16 @@ Future<void> _showSubcategoryMenu({
   required VoidCallback onDone,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-  final result = await showSwipeDismissibleMenu<Category>(
+  final result = await showFluxMenu<Category>(
     context: context,
     position: RelativeRect.fromRect(
       Rect.fromCenter(center: tapPosition, width: 0, height: 0),
       Offset.zero & overlay.size,
     ),
-    shape: RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(16),
-    ),
     elevation: 6,
     items: [
       // "全部"
-      PopupMenuItem<Category>(
+      FluxMenuItem<Category>(
         value: parent,
         child: Row(
           children: [
@@ -115,8 +112,8 @@ Future<void> _showSubcategoryMenu({
       ),
       // 子分类
       ...subcategories.map((sub) {
-        final subColor = ColorUtils.category(sub.color, Theme.of(context));
-        return PopupMenuItem<Category>(
+        final subColor = ColorUtils.category(sub.color, FluxTheme.of(context));
+        return FluxMenuItem<Category>(
           value: sub,
           child: Row(
             children: [
@@ -153,7 +150,7 @@ class CategoryTabManagerSheet extends ConsumerWidget {
     final categoriesAsync = ref.watch(categoriesProvider);
     final categoryMapAsync = ref.watch(categoryMapProvider);
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       title: S.current.category_browse,
       showCloseButton: false,
       contentPadding: EdgeInsets.zero,
@@ -166,7 +163,7 @@ class CategoryTabManagerSheet extends ConsumerWidget {
             categoryMap: categoryMap,
           );
         },
-        loading: () => const Center(child: LoadingSpinner()),
+        loading: () => const Center(child: FluxSpinner()),
         error: (e, _) =>
             Center(child: Text(S.current.category_loadFailed(e.toString()))),
       ),
@@ -187,7 +184,7 @@ class _BrowseContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     final pinnedCategories = pinnedIds
@@ -224,7 +221,8 @@ class _BrowseContent extends ConsumerWidget {
               ),
             ),
             const Spacer(),
-            TextButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
                 Navigator.push(
                   context,
@@ -234,12 +232,12 @@ class _BrowseContent extends ConsumerWidget {
                 );
               },
               icon: AppIcon(AppIcons.compose, size: 14),
-              label: Text(S.current.common_edit),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+              style: FluxButtonStyle.fixed(
+                density: FluxDensity.compact,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 textStyle: const TextStyle(fontSize: 13),
               ),
+              child: Text(S.current.common_edit),
             ),
           ],
         ),
@@ -261,7 +259,7 @@ class _BrowseContent extends ConsumerWidget {
               children: pinnedCategories.map((category) {
                 final color = ColorUtils.category(
                   category.color,
-                  Theme.of(context),
+                  FluxTheme.of(context),
                 );
                 return _buildQuickChip(context, category, color);
               }).toList(),
@@ -296,7 +294,7 @@ class _BrowseContent extends ConsumerWidget {
             final category = topCategories[index];
             final color = ColorUtils.category(
               category.color,
-              Theme.of(context),
+              FluxTheme.of(context),
             );
             final subs = subcategoryMap[category.id];
             final hasSubs = subs != null && subs.isNotEmpty;
@@ -393,7 +391,7 @@ class _CategoryGridItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
 
     return GestureDetector(
       onTapUp: onTapUp != null ? (details) => onTapUp!(details) : null,
@@ -462,18 +460,18 @@ class PinnedCategoryEditPage extends ConsumerWidget {
     final pinnedIds = ref.watch(pinnedCategoriesProvider);
     final categoriesAsync = ref.watch(categoriesProvider);
     final categoryMapAsync = ref.watch(categoryMapProvider);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(S.current.category_editMyCategories),
-        centerTitle: false,
       ),
-      body: categoriesAsync.when(
+      scrollBody: (topInset) => categoriesAsync.when(
         data: (categories) {
           final categoryMap = categoryMapAsync.value ?? {};
           return _EditContent(
+            topInset: topInset,
             pinnedIds: pinnedIds,
             categories: categories,
             categoryMap: categoryMap,
@@ -481,22 +479,31 @@ class PinnedCategoryEditPage extends ConsumerWidget {
             colorScheme: colorScheme,
           );
         },
-        loading: () => const Center(child: LoadingSpinner()),
-        error: (e, _) =>
-            Center(child: Text(S.current.category_loadFailed(e.toString()))),
+        loading: () => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: const Center(child: FluxSpinner()),
+        ),
+        error: (e, _) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: Center(
+            child: Text(S.current.category_loadFailed(e.toString())),
+          ),
+        ),
       ),
     );
   }
 }
 
 class _EditContent extends ConsumerWidget {
+  final double topInset;
   final List<int> pinnedIds;
   final List<Category> categories;
   final Map<int, Category> categoryMap;
-  final ThemeData theme;
-  final ColorScheme colorScheme;
+  final FluxThemeData theme;
+  final FluxPalette colorScheme;
 
   const _EditContent({
+    required this.topInset,
     required this.pinnedIds,
     required this.categories,
     required this.categoryMap,
@@ -526,7 +533,7 @@ class _EditContent extends ConsumerWidget {
     }
 
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: EdgeInsets.fromLTRB(16, topInset + 12, 16, 12),
       children: [
         // ---- 已添加 ----
         Text(
@@ -553,9 +560,8 @@ class _EditContent extends ConsumerWidget {
             ),
           )
         else
-          ReorderableListView.builder(
+          ReorderableList(
             shrinkWrap: true,
-            buildDefaultDragHandles: false,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: pinnedCategories.length,
             onReorderItem: (oldIndex, newIndex) {
@@ -564,7 +570,7 @@ class _EditContent extends ConsumerWidget {
                   .reorder(oldIndex, newIndex);
             },
             proxyDecorator: (child, index, animation) {
-              return Material(
+              return FluxSurface(
                 elevation: 2,
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(8),
@@ -576,7 +582,7 @@ class _EditContent extends ConsumerWidget {
               final category = pinnedCategories[index];
               final color = ColorUtils.category(
                 category.color,
-                Theme.of(context),
+                FluxTheme.of(context),
               );
               return _PinnedCategoryTile(
                 key: ValueKey(category.id),
@@ -594,7 +600,7 @@ class _EditContent extends ConsumerWidget {
           ),
 
         const SizedBox(height: 20),
-        const Divider(height: 1),
+        const FluxDivider(height: 1),
         const SizedBox(height: 12),
 
         // ---- 可添加（网格） ----
@@ -622,7 +628,7 @@ class _EditContent extends ConsumerWidget {
             final category = topLevel[index];
             final color = ColorUtils.category(
               category.color,
-              Theme.of(context),
+              FluxTheme.of(context),
             );
             final subs = subMap[category.id];
             final hasSubs = subs != null && subs.isNotEmpty;
@@ -671,20 +677,17 @@ class _EditContent extends ConsumerWidget {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final allItems = [parent, ...subcategories];
 
-    final result = await showSwipeDismissibleMenu<Category>(
+    final result = await showFluxMenu<Category>(
       context: context,
       position: RelativeRect.fromRect(
         Rect.fromCenter(center: tapPosition, width: 0, height: 0),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(16),
-      ),
       elevation: 6,
       items: allItems.map((cat) {
-        final color = ColorUtils.category(cat.color, Theme.of(context));
+        final color = ColorUtils.category(cat.color, FluxTheme.of(context));
         final isParent = cat.id == parent.id;
-        return PopupMenuItem<Category>(
+        return FluxMenuItem<Category>(
           value: cat,
           child: Row(
             children: [
@@ -733,7 +736,7 @@ class _PinnedCategoryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final parentName = category.parentCategoryId != null
         ? categoryMap[category.parentCategoryId]?.name
         : null;

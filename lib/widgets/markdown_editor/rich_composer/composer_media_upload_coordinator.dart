@@ -17,7 +17,7 @@ import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show BlockNode, ImageGridNode, ImageGridMode, ImageRun;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 

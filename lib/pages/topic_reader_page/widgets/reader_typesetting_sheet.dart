@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../providers/font_provider.dart';
@@ -16,22 +16,21 @@ import '../../../widgets/common/app_bottom_sheet.dart';
 import '../../../widgets/common/paper_texture.dart';
 import '../reader_preferences.dart';
 
-/// 弹出纯净阅读排版设置面板（通过 [AppBottomSheet.show] 统一弹框外壳，
-/// 关闭背景模糊便于即时观察后方正文排版变化）。
+/// 弹出排版设置面板，保留后方正文以便即时观察排版变化。
 Future<void> showReaderTypesettingSheet(BuildContext context) {
   return AppBottomSheet.show<void>(
     context: context,
     title: context.l10n.reader_typesetting,
     showCloseButton: false,
     showDragHandle: true,
-    blur: false,
     contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
     actions: [
       Consumer(
-        builder: (context, ref, _) => TextButton(
+        builder: (context, ref, _) => FluxButton(
+          variant: FluxButtonVariant.plain,
           key: const ValueKey('reader_typesetting_reset'),
           onPressed: ref.read(readerPreferencesProvider.notifier).reset,
-          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+          style: FluxButtonStyle.fixed(density: FluxDensity.compact),
           child: Text(context.l10n.reader_resetTypesetting),
         ),
       ),
@@ -43,14 +42,9 @@ Future<void> showReaderTypesettingSheet(BuildContext context) {
 class _ReaderTypesettingSheet extends ConsumerWidget {
   const _ReaderTypesettingSheet();
 
-  static const _groupPadding = EdgeInsets.symmetric(
-    horizontal: 10,
-    vertical: 8,
-  );
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final locale = Localizations.localeOf(context);
     final prefs = ref.watch(readerPreferencesProvider);
@@ -69,18 +63,15 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
             // 字号（纯离散档位，界面高亮与实际字号严格一致）
             _SettingRow(
               label: l10n.reader_fontSize,
-              child: M3eButtonGroup<double>(
+              child: FluxSegmentedControl<double>(
                 selected: prefs.fontSize,
-                itemPadding: _groupPadding,
                 onSelected: notifier.setFontSize,
                 items: [
                   for (final stop in ReaderPreferences.fontSizeStops)
-                    M3eButtonGroupItem(
+                    FluxSegment(
                       value: stop,
-                      label: Text(
-                        '${stop.round()}',
-                        key: ValueKey('reader_font_size_${stop.round()}'),
-                      ),
+                      label: '${stop.round()}',
+                      key: ValueKey('reader_font_size_${stop.round()}'),
                     ),
                 ],
               ),
@@ -90,31 +81,24 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
             // 行距
             _SettingRow(
               label: l10n.reader_lineSpacing,
-              child: M3eButtonGroup<ReaderLineSpacing>(
+              child: FluxSegmentedControl<ReaderLineSpacing>(
                 selected: prefs.lineSpacing,
-                itemPadding: _groupPadding,
                 onSelected: notifier.setLineSpacing,
                 items: [
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: ReaderLineSpacing.compact,
-                    label: Text(
-                      l10n.reader_spacingCompact,
-                      key: const ValueKey('reader_spacing_compact'),
-                    ),
+                    label: l10n.reader_spacingCompact,
+                    key: const ValueKey('reader_spacing_compact'),
                   ),
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: ReaderLineSpacing.normal,
-                    label: Text(
-                      l10n.reader_spacingNormal,
-                      key: const ValueKey('reader_spacing_normal'),
-                    ),
+                    label: l10n.reader_spacingNormal,
+                    key: const ValueKey('reader_spacing_normal'),
                   ),
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: ReaderLineSpacing.relaxed,
-                    label: Text(
-                      l10n.reader_spacingRelaxed,
-                      key: const ValueKey('reader_spacing_relaxed'),
-                    ),
+                    label: l10n.reader_spacingRelaxed,
+                    key: const ValueKey('reader_spacing_relaxed'),
                   ),
                 ],
               ),
@@ -124,31 +108,24 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
             // 字重
             _SettingRow(
               label: l10n.reader_fontWeight,
-              child: M3eButtonGroup<ReaderFontWeight>(
+              child: FluxSegmentedControl<ReaderFontWeight>(
                 selected: prefs.fontWeight,
-                itemPadding: _groupPadding,
                 onSelected: notifier.setFontWeight,
                 items: [
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: ReaderFontWeight.normal,
-                    label: Text(
-                      l10n.reader_weightNormal,
-                      key: const ValueKey('reader_weight_normal'),
-                    ),
+                    label: l10n.reader_weightNormal,
+                    key: const ValueKey('reader_weight_normal'),
                   ),
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: ReaderFontWeight.medium,
-                    label: Text(
-                      l10n.reader_weightMedium,
-                      key: const ValueKey('reader_weight_medium'),
-                    ),
+                    label: l10n.reader_weightMedium,
+                    key: const ValueKey('reader_weight_medium'),
                   ),
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: ReaderFontWeight.semiBold,
-                    label: Text(
-                      l10n.reader_weightSemiBold,
-                      key: const ValueKey('reader_weight_semibold'),
-                    ),
+                    label: l10n.reader_weightSemiBold,
+                    key: const ValueKey('reader_weight_semibold'),
                   ),
                 ],
               ),
@@ -158,9 +135,10 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
             // 字体：直接复用应用内置 FontCatalog + FontDownloadService 体系
             _SettingRow(
               label: l10n.reader_fontFamily,
-              child: M3eButtonGroup<String>(
+              child: FluxButtonGroup<String>.connected(
+                minTargetHeight: 0,
                 selected: prefs.fontChoice,
-                scrollable: bodyFonts.isNotEmpty,
+                scrollable: true,
                 itemPadding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 8,
@@ -183,14 +161,14 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
                   }
                 },
                 items: [
-                  M3eButtonGroupItem(
+                  FluxButtonGroupItem(
                     value: FontChoice.follow,
                     label: Text(
                       l10n.appearance_fontFollowTheme,
                       key: const ValueKey('reader_font_follow'),
                     ),
                   ),
-                  M3eButtonGroupItem(
+                  FluxButtonGroupItem(
                     value: FontChoice.system,
                     label: Text(
                       l10n.appearance_fontSystem,
@@ -276,7 +254,7 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
     );
   }
 
-  M3eButtonGroupItem<String> _buildCatalogFontItem({
+  FluxButtonGroupItem<String> _buildCatalogFontItem({
     required FontEntry entry,
     required Locale locale,
     required FontInstallState installState,
@@ -287,11 +265,11 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
       FontInstalled() => null,
       FontDownloading(:final progress) => SizedBox.square(
         dimension: 15,
-        child: LoadingSpinner(size: 14, progress: progress),
+        child: FluxSpinner(size: 14, progress: progress),
       ),
       FontQueued() || FontVerifying() => const SizedBox.square(
         dimension: 15,
-        child: LoadingSpinner(size: 14),
+        child: FluxSpinner(size: 14),
       ),
       FontNotInstalled() || FontFailed() => SizedBox.square(
         dimension: 15,
@@ -299,7 +277,7 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
       ),
     };
 
-    return M3eButtonGroupItem(
+    return FluxButtonGroupItem(
       value: entry.id,
       icon: statusIcon,
       label: Text(
@@ -319,7 +297,7 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
     if (entry == null) return null;
     final state = fontService.stateOf(entry);
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final name = localizedName(entry.name, locale, entry.id);
 
     final (String text, double? progress, bool isError) = switch (state) {
@@ -359,7 +337,7 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
           ),
           if (!isError) ...[
             const SizedBox(height: 6),
-            M3eLinearProgress(value: progress),
+            FluxLinearProgress(value: progress),
           ],
         ],
       ),
@@ -375,20 +353,33 @@ class _SettingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    const labelWidth = 68.0;
+    final style = theme.textTheme.labelMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w500,
+    );
+    final title = Text(label, style: style);
+    final width = TextPainter.computeWidth(
+      text: TextSpan(
+        text: label,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+    if (width > labelWidth) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: FluxSpacing.small,
+        children: [title, child],
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        SizedBox(
-          width: 68,
-          child: Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
+        SizedBox(width: labelWidth, child: title),
         const SizedBox(width: 10),
         Expanded(child: child),
       ],
@@ -412,7 +403,7 @@ class _PaperSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final selectedAccent = context.emphasis.selected;
     final previewColor = ReaderPalette.previewColorOf(
       paperTheme,
@@ -425,7 +416,7 @@ class _PaperSwatch extends StatelessWidget {
     };
 
     Widget swatchBody = Container(
-      height: 40,
+      constraints: const BoxConstraints(minHeight: 40),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: paperTheme == ReaderPaperTheme.paper ? null : previewColor,
@@ -445,11 +436,14 @@ class _PaperSwatch extends StatelessWidget {
             AppIcon(AppIcons.check, size: 15, color: selectedAccent),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: swatchInk,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: swatchInk,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
             ),
           ),
         ],
@@ -468,10 +462,10 @@ class _PaperSwatch extends StatelessWidget {
       );
     }
 
-    return M3eElasticPress(
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
+    return FluxElasticPress(
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
+        child: FluxPressable(
           borderRadius: context.shapes.borderRadius(10),
           onTap: onTap,
           child: swatchBody,

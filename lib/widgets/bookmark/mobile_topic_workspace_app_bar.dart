@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 class MobileTopicWorkspaceAppBar extends StatelessWidget
@@ -12,6 +13,7 @@ class MobileTopicWorkspaceAppBar extends StatelessWidget
     this.actions = const <Widget>[],
     this.backButtonKey,
     this.closeButtonKey,
+    this.toolbarBuilder,
     this.backgroundColor,
     this.elevation,
     this.scrolledUnderElevation,
@@ -25,6 +27,7 @@ class MobileTopicWorkspaceAppBar extends StatelessWidget
   final List<Widget> actions;
   final Key? backButtonKey;
   final Key? closeButtonKey;
+  final Widget Function(BuildContext context, Widget toolbar)? toolbarBuilder;
   final Color? backgroundColor;
   final double? elevation;
   final double? scrolledUnderElevation;
@@ -32,37 +35,36 @@ class MobileTopicWorkspaceAppBar extends StatelessWidget
   final Color? surfaceTintColor;
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize => const Size.fromHeight(FluxPageBar.standardHeight);
 
   @override
   Widget build(BuildContext context) {
-    return AppBar(
+    return FluxPageBar(
       automaticallyImplyLeading: false,
-      titleSpacing: 0,
-      leadingWidth: 0,
+      toolbarBuilder: toolbarBuilder,
+      centerTitle: false,
+      leadingWidth: 2 * FluxTheme.of(context).density.minTarget,
       backgroundColor: backgroundColor,
       elevation: elevation,
       scrolledUnderElevation: scrolledUnderElevation,
       shadowColor: shadowColor,
       surfaceTintColor: surfaceTintColor,
-      title: Row(
+      title: title,
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
+          FluxIconButton(
             key: backButtonKey,
-            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            label: ControlLocalizations.of(context).backButtonTooltip,
             onPressed: onBack,
-            visualDensity: VisualDensity.compact,
-            icon: AppIcon(AppIcons.back, size: 20),
+            icon: AppIcon(AppIcons.back),
           ),
-          IconButton(
+          FluxIconButton(
             key: closeButtonKey,
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            label: ControlLocalizations.of(context).closeButtonTooltip,
             onPressed: onClose,
-            visualDensity: VisualDensity.compact,
-            icon: AppIcon(AppIcons.close, size: 20),
+            icon: AppIcon(AppIcons.close),
           ),
-          const SizedBox(width: 4),
-          Expanded(child: title),
         ],
       ),
       actions: actions,
@@ -90,13 +92,12 @@ class MobileWorkspaceCountButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final disabled = count == 0;
-    final textTheme = Theme.of(context).textTheme;
-    return IconButton(
-      tooltip: tooltip,
+    final textTheme = FluxTheme.of(context).textTheme;
+    return FluxIconButton(
+      label: tooltip,
       onPressed: disabled ? null : onPressed,
-      visualDensity: VisualDensity.compact,
       icon: DecoratedBox(
         key: badgeKey,
         decoration: ShapeDecoration(

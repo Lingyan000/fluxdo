@@ -7,13 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yaml/yaml.dart';
 
 const _foundations = ['flux_ui', 'app_icons'];
-const _forbidden = {
-  'material_ui',
-  'cupertino_ui',
-  'fluxdo',
-  'common_ui',
-  'm3e_ui',
-};
+const _forbidden = {'material_ui', 'cupertino_ui', 'fluxdo', 'common_ui'};
 
 Iterable<String> _forbiddenImports(File file, Directory lib) sync* {
   final parsed = parseString(content: file.readAsStringSync());
@@ -59,6 +53,11 @@ void main() {
         package['name'] as String: (package['dependencies'] as List)
             .cast<String>(),
     };
+    expect(
+      dependencies['flux_ui'],
+      ['flutter'],
+      reason: '基础组件只依赖 Flutter。第三方 UI 和宿主主题的适配留在使用方。',
+    );
     final violations = <String>[];
     for (final name in _foundations) {
       final spec = loadYaml(

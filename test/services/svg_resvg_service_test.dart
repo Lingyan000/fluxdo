@@ -1,10 +1,12 @@
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/svg_resvg_service.dart';
 import 'package:fluxdo/widgets/content/svg_view.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -163,8 +165,8 @@ void main() {
           '<rect width="100" height="50" fill="#2196f3" filter="url(#b)"/></svg>';
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: SizedBox(
               width: 200,
               height: 100,
@@ -193,8 +195,8 @@ void main() {
       SvgResvgService.debugForceFallback = true;
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: SizedBox(
               width: 200,
               height: 100,
@@ -208,11 +210,7 @@ void main() {
           ),
         ),
       );
-      for (
-        var i = 0;
-        i < 100 && scalableImage().evaluate().isEmpty;
-        i++
-      ) {
+      for (var i = 0; i < 100 && scalableImage().evaluate().isEmpty; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
@@ -230,8 +228,8 @@ void main() {
           '<rect width="1600" height="1400" fill="#1e88e5" filter="url(#b)"/></svg>';
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        const AppWindow(
+          home: FluxScaffold(
             body: SingleChildScrollView(
               child: SizedBox(
                 width: 360,

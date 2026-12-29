@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,17 +12,16 @@ import 'package:fluxdo/services/network/doh/ech_dns_policy.dart';
 
 Widget host(Widget child, {bool dark = false, double scale = 1}) =>
     TranslationProvider(
-      child: MaterialApp(
-        theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
+      child: AppWindow(
+        theme: FluxThemeData.standard(brightness: dark ? Brightness.dark : Brightness.light),
         locale: const Locale('zh'),
         supportedLocales: AppLocaleUtils.supportedLocales,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
-        home: Scaffold(body: child),
+        home: FluxScaffold(body: child),
       ),
     );
 
@@ -32,7 +34,7 @@ void main() {
           builder: (context, setState) {
             return EchSettingsCard(
               policy: policy,
-              serverSelector: const ListTile(title: Text('ECH 配置服务器')),
+              serverSelector: const FluxListRow(title: Text('ECH 配置服务器')),
               onChanged: (value) => setState(() => policy = value),
             );
           },
@@ -63,7 +65,7 @@ void main() {
           StatefulBuilder(
             builder: (context, setState) => EchSettingsCard(
               policy: policy,
-              serverSelector: const ListTile(title: Text('ECH 配置服务器')),
+              serverSelector: const FluxListRow(title: Text('ECH 配置服务器')),
               onChanged: (value) => setState(() => policy = value),
             ),
           ),
@@ -72,19 +74,23 @@ void main() {
     );
     await tester.tap(find.text('适用域名'));
     await tester.pumpAndSettle();
+    // 可拖动面板的底部操作栏固定，先把列表里的添加按钮滚入可点击区域。
+    await tester.ensureVisible(find.text('添加'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'example.com');
-    await tester.tap(find.widgetWithText(FilledButton, '保存').last);
+    await tester.enterText(find.byType(FluxTextFormField), 'example.com');
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存').last);
     await tester.pumpAndSettle();
     expect(policy.customDomains, isEmpty);
     await tester.ensureVisible(find.text('example.com'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('example.com'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'images.example.net');
-    await tester.tap(find.widgetWithText(FilledButton, '保存').last);
+    await tester.enterText(find.byType(FluxTextFormField), 'images.example.net');
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
     await tester.pumpAndSettle();
     expect(policy.customDomains, ['images.example.net']);
     expect(find.byType(EchDomainsEditor), findsNothing);
@@ -99,6 +105,7 @@ void main() {
         matching: find.byType(Scrollable),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('删除'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
@@ -118,16 +125,26 @@ void main() {
     );
     expect(find.text('linux.do'), findsOneWidget);
     expect(find.text('ldstatic.com'), findsOneWidget);
+    final l10n = tester.element(find.byType(EchDomainsEditor)).l10n;
+    final start = tester.getTopLeft(find.text('linux.do')).dx;
+    for (final label in [
+      l10n.dohDetail_builtinDomains,
+      l10n.dohDetail_echDomainsHint,
+      l10n.dohDetail_customDomains,
+      'example.com',
+    ]) {
+      expect(tester.getTopLeft(find.text(label)).dx, start, reason: label);
+    }
     expect(find.byTooltip('删除'), findsOneWidget);
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled)).onPressed,
       isNull,
     );
     await tester.tap(find.byTooltip('删除'));
     await tester.pumpAndSettle();
     expect(saved, isNull);
     expect(find.text('example.com'), findsNothing);
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
     expect(saved, isEmpty);
   });
 
@@ -136,9 +153,10 @@ void main() {
     await tester.pumpWidget(
       host(
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
-              saved = await showDialog<String>(
+              saved = await showInteractionDialog<String>(
                 context: context,
                 builder: (_) => const EchDomainDialog(
                   existingDomains: ['linux.do', 'example.com'],
@@ -152,16 +170,16 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'https://example.com');
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.enterText(find.byType(FluxTextFormField), 'https://example.com');
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
     await tester.pumpAndSettle();
     expect(find.textContaining('请输入有效域名'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField), 'cdn.linux.do');
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.enterText(find.byType(FluxTextFormField), 'cdn.linux.do');
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
     await tester.pumpAndSettle();
     expect(find.text('该域名已被现有规则覆盖'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField), ' CDN.Example.NET. ');
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.enterText(find.byType(FluxTextFormField), ' CDN.Example.NET. ');
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
     await tester.pumpAndSettle();
     expect(saved, 'cdn.example.net');
   });
@@ -187,7 +205,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final save = find.widgetWithText(FilledButton, '保存');
+        final save = findFluxButton(FluxButtonVariant.filled, '保存');
         expect(tester.getRect(save).bottom, lessThanOrEqualTo(size.height));
         await tester.pumpWidget(
           host(
@@ -195,7 +213,7 @@ void main() {
               children: [
                 EchSettingsCard(
                   policy: const EchDnsPolicy(customDomains: ['example.com']),
-                  serverSelector: const ListTile(title: Text('ECH 配置服务器')),
+                  serverSelector: const FluxListRow(title: Text('ECH 配置服务器')),
                   onChanged: (_) {},
                 ),
               ],

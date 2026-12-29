@@ -27,7 +27,7 @@ Future<void> _createThemeFrom(
   final state = ref.read(themeProvider);
   final resolved = ThemeResolver.resolve(
     spec: base,
-    mode: ThemeMode.system,
+    mode: FluxThemeMode.system,
     black: false,
     seed: state.effectiveSeedColor,
     variant: state.schemeVariant,
@@ -91,7 +91,7 @@ Future<void> _showThemeActions(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (isCustom)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.compose),
                 title: Text(l10n.common_edit),
                 onTap: () {
@@ -99,7 +99,7 @@ Future<void> _showThemeActions(
                   _openThemeEditor(context, spec);
                 },
               ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.copy),
               title: Text(l10n.appearance_customThemeDuplicate),
               onTap: () {
@@ -108,7 +108,7 @@ Future<void> _showThemeActions(
               },
             ),
             if (isCustom) ...[
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.share),
                 title: Text(l10n.appearance_customThemeCopyCode),
                 onTap: () async {
@@ -121,29 +121,30 @@ Future<void> _showThemeActions(
                   );
                 },
               ),
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(
                   AppIcons.trash,
-                  color: Theme.of(context).colorScheme.error,
+                  color: FluxTheme.of(context).colorScheme.error,
                 ),
                 title: Text(l10n.common_delete),
                 onTap: () async {
                   close();
                   final confirmed = await showAppDialog<bool>(
                     context: context,
-                    builder: (dialogContext) => AlertDialog(
+                    builder: (dialogContext) => FluxAlertDialog(
                       content: Text(
                         l10n.appearance_customThemeDeleteConfirm(
                           _themeName(context, spec),
                         ),
                       ),
                       actions: [
-                        TextButton(
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: () =>
                               Navigator.of(dialogContext).pop(false),
                           child: Text(l10n.common_cancel),
                         ),
-                        FilledButton(
+                        FluxButton(
                           onPressed: () =>
                               Navigator.of(dialogContext).pop(true),
                           child: Text(l10n.common_delete),
@@ -187,7 +188,7 @@ class _CustomThemeEditorPageState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _side ??= Theme.of(context).brightness;
+    _side ??= FluxTheme.of(context).brightness;
   }
 
   @override
@@ -227,25 +228,24 @@ class _CustomThemeEditorPageState
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final cs = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final cs = FluxTheme.of(context).colorScheme;
+    final textTheme = FluxTheme.of(context).textTheme;
     final resolved = ThemeResolver.resolve(
       spec: _spec,
-      mode: ThemeMode.system,
+      mode: FluxThemeMode.system,
       black: false,
-      seed: Colors.blue,
-      variant: DynamicSchemeVariant.tonalSpot,
+      seed: FluxSwatches.blue,
+      variant: SeedVariant.tonalSpot,
     );
     final scheme = side == Brightness.light ? resolved.light : resolved.dark;
     final palette = _palette;
     final style = _spec.style;
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final groupGap = SettingsPresentation.groupGapOf(context);
 
     Widget sectionTitle(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-      child: Text(
-        text,
-        style: textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
-      ),
+      padding: EdgeInsets.only(top: groupGap, bottom: 8),
+      child: SettingsSectionHeader(title: text),
     );
 
     Widget colorRow(
@@ -253,7 +253,7 @@ class _CustomThemeEditorPageState
       Color color,
       void Function(Color) apply, {
       bool adjusted = false,
-    }) => ListTile(
+    }) => FluxListRow(
       leading: _ColorDot(color: color),
       title: Text(label),
       subtitle: Text(
@@ -266,56 +266,38 @@ class _CustomThemeEditorPageState
       onTap: () => _pick(color, apply),
     );
 
-    // 界面风格的一项：标题 + 联排选项。选项取枚举的全部取值，文案用
-    // 穷尽的 switch 给出，新增取值时编译器会要求补上
-    Widget styleChoice<T>(
+    Widget styleChoice<T extends Enum>(
       String label,
       List<T> values,
       String Function(T value) name,
       T selected,
       ThemeStyle Function(T value) apply,
-    ) => Padding(
-      // 可横滑的按钮组四周自带 8 的留白，这里补到与其他分区同样的 16 边距
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(label, style: textTheme.bodyMedium),
-          ),
-          M3eButtonGroup<T>(
-            scrollable: true,
-            items: [
-              for (final value in values)
-                M3eButtonGroupItem(value: value, label: Text(name(value))),
-            ],
-            selected: selected,
-            onSelected: (value) => _setStyle(apply(value)),
-          ),
-        ],
-      ),
+    ) => _StyleChoice<T>(
+      label: label,
+      values: values,
+      name: name,
+      selected: selected,
+      scheme: scheme,
+      shapes: _spec.shape.shapes,
+      onSelected: (value) => _setStyle(apply(value)),
     );
 
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: l10n.appearance_themeEditorTitle,
-        actions: [
-          TextButton(onPressed: _save, child: Text(l10n.common_save)),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
+    return SettingsScaffold(
+      title: l10n.appearance_themeEditorTitle,
+      actions: [
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          onPressed: _save,
+          child: Text(l10n.common_save),
+        ),
+      ],
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 32),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: TextField(
-              controller: _name,
-              decoration: InputDecoration(
-                labelText: l10n.appearance_customThemeName,
-              ),
+          FluxTextField(
+            controller: _name,
+            decoration: FluxInputDecoration(
+              labelText: l10n.appearance_customThemeName,
             ),
           ),
           const SizedBox(height: 16),
@@ -335,51 +317,50 @@ class _CustomThemeEditorPageState
             ),
           ),
           const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: M3eButtonGroup<Brightness>(
-              items: [
-                M3eButtonGroupItem(
-                  value: Brightness.light,
-                  icon: AppIcon(AppIcons.lightMode),
-                  label: Text(l10n.appearance_modeLight),
-                ),
-                M3eButtonGroupItem(
-                  value: Brightness.dark,
-                  icon: AppIcon(AppIcons.darkMode),
-                  label: Text(l10n.appearance_modeDark),
-                ),
-              ],
-              selected: side,
-              onSelected: (value) => setState(() => _side = value),
-            ),
+          FluxSegmentedControl<Brightness>(
+            items: [
+              FluxSegment(
+                value: Brightness.light,
+                label: l10n.appearance_modeLight,
+              ),
+              FluxSegment(
+                value: Brightness.dark,
+                label: l10n.appearance_modeDark,
+              ),
+            ],
+            selected: side,
+            onSelected: (value) => setState(() => _side = value),
           ),
           sectionTitle(l10n.appearance_themeEditorBase),
-          colorRow(
-            l10n.appearance_themeEditorBg,
-            palette.bg,
-            (c) => _setPalette(palette.copyWith(bg: c)),
-          ),
-          colorRow(
-            l10n.appearance_themeEditorFg,
-            palette.fg,
-            (c) => _setPalette(palette.copyWith(fg: c)),
-            adjusted: scheme.onSurface != palette.fg,
-          ),
-          colorRow(
-            l10n.appearance_themeEditorFgMuted,
-            palette.fgMuted,
-            (c) => _setPalette(palette.copyWith(fgMuted: c)),
-            adjusted: scheme.onSurfaceVariant != palette.fgMuted,
-          ),
-          colorRow(
-            l10n.appearance_themeEditorBorder,
-            palette.border,
-            (c) => _setPalette(palette.copyWith(border: c)),
+          FluxListGroup(
+            children: [
+              colorRow(
+                l10n.appearance_themeEditorBg,
+                palette.bg,
+                (c) => _setPalette(palette.copyWith(bg: c)),
+              ),
+              colorRow(
+                l10n.appearance_themeEditorFg,
+                palette.fg,
+                (c) => _setPalette(palette.copyWith(fg: c)),
+                adjusted: scheme.onSurface != palette.fg,
+              ),
+              colorRow(
+                l10n.appearance_themeEditorFgMuted,
+                palette.fgMuted,
+                (c) => _setPalette(palette.copyWith(fgMuted: c)),
+                adjusted: scheme.onSurfaceVariant != palette.fgMuted,
+              ),
+              colorRow(
+                l10n.appearance_themeEditorBorder,
+                palette.border,
+                (c) => _setPalette(palette.copyWith(border: c)),
+              ),
+            ],
           ),
           sectionTitle(l10n.appearance_themeEditorHues),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: FluxSpacing.medium),
             child: Wrap(
               spacing: 12,
               runSpacing: 12,
@@ -408,14 +389,9 @@ class _CustomThemeEditorPageState
           ),
           sectionTitle(l10n.appearance_themeAccent),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              l10n.appearance_themeEditorAccentHint,
-              style: textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            padding: const EdgeInsets.symmetric(
+              horizontal: _AccentPanel._inset,
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Wrap(
               spacing: 12,
               runSpacing: 12,
@@ -452,7 +428,8 @@ class _CustomThemeEditorPageState
                       }),
                     ),
                   ),
-                IconButton.filledTonal(
+                FluxIconButton(
+                  variant: FluxButtonVariant.tonal,
                   onPressed: () => _pick(_spec.accents.first.of(side), (c) {
                     setState(() {
                       _spec = _spec.copyWith(
@@ -472,137 +449,147 @@ class _CustomThemeEditorPageState
               ],
             ),
           ),
+          if (_spec.accents.length > 1) ...[
+            const SizedBox(height: 6),
+            SettingsSectionNote(l10n.appearance_themeEditorAccentHint),
+          ],
           sectionTitle(l10n.appearance_shape),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: M3eButtonGroup<ShapePreset>(
-              items: [
-                M3eButtonGroupItem(
-                  value: ShapePreset.standard,
-                  label: Text(l10n.appearance_shapeStandard),
-                ),
-                M3eButtonGroupItem(
-                  value: ShapePreset.compact,
-                  label: Text(l10n.appearance_shapeCompact),
-                ),
-                M3eButtonGroupItem(
-                  value: ShapePreset.sharp,
-                  label: Text(l10n.appearance_shapeSharp),
-                ),
-              ],
-              selected: _spec.shape,
-              onSelected: (value) =>
-                  setState(() => _spec = _spec.copyWith(shape: value)),
-            ),
+          FluxSegmentedControl<ShapePreset>(
+            desktopAlignment: AlignmentDirectional.centerStart,
+            items: [
+              FluxSegment(
+                value: ShapePreset.standard,
+                label: l10n.appearance_shapeStandard,
+              ),
+              FluxSegment(
+                value: ShapePreset.compact,
+                label: l10n.appearance_shapeCompact,
+              ),
+              FluxSegment(
+                value: ShapePreset.sharp,
+                label: l10n.appearance_shapeSharp,
+              ),
+            ],
+            selected: _spec.shape,
+            onSelected: (value) =>
+                setState(() => _spec = _spec.copyWith(shape: value)),
           ),
           sectionTitle(l10n.appearance_themeEditorStyle),
-          styleChoice(
-            l10n.appearance_styleSurfaces,
-            SurfaceStyle.values,
-            (v) => switch (v) {
-              SurfaceStyle.filled => l10n.appearance_styleSurfacesFilled,
-              SurfaceStyle.outlined => l10n.appearance_styleSurfacesOutlined,
-              SurfaceStyle.flat => l10n.appearance_styleSurfacesFlat,
-              SurfaceStyle.raised => l10n.appearance_styleSurfacesRaised,
-            },
-            style.surfaces,
-            (v) => style.copyWith(surfaces: v),
+          FluxListGroup(
+            children: [
+              styleChoice(
+                l10n.appearance_styleSurfaces,
+                SurfaceStyle.values,
+                (v) => switch (v) {
+                  SurfaceStyle.filled => l10n.appearance_styleSurfacesFilled,
+                  SurfaceStyle.outlined =>
+                    l10n.appearance_styleSurfacesOutlined,
+                  SurfaceStyle.flat => l10n.appearance_styleSurfacesFlat,
+                  SurfaceStyle.raised => l10n.appearance_styleSurfacesRaised,
+                },
+                style.surfaces,
+                (v) => style.copyWith(surfaces: v),
+              ),
+              styleChoice(
+                l10n.appearance_styleDetail,
+                DetailStyle.values,
+                (v) => switch (v) {
+                  DetailStyle.plain => l10n.appearance_styleDetailPlain,
+                  DetailStyle.glaze => l10n.appearance_styleDetailGlaze,
+                  DetailStyle.dial => l10n.appearance_styleDetailDial,
+                  DetailStyle.overprint => l10n.appearance_styleDetailOverprint,
+                  DetailStyle.editorial => l10n.appearance_styleDetailEditorial,
+                },
+                style.detail,
+                (v) => style.copyWith(detail: v),
+              ),
+              styleChoice(
+                l10n.appearance_styleControls,
+                ControlStyle.values,
+                (v) => switch (v) {
+                  ControlStyle.accent => l10n.appearance_styleControlsAccent,
+                  ControlStyle.ink => l10n.appearance_styleControlsInk,
+                },
+                style.controls,
+                (v) => style.copyWith(controls: v),
+              ),
+              styleChoice(
+                l10n.appearance_styleNav,
+                NavIndicatorStyle.values,
+                (v) => switch (v) {
+                  NavIndicatorStyle.pill => l10n.appearance_styleNavPill,
+                  NavIndicatorStyle.bar => l10n.appearance_styleNavBar,
+                  NavIndicatorStyle.tint => l10n.appearance_styleNavTint,
+                },
+                style.navIndicator,
+                (v) => style.copyWith(navIndicator: v),
+              ),
+            ],
           ),
-          styleChoice(
-            l10n.appearance_styleDetail,
-            DetailStyle.values,
-            (v) => switch (v) {
-              DetailStyle.plain => l10n.appearance_styleDetailPlain,
-              DetailStyle.glaze => l10n.appearance_styleDetailGlaze,
-              DetailStyle.dial => l10n.appearance_styleDetailDial,
-              DetailStyle.overprint => l10n.appearance_styleDetailOverprint,
-              DetailStyle.editorial => l10n.appearance_styleDetailEditorial,
-            },
-            style.detail,
-            (v) => style.copyWith(detail: v),
+          SizedBox(height: groupGap),
+          FluxListGroup(
+            children: [
+              styleChoice(
+                l10n.appearance_styleInputs,
+                InputStyle.values,
+                (v) => switch (v) {
+                  InputStyle.filled => l10n.appearance_styleInputsFilled,
+                  InputStyle.outlined => l10n.appearance_styleInputsOutlined,
+                  InputStyle.underline => l10n.appearance_styleInputsUnderline,
+                },
+                style.inputs,
+                (v) => style.copyWith(inputs: v),
+              ),
+              styleChoice(
+                l10n.appearance_styleQuote,
+                QuoteStyle.values,
+                (v) => switch (v) {
+                  QuoteStyle.card => l10n.appearance_styleQuoteCard,
+                  QuoteStyle.bar => l10n.appearance_styleQuoteBar,
+                },
+                style.quote,
+                (v) => style.copyWith(quote: v),
+              ),
+              styleChoice(
+                l10n.appearance_styleDataColors,
+                DataColorStyle.values,
+                (v) => switch (v) {
+                  DataColorStyle.vivid => l10n.appearance_styleDataColorsVivid,
+                  DataColorStyle.harmonized =>
+                    l10n.appearance_styleDataColorsHarmonized,
+                  DataColorStyle.muted => l10n.appearance_styleDataColorsMuted,
+                  DataColorStyle.mono => l10n.appearance_styleDataColorsMono,
+                },
+                style.dataColors,
+                (v) => style.copyWith(dataColors: v),
+              ),
+            ],
           ),
-          styleChoice(
-            l10n.appearance_styleControls,
-            ControlStyle.values,
-            (v) => switch (v) {
-              ControlStyle.accent => l10n.appearance_styleControlsAccent,
-              ControlStyle.ink => l10n.appearance_styleControlsInk,
-            },
-            style.controls,
-            (v) => style.copyWith(controls: v),
-          ),
-          styleChoice(
-            l10n.appearance_styleNav,
-            NavIndicatorStyle.values,
-            (v) => switch (v) {
-              NavIndicatorStyle.pill => l10n.appearance_styleNavPill,
-              NavIndicatorStyle.bar => l10n.appearance_styleNavBar,
-              NavIndicatorStyle.tint => l10n.appearance_styleNavTint,
-            },
-            style.navIndicator,
-            (v) => style.copyWith(navIndicator: v),
-          ),
-          styleChoice(
-            l10n.appearance_styleInputs,
-            InputStyle.values,
-            (v) => switch (v) {
-              InputStyle.filled => l10n.appearance_styleInputsFilled,
-              InputStyle.outlined => l10n.appearance_styleInputsOutlined,
-              InputStyle.underline => l10n.appearance_styleInputsUnderline,
-            },
-            style.inputs,
-            (v) => style.copyWith(inputs: v),
-          ),
-          styleChoice(
-            l10n.appearance_styleQuote,
-            QuoteStyle.values,
-            (v) => switch (v) {
-              QuoteStyle.card => l10n.appearance_styleQuoteCard,
-              QuoteStyle.bar => l10n.appearance_styleQuoteBar,
-            },
-            style.quote,
-            (v) => style.copyWith(quote: v),
-          ),
-          styleChoice(
-            l10n.appearance_styleDataColors,
-            DataColorStyle.values,
-            (v) => switch (v) {
-              DataColorStyle.vivid => l10n.appearance_styleDataColorsVivid,
-              DataColorStyle.harmonized =>
-                l10n.appearance_styleDataColorsHarmonized,
-              DataColorStyle.muted => l10n.appearance_styleDataColorsMuted,
-              DataColorStyle.mono => l10n.appearance_styleDataColorsMono,
-            },
-            style.dataColors,
-            (v) => style.copyWith(dataColors: v),
-          ),
-          styleChoice(
-            l10n.appearance_styleGlass,
-            GlassStyle.values,
-            (v) => switch (v) {
-              GlassStyle.optical => l10n.appearance_glassFull,
-              GlassStyle.frosted => l10n.appearance_glassBasic,
-            },
-            style.glass,
-            (v) => style.copyWith(glass: v),
-          ),
-          M3eSwitchListTile(
-            title: Text(l10n.appearance_styleShadows),
-            value: style.shadows,
-            onChanged: (v) => _setStyle(style.copyWith(shadows: v)),
-          ),
-          styleChoice(
-            l10n.appearance_stylePageTexture,
-            TextureStyle.values,
-            (v) => switch (v) {
-              TextureStyle.none => l10n.appearance_styleTextureNone,
-              TextureStyle.paper => l10n.appearance_styleTexture,
-              TextureStyle.grain => l10n.appearance_styleTextureGrain,
-              TextureStyle.galaxy => l10n.appearance_styleTextureGalaxy,
-              TextureStyle.cumulus => l10n.appearance_styleTextureCumulus,
-            },
-            style.texture,
-            (v) => style.copyWith(texture: v),
+          SizedBox(height: groupGap),
+          FluxListGroup(
+            children: [
+              FluxSwitchRow(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: FluxSpacing.medium,
+                ),
+                title: Text(l10n.appearance_styleShadows),
+                value: style.shadows,
+                onChanged: (v) => _setStyle(style.copyWith(shadows: v)),
+              ),
+              styleChoice(
+                l10n.appearance_stylePageTexture,
+                TextureStyle.values,
+                (v) => switch (v) {
+                  TextureStyle.none => l10n.appearance_styleTextureNone,
+                  TextureStyle.paper => l10n.appearance_styleTexture,
+                  TextureStyle.grain => l10n.appearance_styleTextureGrain,
+                  TextureStyle.galaxy => l10n.appearance_styleTextureGalaxy,
+                  TextureStyle.cumulus => l10n.appearance_styleTextureCumulus,
+                },
+                style.texture,
+                (v) => style.copyWith(texture: v),
+              ),
+            ],
           ),
         ],
       ),
@@ -623,7 +610,9 @@ class _ColorDot extends StatelessWidget {
     decoration: BoxDecoration(
       color: color,
       shape: BoxShape.circle,
-      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      border: Border.all(
+        color: FluxTheme.of(context).colorScheme.outlineVariant,
+      ),
     ),
   );
 }
@@ -636,7 +625,7 @@ class _NewThemeCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final label = context.l10n.appearance_customThemeNew;
     return SizedBox(
       width: width,
@@ -644,6 +633,7 @@ class _NewThemeCard extends ConsumerWidget {
         button: true,
         label: label,
         child: _AppearancePressSurface(
+          cardPress: true,
           shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(21),
           ),
@@ -676,7 +666,7 @@ class _NewThemeCard extends ConsumerWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelMedium
+                style: FluxTheme.of(context).textTheme.labelMedium
                     ?.copyWith(color: cs.onSurfaceVariant),
               ),
             ],

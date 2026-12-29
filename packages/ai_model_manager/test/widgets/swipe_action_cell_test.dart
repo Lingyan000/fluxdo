@@ -1,10 +1,12 @@
 import 'dart:ui' show GestureSettings;
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,20 +22,20 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [aiSharedPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          theme: ThemeData(extensions: [shapes]),
-          home: Scaffold(
+        child: AppWindow(
+          theme: FluxThemeData.standard(extensions: [shapes]),
+          home: FluxScaffold(
             body: SwipeActionCell(
               enableLongPressMenu: enableLongPressMenu,
               trailingActions: [
                 SwipeAction(
-                  icon: Icons.delete_outline,
-                  color: Colors.red,
+                  icon: Symbols.delete_outline,
+                  color: FluxSwatches.red,
                   label: '删除',
                   onPressed: () {},
                 ),
               ],
-              child: const ListTile(
+              child: const FluxListRow(
                 title: Text('供应商'),
               ),
             ),
@@ -72,9 +74,9 @@ void main() {
             matching: find.byType(ClipRSuperellipse))
         .first);
     expect(clip.borderRadius, shapes.borderRadius(16));
-    final card = tester.widget<Material>(find
+    final card = tester.widget<FluxSurface>(find
         .descendant(
-            of: find.byType(SwipeActionCell), matching: find.byType(Material))
+            of: find.byType(SwipeActionCell), matching: find.byType(FluxSurface))
         .first);
     expect((card.shape as RoundedSuperellipseBorder).borderRadius,
         clip.borderRadius);
@@ -102,8 +104,8 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [aiSharedPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: RawGestureDetector(
               gestures: {
                 DirectionalHorizontalDragGestureRecognizer:
@@ -133,13 +135,13 @@ void main() {
                     key: ValueKey('cell-$index'),
                     trailingActions: [
                       SwipeAction(
-                        icon: Icons.delete_outline,
-                        color: Colors.red,
+                        icon: Symbols.delete_outline,
+                        color: FluxSwatches.red,
                         label: '删除',
                         onPressed: () {},
                       ),
                     ],
-                    child: ListTile(title: Text('条目 $index')),
+                    child: FluxListRow(title: Text('条目 $index')),
                   ),
                 ),
               ),
@@ -202,18 +204,18 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [aiSharedPreferencesProvider.overrideWithValue(prefs)],
-          child: MaterialApp(
-            home: Scaffold(
+          child: AppWindow(
+            home: FluxScaffold(
               body: SwipeActionCell(
                 trailingActions: [
                   SwipeAction(
-                    icon: Icons.delete_outline,
-                    color: Colors.red,
+                    icon: Symbols.delete_outline,
+                    color: FluxSwatches.red,
                     label: '删除',
                     onPressed: onDelete,
                   ),
                 ],
-                child: const ListTile(title: Text('供应商卡片')),
+                child: const FluxListRow(title: Text('供应商卡片')),
               ),
             ),
           ),

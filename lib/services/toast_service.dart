@@ -1,19 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'local_notification_service.dart';
 
 /// Toast 类型
 enum ToastType { success, error, info }
 
-/// 徽章与配色语义；download 只由下载句柄使用，完成时原位切到 success
+/// 下载仅由进度句柄使用，结束时在原位置切换为结果。
 enum _ToastKind { success, error, info, download }
 
 @immutable
@@ -45,89 +43,79 @@ _ToastKind _kindOf(ToastType type) => switch (type) {
   ToastType.info => _ToastKind.info,
 };
 
-/// 挂在 Overlay 上的一次 Toast。下载完成时只替换 [data]，外壳、位置和
-/// 入场状态都不动，才能表现为"原位变身"而不是先收起再弹出一个新的。
+/// 每个位置只挂一条提示。换文案不打断外壳的入场，旧计时器随之失效。
 class _ToastSession {
-  _ToastSession(_ToastData data, {this.isProgress = false})
-    : data = ValueNotifier(data);
+  _ToastSession(this.data);
 
-  final ValueNotifier<_ToastData> data;
-  final progress = ValueNotifier<double>(-1.0); // -1 = 不确定进度
-
-  /// 轻脉冲计数：同一件事重复触发时，给徽章一次"又生效了"的反馈
-  final pulseTick = ValueNotifier<int>(0);
-
-  /// 来自下载/同步这类带进度的提示：长期占住主槽位，普通提示不顶掉它，
-  /// 而是下移让位（见 ToastService._stacked）
-  final bool isProgress;
-
-  OverlayEntry? _entry;
-  AnimationController? _controller;
+  _ToastData data;
+  final percent = ValueNotifier<int?>(null);
+  AnimationController? visibility;
   Timer? _timer;
-  bool _closed = false; // 逻辑关闭：不再接受进度与文案更新
-  bool _released = false; // 资源已释放：收尾可能被打断，必须幂等
-
-  bool get isClosed => _closed;
+  bool isClosed = false;
+  bool _timedOut = false;
+  bool _released = false;
 
   void scheduleDismiss(Duration duration) {
     _timer?.cancel();
-    _timer = Timer(duration, () => close(animate: true));
+    _timer = Timer(duration, () {
+      _timedOut = true;
+      close();
+    });
   }
 
-  /// 同一件事又发生了一次：不重播入场，只让徽章弹一下
-  void pulse() {
-    if (!_closed) pulseTick.value++;
+  // 自动退场尚未结束时沿用可见表面。手动关闭或已执行的操作不能复活。
+  bool resumeNotice() {
+    if (!isClosed) return true;
+    final controller = visibility;
+    if (!_timedOut || controller == null || _released) return false;
+    _timedOut = false;
+    isClosed = false;
+    controller.animateTo(
+      1,
+      duration: FluxMotion.controlDuration * (1 - controller.value),
+      curve: FluxMotion.controlCurve,
+    );
+    return true;
   }
 
-  void close({required bool animate}) {
-    if (_closed) return;
-    _closed = true;
-    _timer?.cancel();
-    _timer = null;
-    final controller = _controller;
-    final entry = _entry;
-
-    // 退场直接倒放入场：文字先淡出，胶囊收回圆点，最后消失。
-    // 倒放期间 entry 还留在 Overlay 上，此刻若插入新 Toast，两条会同时可见，
-    // 所以要登记成 outgoing，由下一次 _present 提前收尾。
-    if (animate && controller != null && entry != null) {
-      ToastService._outgoing.add(this);
-      controller.reverse().whenCompleteOrCancel(_release);
-    } else {
-      // 这里不能先清 _entry：_release 还要靠它把 entry 从 Overlay 摘掉
-      _release();
+  void update(_ToastData next) {
+    if (isClosed) return;
+    final previous = data;
+    data = next;
+    if (previous.kind != next.kind ||
+        previous.message != next.message ||
+        previous.actionLabel != next.actionLabel ||
+        (previous.onAction == null) != (next.onAction == null)) {
+      ToastService._entry?.markNeedsBuild();
     }
   }
 
-  /// 幂等收尾：倒放正常结束、或被新 Toast 提前打断，都走这里。
-  void _release() {
-    if (_released) return;
-    _released = true;
-    ToastService._outgoing.remove(this);
-    // 仍在倒放时 Ticker 是 active，直接卸树会在 dispose 中断言失败
-    _controller?.stop();
-    _controller = null;
-    _entry?.remove();
-    _entry = null;
-    // 释放放在移除 entry 之后：State 卸载要等下一帧，期间 build 仍会读值
-    data.dispose();
-    progress.dispose();
-    pulseTick.dispose();
-    ToastService._onSessionReleased(this);
+  void close() {
+    if (isClosed) return;
+    isClosed = true;
+    _timer?.cancel();
+    final controller = visibility;
+    if (controller == null || controller.isDismissed) {
+      release();
+      return;
+    }
+    controller
+        .animateBack(
+          0,
+          duration: const Duration(milliseconds: 160) * controller.value,
+          curve: Curves.easeInCubic,
+        )
+        .then((_) => release());
   }
 
-  /// 视图被卸载：entry 与 controller 已随视图一起消失，此时再 stop/remove
-  /// 只会打到已 dispose 的对象。整棵树被替换（登出、换 navigator）时，
-  /// 收尾回调会晚于卸载到达，必须靠这里先标记掉。
-  void _onViewDisposed() {
-    _closed = true;
+  void release({bool unmounted = false}) {
+    if (_released) return;
     _released = true;
+    isClosed = true;
     _timer?.cancel();
-    _timer = null;
-    _controller = null;
-    _entry = null;
-    ToastService._outgoing.remove(this);
-    ToastService._onSessionReleased(this);
+    visibility = null;
+    percent.dispose();
+    ToastService._remove(this, unmounted: unmounted);
   }
 }
 
@@ -137,19 +125,24 @@ class DownloadToastHandle {
 
   final _ToastSession? _session;
   bool _finished = false;
+  bool _completed = false;
 
   bool get isActive => !_finished && _session != null && !_session.isClosed;
 
   /// 更新下载进度（0.0~1.0，-1 为不确定进度）
   void updateProgress(double value) {
-    if (isActive) _session!.progress.value = value;
+    // 百分比不变时无需刷新，避免每个网络分块都重绘提示。
+    if (!isActive) return;
+    _session!.percent.value = !value.isFinite || value < 0
+        ? null
+        : (value.clamp(0.0, 1.0) * 100).floor();
   }
 
   /// 更新显示的文件名（HEAD 请求获取到更好的文件名时调用）
   void updateFileName(String name) {
     if (!isActive) return;
-    final data = _session!.data;
-    data.value = data.value.withMessage(name);
+    final session = _session!;
+    session.update(session.data.withMessage(name));
   }
 
   /// 在原位置变成结果提示：默认成功，失败传 [ToastType.error] 原位变色。
@@ -162,9 +155,11 @@ class DownloadToastHandle {
     String? actionLabel,
     VoidCallback? onAction,
   }) {
+    if (_completed) return;
+    _completed = true;
     final effective = duration ?? ToastService._defaultDuration(type);
     if (!isActive) {
-      _detach();
+      _finished = true;
       ToastService.show(
         message,
         type: type,
@@ -175,12 +170,14 @@ class DownloadToastHandle {
       return;
     }
     final session = _session!;
-    _detach();
-    session.data.value = _ToastData(
-      kind: _kindOf(type),
-      message: message,
-      actionLabel: actionLabel,
-      onAction: onAction,
+    _finished = true;
+    session.update(
+      _ToastData(
+        kind: _kindOf(type),
+        message: message,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      ),
     );
     session.scheduleDismiss(effective);
   }
@@ -188,39 +185,22 @@ class DownloadToastHandle {
   /// 关闭 Toast
   void dismiss() {
     if (_finished) return;
-    _detach();
-    _session?.close(animate: true);
-  }
-
-  void _detach() {
     _finished = true;
-    if (identical(ToastService._downloadHandle, this)) {
-      ToastService._downloadHandle = null;
-    }
+    _session?.close();
   }
 }
 
-/// 全局 Toast 服务（基于 Overlay，显示在屏幕顶部）
-///
-/// 两个槽位：主槽位放下载/同步这类带进度的提示，或一条普通提示。进度提示
-/// 占着主槽位时，普通提示落到次槽位（顶部下方一点），互不打断；进度提示
-/// 收尾后，次槽位的那条会升上来接替主槽位。
+/// 全局顶部提示。下载和普通消息各占一行，共用一个浮层。
+/// 上一行的实际高度决定下一行的位置，绘制与命中区域始终一致。
 class ToastService {
-  static _ToastSession? _current; // 主槽位
-  static _ToastSession? _stacked; // 次槽位：让位中的普通提示
-  /// 正在播退场动画的 Toast：新的出现前必须先把它收掉，否则同屏两条
-  static final List<_ToastSession> _outgoing = [];
-  static DownloadToastHandle? _downloadHandle;
+  static _ToastSession? _progress;
+  static _ToastSession? _notice;
+  static OverlayEntry? _entry;
 
-  /// 主槽位是否被带进度的提示占着：普通提示据此下移让位
-  static final ValueNotifier<bool> _progressOnTop = ValueNotifier<bool>(false);
-
-  /// 错误提示默认停留更久，够看清出了什么问题
   static Duration _defaultDuration(ToastType type) => type == ToastType.error
       ? const Duration(seconds: 5)
       : const Duration(seconds: 3);
 
-  /// 显示 Toast
   static void show(
     String message, {
     ToastType type = ToastType.info,
@@ -234,325 +214,71 @@ class ToastService {
       actionLabel: actionLabel,
       onAction: onAction,
     );
-    final effective = duration ?? _defaultDuration(type);
-
-    // 同一件事重复触发（连点复制、连续点赞）：不重播入场，只重置计时并让
-    // 徽章弹一下——否则每次都从头展开，观感很抖
-    final repeat = _findRepeat(data);
-    if (repeat != null) {
-      // 连续关闭页面等操作可以同名，按钮应该作用于最近的一次。
-      if (data.onAction != null) repeat.data.value = data;
-      repeat.scheduleDismiss(effective);
-      repeat.pulse();
-      return;
-    }
-
-    final session = _present(data);
-    session?.scheduleDismiss(effective);
-  }
-
-  /// 显示下载进度 Toast（持久，不自动消失）
-  static DownloadToastHandle showDownload(String fileName) {
-    // 旧的下载 Toast 由下面的替换直接移除，这里只让旧句柄失效
-    _downloadHandle?._detach();
-
-    // 主槽位上的普通提示不丢：挪到次槽位，随进度胶囊出现一起下移让位
-    final notice = _current;
-    if (notice != null && !notice.isProgress && !notice.isClosed) {
-      _stacked?._release();
-      _stacked = notice;
-      _current = null;
-    }
-
-    final handle = DownloadToastHandle._(
-      _present(_ToastData(kind: _ToastKind.download, message: fileName)),
-    );
-    if (handle._session == null) {
-      // 没有 Overlay 可用：把刚挪走的提示放回主槽位
-      _current ??= _stacked;
-      _stacked = null;
-      _refreshProgressOnTop();
+    final current = _notice;
+    if (current != null && current.resumeNotice()) {
+      current.update(data);
     } else {
-      _downloadHandle = handle;
+      current?.release();
+      _notice = _present(data);
     }
-    return handle;
+    _notice?.scheduleDismiss(duration ?? _defaultDuration(type));
   }
 
-  /// 显示成功提示
-  static void showSuccess(String message) {
-    show(message, type: ToastType.success);
+  /// 进度提示在完成或关闭前常驻。新任务替换原任务，不影响同时出现的普通提示。
+  static DownloadToastHandle showDownload(String fileName) {
+    _progress?.release();
+    _progress = _present(
+      _ToastData(kind: _ToastKind.download, message: fileName),
+    );
+    return DownloadToastHandle._(_progress);
   }
 
-  /// 显示错误提示
-  static void showError(String message) {
-    show(message, type: ToastType.error);
-  }
+  static void showSuccess(String message) =>
+      show(message, type: ToastType.success);
 
-  /// 显示信息提示
-  static void showInfo(String message) {
-    show(message, type: ToastType.info);
-  }
+  static void showError(String message) => show(message, type: ToastType.error);
 
-  /// 找到可以合并的同类提示（同类型、同文案、同操作）
-  static _ToastSession? _findRepeat(_ToastData data) {
-    for (final session in [_current, _stacked]) {
-      if (session == null || session.isClosed || session.isProgress) continue;
-      final current = session.data.value;
-      if (current.kind == data.kind &&
-          current.message == data.message &&
-          current.actionLabel == data.actionLabel) {
-        return session;
-      }
-    }
-    return null;
-  }
+  static void showInfo(String message) => show(message);
 
-  /// 挂上一条新的 Toast：进度提示占主槽位；主槽位被进度提示占着时，普通
-  /// 提示落次槽位下移让位，而不是把它顶掉。
   static _ToastSession? _present(_ToastData data) {
     final overlay = navigatorKey.currentState?.overlay;
     if (overlay == null) return null;
-
-    final toStack =
-        data.kind != _ToastKind.download && _current?.isProgress == true;
-    final replaced = toStack ? _stacked : _current;
-    if (toStack) {
-      _stacked = null;
+    if (_entry == null) {
+      final entry = OverlayEntry(builder: _buildLayer);
+      _entry = entry;
+      overlay.insert(entry);
     } else {
-      // 先摘掉主槽位的记录：否则 _onSessionReleased 会误把次槽位里的提示
-      // 提升上来，挤掉马上要插入的这条
-      _current = null;
-      for (final session in List.of(_outgoing)) {
-        session._release();
-      }
+      _entry!.markNeedsBuild();
     }
-    replaced?.close(animate: false);
+    return _ToastSession(data);
+  }
 
-    final session = _ToastSession(
-      data,
-      isProgress: data.kind == _ToastKind.download,
-    );
-    final entry = OverlayEntry(builder: (_) => _ToastView(session: session));
-    session._entry = entry;
-    if (toStack) {
-      _stacked = session;
+  static void _remove(_ToastSession session, {required bool unmounted}) {
+    if (identical(session, _progress)) {
+      _progress = null;
+    } else if (identical(session, _notice)) {
+      _notice = null;
     } else {
-      _current = session;
+      return;
     }
-    _refreshProgressOnTop();
-    overlay.insert(entry);
-    return session;
-  }
-
-  /// 一条 Toast 彻底收尾：腾出槽位，必要时把下方那条提升上来
-  static void _onSessionReleased(_ToastSession session) {
-    if (identical(_current, session)) {
-      _current = null;
-      final promoted = _stacked;
-      if (promoted != null && !promoted.isClosed) {
-        _stacked = null;
-        _current = promoted;
-      }
-    } else if (identical(_stacked, session)) {
-      _stacked = null;
-    }
-    _refreshProgressOnTop();
-  }
-
-  /// 主槽位只要还是进度来源的提示就算"占着顶部"——包括正在退场、entry 还
-  /// 没摘掉的那条：它仍在屏幕上，普通提示就得待在它下面。
-  static void _refreshProgressOnTop() {
-    final top = _current;
-    final value = top != null && top.isProgress;
-    if (_progressOnTop.value != value) _progressOnTop.value = value;
-  }
-}
-
-/// 形态与动效沿用"灵动胶囊"：圆点展开成胶囊、花瓣徽章回弹、下载完成
-/// 原位变身；材质走全局玻璃，开关、档位与高对比度由 GlassSurface 统一
-/// 降级为实色，这里不再各自判断。
-class _ToastView extends StatefulWidget {
-  const _ToastView({required this.session});
-
-  final _ToastSession session;
-
-  @override
-  State<_ToastView> createState() => _ToastViewState();
-}
-
-class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
-  static const _radius = 28.0;
-  static const _enterDuration = Duration(milliseconds: 560);
-  static const _exitDuration = Duration(milliseconds: 300);
-  static const _settleDuration = Duration(milliseconds: 420);
-
-  // 以下时间片都落在入场控制器 [0, 1] 上；弹簧曲线的周期按片长换算，
-  // 保证弹簧在片内收敛。
-  static const _fadeCurve = Interval(0, 0.3, curve: Curves.easeOut);
-  static final Curve _liftSpring = M3eMotion.defaultSpatial.curveFor(
-    _enterDuration,
-  );
-  static final Curve _revealSpring = Interval(
-    0.06,
-    1,
-    curve: M3eMotion.defaultSpatial.curveFor(_enterDuration * 0.94),
-  );
-  static final Curve _petalSpring = Interval(
-    0,
-    0.9,
-    curve: M3eMotion.fastSpatial.curveFor(_enterDuration * 0.9),
-  );
-  static const _contentCurve = Interval(0.3, 0.7, curve: Curves.easeOutCubic);
-  static const _checkCurve = Interval(0.42, 0.82, curve: Curves.easeOutCubic);
-  static final Curve _resizeSpring = M3eMotion.defaultSpatial.curveFor(
-    const Duration(milliseconds: 480),
-  );
-
-  // 完成态切换：徽章先缩后弹，同时换色、重描对勾
-  static const _settleColorCurve = Interval(0, 0.5, curve: Curves.easeOut);
-  static const _settleCheckCurve = Interval(
-    0.15,
-    0.7,
-    curve: Curves.easeOutCubic,
-  );
-  static final _settleScale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 0.86,
-        end: 1.1,
-      ).chain(CurveTween(curve: Curves.easeOut)),
-      weight: 60,
-    ),
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 1.1,
-        end: 1.0,
-      ).chain(CurveTween(curve: Curves.easeInOut)),
-      weight: 40,
-    ),
-  ]);
-  static final _settleTilt = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(
-        begin: -0.14,
-        end: 0.07,
-      ).chain(CurveTween(curve: Curves.easeOut)),
-      weight: 60,
-    ),
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 0.07,
-        end: 0.0,
-      ).chain(CurveTween(curve: Curves.easeInOut)),
-      weight: 40,
-    ),
-  ]);
-
-  // 同一件事重复触发：徽章弹一下，不做整条胶囊的形变
-  static final _pulseScale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 1.0,
-        end: 1.12,
-      ).chain(CurveTween(curve: Curves.easeOut)),
-      weight: 45,
-    ),
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 1.12,
-        end: 1.0,
-      ).chain(CurveTween(curve: Curves.easeInOut)),
-      weight: 55,
-    ),
-  ]);
-
-  late final AnimationController _enter = AnimationController(
-    vsync: this,
-    duration: _enterDuration,
-    reverseDuration: _exitDuration,
-  );
-  late final AnimationController _settle = AnimationController(
-    vsync: this,
-    duration: _settleDuration,
-    value: 1,
-  );
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 380),
-  );
-  late final Listenable _repaint = Listenable.merge([
-    _enter,
-    _settle,
-    _pulse,
-    widget.session.data,
-    widget.session.progress,
-  ]);
-  late _ToastKind _kind = widget.session.data.value.kind;
-  late _ToastKind _fromKind = _kind;
-  double _dragOffset = 0;
-  bool _dismissing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.session._controller = _enter;
-    widget.session.data.addListener(_onDataChanged);
-    widget.session.pulseTick.addListener(_onPulse);
-    _enter.forward();
-  }
-
-  @override
-  void dispose() {
-    // 先让 session 忘掉 entry/controller：卸载会取消 Ticker，收尾回调可能
-    // 晚一步到达，那时这两个对象已经不存在了
-    widget.session._onViewDisposed();
-    widget.session.data.removeListener(_onDataChanged);
-    widget.session.pulseTick.removeListener(_onPulse);
-    _enter.dispose();
-    _settle.dispose();
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  /// 同一件事又发生一次：徽章弹一下，告诉用户"这次也生效了"
-  void _onPulse() {
-    if (!mounted) return;
-    if (!isReducedMotionEnabled(context)) _pulse.forward(from: 0);
-  }
-
-  void _onDataChanged() {
-    final kind = widget.session.data.value.kind;
-    if (kind == _kind) return;
-    _fromKind = _kind;
-    _kind = kind;
-    _settle.forward(from: 0);
-  }
-
-  void _onVerticalDragUpdate(DragUpdateDetails details) {
-    if (_dismissing) return;
-    // 只允许向上拖动
-    setState(() {
-      _dragOffset = (_dragOffset + details.delta.dy).clamp(-double.infinity, 0);
-    });
-  }
-
-  void _onVerticalDragEnd(DragEndDetails details) {
-    if (_dismissing) return;
-    // 向上拖动超过 40px 或速度足够快则消失
-    if (_dragOffset < -40 || details.velocity.pixelsPerSecond.dy < -200) {
-      _dismissing = true;
-      widget.session.close(animate: true);
+    if (unmounted) {
+      // 宿主整棵树正在销毁，不能在此时再次操作 Overlay。
+      _entry = null;
+    } else if (_notice == null && _progress == null) {
+      final entry = _entry;
+      _entry = null;
+      entry?.remove();
+      entry?.dispose();
     } else {
-      // 弹回原位
-      setState(() => _dragOffset = 0);
+      _entry?.markNeedsBuild();
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
+  static Widget _buildLayer(BuildContext context) {
+    final progress = _progress;
+    final notice = _notice;
     return Positioned(
-      top: mediaQuery.padding.top + 12,
+      top: MediaQuery.paddingOf(context).top + 12,
       left: 16,
       right: 16,
       child: SafeArea(
@@ -562,486 +288,548 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
-            child: _StackSlot(
-              // 进度提示自己就是让位的锚点，不需要下移
-              active: !widget.session.isProgress,
-              child: GestureDetector(
-                onVerticalDragUpdate: _onVerticalDragUpdate,
-                onVerticalDragEnd: _onVerticalDragEnd,
-                child: ListenableBuilder(
-                  listenable: _repaint,
-                  builder: (context, _) => _buildToast(context),
-                ),
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (progress != null) _ToastView(progress, progressSlot: true),
+                if (notice != null) _ToastView(notice),
+              ],
             ),
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildToast(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    // 减弱动效时保留淡入淡出。
-    final animate = !isReducedMotionEnabled(context);
-    final data = widget.session.data.value;
-    final t = _enter.value;
+const _changeDuration = Duration(milliseconds: 220);
 
-    final lift = animate ? _liftSpring.transform(t) : 1.0;
-    final reveal = animate ? _revealSpring.transform(t) : 1.0;
-    final content = animate ? _contentCurve.transform(t) : 1.0;
-    final dragFade = (1.0 + _dragOffset / 120).clamp(0.0, 1.0);
+class _ToastView extends StatefulWidget {
+  _ToastView(this.session, {this.progressSlot = false})
+    : data = session.data,
+      super(key: ObjectKey(session));
 
-    return Opacity(
-      opacity: _fadeCurve.transform(t) * dragFade,
-      child: Transform.translate(
-        offset: Offset(0, lerpDouble(-14, 0, lift)! + _dragOffset),
-        child: Transform.scale(
-          scale: lerpDouble(0.9, 1, lift),
-          alignment: Alignment.topCenter,
-          child: Semantics(
-            container: true,
-            liveRegion: true,
-            child: DecoratedBox(
-              // 浮在正文之上需要比导航更明显的落影
-              decoration: ShapeDecoration(
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(_radius),
-                ),
-                shadows: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.10),
-                    blurRadius: 24,
-                    spreadRadius: -6,
-                    offset: const Offset(0, 10),
+  final _ToastSession session;
+  final bool progressSlot;
+  final _ToastData data;
+
+  @override
+  State<_ToastView> createState() => _ToastViewState();
+}
+
+class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
+  late final _visibility = AnimationController(vsync: this);
+  late final _drag = AnimationController.unbounded(vsync: this);
+  late final _change = AnimationController(vsync: this, value: 1);
+  late final _movement = Listenable.merge([_visibility, _drag]);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.visibility = _visibility;
+    _visibility.animateTo(
+      1,
+      duration: FluxMotion.controlDuration,
+      curve: FluxMotion.controlCurve,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_ToastView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.data;
+    final next = widget.data;
+    if (previous.kind == next.kind &&
+        previous.message == next.message &&
+        previous.actionLabel == next.actionLabel &&
+        (previous.onAction == null) == (next.onAction == null)) {
+      return;
+    }
+    _drag.value = 0;
+    if (widget.progressSlot && !isReducedMotionEnabled(context)) {
+      _change
+        ..value = 0
+        ..animateTo(1, duration: _changeDuration, curve: Curves.easeOutCubic);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.session.release(unmounted: true);
+    _visibility.dispose();
+    _drag.dispose();
+    _change.dispose();
+    super.dispose();
+  }
+
+  void _activate() {
+    final session = widget.session;
+    final action = session.data.onAction;
+    if (session.isClosed || action == null) return;
+    // 操作可能立即再发一条同名提示，先结束本次会话。
+    session.close();
+    action();
+  }
+
+  void _restoreDrag() {
+    if (widget.session.isClosed) return;
+    _drag.animateTo(
+      0,
+      duration: isReducedMotionEnabled(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 140),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    if (_drag.value < -40 || details.velocity.pixelsPerSecond.dy < -200) {
+      widget.session.close();
+    } else {
+      _restoreDrag();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = isReducedMotionEnabled(context);
+    final theme = FluxTheme.of(context);
+    final data = widget.data;
+    final actionable = data.actionLabel != null && data.onAction != null;
+    final completing = widget.progressSlot && data.kind == _ToastKind.success;
+    final settings = BlurSettingsScope.of(context);
+    final blur = settings.allowsBlur(
+      highContrast: MediaQuery.highContrastOf(context),
+    );
+    final solid = theme.brightness == Brightness.dark
+        ? FluxSwatches.black
+        : FluxSwatches.white;
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: theme.shapes.borderRadius(24),
+    );
+    final pressable = FluxPressable(
+      key: widget.progressSlot
+          ? null
+          : ValueKey((
+              data.kind,
+              data.message,
+              actionable ? data.actionLabel : null,
+            )),
+      onTap: actionable ? _activate : null,
+      excludeFromSemantics: !actionable,
+      shape: shape,
+      pressedColor: theme.colorScheme.onSurface.withValues(alpha: .1),
+      hoverColor: theme.colorScheme.onSurface.withValues(alpha: .06),
+      child: _ToastFace(
+        data: data,
+        percent: widget.session.percent,
+        completing: completing,
+        change: reduced ? kAlwaysCompleteAnimation : _change,
+      ),
+    );
+    // 操作可用性会改变手势层级，交接放在按钮外。旧内容只绘制，不接受操作或重复播报。
+    final button = reduced || widget.progressSlot
+        ? pressable
+        : AnimatedSwitcher(
+            duration: const Duration(milliseconds: 150),
+            switchInCurve: const Interval(.32, 1, curve: Curves.easeOutCubic),
+            switchOutCurve: const Interval(.57, .82, curve: Curves.easeInOut),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [
+                for (final child in [...previous, ?current])
+                  IgnorePointer(
+                    key: child.key,
+                    ignoring: child != current,
+                    child: ExcludeSemantics(
+                      excluding: child != current,
+                      child: child,
+                    ),
                   ),
-                ],
-              ),
-              child: GlassSurfaceFrame(
-                radius: _radius,
-                recipe: GlassRecipe.menu,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: _WidthReveal(
-                    factor: reveal,
-                    child: AnimatedSize(
-                      duration: const Duration(milliseconds: 480),
-                      curve: animate ? _resizeSpring : Curves.easeOutCubic,
-                      alignment: Alignment.centerLeft,
-                      child: _buildContent(
-                        context,
-                        data,
-                        colorScheme,
-                        animate: animate,
-                        content: content,
+              ],
+            ),
+            child: pressable,
+          );
+    // 仅移动整个表面，字形和图标始终按最终宽度排版。
+    return AnimatedBuilder(
+      animation: _movement,
+      builder: (context, child) {
+        final t = _visibility.value;
+        final offset = reduced || widget.progressSlot ? 0.0 : -10 * (1 - t);
+        final dragFade = (1 + _drag.value / 120).clamp(0.0, 1.0);
+        final surface = IgnorePointer(
+          ignoring: widget.session.isClosed || t < 0.2,
+          child: Transform.translate(
+            offset: Offset(0, offset + _drag.value),
+            child: Opacity(
+              opacity: t * dragFade,
+              child: reduced
+                  ? child
+                  : Transform.scale(scale: 1 - .04 * (1 - t), child: child),
+            ),
+          ),
+        );
+        if (!widget.progressSlot) return surface;
+        // 进度行按自身实际高度推开普通提示。底边始终贴着下一行，
+        // 切换为多行结果时也不需要测量或重复插值。
+        return Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: reduced ? 1 : t,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: surface,
+          ),
+        );
+      },
+      child: Semantics(
+        container: true,
+        liveRegion: data.kind != _ToastKind.download,
+        onDismiss: widget.session.close,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onVerticalDragUpdate: (details) {
+            _drag.value = math.min(0, _drag.value + details.delta.dy);
+          },
+          onVerticalDragEnd: _onDragEnd,
+          onVerticalDragCancel: _restoreDrag,
+          child: FluxSurface(
+            shape: shape,
+            kind: FluxSurfaceKind.clear,
+            elevation: settings.shadows ? FluxShadow.panelElevation : 0,
+            clipBehavior: Clip.antiAlias,
+            // 只在当前提示轮廓内采样。替换文案时共用一层模糊和高光。
+            child: FluxBlurSurface.shaped(
+              shape: shape,
+              recipe: FluxBlurRecipe.toolbar,
+              tintColor: blur ? null : solid,
+              child: reduced
+                  ? button
+                  : AnimatedSize(
+                      duration: widget.progressSlot
+                          ? _changeDuration
+                          : const Duration(milliseconds: 145),
+                      curve: Curves.easeOutExpo,
+                      alignment: AlignmentDirectional.centerStart,
+                      clipBehavior: Clip.none,
+                      child: button,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// 先展开表面，给提示文字让出宽度。图标保持在起始侧，不随文案一起消失。
+const _revealText = Interval(.68, .98, curve: Curves.easeOut);
+
+class _ToastFace extends StatelessWidget {
+  const _ToastFace({
+    required this.data,
+    required this.percent,
+    required this.completing,
+    required this.change,
+  });
+
+  final _ToastData data;
+  final ValueListenable<int?> percent;
+  final bool completing;
+  final Animation<double> change;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final c = theme.colorScheme;
+    final download = data.kind == _ToastKind.download;
+    final action = data.onAction == null ? null : data.actionLabel;
+    final titleStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: c.onSurface,
+      fontSize: 15,
+      fontWeight: FontWeight.w500,
+      height: 1.3,
+      letterSpacing: 0,
+    );
+    final message = Text(
+      data.message,
+      maxLines: download ? 1 : 2,
+      overflow: TextOverflow.ellipsis,
+      style: titleStyle,
+    );
+    final title = FadeTransition(
+      opacity: change.drive(CurveTween(curve: _revealText)),
+      child: message,
+    );
+    final marker = SizedBox.square(
+      dimension: _markSize,
+      child: Center(
+        child: switch (data.kind) {
+          _ToastKind.success => _SuccessMark(
+            fromDownload: completing,
+            percent: percent.value,
+          ),
+          _ToastKind.error => AppIcon(AppIcons.error, size: 24, color: c.error),
+          _ToastKind.info => AppIcon(
+            AppIcons.about,
+            size: 23,
+            color: c.onSurfaceVariant,
+          ),
+          _ToastKind.download => ValueListenableBuilder<int?>(
+            valueListenable: percent,
+            builder: (_, value, _) => _progress(theme, value),
+          ),
+        },
+      ),
+    );
+    Widget row(Widget body, {Widget? trailing}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        marker,
+        const SizedBox(width: 9),
+        Flexible(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: body,
+          ),
+        ),
+        ?trailing,
+      ],
+    );
+    double measure(String text, TextStyle? style) => TextPainter.computeWidth(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    ).ceilToDouble();
+
+    final Widget content;
+    if (download) {
+      final style = theme.textTheme.labelMedium?.copyWith(
+        color: c.onSurfaceVariant,
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        height: 1.25,
+        letterSpacing: 0,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+      // 百分比的宽度只测一次，末帧更新为 100% 时不会把胶囊撑宽。
+      final width = measure('100%', style);
+      content = row(
+        title,
+        trailing: ValueListenableBuilder<int?>(
+          valueListenable: percent,
+          builder: (_, value, _) => value == null
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 10),
+                  child: ExcludeSemantics(
+                    child: SizedBox(
+                      width: width,
+                      child: Text(
+                        '$value%',
+                        style: style,
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
+        ),
+      );
+    } else if (action != null) {
+      final style = titleStyle?.copyWith(
+        color: theme.colors.onAccent,
+        fontSize: 14,
+      );
+      final label = Text(
+        action,
+        style: style,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+      // 按照实际字形、断行和字号判断。只有同行会截字时才给操作独立一行。
+      final actionWidth = measure(action, style) + 32;
+      final textStyle = DefaultTextStyle.of(context).style.merge(titleStyle);
+      final scaler = MediaQuery.textScalerOf(context);
+      final direction = Directionality.of(context);
+      final locale = Localizations.maybeLocaleOf(context);
+      final bold = MediaQuery.boldTextOf(context);
+      bool fitsInline(double width) {
+        final remaining = width - _markSize - 9 - 14 - actionWidth;
+        if (remaining <= 0) return false;
+        final painter = TextPainter(
+          text: TextSpan(
+            text: data.message,
+            style: bold
+                ? textStyle.copyWith(fontWeight: FontWeight.bold)
+                : textStyle,
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildContent(
-    BuildContext context,
-    _ToastData data,
-    ColorScheme colorScheme, {
-    required bool animate,
-    required double content,
-  }) {
-    final theme = Theme.of(context);
-    final t = _enter.value;
-    final settling = _settle.isAnimating;
-    final s = _settle.value;
-
-    final (fromBg, fromFg) = _palette(colorScheme, _fromKind);
-    final (toBg, toFg) = _palette(colorScheme, data.kind);
-    final colorT = settling ? _settleColorCurve.transform(s) : 1.0;
-    final badgeBg = Color.lerp(fromBg, toBg, colorT)!;
-    final badgeFg = Color.lerp(fromFg, toFg, colorT)!;
-
-    final petalIn = animate ? _petalSpring.transform(t) : 1.0;
-    final popScale = animate && settling ? _settleScale.transform(s) : 1.0;
-    final popTilt = animate && settling ? _settleTilt.transform(s) : 0.0;
-    final pulseScale = animate && _pulse.isAnimating
-        ? _pulseScale.transform(_pulse.value)
-        : 1.0;
-    // 下载态花瓣错开半瓣，完成时转回正位
-    final baseTilt = lerpDouble(
-      _baseTilt(_fromKind),
-      _baseTilt(data.kind),
-      colorT,
-    )!;
-    final check = math.min(
-      animate ? _checkCurve.transform(t) : 1.0,
-      settling ? _settleCheckCurve.transform(s) : 1.0,
-    );
-
-    final progress = widget.session.progress.value;
-    final isDownload = data.kind == _ToastKind.download;
-    final hasAction = data.actionLabel != null;
-
-    Widget slideIn(Widget child) => Opacity(
-      opacity: content,
-      child: Transform.translate(
-        offset: Offset(lerpDouble(-6, 0, content)!, 0),
-        child: child,
-      ),
-    );
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(8, 8, hasAction ? 8 : 20, 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _ToastBadge(
-            kind: data.kind,
-            background: badgeBg,
-            foreground: badgeFg,
-            scale: lerpDouble(0.72, 1, petalIn)! * popScale * pulseScale,
-            tilt: lerpDouble(-0.72, 0, petalIn)! + popTilt + baseTilt,
-            check: check,
-            progress: progress,
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: slideIn(
-              Text(
-                data.message,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurface,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: 0.1,
-                ),
-                maxLines: isDownload ? 1 : 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ),
-          if (isDownload && progress >= 0) ...[
-            const SizedBox(width: 10),
-            slideIn(
-              Text(
-                '${(progress * 100).toInt()}%',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-          if (hasAction) ...[
-            const SizedBox(width: 12),
-            slideIn(
-              TextButton(
-                onPressed: () {
-                  data.onAction?.call();
-                  widget.session.close(animate: true);
-                },
-                style: TextButton.styleFrom(
-                  backgroundColor: toBg,
-                  foregroundColor: toFg,
-                  minimumSize: const Size(0, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.all(context.shapes.radius(9999)),
-                  ),
-                  textStyle: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                child: Text(data.actionLabel!),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  static (Color, Color) _palette(ColorScheme colorScheme, _ToastKind kind) =>
-      switch (kind) {
-        _ToastKind.success => (
-          colorScheme.primaryContainer,
-          colorScheme.onPrimaryContainer,
-        ),
-        _ToastKind.error => (
-          colorScheme.errorContainer,
-          colorScheme.onErrorContainer,
-        ),
-        _ToastKind.info => (
-          colorScheme.secondaryContainer,
-          colorScheme.onSecondaryContainer,
-        ),
-        _ToastKind.download => (
-          colorScheme.tertiaryContainer,
-          colorScheme.onTertiaryContainer,
-        ),
-      };
-
-  static double _baseTilt(_ToastKind kind) =>
-      kind == _ToastKind.download ? math.pi / 8 : 0;
-}
-
-/// 状态徽章：花瓣底和状态字形
-class _ToastBadge extends StatelessWidget {
-  const _ToastBadge({
-    required this.kind,
-    required this.background,
-    required this.foreground,
-    required this.scale,
-    required this.tilt,
-    required this.check,
-    required this.progress,
-  });
-
-  static const double size = 40;
-
-  final _ToastKind kind;
-  final Color background;
-  final Color foreground;
-  final double scale;
-  final double tilt;
-  final double check;
-  final double progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final glyph = switch (kind) {
-      _ToastKind.success => SizedBox.square(
-        dimension: 22,
-        child: CustomPaint(
-          painter: _CheckmarkPainter(progress: check, color: foreground),
-        ),
-      ),
-      _ToastKind.error => AppIcon(
-        AppIcons.warning,
-        size: 22,
-        color: foreground,
-      ),
-      _ToastKind.info => AppIcon(
-        AppIcons.about,
-        size: 22,
-        color: foreground,
-      ),
-      // 无进度=不定态波浪弧追逐,有进度=波浪环;同一组件连续过渡,无形态跳变
-      _ToastKind.download => Stack(
-        alignment: Alignment.center,
-        children: [
-          M3eCircularProgress(
-            value: progress >= 0 ? progress : null,
-            size: 30,
-            strokeWidth: 2.5,
-            color: foreground,
-          ),
-          AppIcon(AppIcons.down, size: 16, color: foreground),
-        ],
-      ),
-    };
-
-    return SizedBox.square(
-      dimension: size,
-      child: Transform.scale(
-        scale: scale,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: Transform.rotate(
-                angle: tilt,
-                child: CustomPaint(painter: _BadgePainter(color: background)),
-              ),
-            ),
-            glyph,
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 八瓣花瓣：r(θ) = R·(1 + 0.1·cos 8θ)，外接圆恰好是徽章尺寸
-class _BadgePainter extends CustomPainter {
-  _BadgePainter({required this.color});
-
-  final Color color;
-
-  static const _lobes = 8;
-  static const _depth = 0.1;
-  static const _samples = 160;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..isAntiAlias = true;
-    final center = size.center(Offset.zero);
-    final outer = size.shortestSide / 2;
-    final base = outer / (1 + _depth);
-    final path = Path();
-    for (var i = 0; i < _samples; i++) {
-      final angle = i * 2 * math.pi / _samples;
-      final r = base * (1 + _depth * math.cos(_lobes * angle));
-      final point = center + Offset(r * math.cos(angle), r * math.sin(angle));
-      if (i == 0) {
-        path.moveTo(point.dx, point.dy);
-      } else {
-        path.lineTo(point.dx, point.dy);
+          textDirection: direction,
+          textScaler: scaler,
+          locale: locale,
+          maxLines: message.maxLines,
+          ellipsis: '…',
+        );
+        try {
+          painter.layout(maxWidth: remaining);
+          return !painter.didExceedMaxLines;
+        } finally {
+          painter.dispose();
+        }
       }
-    }
-    path.close();
-    canvas.drawPath(path, paint);
-  }
 
-  @override
-  bool shouldRepaint(_BadgePainter oldDelegate) => oldDelegate.color != color;
+      content = LayoutBuilder(
+        builder: (context, constraints) {
+          final inline = fitsInline(constraints.maxWidth);
+          final button = AnimatedBuilder(
+            animation: change,
+            builder: (context, child) {
+              final t = _revealText.transform(change.value);
+              final end = theme.shapes.radius(20);
+              final start = inline
+                  ? Radius.lerp(end, theme.shapes.radius(9), t)!
+                  : end;
+              return Opacity(
+                opacity: t,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: theme.colors.accent,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: BorderRadiusDirectional.horizontal(
+                        start: start,
+                        end: end,
+                      ),
+                    ),
+                  ),
+                  child: child,
+                ),
+              );
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                child: Center(widthFactor: 1, heightFactor: 1, child: label),
+              ),
+            ),
+          );
+          if (inline) {
+            return row(
+              title,
+              trailing: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 14),
+                child: button,
+              ),
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 12),
+                child: row(title),
+              ),
+              button,
+            ],
+          );
+        },
+      );
+    } else {
+      content = row(title);
+    }
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: action == null && !download ? 44 : 48,
+      ),
+      child: Padding(
+        padding: EdgeInsetsDirectional.fromSTEB(
+          11,
+          4,
+          action == null ? 19 : 4,
+          4,
+        ),
+        child: content,
+      ),
+    );
+  }
 }
 
-/// 进度胶囊占住顶部时，普通提示整体下移让位；进度提示收尾后升回原位。
-/// 进度提示自己不参与，免得把自己推下去。
-class _StackSlot extends StatelessWidget {
-  const _StackSlot({required this.active, required this.child});
+const _ringSize = 25.0;
+const _markSize = 28.0;
 
-  final bool active;
-  final Widget child;
+Widget _progress(FluxThemeData theme, int? percent) => FluxCircularProgress(
+  size: _ringSize,
+  strokeWidth: 2.25,
+  color: theme.colors.progress,
+  trackColor: theme.colors.progress.withValues(alpha: .19),
+  value: percent == null ? null : percent / 100,
+);
 
-  /// 进度胶囊高度（内边距 8×2 + 徽章 40）再加上间距 12
-  static const double _slotHeight = 68;
+final _markCurve = FluxMotion.fastSpatial.curveFor(
+  const Duration(milliseconds: 340),
+);
+
+class _SuccessMark extends StatelessWidget {
+  const _SuccessMark({required this.fromDownload, required this.percent});
+
+  final bool fromDownload;
+  final int? percent;
 
   @override
   Widget build(BuildContext context) {
-    if (!active) return child;
-    return ValueListenableBuilder<bool>(
-      valueListenable: ToastService._progressOnTop,
-      builder: (context, shown, child) => TweenAnimationBuilder<double>(
-        tween: Tween<double>(begin: 0, end: shown ? _slotHeight : 0),
-        duration:
-            (MediaQuery.disableAnimationsOf(context) ||
-                MediaQuery.reduceMotionOf(context))
-            ? Duration.zero
-            : const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-        builder: (context, offset, child) =>
-            Transform.translate(offset: Offset(0, offset), child: child),
-        child: child,
+    final theme = FluxTheme.of(context);
+    final c = theme.colorScheme;
+    final reduced = isReducedMotionEnabled(context);
+    return ExcludeSemantics(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: reduced ? 1 : 0, end: 1),
+        duration: reduced ? Duration.zero : const Duration(milliseconds: 390),
+        child: AppIcon(AppIcons.check, size: 17, color: c.onPrimaryContainer),
+        builder: (context, t, check) {
+          final ms = t * 390;
+          final blob = FluxMotion.controlCurve.transform(
+            (ms / 252).clamp(0.0, 1.0),
+          );
+          final grow = _markCurve.transform((ms / 340).clamp(0.0, 1.0));
+          final tick = _markCurve.transform(((ms - 50) / 340).clamp(0.0, 1.0));
+          final start = fromDownload ? _ringSize / _markSize : .55;
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              if (fromDownload && blob < 1)
+                Opacity(opacity: 1 - blob, child: _progress(theme, percent)),
+              Transform.scale(
+                scale: start + (1 - start) * grow,
+                child: Opacity(
+                  opacity: math.min(1, blob * 1.8),
+                  // 与确定进度终点共用中心对称轮廓，只转动半个瓣间距。
+                  child: Transform.rotate(
+                    angle: -math.pi / 10 * (1 - blob),
+                    child: FluxShapeView(
+                      shape: FluxShape.softBurst,
+                      size: _markSize,
+                      progress: blob,
+                      color: c.primaryContainer,
+                    ),
+                  ),
+                ),
+              ),
+              Transform.scale(
+                scale: tick,
+                child: Opacity(opacity: math.min(1, tick * 1.25), child: check),
+              ),
+            ],
+          );
+        },
       ),
-      child: child,
     );
-  }
-}
-
-/// 从徽章处的圆点横向展开：高度随内容，宽度在 [高度, 内容宽] 之间插值。
-/// 未展开的部分由外层玻璃的圆角裁切。
-class _WidthReveal extends SingleChildRenderObjectWidget {
-  const _WidthReveal({required this.factor, required super.child});
-
-  final double factor;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderWidthReveal(factor);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderWidthReveal renderObject,
-  ) {
-    renderObject.factor = factor;
-  }
-}
-
-class _RenderWidthReveal extends RenderProxyBox {
-  _RenderWidthReveal(this._factor);
-
-  double _factor;
-  set factor(double value) {
-    if (value == _factor) return;
-    _factor = value;
-    markNeedsLayout();
-  }
-
-  Size _revealed(BoxConstraints constraints, Size natural) {
-    final collapsed = math.min(natural.height, natural.width);
-    return constraints.constrain(
-      Size(lerpDouble(collapsed, natural.width, _factor)!, natural.height),
-    );
-  }
-
-  @override
-  Size computeDryLayout(covariant BoxConstraints constraints) {
-    final child = this.child;
-    if (child == null) return constraints.smallest;
-    return _revealed(constraints, child.getDryLayout(constraints.loosen()));
-  }
-
-  @override
-  void performLayout() {
-    final child = this.child;
-    if (child == null) {
-      size = constraints.smallest;
-      return;
-    }
-    child.layout(constraints.loosen(), parentUsesSize: true);
-    size = _revealed(constraints, child.size);
-  }
-}
-
-class _CheckmarkPainter extends CustomPainter {
-  final double progress;
-  final Color color;
-
-  _CheckmarkPainter({required this.progress, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress == 0) return;
-
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2.6
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final path = Path();
-    // Centered coordinates for a checkmark icon that looks like the material one
-    final start = Offset(size.width * 0.24, size.height * 0.52);
-    final mid = Offset(size.width * 0.43, size.height * 0.71);
-    final end = Offset(size.width * 0.77, size.height * 0.33);
-
-    final pathLength1 = (mid - start).distance;
-    final pathLength2 = (end - mid).distance;
-    final totalLength = pathLength1 + pathLength2;
-
-    final currentLength = totalLength * progress;
-
-    if (currentLength <= pathLength1) {
-      // Draw first segment (the short dive)
-      final currentMid = Offset.lerp(start, mid, currentLength / pathLength1)!;
-      path.moveTo(start.dx, start.dy);
-      path.lineTo(currentMid.dx, currentMid.dy);
-    } else {
-      // Draw first segment full
-      path.moveTo(start.dx, start.dy);
-      path.lineTo(mid.dx, mid.dy);
-      // Draw second segment (the long tail upwards)
-      final remainingLength = currentLength - pathLength1;
-      final currentEnd = Offset.lerp(mid, end, remainingLength / pathLength2)!;
-      path.lineTo(currentEnd.dx, currentEnd.dy);
-    }
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(_CheckmarkPainter oldDelegate) {
-    return oldDelegate.progress != progress || oldDelegate.color != color;
   }
 }

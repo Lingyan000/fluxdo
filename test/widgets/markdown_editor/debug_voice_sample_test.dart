@@ -5,8 +5,11 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,51 +51,75 @@ void main() {
     expect(maxAbs, greaterThan(8000), reason: '非静音波形');
   });
 
-  testWidgets('debug 按钮:合成 → recorded 态 → 发送返回文件路径',
-      (tester) async {
+  testWidgets('debug 按钮:合成 → recorded 态 → 发送返回文件路径', (tester) async {
     expect(kDebugMode, isTrue, reason: '测试环境即 debug');
-    PathProviderPlatform.instance =
-        _FakePathProvider(Directory.systemTemp.path);
+    final original = PathProviderPlatform.instance;
+    final temp = Directory.systemTemp.createTempSync('flux-voice-sample-');
+    PathProviderPlatform.instance = _FakePathProvider(temp.path);
+    addTearDown(() {
+      PathProviderPlatform.instance = original;
+      if (temp.existsSync()) temp.deleteSync(recursive: true);
+    });
 
     String? sent;
-    // 录音面板走统一入口 showAppBottomSheet(为拿到预测返回手势),该入口
-    // 会读 preferencesProvider 判断模糊开关 → 需 ProviderScope,且要
-    // override sharedPreferencesProvider(测试环境裸用它会抛
-    // UnimplementedError),与 test/providers/preferences_provider_test 同法
+    // 保留实际路由和本地化环境，验证系统返回和发送结果。
     SharedPreferences.setMockInitialValues(const {});
     final prefs = await SharedPreferences.getInstance();
-    await tester.pumpWidget(ProviderScope(
+    await tester.pumpWidget(
+      ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (ctx) => Center(
-            child: ElevatedButton(
-              onPressed: () async {
-                sent = await showVoiceRecorderSheet(ctx);
-              },
-              child: const Text('open'),
+        child: AppWindow(
+          builder: (context, child) => TranslationProvider(child: child!),
+          home: FluxScaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: FluxButton(
+                  onPressed: () async {
+                    sent = await showVoiceRecorderSheet(ctx);
+                  },
+                  child: const Text('open'),
+                ),
+              ),
             ),
           ),
         ),
       ),
-    )));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
     expect(find.text('生成测试音频(debug)'), findsOneWidget);
-    // runAsync:合成写文件是真实 IO
+    // 写入文件和查找系统转码器都在真实时钟上运行。等面板切换状态，
+    // 让工作区并行测试的磁盘负载不会决定结果。
     await tester.runAsync(() async {
       await tester.tap(find.text('生成测试音频(debug)'));
-      await tester.pump();
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final elapsed = Stopwatch()..start();
+      while (elapsed.elapsed < const Duration(seconds: 10)) {
+        await tester.pump();
+        if (find.text('发送').evaluate().isNotEmpty ||
+            find.textContaining('合成失败').evaluate().isNotEmpty) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
     });
     await tester.pumpAndSettle();
 
     expect(find.text('发送'), findsOneWidget, reason: '进入 recorded 态');
-    await tester.tap(find.text('发送'));
+    final l10n = tester.element(find.text('发送')).l10n;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.editor_voiceDiscard), findsOneWidget);
+    expect(sent, isNull);
+    await tester.tap(find.text(l10n.common_cancel));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.editor_voiceDiscard), findsNothing);
+    await tester.tap(find.text(l10n.common_send));
     await tester.pumpAndSettle();
     expect(sent, isNotNull);
     expect(sent, contains('voice_debug_'));
+    final output = File(sent!);
+    expect(output.parent.path, temp.path);
+    expect(output.lengthSync(), greaterThan(44));
   });
 }

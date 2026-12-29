@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo/providers/selected_topic_provider.dart';
@@ -93,11 +95,12 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: EmbeddedStackScope(
             stackProvider: selectedMessageProvider,
             child: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => EmbeddedStackScope.maybePushTopic(
                   context,
                   topicId: 42,

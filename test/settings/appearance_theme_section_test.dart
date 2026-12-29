@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,7 +18,6 @@ import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/preview_fonts.dart';
@@ -46,7 +47,7 @@ List<ThemeSpec> _loadAssets() => [
     ),
 ];
 
-Widget _app(ProviderContainer container, {ThemeMode mode = ThemeMode.light}) {
+Widget _app(ProviderContainer container, {FluxThemeMode mode = FluxThemeMode.light}) {
   return UncontrolledProviderScope(
     container: container,
     child: TranslationProvider(
@@ -62,7 +63,7 @@ Widget _app(ProviderContainer container, {ThemeMode mode = ThemeMode.light}) {
             accentId: state.accentFor(state.themeSpec),
           );
           final shapes = state.effectiveShapes;
-          ThemeData data(ColorScheme scheme, colors) => ThemeData(
+          FluxThemeData data(FluxPalette scheme, colors) => FluxThemeData.standard(
             colorScheme: scheme,
             // 截图导出时用真实字体，常规断言保持测试默认字体
             fontFamily:
@@ -71,14 +72,13 @@ Widget _app(ProviderContainer container, {ThemeMode mode = ThemeMode.light}) {
                 : 'MiSans',
             extensions: [colors, colors.render, shapes, shapes.render],
           );
-          return MaterialApp(
+          return AppWindow(
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             themeMode: mode,
             theme: data(resolved.light, resolved.lightColors),
             darkTheme: data(resolved.dark, resolved.darkColors),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Builder(
                 builder: (context) {
                   final items = buildAppearanceSearchGroups(context)
@@ -142,10 +142,18 @@ void main() {
     expect(find.text('口味'), findsOneWidget);
     expect(find.text('强调色'), findsOneWidget);
     expect(find.text('配色风格'), findsNothing);
-    expect(find.byType(M3eButtonGroup<String>), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Mocha'));
+    final variants = find.byType(FluxSegmentedControl<String>);
+    expect(variants, findsOneWidget);
+    await tester.ensureVisible(variants);
     await tester.pumpAndSettle();
+    final dropdown = find.descendant(
+      of: variants,
+      matching: find.byType(FluxDropdown<String>),
+    );
+    if (dropdown.evaluate().isNotEmpty) {
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('Mocha'));
     await tester.pumpAndSettle();
     expect(c.read(themeProvider).themeId, 'catppuccin-mocha');
@@ -194,7 +202,7 @@ void main() {
       'theme_mode': 'dark',
     });
     addTearDown(c.dispose);
-    await tester.pumpWidget(_app(c, mode: ThemeMode.dark));
+    await tester.pumpWidget(_app(c, mode: FluxThemeMode.dark));
     await tester.pumpAndSettle();
     for (final (label, id) in [
       ('青瓷', 'celadon'),
@@ -208,7 +216,7 @@ void main() {
       await tester.pumpAndSettle();
       final state = c.read(themeProvider);
       expect(state.themeId, id);
-      expect(state.mode, ThemeMode.dark);
+      expect(state.mode, FluxThemeMode.dark);
       expect(state.hasPageBackground, id == 'silver-halide');
       expect(state.pageScene, isNull);
       expect(state.useDialLoading, id == 'dial');
@@ -224,11 +232,13 @@ void main() {
     addTearDown(c.dispose);
     await tester.pumpWidget(_app(c));
     await tester.pumpAndSettle();
-    expect(find.text('纯黑'), findsNothing);
+    final l10n = tester.element(find.byKey(const ValueKey('section'))).l10n;
+    final black = find.text(l10n.appearance_blackBackground);
+    expect(black, findsNothing);
 
     await c.read(themeProvider.notifier).setThemeId('terminal');
     await tester.pumpAndSettle();
-    expect(find.text('纯黑'), findsOneWidget);
+    expect(black, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -275,9 +285,9 @@ void main() {
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     for (final (themeId, mode) in [
-      ('catppuccin-mocha', ThemeMode.dark),
-      ('paper', ThemeMode.light),
-      ('terminal', ThemeMode.dark),
+      ('catppuccin-mocha', FluxThemeMode.dark),
+      ('paper', FluxThemeMode.light),
+      ('terminal', FluxThemeMode.dark),
     ]) {
       final c = await container({'theme_id': themeId});
       await tester.pumpWidget(_app(c, mode: mode));

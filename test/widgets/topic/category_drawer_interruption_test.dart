@@ -1,7 +1,8 @@
 import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,13 +57,14 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           categoriesProvider.overrideWith((_) async => []),
+          siteTagGroupsProvider.overrideWith((_) async => []),
           currentUserProvider.overrideWith(_SignedOutUser.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             scrollBehavior: const DesktopScrollInteractionBehavior(),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Stack(
                 children: [
                   ListView.builder(
@@ -220,6 +222,43 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('分段器左滑时不拖动侧栏，取消回到标签，松手切到分类', (tester) async {
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.reset);
+    final (drawer, list) = await pumpHome(tester);
+    final control = find.byType(FluxSegmentedControl<bool>);
+    final tags = find.text(S.current.tag_tabTags);
+    final categories = find.text(S.current.category_categories);
+    bool showingTags() =>
+        tester.widget<FluxSegmentedControl<bool>>(control).selected;
+    await tester.tap(tags);
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(control);
+    final offset = list.offset;
+
+    for (final cancel in [true, false]) {
+      final gesture = await tester.startGesture(tester.getCenter(tags));
+      await gesture.moveBy(const Offset(-28, 1));
+      await tester.pump();
+      await gesture.moveTo(tester.getCenter(categories));
+      await tester.pump();
+      expect(showingTags(), isTrue);
+      expect(tester.getRect(control), bounds);
+      if (cancel) {
+        await gesture.cancel();
+      } else {
+        await gesture.up();
+      }
+      await tester.pumpAndSettle();
+      expect(showingTags(), cancel);
+      expect(drawer.currentState!.isOpen, isTrue);
+      expect(tester.getRect(control), bounds);
+      expect(list.offset, offset);
+    }
   });
 
   testWidgets('Android 小触摸阈值下，抽屉面板斜向竖滑不误关，明确左滑仍可关闭', (tester) async {

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../plugins/plugins.dart';
 
@@ -41,7 +42,7 @@ class CharacterCountsOverlay extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final warning = showWarning
         ? PluginRegistry.charCountWarning(context)
         : null;

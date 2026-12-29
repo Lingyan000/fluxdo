@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart'
     show
         observeModifierKeyEvent,
         primaryModifierHeldForReversibleAction,
         shiftModifierHeld;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -56,7 +57,6 @@ import 'link_insert_dialog.dart';
 import 'poll_builder_dialog.dart';
 import 'template_insert_dialog.dart';
 
-import 'package:common_ui/common_ui.dart';
 
 import '../../../../../l10n/s.dart';
 
@@ -1513,8 +1513,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     valueListenable: undo,
     builder: (context, value, _) {
       final enabled = redo ? value.canRedo : value.canUndo;
-      return IconButton(
-        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+      return FluxIconButton(
+        label: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
         icon: AppIcon(
           redo ? AppIcons.redoAction : AppIcons.undoAction,
           size: 19,
@@ -1534,8 +1534,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final tooltip = '${tool.label(s)}${hint ?? ''}';
 
     if (tool.hasMenu) {
-      final theme = Theme.of(context);
-      return SwipeDismissiblePopupMenuButton<String>(
+      final theme = FluxTheme.of(context);
+      return FluxMenuButton<String>(
         requestFocus: PlatformUtils.isDesktop,
         icon: IconTheme.merge(
           data: IconThemeData(
@@ -1565,20 +1565,20 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
+  Widget _buildEmojiButton(FluxThemeData theme, {bool compact = false}) {
     final showKeyboard =
         widget.isEmojiPanelVisible && widget.emojiPopover == null;
-    final button = IconButton(
+    final button = FluxIconButton(
       icon: AppIcon(
         showKeyboard ? AppIcons.keyboard : AppIcons.smile,
         fill: widget.isEmojiPanelVisible ? 1 : 0,
         size: 20,
       ),
-      tooltip: showKeyboard
+      label: showKeyboard
           ? S.current.topicDetail_quickReplyKeyboard
           : S.current.emoji_tab,
       onPressed: widget.onToggleEmoji,
-      isSelected: widget.isEmojiPanelVisible,
+      selected: widget.isEmojiPanelVisible,
       style: composerToolButtonStyle(
         context,
         active: widget.isEmojiPanelVisible,
@@ -1620,7 +1620,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  Widget _buildToolsButton(ThemeData theme) => ComposerToolsToggle(
+  Widget _buildToolsButton(FluxThemeData theme) => ComposerToolsToggle(
     anchor: widget.toolsAnchor,
     active: widget.isToolsPanelVisible,
     compact: false,
@@ -1666,7 +1666,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   }
 
   Widget _buildWorkbench(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     if (PlatformUtils.isDesktop &&
         ComposerDesktopViewport.maybeOf(context) != null) {
       final undo = widget.undoController;
@@ -1683,8 +1683,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
             for (final redo in [false, true])
               ValueListenableBuilder(
                 valueListenable: undo,
-                builder: (context, value, _) => IconButton(
-                  tooltip:
+                builder: (context, value, _) => FluxIconButton(
+                  label:
                       '${redo ? S.current.toolbar_redo : S.current.toolbar_undo}${composerShortcutHint(redo ? 'redo' : 'undo') ?? ''}',
                   icon: AppIcon(
                     redo ? AppIcons.redoAction : AppIcons.undoAction,
@@ -1783,11 +1783,11 @@ class _ToolbarButton extends StatelessWidget {
       child: icon,
     );
 
-    return IconButton(
-      visualDensity: VisualDensity.standard,
+    return FluxIconButton(
+      density: FluxDensity.touch,
       icon: child,
       onPressed: onPressed,
-      tooltip: tooltip,
+      label: tooltip,
       style: composerToolButtonStyle(context, compact: compact),
     );
   }

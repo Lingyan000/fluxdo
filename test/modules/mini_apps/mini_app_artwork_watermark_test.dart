@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_artwork_watermark.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/widgets/content/discourse_image.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../support/svg_test_server.dart';
 
@@ -82,8 +84,8 @@ void main() {
         ),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(brightness: brightness),
+        AppWindow(
+          theme: FluxThemeData.standard(brightness: brightness),
           home: Wrap(
             children: [
               for (final (index, url) in urls.indexed) ...[
@@ -149,8 +151,8 @@ class _ReferenceWatermark extends StatelessWidget {
       begin: Alignment.topRight,
       end: Alignment.bottomLeft,
       colors: [
-        Colors.white.withValues(alpha: dark ? .16 : .10),
-        Colors.transparent,
+        FluxSwatches.white.withValues(alpha: dark ? .16 : .10),
+        FluxSwatches.transparent,
       ],
       stops: const [.05, .85],
     ).createShader(rect),

@@ -1,7 +1,7 @@
-import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/fingerprint/fingerprint_presets.dart';
@@ -42,9 +42,9 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = Translations.of(context);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
-    return Dialog(
+    return FluxDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -65,8 +65,8 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
                       style: theme.textTheme.titleLarge,
                     ),
                   ),
-                  IconButton(
-                    tooltip: l10n.common_close,
+                  FluxIconButton(
+                    label: l10n.common_close,
                     onPressed: () => Navigator.of(context).pop(),
                     icon: AppIcon(AppIcons.close),
                   ),
@@ -79,11 +79,20 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _option(
-                      FingerprintPreset.automatic,
-                      l10n.fingerprintPreset_auto,
-                      subtitle: l10n.fingerprintPreset_autoDescription,
-                      automatic: true,
+                    FluxListGroup(
+                      children: [
+                        FluxChoiceRow(
+                          selected:
+                              widget.selected == FingerprintPreset.automatic,
+                          title: Text(l10n.fingerprintPreset_auto),
+                          subtitle: Text(
+                            l10n.fingerprintPreset_autoDescription,
+                          ),
+                          onTap: () =>
+                              Navigator.of(context)
+                                  .pop(FingerprintPreset.automatic),
+                        ),
+                      ],
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 20, 8, 8),
@@ -101,7 +110,7 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
                         runSpacing: 4,
                         children: [
                           for (final platform in _platforms.entries)
-                            ChoiceChip(
+                            FluxChoiceChip(
                               label: Text(platform.value),
                               selected: _platform == platform.key,
                               showCheckmark: false,
@@ -112,16 +121,22 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    for (final preset in FingerprintPreset.values.where(
-                      (preset) => preset.id.startsWith('$_platform-'),
-                    ))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: _option(preset.id, preset.label),
-                      ),
+                    FluxListGroup(
+                      children: [
+                        for (final preset in FingerprintPreset.values.where(
+                          (preset) => preset.id.startsWith('$_platform-'),
+                        ))
+                          FluxChoiceRow(
+                            key: ValueKey(preset.id),
+                            selected: widget.selected == preset.id,
+                            title: Text(preset.label),
+                            onTap: () => Navigator.of(context).pop(preset.id),
+                          ),
+                      ],
+                    ),
                     const SizedBox(height: 8),
-                    ExpansionTile(
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                    FluxExpansionRow(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                       childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
                       shape: const Border(),
                       collapsedShape: const Border(),
@@ -145,45 +160,6 @@ class _FingerprintPresetDialogState extends State<FingerprintPresetDialog> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _option(
-    String id,
-    String title, {
-    String? subtitle,
-    bool automatic = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    final selected = widget.selected == id;
-    return Semantics(
-      selected: selected,
-      inMutuallyExclusiveGroup: true,
-      child: Material(
-        color: selected
-            ? colors.secondaryContainer
-            : automatic
-            ? colors.surfaceContainerHighest
-            : Colors.transparent,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(16),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
-          ),
-          selected: selected,
-          selectedColor: colors.onSecondaryContainer,
-          leading: AppIcon(
-            selected ? AppIcons.radioButton : AppIcons.radioButtonOff,
-          ),
-          title: Text(title),
-          subtitle: subtitle == null ? null : Text(subtitle),
-          onTap: () => Navigator.of(context).pop(id),
         ),
       ),
     );

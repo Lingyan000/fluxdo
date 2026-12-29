@@ -5,17 +5,18 @@ library;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
-/// 弹窗表单输入框装饰：跟随全局 [InputDecorationTheme]（填充 / 描边 / 下划线），
+/// 弹窗表单输入框装饰：跟随全局 [FluxInputTheme]（填充 / 描边 / 下划线），
 /// 仅收紧为紧凑密度。
-InputDecoration cryptoSheetInputDecoration(
-  ThemeData theme, {
+FluxInputDecoration cryptoSheetInputDecoration(
+  FluxThemeData theme, {
   String? labelText,
   Widget? suffixIcon,
   Widget? prefixIcon,
 }) {
-  return InputDecoration(
+  return FluxInputDecoration(
     labelText: labelText,
     suffixIcon: suffixIcon,
     prefixIcon: prefixIcon,
@@ -38,7 +39,7 @@ class CryptoSheetMessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -81,7 +82,7 @@ class CryptoSheetResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -104,7 +105,7 @@ class CryptoSheetResultCard extends StatelessWidget {
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: maxContentHeight),
             child: SingleChildScrollView(
-              child: SelectableText(
+              child: FluxSelectableText(
                 content,
                 style: monospace
                     ? theme.textTheme.bodySmall?.copyWith(

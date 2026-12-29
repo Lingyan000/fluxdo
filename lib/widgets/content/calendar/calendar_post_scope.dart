@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -74,13 +75,13 @@ class CalendarPostScope extends InheritedWidget {
     if (!post.canEdit) return onJump(number);
     final edit = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => SimpleDialog(
+      builder: (ctx) => FluxChoiceDialog(
         children: [
-          SimpleDialogOption(
+          FluxDialogOption(
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(ctx.l10n.editor_calendarViewPost),
           ),
-          SimpleDialogOption(
+          FluxDialogOption(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(ctx.l10n.editor_calendarEditEvent),
           ),

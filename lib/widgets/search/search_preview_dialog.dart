@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,7 @@ import '../common/emoji_text.dart';
 import '../common/morphing_preview_route.dart';
 import '../common/relative_time_text.dart';
 import '../common/smart_avatar.dart';
+import '../topic/topic_card_appearance.dart';
 import '../../pages/category_topics_page.dart';
 import '../../pages/tag_topics_page.dart';
 
@@ -46,15 +48,18 @@ class SearchPreviewDialog extends ConsumerWidget {
     BuildContext? sourceContext,
     Rect? anchorRect,
     Color? anchorColor,
-    double anchorRadius = 10,
+    double? anchorRadius,
   }) {
     HapticFeedback.mediumImpact();
+    final appearance = sourceContext == null
+        ? null
+        : TopicCardAppearance.of(FluxTheme.of(sourceContext));
     return showMorphingPreviewDialog(
       context,
       sourceContext: sourceContext,
       anchorRect: anchorRect,
-      anchorColor: anchorColor,
-      anchorRadius: anchorRadius,
+      anchorColor: anchorColor ?? appearance?.background(sourceContext!),
+      anchorRadius: anchorRadius ?? appearance?.radius ?? 10,
       builder: (context) =>
           SearchPreviewDialog(post: post, onOpen: onOpen, embedded: true),
     );
@@ -62,7 +67,7 @@ class SearchPreviewDialog extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final screenSize = MediaQuery.of(context).size;
     final maxWidth = screenSize.width * 0.9;
     final maxHeight = screenSize.height * 0.7;
@@ -116,8 +121,8 @@ class SearchPreviewDialog extends ConsumerWidget {
           // 一镜到底模式的底色/圆角/阴影/裁剪全由飞行壳提供,这里只留
           // transparency Material 作 InkWell 载体,避免双层壳叠加
           child: morphing
-              ? Material(type: MaterialType.transparency, child: sheetBody)
-              : Material(
+              ? FluxSurface(kind: FluxSurfaceKind.clear, child: sheetBody)
+              : FluxSurface(
                   color: theme.colorScheme.surface,
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(20),
@@ -143,7 +148,7 @@ class SearchPreviewDialog extends ConsumerWidget {
     );
   }
 
-  Widget _buildTitle(BuildContext context, ThemeData theme, SearchTopic topic) {
+  Widget _buildTitle(BuildContext context, FluxThemeData theme, SearchTopic topic) {
     // 17pt w600:与话题预览一致;最多 3 行防爆版
     final titleStyle = theme.textTheme.titleMedium?.copyWith(
       fontSize: 17,
@@ -189,7 +194,7 @@ class SearchPreviewDialog extends ConsumerWidget {
   /// 头部元信息行:头像 + 昵称 · 分类(可点) · 帖子时间;右端 #楼层徽章
   Widget _buildMetaRow(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     Category? category,
   ) {
     final avatarUrl = post.getAvatarUrl(size: 40);
@@ -296,7 +301,7 @@ class SearchPreviewDialog extends ConsumerWidget {
   /// 透明度 + 中性色名,可点跳标签页
   Widget _buildTagsLine(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     SearchTopic topic,
   ) {
     final metaColor = theme.colorScheme.onSurfaceVariant;
@@ -332,7 +337,7 @@ class SearchPreviewDialog extends ConsumerWidget {
     );
   }
 
-  Widget _buildBlurb(BuildContext context, ThemeData theme, WidgetRef ref) {
+  Widget _buildBlurb(BuildContext context, FluxThemeData theme, WidgetRef ref) {
     // 清理 blurb 中的 HTML 标签
     final cleanBlurb = post.blurb
         .replaceAll(RegExp(r'<[^>]*>'), '')
@@ -366,7 +371,7 @@ class SearchPreviewDialog extends ConsumerWidget {
   /// 合一。无关闭按钮 —— 点遮罩/返回手势即关,与现代预览一致
   Widget _buildBottomBar(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     WidgetRef ref,
     SearchTopic? topic,
   ) {
@@ -412,7 +417,7 @@ class SearchPreviewDialog extends ConsumerWidget {
           const Spacer(),
           // 分享
           if (topic != null)
-            IconButton(
+            FluxIconButton(
               onPressed: () {
                 final user = ref.read(currentUserProvider).value;
                 final prefs = ref.read(preferencesProvider);
@@ -424,18 +429,18 @@ class SearchPreviewDialog extends ConsumerWidget {
                 SharePlus.instance.share(ShareParams(text: url));
               },
               icon: AppIcon(AppIcons.share, size: 20),
-              tooltip: context.l10n.common_share,
-              visualDensity: VisualDensity.compact,
+              label: context.l10n.common_share,
+              density: FluxDensity.compact,
             ),
           const SizedBox(width: 4),
           // 查看详情(主操作)
-          FilledButton.icon(
+          FluxButton(
             onPressed: () {
               Navigator.of(context).pop();
               onOpen?.call();
             },
             icon: AppIcon(AppIcons.openInNew, size: 18),
-            label: Text(context.l10n.common_viewDetails),
+            child: Text(context.l10n.common_viewDetails),
           ),
         ],
       ),
@@ -445,13 +450,13 @@ class SearchPreviewDialog extends ConsumerWidget {
   /// 分类色标:与话题卡片(CategoryTagsLine)同款 8px 圆角方形色块,
   /// 颜色经 ColorUtils.readableOn 按主题亮度适配
   Widget _buildCategoryDot(BuildContext context, Category category) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: 8,
       height: 8,
       decoration: ShapeDecoration(
         color: ColorUtils.readableOn(
-          ColorUtils.category(category.color, Theme.of(context)),
+          ColorUtils.category(category.color, FluxTheme.of(context)),
           theme.brightness,
         ),
         shape: RoundedSuperellipseBorder(

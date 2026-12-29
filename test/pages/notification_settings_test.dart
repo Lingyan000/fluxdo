@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -17,6 +19,7 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/message_bus/topic_tracking_providers.dart';
 import 'package:fluxdo/providers/message_bus/topic_list_events.dart';
 import 'package:fluxdo/providers/topic_list/filter_provider.dart';
+import 'package:fluxdo/providers/topic_list/sort_provider.dart';
 import 'package:fluxdo/widgets/topic/topic_list_update_banner.dart';
 import 'package:fluxdo/widgets/topic/topic_card_prewarmer.dart';
 import 'package:fluxdo/providers/tag_notification_provider.dart';
@@ -24,11 +27,15 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/topic/category_tab_manager_sheet.dart';
+import 'package:fluxdo/widgets/topic/filter_dropdown.dart';
 import 'package:fluxdo/widgets/topic/tag_notification_button.dart';
 import 'package:fluxdo/widgets/topic/topic_notification_button.dart';
 import 'package:fluxdo/widgets/common/notification_level_button.dart';
 import 'package:fluxdo/widgets/topic/sort_and_tags_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/bar_blur.dart';
 
 class _NotificationService extends Fake implements DiscourseService {
   TagNotificationLevel level = TagNotificationLevel.regular;
@@ -144,11 +151,10 @@ Future<ProviderContainer> _pumpPage(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: page ?? const TagTopicsPage(tagName: '开发'),
         ),
       ),
@@ -169,18 +175,166 @@ final _category = Category(
 
 Finder _subscriptionButton() => find.descendant(
   of: find.byType(NotificationLevelButton),
-  matching: find.byType(IconButton),
+  matching: find.byType(FluxIconButton),
 );
 
 Future<void> _selectLevel(WidgetTester tester, String label) async {
   await tester.tap(_subscriptionButton());
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, label));
+  await tester.tap(find.widgetWithText(FluxListRow, label));
   await tester.pump(const Duration(milliseconds: 400));
 }
 
 void main() {
+  for (final highContrast in [false, true]) {
+    testWidgets('编辑固定分类首行只避让一次顶栏，高对比度 $highContrast', (tester) async {
+      await _pumpPage(
+        tester,
+        _NotificationService(),
+        page: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(highContrast: highContrast),
+            child: const PinnedCategoryEditPage(),
+          ),
+        ),
+      );
+      final bar = tester.getRect(find.byType(FluxPageBar));
+      expect(
+        tester.getTopLeft(find.byType(ListView)).dy,
+        highContrast ? bar.bottom : bar.top,
+      );
+      expect(
+        tester.getTopLeft(find.text(S.current.common_added)).dy,
+        bar.bottom + 12,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('窄屏从筛选项横滑可移除末尾标签，拖动不误开菜单', (tester) async {
+    String? removed;
+    await _pumpPage(
+      tester,
+      _NotificationService(),
+      size: const Size(320, 640),
+      page: FluxScaffold(
+        appBar: FluxPageBar(
+          bottom: SortAndTagsBar(
+            currentFilter: TopicListFilter.newTopics,
+            isLoggedIn: true,
+            onFilterChanged: (_) {},
+            currentSubset: NewSubset.all,
+            onSubsetChanged: (_) {},
+            currentOrder: TopicSortOrder.created,
+            ascending: false,
+            onOrderChanged: (_) {},
+            onToggleAscending: () {},
+            selectedTags: const ['跨平台开发', '界面设计', '编译工具'],
+            onTagRemoved: (tag) => removed = tag,
+            onAddTag: () {},
+          ),
+        ),
+      ),
+    );
+    final last = find.text('编译工具').hitTestable();
+    expect(last, findsNothing);
+    final drag = await tester.startGesture(
+      tester.getCenter(find.byType(NewSubsetDropdown)),
+    );
+    await tester.pump(const Duration(milliseconds: 180));
+    await drag.moveBy(const Offset(-40, 0));
+    await drag.moveBy(const Offset(-500, 0));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.topic_filterNewRepliesShort), findsNothing);
+    expect(last, findsOneWidget);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(removed, '编译工具');
+    expect(tester.takeException(), isNull);
+  });
+
   for (final isCategory in [true, false]) {
+    testWidgets('${isCategory ? "分类" : "标签"} 筛选与标题共用滚动模糊，回顶恢复', (tester) async {
+      tester.view.padding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.resetPadding);
+      final container = await _pumpPage(
+        tester,
+        _NotificationService(),
+        size: const Size(320, 320),
+        initialFilter: TopicListFilter.newTopics,
+        page: isCategory
+            ? CategoryTopicsPage(category: _category)
+            : const TagTopicsPage(tagName: '开发'),
+      );
+      container
+          .read(topicListEventsProvider.notifier)
+          .publish(
+            const TopicListEvent(
+              topicId: 101,
+              type: 'new_topic',
+              categoryId: 7,
+              tags: [
+                {'id': 42},
+              ],
+            ),
+          );
+      await tester.pumpAndSettle();
+
+      final bar = find.byType(FluxPageBar);
+      final filters = find.descendant(
+        of: bar,
+        matching: find.byType(SortAndTagsBar),
+      );
+      final bounds = tester.getRect(bar);
+      final row = tester.getRect(filters);
+      expect(row.bottom, bounds.bottom);
+      expect(
+        find.descendant(of: filters, matching: find.byType(PageBackdrop)),
+        findsNothing,
+      );
+      final refresh = tester.widget<FluxRefreshIndicator>(
+        find.byType(FluxRefreshIndicator),
+      );
+      expect(refresh.edgeOffset, bounds.height);
+      final banner = find.byType(TopicListUpdateBanner);
+      expect(tester.getTopLeft(banner).dy, bounds.bottom + 12);
+      final surface = find.descendant(
+        of: bar,
+        matching: find.byType(FluxBarSurface),
+      );
+      expect(
+        tester.widget<FluxBarSurface>(surface).mode,
+        FluxBarBackground.solid,
+      );
+
+      final list = Scrollable.of(tester.element(banner));
+      list.position.jumpTo(48);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(filters), row);
+      expect(tester.getTopLeft(banner).dy, lessThan(row.bottom));
+      expect(tester.getRect(surface), bounds);
+      await expectScrollingBarBlur(tester);
+      list.position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FluxBarSurface>(surface).mode,
+        FluxBarBackground.solid,
+      );
+      expect(tester.getTopLeft(banner).dy, bounds.bottom + 12);
+      list.position.jumpTo(48);
+      await tester.pumpAndSettle();
+      tester
+          .widget<SortAndTagsBar>(filters)
+          .onFilterChanged(TopicListFilter.latest);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FluxBarSurface>(surface).mode,
+        FluxBarBackground.solid,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('${isCategory ? "分类" : "标签"} 空的新话题列表能显示横幅，失败后可重试', (
       tester,
     ) async {
@@ -323,12 +477,20 @@ void main() {
         final search = tester.getRect(
           find.ancestor(
             of: find.byTooltip(S.current.common_search),
-            matching: find.byType(IconButton),
+            matching: find.byType(FluxIconButton),
           ),
         );
         expect(subscription.size, search.size);
         expect(subscription.top, search.top);
         expect(subscription.right, lessThanOrEqualTo(search.left));
+        final actions = find.ancestor(
+          of: _subscriptionButton(),
+          matching: find.byType(FluxBarActionGroup),
+        );
+        expect(
+          find.descendant(of: actions, matching: find.byType(FluxIconButton)),
+          findsNWidgets(isCategory ? 3 : 2),
+        );
         expect(
           subscription.bottom,
           lessThanOrEqualTo(tester.getTopLeft(find.byType(SortAndTagsBar)).dy),
@@ -361,7 +523,7 @@ void main() {
       page: CategoryTopicsPage(category: _category),
     );
     await _selectLevel(tester, '关注');
-    expect(tester.widget<IconButton>(_subscriptionButton()).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(_subscriptionButton()).onPressed, isNull);
     expect(container.read(categoryNotificationOverridesProvider)[7], 3);
 
     saving.completeError(
@@ -383,8 +545,8 @@ void main() {
       tester,
       _NotificationService(),
       size: const Size(320, 640),
-      page: Scaffold(
-        appBar: AppBar(
+      page: FluxScaffold(
+        appBar: FluxPageBar(
           title: const Text('话题'),
           actions: [
             TopicNotificationButton(
@@ -397,10 +559,10 @@ void main() {
     );
     await tester.tap(_subscriptionButton());
     await tester.pumpAndSettle();
-    expect(find.byType(ListTile), findsNWidgets(4));
+    expect(find.byType(FluxListRow), findsNWidgets(4));
     expect(find.text('关注新话题'), findsNothing);
     await tester.tap(
-      find.widgetWithText(ListTile, TopicNotificationLevel.watching.label),
+      find.widgetWithText(FluxListRow, TopicNotificationLevel.watching.label),
     );
     await tester.pumpAndSettle();
     expect(selected, TopicNotificationLevel.watching);
@@ -413,7 +575,7 @@ void main() {
       tester,
       _NotificationService(),
       size: const Size(390, 844),
-      page: Scaffold(
+      page: FluxScaffold(
         body: Center(
           child: TopicNotificationButton(
             level: TopicNotificationLevel.tracking,
@@ -429,9 +591,9 @@ void main() {
     expect(chip, findsOneWidget);
     await tester.tap(chip);
     await tester.pumpAndSettle();
-    expect(find.byType(ListTile), findsNWidgets(4));
+    expect(find.byType(FluxListRow), findsNWidgets(4));
     await tester.tap(
-      find.widgetWithText(ListTile, TopicNotificationLevel.watching.label),
+      find.widgetWithText(FluxListRow, TopicNotificationLevel.watching.label),
     );
     await tester.pumpAndSettle();
     expect(selected, TopicNotificationLevel.watching);
@@ -476,8 +638,8 @@ void main() {
     await tester.tap(_subscriptionButton());
     await tester.pumpAndSettle();
     for (final (label, level, glyph) in levels) {
-      final tile = tester.widget<ListTile>(
-        find.widgetWithText(ListTile, label),
+      final tile = tester.widget<FluxListRow>(
+        find.widgetWithText(FluxListRow, label),
       );
       final icon = tile.leading! as AppIcon;
       expect(icon.icon, same(glyph), reason: label);
@@ -485,11 +647,11 @@ void main() {
     }
     expect(find.text('此标签有新话题时通知'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    final selected = tester.widget<ListTile>(
-      find.widgetWithText(ListTile, '关注新话题'),
+    final selected = tester.widget<FluxListRow>(
+      find.widgetWithText(FluxListRow, '关注新话题'),
     );
     expect(selected.trailing, isNotNull);
-    await tester.tap(find.widgetWithText(ListTile, '关注新话题'));
+    await tester.tap(find.widgetWithText(FluxListRow, '关注新话题'));
     await tester.pumpAndSettle();
     expect(service.writes, isEmpty);
 
@@ -497,7 +659,7 @@ void main() {
       await _selectLevel(tester, label);
       await tester.pumpAndSettle();
       expect(service.writes.last, ('开发', level));
-      final button = tester.widget<IconButton>(_subscriptionButton());
+      final button = tester.widget<FluxIconButton>(_subscriptionButton());
       expect((button.icon as AppIcon).icon, same(glyph), reason: label);
       expect(
         find.byTooltip('${S.current.topic_notificationSettings}: $label'),
@@ -526,7 +688,7 @@ void main() {
     service.load = () => loading.future;
     await tester.tap(_subscriptionButton());
     await tester.pump();
-    expect(tester.widget<IconButton>(_subscriptionButton()).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(_subscriptionButton()).onPressed, isNull);
     expect(service.writes, isEmpty);
 
     loading.complete(TagNotificationLevel.muted);
@@ -544,7 +706,7 @@ void main() {
     final container = await _pumpPage(tester, service);
 
     await _selectLevel(tester, '关注');
-    expect(tester.widget<IconButton>(_subscriptionButton()).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(_subscriptionButton()).onPressed, isNull);
     await container
         .read(tagNotificationLevelProvider('开发').notifier)
         .setLevel(TagNotificationLevel.muted);

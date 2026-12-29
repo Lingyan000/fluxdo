@@ -5,9 +5,9 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/read_later_item.dart';
@@ -244,8 +244,8 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
       left: pos.left,
       top: pos.top,
       right: pos.right,
-      child: Material(
-        type: MaterialType.transparency,
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -332,7 +332,7 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
   }
 
   Widget _buildButton(BuildContext context, int count) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final radius = context.shapes.radius(_bubbleSize / 2);
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.horizontal(
@@ -348,7 +348,7 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
         animation: _motion.changes,
         child: MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.2,
-          child: Badge(
+          child: FluxBadge(
             backgroundColor: colors.primaryContainer,
             textColor: colors.onPrimaryContainer,
             largeSize: 19,
@@ -385,7 +385,7 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
-                  child: Material(
+                  child: FluxSurface(
                     shape: shape,
                     color: colors.inverseSurface,
                     elevation: context.themeStyle.shadows ? 3 : 0,
@@ -397,14 +397,14 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
                           if (!reduced && hold > 0 && ring > 0)
                             SizedBox.square(
                               dimension: 37,
-                              child: CircularProgressIndicator(
+                              child: FluxCircularProgress(
+                                size: 36,
                                 value: hold,
                                 strokeWidth: 1.8,
-                                strokeCap: StrokeCap.round,
                                 color: colors.onInverseSurface.withValues(
                                   alpha: 0.7 * ring,
                                 ),
-                                backgroundColor: colors.inverseSurface,
+                                trackColor: colors.inverseSurface,
                               ),
                             ),
                           AppIcon(

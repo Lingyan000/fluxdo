@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -25,12 +27,11 @@ Widget _app(
 }) => ProviderScope(
   overrides: [sharedPreferencesProvider.overrideWithValue(_prefs)],
   child: TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       locale: const Locale('zh'),
       supportedLocales: AppLocaleUtils.supportedLocales,
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: ThemeData(brightness: brightness),
-      home: Scaffold(
+      theme: FluxThemeData.standard(brightness: brightness),
+      home: FluxScaffold(
         body: MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
           child: SingleChildScrollView(child: child),

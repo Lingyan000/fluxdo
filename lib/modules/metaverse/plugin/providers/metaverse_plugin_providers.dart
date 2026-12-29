@@ -21,7 +21,7 @@ import '../metaverse_forum_request.dart';
 import '../../../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../../../pages/user_profile_page.dart';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';

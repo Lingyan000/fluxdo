@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../reader_document.dart';
@@ -29,7 +30,7 @@ class ReaderTocPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
     return Column(
@@ -56,17 +57,17 @@ class ReaderTocPanel extends StatelessWidget {
                   ),
                 ),
                 if (onClose != null)
-                  IconButton(
+                  FluxIconButton(
                     key: const ValueKey('reader_toc_sidebar_close'),
                     onPressed: onClose,
-                    visualDensity: VisualDensity.compact,
-                    tooltip: l10n.topicDetail_tocCollapse,
+                    density: FluxDensity.compact,
+                    label: l10n.topicDetail_tocCollapse,
                     icon: AppIcon(AppIcons.chevronLeft, size: 20),
                   ),
               ],
             ),
           ),
-          Divider(
+          FluxDivider(
             height: 1,
             thickness: 0.5,
             color: palette.outline.withValues(alpha: 0.5),
@@ -74,7 +75,7 @@ class ReaderTocPanel extends StatelessWidget {
         ],
         Expanded(
           child: headings.isEmpty
-              ? AppEmptyState(
+              ? FluxEmptyState(
                   icon: AppIcon(AppIcons.tableOfContents),
                   title: l10n.reader_emptyToc,
                 )
@@ -85,7 +86,7 @@ class ReaderTocPanel extends StatelessWidget {
   }
 
   Widget _buildHeadingList(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final minLevel = headings.fold<int>(
       5,
       (min, h) => h.level < min ? h.level : min,
@@ -102,12 +103,12 @@ class ReaderTocPanel extends StatelessWidget {
 
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 1),
-          child: Material(
+          child: FluxSurface(
             color: isActive
                 ? context.emphasis.selected.withValues(alpha: 0.12)
-                : Colors.transparent,
+                : FluxSwatches.transparent,
             borderRadius: context.shapes.borderRadius(10),
-            child: InkWell(
+            child: FluxPressable(
               key: ValueKey('reader_toc_heading_${heading.id}'),
               borderRadius: context.shapes.borderRadius(10),
               onTap: () => onSelectHeading(heading),

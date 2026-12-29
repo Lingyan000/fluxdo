@@ -1,9 +1,13 @@
 import 'dart:convert';
 
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/draft.dart';
 import 'package:fluxdo/pages/create_topic_page.dart';
@@ -19,7 +23,6 @@ import 'package:fluxdo/widgets/markdown_editor/composer_desktop_layout.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_draft_restore_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:fluxdo/widgets/post/reply_sheet.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/memory_draft_store.dart';
@@ -106,10 +109,9 @@ Future<ProviderContainer> _pumpDesktopCreateTopic(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: CreateTopicPage(draftKey: draftKey),
         ),
@@ -198,8 +200,8 @@ print('ok');
       expect(find.text('列 1 · 列 2 · 内容 · 详情'), findsOneWidget);
       expect(discardBtn, findsOneWidget);
       expect(restoreBtn, findsOneWidget);
-      expect(find.widgetWithText(TextButton, S.current.common_discard), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, S.current.common_restore), findsOneWidget);
+      expect(findFluxButton(FluxButtonVariant.plain, S.current.common_discard), findsOneWidget);
+      expect(findFluxButton(FluxButtonVariant.tonal, S.current.common_restore), findsOneWidget);
 
       final bannerRect = tester.getRect(banner);
       expect(
@@ -325,12 +327,11 @@ print('ok');
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: ReplySheet(
                   topicId: 99,
                   onDockedClose: (_) {},
@@ -344,10 +345,10 @@ print('ok');
       // 抢先写入一点内容触发待决定草稿恢复浮岛，模拟后台草稿未覆盖输入
       final field = find.descendant(
         of: find.byType(MarkdownEditor),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       expect(field, findsOneWidget);
-      tester.widget<TextField>(field).controller!.text = '先写两字';
+      tester.widget<FluxTextField>(field).controller!.text = '先写两字';
       await tester.pumpAndSettle();
 
       final banner = find.byKey(const ValueKey('reply-draft-banner'));
@@ -359,11 +360,11 @@ print('ok');
       expect(bodyCount, findsOneWidget);
       expect(find.text('字段 · 说明 · 状态 · 正常'), findsOneWidget);
       expect(
-        find.widgetWithText(TextButton, S.current.common_discard),
+        findFluxButton(FluxButtonVariant.plain, S.current.common_discard),
         findsOneWidget,
       );
       expect(
-        find.widgetWithText(FilledButton, S.current.common_restore),
+        findFluxButton(FluxButtonVariant.tonal, S.current.common_restore),
         findsOneWidget,
       );
 
@@ -379,7 +380,7 @@ print('ok');
       await tester.pumpAndSettle();
       expect(banner, findsNothing);
       expect(
-        tester.widget<TextField>(field).controller!.text,
+        tester.widget<FluxTextField>(field).controller!.text,
         contains('字段'),
       );
     });

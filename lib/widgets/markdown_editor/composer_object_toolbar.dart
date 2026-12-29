@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/platform_utils.dart';
@@ -57,7 +58,7 @@ Future<void> showComposerObjectMenu(
           ? selection.rect
           : null,
       builder: (menuContext) {
-        final theme = Theme.of(menuContext);
+        final theme = FluxTheme.of(menuContext);
         final colors = theme.colorScheme;
         final isDark = theme.brightness == Brightness.dark;
         return Column(
@@ -71,7 +72,7 @@ Future<void> showComposerObjectMenu(
                     horizontal: 8,
                     vertical: 4,
                   ),
-                  child: Divider(
+                  child: FluxDivider(
                     key: const ValueKey(
                       'composer-object-menu-destructive-divider',
                     ),
@@ -82,14 +83,15 @@ Future<void> showComposerObjectMenu(
                     ),
                   ),
                 ),
-              TextButton.icon(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: allItems[i].run == null
                     ? null
                     : () => Navigator.of(menuContext).pop(allItems[i]),
-                style: TextButton.styleFrom(
+                style: FluxButtonStyle.fixed(
                   minimumSize: Size(0, PlatformUtils.isDesktop ? 44 : 48),
                   alignment: Alignment.centerLeft,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  target: FluxDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(7),
@@ -99,7 +101,7 @@ Future<void> showComposerObjectMenu(
                       : colors.onSurface,
                 ),
                 icon: AppIcon(allItems[i].icon, size: 19),
-                label: Text(allItems[i].label),
+                child: Text(allItems[i].label),
               ),
             ],
           ],
@@ -191,14 +193,14 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                 selection.dismiss();
                 widget.onReturnToEditor?.call();
               },
-          child: IconButtonTheme(
-            data: IconButtonThemeData(style: composerToolButtonStyle(context)),
+          child: FluxButtonTheme(
+            icon: composerToolButtonStyle(context),
             child: Row(
               key: const ValueKey('composer-object-toolbar'),
               children: [
                 if (widget.showDismissButton)
-                  IconButton(
-                    tooltip: l10n.editor_exitSelection,
+                  FluxIconButton(
+                    label: l10n.editor_exitSelection,
                     onPressed: selection.dismiss,
                     icon: AppIcon(AppIcons.chevronLeft, size: 22),
                   ),
@@ -208,46 +210,49 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                     selection.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge,
+                    style: FluxTheme.of(context).textTheme.labelLarge,
                   ),
                 ),
                 if (selection.primary case final action?)
-                  TextButton.icon(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: action.run,
                     icon: AppIcon(action.icon, size: 18),
-                    label: Text(action.label),
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       minimumSize: const Size(44, 44),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      target: FluxDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
+                    child: Text(action.label),
                   ),
-                Tooltip(
+                FluxTooltip(
                   message: l10n.editor_typeAfterObject,
-                  child: TextButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: selection.after,
                     icon: AppIcon(AppIcons.enter, size: 18),
-                    label: Text(l10n.editor_continueWriting),
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       minimumSize: const Size(44, 44),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      target: FluxDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
+                    child: Text(l10n.editor_continueWriting),
                   ),
                 ),
                 Builder(
                   key: widget.menuAnchorKey,
-                  builder: (buttonContext) => TextButton.icon(
+                  builder: (buttonContext) => FluxButton(
+                    variant: FluxButtonVariant.plain,
                     key: const ValueKey('composer-object-more'),
                     onPressed: () =>
                         showComposerObjectMenu(buttonContext, selection),
                     icon: AppIcon(AppIcons.moreHoriz, size: 18),
-                    label: Text(l10n.common_more),
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       minimumSize: const Size(44, 44),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      target: FluxDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
+                    child: Text(l10n.common_more),
                   ),
                 ),
               ],

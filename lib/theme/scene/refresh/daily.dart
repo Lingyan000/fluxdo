@@ -4,7 +4,7 @@ extension _DailyScenes on _RefreshFrame {
   Color get blue => painter.colors.blue;
   Color get lilac => painter.colors.purple;
   Color get hot => dark
-      ? _mix(scheme.onSurface, Colors.white, .76)
+      ? _mix(scheme.onSurface, FluxSwatches.white, .76)
       : _mix(scheme.primary, scheme.onSurface, .31);
   Color get pale =>
       dark ? _mix(hot, scheme.primary, .41) : _mix(lilac, scheme.primary, .53);
@@ -40,7 +40,7 @@ extension _DailyScenes on _RefreshFrame {
       Offset.zero,
       1,
       _fill
-        ..color = Colors.white
+        ..color = FluxSwatches.white
         ..shader = ui.Gradient.radial(
           Offset.zero,
           1,
@@ -160,7 +160,7 @@ extension _DailyScenes on _RefreshFrame {
       canvas.drawPath(
         tail,
         _fill
-          ..color = Colors.white
+          ..color = FluxSwatches.white
           ..shader = ui.Gradient.linear(
             Offset.zero,
             Offset(len, 0),

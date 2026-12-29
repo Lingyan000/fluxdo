@@ -1,19 +1,53 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
 import '../../navigation/nav_action_bus.dart';
 import '../../pages/appearance_page.dart';
 import '../../providers/preferences_provider.dart';
-import '../../utils/dialog_utils.dart';
+import '../../widgets/settings/settings_tiles.dart';
 import '../settings_model.dart';
+
+CustomModel _segments<T extends Enum>({
+  required String id,
+  required String title,
+  required List<T> values,
+  required String Function(T) label,
+  required T Function(AppPreferences) selected,
+  required Future<void> Function(PreferencesNotifier, T) onSelected,
+  List<String> searchTerms = const [],
+}) {
+  final items = [
+    for (final value in values) FluxSegment(value: value, label: label(value)),
+  ];
+  return CustomModel(
+    id: id,
+    title: title,
+    searchTerms: [...searchTerms, for (final item in items) item.label],
+    builder: (context, ref) => FluxListRow(
+      title: Text(title),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: FluxSpacing.medium,
+      ),
+      value: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: FluxSegmentedControl<T>(
+          items: items,
+          selected: ref.watch(preferencesProvider.select(selected)),
+          onSelected: (value) =>
+              onSelected(ref.read(preferencesProvider.notifier), value),
+        ),
+      ),
+    ),
+  );
+}
 
 /// 底栏设置数据声明
 ///
-/// 只负责"手势"分组（两个动作选择）。布局编辑 UI 在
-/// [BottomNavSettingsPage] 内手写，不走数据驱动渲染。
+/// 外观和手势由设置模型渲染，入口布局由底栏编辑页单独管理。
 List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
   final l10n = context.l10n;
   return [
@@ -21,19 +55,23 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
       title: l10n.bottomNav_appearanceGroup,
       icon: AppIcons.palette,
       items: [
-        SwitchModel(
-          id: 'bottomNavLabelless',
-          title: l10n.bottomNav_labelless,
-          subtitle: l10n.bottomNav_labellessDesc,
-          icon: AppIcons.tagUnset,
-          getValue: (ref) =>
-              ref.watch(preferencesProvider).bottomNavLabelless,
-          onChanged: (ref, value) => ref
-              .read(preferencesProvider.notifier)
-              .setBottomNavLabelless(value),
+        _segments<FluxNavigationLabelMode>(
+          id: 'bottomNavLabelMode',
+          title: l10n.bottomNav_labelMode,
+          searchTerms: [l10n.bottomNav_labelSearch],
+          values: FluxNavigationLabelMode.values,
+          label: (mode) => switch (mode) {
+            FluxNavigationLabelMode.always => l10n.bottomNav_labelAlways,
+            FluxNavigationLabelMode.selected => l10n.bottomNav_labelSelected,
+            FluxNavigationLabelMode.never => l10n.bottomNav_labelNever,
+          },
+          selected: (p) => p.bottomNavLabelMode,
+          onSelected: (notifier, value) =>
+              notifier.setBottomNavLabelMode(value),
         ),
         SwitchModel(
           id: 'bottomNavFloating',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.bottomNav_floating,
           subtitle: l10n.bottomNav_floatingDesc,
           icon: AppIcons.bottomBar,
@@ -43,15 +81,16 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
               .setBottomNavFloating(value),
         ),
         ActionModel(
-          id: 'glassSettings',
-          title: l10n.appearance_glass,
-          subtitle: l10n.appearance_glassSettingsEntry,
+          id: 'backgroundBlurSettings',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
+          title: l10n.appearance_bgBlur,
+          subtitle: l10n.appearance_bgBlurDesc,
           icon: AppIcons.blur,
-          wrapSubtitle: true,
           onTap: (context, ref) => Navigator.push(
             context,
             InteractionPageRoute(
-              builder: (_) => const AppearancePage(highlightId: 'glassEnabled'),
+              builder: (_) =>
+                  const AppearancePage(highlightId: 'backgroundBlurEnabled'),
             ),
           ),
         ),
@@ -60,106 +99,62 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
     SettingsGroup(
       title: l10n.bottomNav_gesturesGroup,
       icon: AppIcons.fingerTap,
+      trailing: SettingsHelpAction(
+        title: l10n.bottomNav_gesturesGroup,
+        data: (
+          summary: null,
+          items: [
+            (
+              icon: AppIcons.radioButton,
+              title: l10n.bottomNav_singleTapAction,
+              body: l10n.bottomNav_singleTapActionDesc,
+              note: null,
+            ),
+            (
+              icon: AppIcons.doubleRight,
+              title: l10n.bottomNav_doubleTapAction,
+              body: l10n.bottomNav_doubleTapActionDesc,
+              note: null,
+            ),
+          ],
+        ),
+      ),
       items: [
-        ActionModel(
+        ChoiceModel<NavTapAction>(
           id: 'bottomSingleTapAction',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.bottomNav_singleTapAction,
           subtitle: l10n.bottomNav_singleTapActionDesc,
           icon: AppIcons.radioButton,
-          getDynamicSubtitle: (ref) =>
-              ref.watch(preferencesProvider).bottomSingleTapAction.label,
-          onTap: (ctx, ref) => _pickAction(
-            ctx,
-            ref,
-            isDouble: false,
-            current: ref.read(preferencesProvider).bottomSingleTapAction,
+          options: {
+            for (final action in NavTapAction.values)
+              action: action.labelFor(l10n),
+          },
+          getValue: (ref) => ref.watch(
+            preferencesProvider.select((p) => p.bottomSingleTapAction),
           ),
+          onChanged: (ref, value) => ref
+              .read(preferencesProvider.notifier)
+              .setBottomSingleTapAction(value),
         ),
-        ActionModel(
+        ChoiceModel<NavTapAction>(
           id: 'bottomDoubleTapAction',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.bottomNav_doubleTapAction,
           subtitle: l10n.bottomNav_doubleTapActionDesc,
           icon: AppIcons.doubleRight,
-          getDynamicSubtitle: (ref) =>
-              ref.watch(preferencesProvider).bottomDoubleTapAction.label,
-          onTap: (ctx, ref) => _pickAction(
-            ctx,
-            ref,
-            isDouble: true,
-            current: ref.read(preferencesProvider).bottomDoubleTapAction,
+          options: {
+            for (final action in NavTapAction.values)
+              action: action.labelFor(l10n),
+          },
+          getValue: (ref) => ref.watch(
+            preferencesProvider.select((p) => p.bottomDoubleTapAction),
           ),
+          onChanged: (ref, value) => ref
+              .read(preferencesProvider.notifier)
+              .setBottomDoubleTapAction(value),
         ),
       ],
     ),
   ];
-}
-
-Future<void> _pickAction(
-  BuildContext context,
-  WidgetRef ref, {
-  required bool isDouble,
-  required NavTapAction current,
-}) async {
-  final chosen = await showAppDialog<NavTapAction>(
-    context: context,
-    builder: (dialogContext) => SimpleDialog(
-      title: Text(dialogContext.l10n.bottomNav_actionPickerTitle),
-      children: [
-        for (final action in NavTapAction.values)
-          _ActionOptionTile(
-            action: action,
-            selected: action == current,
-            onTap: () => Navigator.pop(dialogContext, action),
-          ),
-      ],
-    ),
-  );
-  if (chosen == null) return;
-  final notifier = ref.read(preferencesProvider.notifier);
-  if (isDouble) {
-    await notifier.setBottomDoubleTapAction(chosen);
-  } else {
-    await notifier.setBottomSingleTapAction(chosen);
-  }
-}
-
-class _ActionOptionTile extends StatelessWidget {
-  const _ActionOptionTile({
-    required this.action,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final NavTapAction action;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final icon = action.icon;
-    return ListTile(
-      leading: icon != null
-          ? AppIcon(
-              icon,
-              fill: selected ? 1 : 0,
-              color: selected
-                  ? context.emphasis.selected
-                  : theme.colorScheme.onSurfaceVariant,
-            )
-          : AppIcon(
-              AppIcons.block,
-              fill: selected ? 1 : 0,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-      title: Text(action.label),
-      trailing: selected
-          ? AppIcon(
-              AppIcons.check,
-              color: context.emphasis.selected,
-            )
-          : null,
-      onTap: onTap,
-    );
-  }
 }

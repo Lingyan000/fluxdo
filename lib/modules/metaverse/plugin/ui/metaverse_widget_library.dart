@@ -5,10 +5,10 @@ import 'package:flutter/services.dart';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' as content;
 import 'package:markdown/markdown.dart' as md;
 import 'package:html/parser.dart' as html;
@@ -70,7 +70,7 @@ Set<String> get metaverseHostWidgetNames =>
 Color? _color(BuildContext context, DataSource source, List<Object> key) {
   final token = source.v<String>(key);
   if (token == null) return ArgumentDecoders.color(source, key);
-  final scheme = Theme.of(context).colorScheme;
+  final scheme = FluxTheme.of(context).colorScheme;
   return switch (token) {
     'primary' => scheme.primary,
     'onPrimary' => scheme.onPrimary,
@@ -129,7 +129,7 @@ String _text(DataSource source, List<Object> key) {
 }
 
 TextStyle? _textStyle(BuildContext context, String? name) {
-  final theme = Theme.of(context).textTheme;
+  final theme = FluxTheme.of(context).textTheme;
   return switch (name) {
     'displaySmall' => theme.displaySmall,
     'headlineLarge' => theme.headlineLarge,
@@ -182,13 +182,14 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
         }
       };
     if (source.v<bool>(['iconOnly']) == true) {
-      return IconButton(onPressed: copy, tooltip: label,
+      return FluxIconButton(onPressed: copy, label: label,
         icon: AppIcon(AppIcons.copy, size: 18));
     }
-    return TextButton.icon(
+    return FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: copy,
       icon: AppIcon(AppIcons.copy, size: 18),
-      label: Text(label),
+      child: Text(label),
     );
   },
   'Markdown': (context, source) => _PluginMarkdown(
@@ -214,13 +215,13 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     });
   },
   'ContentRow': (context, source) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final meta = _text(source, ['meta']);
     final summary = _text(source, ['summary']);
     final leading = source.optionalChild(['leading']);
     final detail = source.optionalChild(['detail']);
     final emphasized = source.v<bool>(['emphasized']) == true;
-    return Semantics(label: emphasized ? context.l10n.metaverse_contentEmphasized : null, child: InkWell(onTap: source.voidHandler(['onTap']), child: Padding(
+    return Semantics(label: emphasized ? context.l10n.metaverse_contentEmphasized : null, child: FluxPressable(onTap: source.voidHandler(['onTap']), child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (leading != null) ...[leading, const SizedBox(width: 12)],
@@ -256,18 +257,18 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
   'Avatar': (context, source) {
     final name = _text(source, ['label']).trim();
     final size = _gridDimension(source, 'size', 36).clamp(16.0, 96.0).toDouble();
-    final fallback = CircleAvatar(radius: size / 2, child: ExcludeSemantics(child: name.isEmpty
+    final fallback = FluxAvatar(radius: size / 2, child: ExcludeSemantics(child: name.isEmpty
         ? AppIcon(AppIcons.profile, size: size * .6)
-        : Text(name.characters.first.toUpperCase(), style: Theme.of(context).textTheme.labelLarge)));
+        : Text(name.characters.first.toUpperCase(), style: FluxTheme.of(context).textTheme.labelLarge)));
     final count = source.v<int>(['count']) ?? 0;
     final avatar = Semantics(label: name, image: true, child: ClipOval(child: _PluginImage(
       url: source.v<String>(['url']) ?? '', width: size, height: size, fit: BoxFit.cover,
       radius: BorderRadius.zero, load: loadImage, reload: reloadImage, fallback: fallback)));
-    return count > 0 ? Badge.count(count: count, maxCount: 99, child: avatar) : avatar;
+    return count > 0 ? FluxBadge.count(count: count, maxCount: 99, child: avatar) : avatar;
   },
   'RelativeTime': (context, source) => RelativeTimeText(
     dateTime: TimeUtils.parseUtcTime(source.v<String>(['value'])),
-    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+    style: FluxTheme.of(context).textTheme.labelSmall?.copyWith(color: FluxTheme.of(context).colorScheme.onSurfaceVariant)),
   'PageLayout': (context, source) => _PluginPageLayout(
     lazy: source.v<bool>(['lazy']) == true,
     itemKeys: source.isList(['itemKeys']) ? [
@@ -315,15 +316,15 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     final select = source.voidHandler(['onSelected']);
     final leading = source.optionalChild(['leading']);
     if (source.v<String>(['layout']) != 'stacked') {
-      return ChoiceChip(avatar: leading, label: Text(label), selected: selected,
+      return FluxChoiceChip(avatar: leading, label: Text(label), selected: selected,
         onSelected: select == null ? null : (_) => select());
     }
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final radius = context.shapes.borderRadius(14);
-    return Semantics(button: true, selected: selected, child: Tooltip(message: label, child: Material(
-      color: selected ? theme.colorScheme.secondaryContainer : Colors.transparent,
+    return Semantics(button: true, selected: selected, child: FluxTooltip(message: label, child: FluxSurface(
+      color: selected ? theme.colorScheme.secondaryContainer : FluxSwatches.transparent,
       borderRadius: radius,
-      child: InkWell(borderRadius: radius, onTap: select, child: Container(
+      child: FluxPressable(borderRadius: radius, onTap: select, child: Container(
         width: 76, constraints: const BoxConstraints(minHeight: 48),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -334,7 +335,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
       )),
     )));
   },
-  'EmptyState': (context, source) => AppEmptyState(
+  'EmptyState': (context, source) => FluxEmptyState(
     icon:
         _icon(icons, source, ['icon'], requireBundled: true) ??
         AppIcon(AppIcons.shoppingBag),
@@ -342,9 +343,9 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     message: source.v<String>(['message']),
     action: source.optionalChild(['action']),
   ),
-  'SelectableLabel': (context, source) => SelectableText(
+  'SelectableLabel': (context, source) => FluxSelectableText(
     _text(source, ['text']),
-    style: Theme.of(context).textTheme.bodyMedium,
+    style: FluxTheme.of(context).textTheme.bodyMedium,
   ),
   // 跟随主题的文本：style 取主题文字样式名，color 取主题色名。
   'Label': (context, source) {
@@ -379,18 +380,18 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
           const EdgeInsets.all(16),
       child: source.optionalChild(['child']),
     );
-    return Material(
+    return FluxSurface(
       color:
           _color(context, source, ['color']) ??
           PageBackgroundScope.contentColor(
             context,
-            Theme.of(context).colorScheme.surfaceContainerLow,
+            FluxTheme.of(context).colorScheme.surfaceContainerLow,
           ),
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: onTap == null
           ? content
-          : InkWell(onTap: onTap, customBorder: shape, child: content),
+          : FluxPressable(onTap: onTap, shape: shape, child: content),
     );
   },
 
@@ -401,21 +402,23 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
         : source.voidHandler(['onPressed']);
     final label = Text(_text(source, ['label']));
     final icon = loading
-        ? const LoadingSpinner(size: 16)
+        ? const FluxSpinner(size: 16)
         : _icon(icons, source, ['icon']);
     final button = switch (source.v<String>(['variant'])) {
-      'tonal' => FilledButton.tonalIcon(
+      'tonal' => FluxButton(
+        variant: FluxButtonVariant.tonal,
         onPressed: onPressed,
         icon: icon,
-        label: label,
+        child: label,
       ),
-      'outlined' => OutlinedButton.icon(
+      'outlined' => FluxButton(
+        variant: FluxButtonVariant.outlined,
         onPressed: onPressed,
         icon: icon,
-        label: label,
+        child: label,
       ),
-      'text' => TextButton.icon(onPressed: onPressed, icon: icon, label: label),
-      _ => FilledButton.icon(onPressed: onPressed, icon: icon, label: label),
+      'text' => FluxButton(variant: FluxButtonVariant.plain, onPressed: onPressed, icon: icon, child: label),
+      _ => FluxButton(onPressed: onPressed, icon: icon, child: label),
     };
     return source.v<bool>(['fullWidth']) == true
         ? SizedBox(width: double.infinity, child: button)
@@ -426,17 +429,17 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     final loading = source.v<bool>(['loading']) == true;
     final iconName = source.v<String>(['icon']);
     final child = source.optionalChild(['child']);
-    return IconButton(
+    return FluxIconButton(
       onPressed: source.v<bool>(['enabled']) == false || loading
           ? null
           : source.voidHandler(['onPressed']),
-      tooltip: source.v<String>(['tooltip']),
-      isSelected: source.v<bool>(['selected']),
+      label: source.v<String>(['tooltip']),
+      selected: source.v<bool>(['selected']),
       selectedIcon: loading
-          ? const LoadingSpinner(size: 20)
+          ? const FluxSpinner(size: 20)
           : child ?? MetaversePluginIcon(icons: icons, name: iconName, filled: true),
       icon: loading
-          ? const LoadingSpinner(size: 20)
+          ? const FluxSpinner(size: 20)
           : child ?? MetaversePluginIcon(icons: icons, name: iconName),
     );
   },
@@ -463,7 +466,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
 
   'ListItem': (context, source) {
     final subtitle = _text(source, ['subtitle']);
-    return ListTile(
+    return FluxListRow(
       title: Text(_text(source, ['title'])),
       subtitle: subtitle.isEmpty ? null : Text(subtitle),
       leading: source.optionalChild(['leading']),
@@ -472,18 +475,19 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     );
   },
 
-  'Divider': (context, source) => const Divider(height: 1),
+  'Divider': (context, source) => const FluxDivider(height: 1),
 
   'Spinner': (context, source) =>
-      LoadingSpinner(size: _number(source, ['size']) ?? 32),
+      FluxSpinner(size: _number(source, ['size']) ?? 32),
 
-  'ProgressBar': (context, source) => LinearProgressIndicator(
+  'ProgressBar': (context, source) => FluxLinearProgress(
+    minHeight: 4,
     value: _number(source, ['value'])?.clamp(0, 1).toDouble(),
     borderRadius: context.shapes.borderRadius(4),
   ),
 
   'Chip': (context, source) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: _color(context, source, ['color']) ?? scheme.secondaryContainer,
@@ -493,7 +497,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         child: Text(
           _text(source, ['label']),
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          style: FluxTheme.of(context).textTheme.labelMedium?.copyWith(
             color:
                 _color(context, source, ['textColor']) ??
                 scheme.onSecondaryContainer,
@@ -507,7 +511,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
       SizedBox.square(dimension: _number(source, ['size']) ?? 8),
 
   // 开关：onChanged 事件带 { value: bool }。
-  'Toggle': (context, source) => M3eSwitch(
+  'Toggle': (context, source) => FluxSwitch(
     value: source.v<bool>(['value']) ?? false,
     onChanged: source.handler(
       ['onChanged'],
@@ -741,7 +745,7 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
       }
       if (widget.body != null) scroll = widget.body!;
       if (widget.onRefresh != null) {
-        scroll = M3eRefreshIndicator(
+        scroll = FluxRefreshIndicator(
           onRefresh: () {
             if (_refresh != null) return _refresh!.future;
             final pending = _refresh = Completer<void>();
@@ -771,8 +775,8 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
             PageBackdrop(
               child: _PluginOptionalPadding(
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
-                topBorder: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .45), width: .5),
-                surface: PageBackgroundScope.contentColor(context, Theme.of(context).colorScheme.surfaceContainerLow),
+                topBorder: BorderSide(color: FluxTheme.of(context).colorScheme.outlineVariant.withValues(alpha: .45), width: .5),
+                surface: PageBackgroundScope.contentColor(context, FluxTheme.of(context).colorScheme.surfaceContainerLow),
                 onVisibility: (visible) {
                   if (mounted && visible != _footerVisible) setState(() => _footerVisible = visible);
                   widget.onFooterVisibility?.call(visible);
@@ -1037,22 +1041,22 @@ class _PluginTextInputState extends State<_PluginTextInput> {
   @override
   Widget build(BuildContext context) {
     if (widget.search) {
-      return InputFieldShell(child: TextField(
+      return FluxInputShell(child: FluxTextField(
         controller: _controller,
         textInputAction: TextInputAction.search,
         textAlignVertical: TextAlignVertical.center,
-        style: Theme.of(context).textTheme.bodyLarge,
-        decoration: InputDecoration(
+        style: FluxTheme.of(context).textTheme.bodyLarge,
+        decoration: FluxInputDecoration(
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(vertical: 12),
           hintText: widget.hint,
-          prefixIcon: IconButton(
+          prefixIcon: FluxIconButton(
           icon: AppIcon(AppIcons.magnifier),
-          tooltip: widget.hint,
+          label: widget.hint,
           onPressed: () => _submitSearch(_controller.text),
         ),
-          suffixIcon: _controller.text.isEmpty ? null : IconButton(
-            tooltip: context.l10n.common_clear,
+          suffixIcon: _controller.text.isEmpty ? null : FluxIconButton(
+            label: context.l10n.common_clear,
             icon: AppIcon(AppIcons.close),
             onPressed: () {
               setState(_controller.clear);
@@ -1069,7 +1073,7 @@ class _PluginTextInputState extends State<_PluginTextInput> {
       ));
     }
     final maxLines = widget.obscure ? 1 : widget.maxLines.clamp(1, 20);
-    final field = TextField(
+    final field = FluxTextField(
       controller: _controller,
       obscureText: widget.obscure,
       enabled: widget.enabled,
@@ -1078,10 +1082,10 @@ class _PluginTextInputState extends State<_PluginTextInput> {
       maxLines: maxLines,
       maxLength: widget.maxLength?.clamp(1, 10000),
       textAlignVertical: TextAlignVertical.center,
-      style: Theme.of(context).textTheme.bodyLarge,
+      style: FluxTheme.of(context).textTheme.bodyLarge,
       onChanged: widget.onChanged,
       onSubmitted: widget.onSubmitted,
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         labelText: widget.label,
         hintText: widget.hint,
         counterText: widget.showCounter ? null : '',
@@ -1089,10 +1093,9 @@ class _PluginTextInputState extends State<_PluginTextInput> {
         contentPadding: widget.filled
             ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
             : null,
-        visualDensity: widget.filled ? VisualDensity.standard : null,
       ),
     );
-    return widget.filled ? InputFieldShell(child: field) : field;
+    return widget.filled ? FluxInputShell(child: field) : field;
   }
 
   void _submitSearch(String value) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:mermaid_flutter/mermaid_flutter.dart' show ScenePainter;
 
 import '../../pages/image_viewer_page.dart';
@@ -72,7 +73,7 @@ class DiagramViewState extends State<DiagramView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final dark = FluxTheme.of(context).brightness == Brightness.dark;
     if (dark != _dark) {
       _dark = dark;
       _schedule();

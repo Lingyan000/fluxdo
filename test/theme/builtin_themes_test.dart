@@ -1,13 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/color_contrast.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/theme/theme_style.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 直接读仓库里的主题资产，与 ThemeRegistry.loadBuiltins 的解析同源。
@@ -72,7 +74,7 @@ void main() {
   });
 
   test('所有主题、强调色、明暗、纯黑组合的文字都可读', () {
-    void check(ColorScheme s, String where) {
+    void check(FluxPalette s, String where) {
       void pair(Color fg, Color bg, double min, String name) => expect(
         ColorContrast.ratio(fg, bg),
         greaterThanOrEqualTo(min - 0.01),
@@ -95,10 +97,10 @@ void main() {
         for (final black in [false, true]) {
           final themes = ThemeResolver.resolve(
             spec: spec,
-            mode: ThemeMode.system,
+            mode: FluxThemeMode.system,
             black: black,
-            seed: Colors.blue,
-            variant: DynamicSchemeVariant.tonalSpot,
+            seed: FluxSwatches.blue,
+            variant: SeedVariant.tonalSpot,
             accentId: accent.id,
           );
           check(themes.light, '${spec.id}/${accent.id} light');
@@ -127,10 +129,10 @@ void main() {
       for (final black in [false, if (spec.supportsPureBlack) true]) {
         final themes = ThemeResolver.resolve(
           spec: spec,
-          mode: ThemeMode.system,
+          mode: FluxThemeMode.system,
           black: black,
-          seed: Colors.blue,
-          variant: DynamicSchemeVariant.tonalSpot,
+          seed: FluxSwatches.blue,
+          variant: SeedVariant.tonalSpot,
         );
         for (final scheme in [themes.light, themes.dark]) {
           expect(
@@ -147,10 +149,10 @@ void main() {
     final spec = specs.firstWhere((s) => s.allowCustomAccent);
     final themes = ThemeResolver.resolve(
       spec: spec,
-      mode: ThemeMode.system,
+      mode: FluxThemeMode.system,
       black: false,
-      seed: Colors.blue,
-      variant: DynamicSchemeVariant.tonalSpot,
+      seed: FluxSwatches.blue,
+      variant: SeedVariant.tonalSpot,
       accentId: '#E91E63',
     );
     expect(themes.dark.primary, isNot(spec.accents.first.dark));

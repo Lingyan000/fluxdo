@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -11,7 +12,7 @@ void main() {
       viewType: VideoViewType.textureView,
     );
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: SizedBox(
           width: 200,
           height: 200,
@@ -34,7 +35,7 @@ void main() {
       viewType: VideoViewType.platformView,
     );
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: SizedBox(
           width: 200,
           height: 200,

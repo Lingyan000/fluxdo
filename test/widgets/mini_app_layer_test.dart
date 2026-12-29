@@ -1,13 +1,14 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/home_mini_apps_layer.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_refresh_logo.dart';
 import 'package:fluxdo/theme/scene/theme_scene.dart';
 import 'package:fluxdo/widgets/common/theme_decor.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
   testWidgets('场景下拉显示主题图案，深拉切换广场标志，拉回后仍可刷新', (tester) async {
@@ -15,14 +16,14 @@ void main() {
     tester.view.viewPadding = const FakeViewPadding(top: 42);
     addTearDown(tester.view.reset);
     final layer = GlobalKey<HomeMiniAppsLayerState>();
-    final refresh = GlobalKey<M3eRefreshIndicatorState>();
+    final refresh = GlobalKey<FluxRefreshIndicatorState>();
     final done = Completer<void>();
     var calls = 0;
     final scene = ValueNotifier<ThemeScene?>(ThemeScene.spring);
     addTearDown(scene.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: ValueListenableBuilder(
             valueListenable: scene,
             builder: (_, value, child) =>
@@ -30,8 +31,8 @@ void main() {
             child: HomeMiniAppsLayer(
               key: layer,
               gallery: const SizedBox.expand(),
-              child: Scaffold(
-                body: M3eRefreshIndicator(
+              child: FluxScaffold(
+                body: FluxRefreshIndicator(
                   key: refresh,
                   externalReveal: true,
                   revealOffset: () => layer.currentState!.offset,
@@ -117,20 +118,20 @@ void main() {
   testWidgets('关闭下拉开关结束旧会话，恢复普通刷新且可再次开启', (tester) async {
     final enabled = ValueNotifier(true);
     final layer = GlobalKey<HomeMiniAppsLayerState>();
-    final refresh = GlobalKey<M3eRefreshIndicatorState>();
+    final refresh = GlobalKey<FluxRefreshIndicatorState>();
     final list = GlobalKey();
     var refreshes = 0;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: ValueListenableBuilder<bool>(
             valueListenable: enabled,
             builder: (context, active, _) => HomeMiniAppsLayer(
               key: layer,
               enabled: active,
               gallery: const Text('真实广场'),
-              child: Scaffold(
-                body: M3eRefreshIndicator(
+              child: FluxScaffold(
+                body: FluxRefreshIndicator(
                   key: refresh,
                   externalReveal: active,
                   revealOffset: active
@@ -200,22 +201,23 @@ void main() {
       addTearDown(tester.view.resetViewPadding);
       final layer = GlobalKey<HomeMiniAppsLayerState>();
       final gallery = GlobalKey();
-      final refresh = GlobalKey<M3eRefreshIndicatorState>();
+      final refresh = GlobalKey<FluxRefreshIndicatorState>();
       final galleryScroll = ScrollController();
       final search = TextEditingController(text: '保留搜索');
       var refreshes = 0, taps = 0;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             home: HomeMiniAppsLayer(
               key: layer,
-              gallery: Scaffold(
+              gallery: FluxScaffold(
                 key: gallery,
                 body: SafeArea(
                   child: Column(
                     children: [
-                      TextField(controller: search),
-                      TextButton(
+                      FluxTextField(controller: search),
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () => taps++,
                         child: const Text('广场操作'),
                       ),
@@ -231,8 +233,8 @@ void main() {
                   ),
                 ),
               ),
-              child: Scaffold(
-                body: M3eRefreshIndicator(
+              child: FluxScaffold(
+                body: FluxRefreshIndicator(
                   key: refresh,
                   externalReveal: true,
                   revealOffset: () => layer.currentState!.offset,
@@ -289,7 +291,7 @@ void main() {
         reason: '后页显露时，刷新提示仍叠在前景上方',
       );
       expect(find.byType(MiniAppRefreshLogo), findsOneWidget);
-      expect(find.byType(M3eRefreshProgress), findsNothing);
+      expect(find.byType(AppRefreshProgress), findsNothing);
       final firstLabelY = tester
           .getTopLeft(find.byKey(const ValueKey('mini-app-pull-label')))
           .dy;
@@ -398,19 +400,19 @@ void main() {
       (tester) async {
         final layer = GlobalKey<HomeMiniAppsLayerState>();
         final home = GlobalKey();
-        final refreshKey = GlobalKey<M3eRefreshIndicatorState>();
+        final refreshKey = GlobalKey<FluxRefreshIndicatorState>();
         var refreshes = 0;
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               home: HomeMiniAppsLayer(
                 key: layer,
                 gallery: const ColoredBox(
-                  color: Colors.green,
+                  color: FluxSwatches.green,
                   child: Text('gallery'),
                 ),
-                child: Scaffold(
-                  floatingActionButton: FloatingActionButton(
+                child: FluxScaffold(
+                  floatingActionButton: FluxFloatingButton(
                     onPressed: () {},
                     child: const Text('FAB'),
                   ),
@@ -419,7 +421,7 @@ void main() {
                     child: Center(child: Text('bottom navigation')),
                   ),
                   body: Builder(
-                    builder: (context) => M3eRefreshIndicator(
+                    builder: (context) => FluxRefreshIndicator(
                       key: refreshKey,
                       externalReveal: true,
                       revealOffset: () => HomeMiniAppsLayer.of(context).offset,
@@ -596,12 +598,12 @@ void main() {
         addTearDown(tester.view.resetPadding);
         addTearDown(tester.view.resetViewPadding);
         final layer = GlobalKey<HomeMiniAppsLayerState>();
-        final refreshKey = GlobalKey<M3eRefreshIndicatorState>();
+        final refreshKey = GlobalKey<FluxRefreshIndicatorState>();
         var refreshes = 0;
         final refreshed = Completer<void>();
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -610,8 +612,8 @@ void main() {
               home: HomeMiniAppsLayer(
                 key: layer,
                 gallery: const SizedBox.expand(),
-                child: Scaffold(
-                  body: M3eRefreshIndicator(
+                child: FluxScaffold(
+                  body: FluxRefreshIndicator(
                     key: refreshKey,
                     externalReveal: true,
                     revealOffset: () => layer.currentState!.offset,
@@ -639,7 +641,7 @@ void main() {
         await tester.pump();
         final dedicatedLogo = find.byType(MiniAppRefreshLogo);
         expect(dedicatedLogo, findsOneWidget);
-        expect(find.byType(M3eRefreshProgress), findsNothing);
+        expect(find.byType(AppRefreshProgress), findsNothing);
         final logoState = tester.state(dedicatedLogo);
         await gesture.moveBy(Offset(0, (52 + 80 + 36 * textScale) / .9 - 20));
         await tester.pump();
@@ -685,7 +687,7 @@ void main() {
 
   testWidgets('refresh logo respects reduced motion', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: MediaQuery(
           data: const MediaQueryData(disableAnimations: true),
           child: const Center(
@@ -721,7 +723,7 @@ void main() {
         var exitAttempts = 0;
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigator,
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
@@ -737,7 +739,7 @@ void main() {
                   child: HomeMiniAppsLayer(
                     key: layer,
                     gallery: const SizedBox.expand(),
-                    child: const Scaffold(body: Text('home')),
+                    child: const FluxScaffold(body: Text('home')),
                   ),
                 ),
               ),

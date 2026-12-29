@@ -10,11 +10,9 @@
 library;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart'
-    show AppDropdownFormField, AppDropdownItem;
 
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
@@ -25,14 +23,6 @@ const kPollTypeRanked = 'ranked_choice';
 const kPollTypeRegular = 'regular';
 const kPollTypeMultiple = 'multiple';
 const kPollTypeNumber = 'number';
-
-/// 结果可见性(对齐官方 results 枚举)。
-const kPollResults = [
-  ('always', '始终可见'),
-  ('on_vote', '投票后可见'),
-  ('on_close', '关闭后可见'),
-  ('staff_only', '仅管理人员可见'),
-];
 
 /// 对话框结果:一份可序列化为 BBCode 的投票规格。
 class PollSpec {
@@ -374,18 +364,18 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
     final initialDate = initialDay.isBefore(firstDate)
         ? firstDate
         : (initialDay.isAfter(lastDate) ? lastDate : initialDay);
-    final date = await showDatePicker(
+    final date = await showAppDatePicker(
       context: context,
       initialDate: initialDate,
       firstDate: firstDate,
       lastDate: lastDate,
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(
+    final time = await showAppTimePicker(
       context: context,
       initialTime: _close != null
-          ? TimeOfDay.fromDateTime(_close!)
-          : const TimeOfDay(hour: 12, minute: 0),
+          ? FluxTime.fromDateTime(_close!)
+          : const FluxTime(hour: 12, minute: 0),
     );
     if (!mounted) return;
     setState(() {
@@ -410,19 +400,20 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
 
   Widget _numField(TextEditingController c, String label) {
     return Expanded(
-      child: TextField(
+      child: FluxTextField(
         controller: c,
         keyboardType: TextInputType.number,
-        decoration: InputDecoration(labelText: label, isDense: true),
+        decoration: FluxInputDecoration(labelText: label, isDense: true),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
+    final l10n = context.l10n;
     final isNumber = _type == kPollTypeNumber;
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(widget.initial == null ? '创建投票' : '编辑投票'),
       content: SizedBox(
         width: 360,
@@ -431,26 +422,24 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppDropdownFormField<String>(
+              FluxDropdownFormField<String>(
                 initialValue: _type,
-                decoration: InputDecoration(
-                  labelText: context.l10n.editor_poll,
-                  isDense: true,
-                ),
+                label: context.l10n.editor_poll,
+                isDense: true,
                 items: [
-                  AppDropdownItem(
+                  FluxDropdownItem(
                     value: kPollTypeRegular,
                     label: context.l10n.editor_pollSingle,
                   ),
-                  AppDropdownItem(
+                  FluxDropdownItem(
                     value: kPollTypeMultiple,
                     label: context.l10n.editor_pollMultiple,
                   ),
-                  AppDropdownItem(
+                  FluxDropdownItem(
                     value: kPollTypeNumber,
                     label: context.l10n.editor_pollNumber,
                   ),
-                  AppDropdownItem(
+                  FluxDropdownItem(
                     value: kPollTypeRanked,
                     label: context.l10n.editor_rankedChoice,
                   ),
@@ -460,9 +449,12 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 },
               ),
               const SizedBox(height: 12),
-              TextField(
+              FluxTextField(
                 controller: _title,
-                decoration: InputDecoration(labelText: '标题(可空)', isDense: true),
+                decoration: FluxInputDecoration(
+                  labelText: '标题(可空)',
+                  isDense: true,
+                ),
               ),
               const SizedBox(height: 12),
               if (!isNumber) ...[
@@ -472,16 +464,16 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: FluxTextField(
                             controller: _options[i],
-                            decoration: InputDecoration(
+                            decoration: FluxInputDecoration(
                               labelText: '选项 ${i + 1}',
                               isDense: true,
                             ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: '删除选项',
+                        FluxIconButton(
+                          label: '删除选项',
                           icon: AppIcon(AppIcons.close, size: 16),
                           onPressed: _options.length <= 1
                               ? null
@@ -494,9 +486,10 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                   ),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     icon: AppIcon(AppIcons.add, size: 16),
-                    label: const Text('添加选项'),
+                    child: const Text('添加选项'),
                     onPressed: () =>
                         setState(() => _options.add(TextEditingController())),
                   ),
@@ -525,7 +518,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 ),
               const SizedBox(height: 4),
               // 高级选项折叠区(仿官方 showAdvanced)
-              InkWell(
+              FluxPressable(
                 onTap: () => setState(() => _showAdvanced = !_showAdvanced),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -551,34 +544,45 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 ),
               ),
               if (_showAdvanced) ...[
-                CheckboxListTile(
+                FluxCheckboxRow(
                   title: Text(context.l10n.editor_dynamicPoll),
                   value: _dynamic,
                   contentPadding: EdgeInsets.zero,
-                  onChanged: (v) => setState(() => _dynamic = v ?? false),
+                  onChanged: (v) => setState(() => _dynamic = v),
                 ),
-                TextField(
+                FluxTextField(
                   controller: _groups,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: context.l10n.editor_pollGroups,
                     isDense: true,
                   ),
                 ),
                 const SizedBox(height: 12),
-                AppDropdownFormField<String>(
+                FluxDropdownFormField<String>(
                   initialValue: _results,
+                  label: l10n.editor_pollResultVisibility,
                   isDense: true,
-                  decoration: const InputDecoration(
-                    labelText: '结果可见性',
-                    isDense: true,
-                  ),
                   items: [
-                    for (final (v, label) in kPollResults)
-                      AppDropdownItem(value: v, label: label),
+                    FluxDropdownItem(
+                      value: 'always',
+                      label: l10n.editor_pollResultAlways,
+                    ),
+                    FluxDropdownItem(
+                      value: 'on_vote',
+                      label: l10n.editor_pollResultOnVote,
+                    ),
+                    FluxDropdownItem(
+                      value: 'on_close',
+                      label: l10n.editor_pollResultOnClose,
+                    ),
+                    FluxDropdownItem(
+                      value: 'staff_only',
+                      label: l10n.editor_pollResultStaffOnly,
+                    ),
                   ],
                   onChanged: (v) => setState(() => _results = v ?? 'always'),
                 ),
-                M3eSwitchListTile(
+                FluxSwitchRow(
                   value: _public,
                   onChanged: (v) => setState(() => _public = v),
                   title: const Text('公开投票人', style: TextStyle(fontSize: 14)),
@@ -596,17 +600,17 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      ChoiceChip(
+                      FluxChoiceChip(
                         label: const Text('柱状', style: TextStyle(fontSize: 12)),
                         selected: _chartType == 'bar',
-                        visualDensity: VisualDensity.compact,
+                        density: FluxDensity.compact,
                         onSelected: (_) => setState(() => _chartType = 'bar'),
                       ),
                       const SizedBox(width: 6),
-                      ChoiceChip(
+                      FluxChoiceChip(
                         label: const Text('饼图', style: TextStyle(fontSize: 12)),
                         selected: _chartType == 'pie',
-                        visualDensity: VisualDensity.compact,
+                        density: FluxDensity.compact,
                         onSelected: (_) => setState(() => _chartType = 'pie'),
                       ),
                     ],
@@ -615,15 +619,16 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: FluxButton(
+                        variant: FluxButtonVariant.outlined,
                         icon: AppIcon(AppIcons.clock, size: 16),
-                        label: Text(_closeLabel),
                         onPressed: _pickClose,
+                        child: Text(_closeLabel),
                       ),
                     ),
                     if (_close != null)
-                      IconButton(
-                        tooltip: '清除自动关闭',
+                      FluxIconButton(
+                        label: '清除自动关闭',
                         icon: AppIcon(AppIcons.close, size: 16),
                         onPressed: () => setState(() => _close = null),
                       ),
@@ -643,11 +648,12 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: _submit,
           child: Text(widget.initial == null ? '插入' : '应用'),
         ),

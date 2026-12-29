@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
@@ -27,14 +27,15 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
 
     // Section 2 — 自动管理
     SettingsGroup(
-      title: l10n.dataManagement_autoManagement,
+      title: '',
+      footnote: l10n.dataManagement_clearOnExitDesc,
       icon: AppIcons.timer,
       items: [
         SwitchModel(
           id: 'clearOnExit',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.dataManagement_clearOnExit,
           subtitle: l10n.dataManagement_clearOnExitDesc,
-          alwaysShowSubtitle: true,
           icon: AppIcons.timer,
           getValue: (ref) => ref.watch(preferencesProvider).clearCacheOnExit,
           onChanged: (ref, value) =>

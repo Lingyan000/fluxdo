@@ -1,18 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_note_editor.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show NodeFactory;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 
 void main() {
   for (final desktop in [true, false]) {
     testWidgets('${desktop ? "编号旁浮层" : "移动弹框"}可直接加粗、撤销并确认脚注', (tester) async {
-      await pumpApp(tester, const Scaffold(body: SizedBox()), desktop: desktop);
-      final ctx = tester.element(find.byType(Scaffold));
+      await pumpApp(tester, const FluxScaffold(body: SizedBox()), desktop: desktop);
+      final ctx = tester.element(find.byType(FluxScaffold));
       final original = SemanticNode(
         'doc',
         content: [

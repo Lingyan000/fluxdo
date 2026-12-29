@@ -11,7 +11,8 @@ library;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +25,6 @@ import '../../../../services/app_error_handler.dart';
 import '../../../../services/discourse/discourse_service.dart';
 import '../../../../services/toast_service.dart';
 import '../../../../utils/dialog_utils.dart';
-import '../../../common/app_bottom_sheet.dart';
 import '../../../common/smart_avatar.dart';
 import '../../../user/user_card.dart';
 import '../../../../theme/app_colors.dart';
@@ -155,14 +155,14 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => PostVotingVotersSheet(postId: widget.post.id),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final upActive = _direction == 'up';
     final downActive = _direction == 'down';
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -253,7 +253,7 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
           side: BorderSide(
             color: _direction != null
                 ? theme.colorScheme.primary.withValues(alpha: 0.2)
-                : Colors.transparent,
+                : FluxSwatches.transparent,
           ),
         ),
       ),
@@ -307,12 +307,12 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
     }
   }
 
-  Widget _voterRow(ThemeData theme, PostVotingVoter voter) {
+  Widget _voterRow(FluxThemeData theme, PostVotingVoter voter) {
     final displayName = (voter.name?.trim().isNotEmpty == true)
         ? voter.name!
         : voter.username;
     return Builder(
-      builder: (rowContext) => InkWell(
+      builder: (rowContext) => FluxPressable(
         onTap: () {
           final box = rowContext.findRenderObject() as RenderBox?;
           if (box == null || !box.hasSize) return;
@@ -361,7 +361,7 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
     );
   }
 
-  Widget _groupHeader(ThemeData theme, String label, int count) {
+  Widget _groupHeader(FluxThemeData theme, String label, int count) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Text(
@@ -376,12 +376,12 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final Widget body;
     if (_isLoading) {
       body = const Padding(
         padding: EdgeInsets.all(32),
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: FluxCircularProgress(size: 36, )),
       );
     } else if (_error != null) {
       body = Padding(
@@ -436,7 +436,7 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
       }
     }
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       maxHeightFactor: 0.6,
       contentPadding: EdgeInsets.zero,
@@ -455,8 +455,9 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
           ),
         ],
       ),
-      child: SingleChildScrollView(
-        child: Padding(padding: const EdgeInsets.only(bottom: 16), child: body),
+      scrollBuilder: (_, topInset) => SingleChildScrollView(
+        padding: EdgeInsets.only(top: topInset, bottom: 16),
+        child: body,
       ),
     );
   }

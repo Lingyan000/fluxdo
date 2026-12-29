@@ -5,8 +5,12 @@ import 'dart:ui' as ui;
 import 'package:ai_model_manager/ai_model_manager.dart'
     show AiChatMessage, ChatRole;
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/app_theme.dart' show AppThemeBridge;
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -20,7 +24,6 @@ import 'package:fluxdo/widgets/share/share_image_widget.dart';
 import 'package:fluxdo/widgets/share/share_post_selection.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -71,13 +74,14 @@ Future<SharedPreferences> _open(
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(brightness: brightness),
+          theme: FluxThemeData.standard(brightness: brightness),
           home: Builder(
-            builder: (context) => Scaffold(
+            builder: (context) => FluxScaffold(
               body: Center(
-                child: TextButton(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => ShareImagePreview.show(
                     context,
                     topic,
@@ -220,15 +224,16 @@ void main() {
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
+              builder: (context, child) => AppThemeBridge(child: child!),
               navigatorKey: navigatorKey,
-              theme: ThemeData(
+              theme: FluxThemeData.standard(
                 extensions: [
                   icons,
                   const FluxdoRenderStyle(quoteBackground: false),
                 ],
               ),
-              home: Scaffold(body: preview),
+              home: FluxScaffold(body: preview),
             ),
           ),
         ),
@@ -236,7 +241,7 @@ void main() {
       await tester.pumpAndSettle();
       final todo = find.byKey(const ValueKey(FluxdoRenderGlyph.todo));
       expect(todo, findsOneWidget);
-      final theme = Theme.of(tester.element(todo));
+      final theme = FluxTheme.of(tester.element(todo));
       expect(theme.brightness, Brightness.dark);
       expect(theme.extension<FluxdoRenderIcons>(), same(icons));
       expect(theme.extension<FluxdoRenderStyle>(), isNull);
@@ -271,6 +276,12 @@ void main() {
     );
     expect(find.text('https://linux.do/t/42/4'), findsOneWidget);
     expect(ShareImageLayout.values, hasLength(10));
+    expect(find.text('保存'), findsOneWidget);
+    expect(find.bySemanticsLabel('分享图片'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(FluxActionButtonGroup)).dx,
+      greaterThan(tester.getCenter(find.byType(ShareImageWidget)).dx),
+    );
     expect(tester.getSize(find.byType(QrImageView)).width, 72);
     for (final layout in ShareImageLayout.values) {
       await select(tester, layout);
@@ -416,11 +427,15 @@ void main() {
       );
       expect(images, findsNWidgets(2));
       expect(tester.getTopLeft(images.first).dy, greaterThan(780));
-      await tester.tap(find.text('分享图片'));
+      await tester.tap(find.bySemanticsLabel('分享图片'));
       await tester.pump();
+      final exports = find.byType(FluxActionButtonGroup);
+      expect(exports, findsOneWidget);
       expect(
-        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
-        isNull,
+        tester.widget<FluxActionButtonGroup>(exports).children,
+        everyElement(
+          isA<FluxButton>().having((b) => b.onPressed, '导出中禁用', isNull),
+        ),
       );
       await tester.pump(const Duration(seconds: 9));
       await tester.pump(const Duration(milliseconds: 500));
@@ -428,10 +443,12 @@ void main() {
       await tester.tap(find.text('返回'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(
-        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
-        isNotNull,
+        tester.widget<FluxActionButtonGroup>(exports).children,
+        everyElement(
+          isA<FluxButton>().having((b) => b.onPressed, '取消后恢复', isNotNull),
+        ),
       );
       final scope = tester.widget<ImageCaptureScope>(
         find.byType(ImageCaptureScope),

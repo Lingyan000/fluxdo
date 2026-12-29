@@ -13,8 +13,8 @@ class _PluginRowMetadata extends StatelessWidget {
         meta,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.labelMedium
-            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        style: FluxTheme.of(context).textTheme.labelMedium
+            ?.copyWith(color: FluxTheme.of(context).colorScheme.onSurfaceVariant),
       );
       if (detail == null) return label;
       if (meta.isEmpty) return detail!;

@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 void main() {
   const slot = ValueKey('slot');
@@ -23,13 +24,13 @@ void main() {
               ? AppActionIcon.boost(
                   playToken: token,
                   size: 18,
-                  color: Colors.black,
+                  color: FluxSwatches.black,
                 )
               : AppActionIcon.like(
                   playToken: token,
                   selected: liked,
                   size: 18,
-                  color: Colors.black,
+                  color: FluxSwatches.black,
                 ),
         ),
       ),

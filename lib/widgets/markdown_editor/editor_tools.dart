@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import 'composer_tool_registry.dart';
@@ -21,9 +22,9 @@ class EditorTool {
       .options(richMode: false)
       .where((option) => option.visible(context));
 
-  List<PopupMenuEntry<String>> visibleMenuItems(BuildContext context) => [
+  List<FluxMenuEntry<String>> visibleMenuItems(BuildContext context) => [
     for (final option in options(context))
-      PopupMenuItem(
+      FluxMenuItem(
         value: option.value,
         child: Text(option.title(context.l10n)),
       ),

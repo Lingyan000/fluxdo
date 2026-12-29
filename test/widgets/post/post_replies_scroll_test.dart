@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -60,7 +62,8 @@ Future<_Service> _pump(
   await tester.binding.setSurfaceSize(const Size(390, 844));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final button = Builder(
-    builder: (context) => TextButton(
+    builder: (context) => FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: () =>
           showPostRepliesSheet(context: context, post: _post(1), topicId: 1),
       child: const Text('open'),
@@ -80,11 +83,10 @@ Future<_Service> _pump(
         discourseServiceProvider.overrideWithValue(service),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: onReply == null
                 ? button
                 : TopicReplyScope(topicId: 1, onReply: onReply, child: button),

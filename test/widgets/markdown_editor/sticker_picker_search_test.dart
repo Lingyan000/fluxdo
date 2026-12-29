@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/sticker.dart';
 import 'package:fluxdo/providers/sticker_provider.dart';
@@ -12,7 +15,6 @@ import 'package:fluxdo/widgets/markdown_editor/sticker_picker.dart';
 import 'package:fluxdo/widgets/markdown_editor/picker_search_header.dart';
 import 'package:fluxdo/widgets/markdown_editor/sticker_preview.dart';
 import 'package:fluxdo/widgets/markdown_editor/sticker_search_view.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 StickerItem _item(String name) => StickerItem(
@@ -47,12 +49,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: Scaffold(
+            home: FluxScaffold(
               body: StickerPicker(onStickerSelected: (md) => sent = md),
             ),
           ),
@@ -79,7 +80,7 @@ void main() {
     await tester.enterText(
       find.descendant(
         of: find.byType(PickerSearchSheetHeader),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       ),
       '叹气',
     );
@@ -125,12 +126,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: Scaffold(
+            home: FluxScaffold(
               body: StickerPicker(
                 inlineSearch: true,
                 onStickerSelected: (markdown) => sent = markdown,
@@ -146,7 +146,7 @@ void main() {
     await tester.pump();
 
     Future<void> search(String query) async {
-      await tester.enterText(find.byType(TextField), query);
+      await tester.enterText(find.byType(FluxTextField), query);
       await tester.pump(const Duration(milliseconds: 200));
     }
 

@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io' as io;
 import 'dart:typed_data';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart' show Cookie;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +24,6 @@ import 'package:fluxdo/services/network/webview/webview_adapter_settings_service
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/services/user_api_key_service.dart';
 import 'package:fluxdo/services/webview_session_cookie_refresh_service.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
@@ -169,7 +170,7 @@ void main() {
     testWidgets(name, (tester) async {
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: const SizedBox(),
           ),

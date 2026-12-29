@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,7 +15,6 @@ import '../providers/profile_stats_provider.dart';
 import '../utils/number_utils.dart';
 import '../l10n/s.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// 统计卡片渲染组件（个人页使用）
 ///
@@ -36,17 +36,17 @@ class ProfileStatsCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(profileStatsConfigProvider);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 空状态：显示占位卡片，引导用户添加
     if (config.enabledStats.isEmpty) {
-      return Card(
+      return FluxCard(
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onEdit,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16),
           ),
           child: Padding(
@@ -109,13 +109,13 @@ class ProfileStatsCardPreview extends StatelessWidget {
     if (config.enabledStats.isEmpty) {
       return SizedBox(
         width: double.infinity,
-        child: Card(
+        child: FluxCard(
           shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16),
           ),
-          child: InkWell(
+          child: FluxPressable(
             onTap: onTap,
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(16),
             ),
             child: Padding(
@@ -123,8 +123,8 @@ class ProfileStatsCardPreview extends StatelessWidget {
               child: Center(
                 child: Text(
                   S.current.profileStats_noItemsSelected,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  style: FluxTheme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -136,14 +136,14 @@ class ProfileStatsCardPreview extends StatelessWidget {
 
     return SizedBox(
       width: double.infinity,
-      child: Card(
+      child: FluxCard(
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16),
           ),
           child: Padding(
@@ -196,7 +196,7 @@ class ProfileStatsCardPreview extends StatelessWidget {
                   child: _wrapDraggable(
                     context,
                     rows[r][c],
-                    _buildStatItem(Theme.of(context), rows[r][c]),
+                    _buildStatItem(FluxTheme.of(context), rows[r][c]),
                   ),
                 ),
               for (int c = rows[r].length; c < columns; c++)
@@ -209,7 +209,7 @@ class ProfileStatsCardPreview extends StatelessWidget {
   }
 
   Widget _buildScrollLayout(BuildContext context, List<_StatItemData> items) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -242,8 +242,8 @@ class ProfileStatsCardPreview extends StatelessWidget {
     );
   }
 
-  Widget _buildStatItem(ThemeData theme, _StatItemData item) {
-    return Tooltip(
+  Widget _buildStatItem(FluxThemeData theme, _StatItemData item) {
+    return FluxTooltip(
       message: item.isTimeValue
           ? NumberUtils.formatDurationLong(item.rawValue)
           : '${item.rawValue}',
@@ -311,18 +311,18 @@ class _StatsCardContent extends ConsumerWidget {
           const Positioned(
             right: 12,
             bottom: 8,
-            child: LoadingSpinner(size: 16),
+            child: FluxSpinner(size: 16),
           ),
         if (resolved.hasError)
           Positioned(
             right: 8,
             bottom: 6,
-            child: Tooltip(
+            child: FluxTooltip(
               message: S.current.profileStats_loadError,
               child: AppIcon(
                 AppIcons.error,
                 size: 16,
-                color: Theme.of(context).colorScheme.error
+                color: FluxTheme.of(context).colorScheme.error
                     .withValues(alpha: 0.6),
               ),
             ),
@@ -554,7 +554,7 @@ class _DraggableStatItemState extends State<_DraggableStatItem> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return DragTarget<int>(
       onWillAcceptWithDetails: (d) => d.data != widget.index,
@@ -578,9 +578,9 @@ class _DraggableStatItemState extends State<_DraggableStatItem> {
           },
           feedback: Transform.scale(
             scale: 1.05,
-            child: Material(
+            child: FluxSurface(
               elevation: 8,
-              color: Colors.transparent,
+              color: FluxSwatches.transparent,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
@@ -597,7 +597,7 @@ class _DraggableStatItemState extends State<_DraggableStatItem> {
             decoration: ShapeDecoration(
               color: isHovered
                   ? theme.colorScheme.primary.withValues(alpha: 0.08)
-                  : Colors.transparent,
+                  : FluxSwatches.transparent,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),

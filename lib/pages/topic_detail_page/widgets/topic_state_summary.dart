@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -22,7 +23,7 @@ class TopicStateSummary extends StatelessWidget {
         (AppIcons.warning, l10n.topicDetail_officialWarningNotice),
     ];
     if (entries.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(

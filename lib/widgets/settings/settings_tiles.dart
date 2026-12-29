@@ -1,63 +1,174 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../settings/settings_catalog.g.dart' as settings;
 import '../../settings/settings_model.dart';
 import '../../theme/theme_style.dart';
 import 'settings_presentation.dart';
-import 'settings_list_style.dart';
 
-/// 说明入口与设置操作分别响应。鼠标、键盘和长按共用相同的说明内容。
-class SettingsHelp extends StatefulWidget {
+EdgeInsets? _rowPadding(BuildContext context) =>
+    SettingsPresentation.defaultContentWidthOf(context) == null
+    ? const EdgeInsets.symmetric(horizontal: FluxSpacing.medium)
+    : null;
+
+/// 在行控件分配完宽度后判断说明是否能完整放下。操作按钮只负责打开说明。
+class SettingsHelp extends StatelessWidget {
   const SettingsHelp({
     super.key,
     required this.title,
     required this.description,
+    this.data,
     this.settingId,
-    required Widget this.child,
-  }) : row = null,
-       helpAtEnd = false;
+    this.compactDescription,
+    this.descriptionMode = SettingsDescriptionMode.automatic,
+    this.status,
+    this.child,
+  });
 
-  const SettingsHelp.row({
+  final String title;
+  final String? description;
+  final SettingsHelpData? data;
+  final String? settingId;
+  final SettingsDescriptionMode descriptionMode;
+
+  /// 长说明收起时仍需要展示的风险、隐私或操作条件。与说明相同则始终展开。
+  final String? compactDescription;
+
+  /// 动态状态独立于说明，始终可见。
+  final Widget? status;
+
+  /// 设置项标题。滑杆等已有标题的控件仅需说明区。
+  final Widget? child;
+
+  bool _fits(BuildContext context, String text, double width) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: SettingsNote.styleOf(context)),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 2,
+    )..layout(maxWidth: width.clamp(0.0, double.infinity));
+    final fits = !painter.didExceedMaxLines;
+    painter.dispose();
+    return fits;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final full = description;
+    final structured = data != null || settings.helpById.containsKey(settingId);
+    Widget content({String? note, bool help = false}) {
+      Widget? heading = child;
+      if (help) {
+        // 入口跟随标题，不让它与行尾的开关、选择值或展开箭头挤在一起。
+        heading = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (child != null) Flexible(child: child!),
+            SettingsHelpAction.icon(
+              title: title,
+              data: data,
+              settingId: settingId,
+              description: full,
+            ),
+          ],
+        );
+      }
+      if (status == null && (note == null || note.isEmpty)) {
+        return heading ?? const SizedBox.shrink();
+      }
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ?heading,
+          ?status,
+          if (note != null && note.isNotEmpty) SettingsNote(note),
+        ],
+      );
+    }
+
+    if (descriptionMode == SettingsDescriptionMode.searchOnly) {
+      return content(note: compactDescription);
+    }
+    if (descriptionMode == SettingsDescriptionMode.always ||
+        full == compactDescription ||
+        full == null ||
+        full.isEmpty) {
+      return content(note: full ?? compactDescription, help: structured);
+    }
+    if (structured || descriptionMode == SettingsDescriptionMode.helpOnly) {
+      return content(note: compactDescription, help: true);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _fits(context, full, constraints.maxWidth)
+          ? content(note: full)
+          : content(note: compactDescription, help: true),
+    );
+  }
+}
+
+/// 组内多项共用说明时放在组头；单项说明贴近对应标题。
+class SettingsHelpAction extends StatelessWidget {
+  const SettingsHelpAction({
     super.key,
     required this.title,
-    required this.description,
+    this.description,
+    this.data,
+  }) : assert(description != null || data != null),
+       settingId = null,
+       _iconOnly = false;
+
+  const SettingsHelpAction.icon({
+    super.key,
+    required this.title,
+    this.description,
     this.settingId,
-    this.helpAtEnd = false,
-    required Widget Function(Widget? help) this.row,
-  }) : child = null;
+    this.data,
+  }) : _iconOnly = true;
 
   final String title;
   final String? description;
   final String? settingId;
-
-  /// 帮助按钮跟随标题时向末端展开，位于行尾时反向展开。
-  final bool helpAtEnd;
-  final Widget? child;
-  final Widget Function(Widget? help)? row;
+  final SettingsHelpData? data;
+  final bool _iconOnly;
 
   @override
-  State<SettingsHelp> createState() => _SettingsHelpState();
-}
+  Widget build(BuildContext context) => _iconOnly
+      ? FluxIconButton(
+          label: context.l10n.common_viewDetails,
+          padding: EdgeInsets.zero,
+          onPressed: () => _show(context),
+          icon: AppIcon(
+            AppIcons.help,
+            size: 18,
+            color: context.emphasis.accent,
+          ),
+        )
+      : FluxButton(
+          variant: FluxButtonVariant.plain,
+          onPressed: () => _show(context),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              Text(context.l10n.settings_explanation),
+              AppIcon(AppIcons.about, size: 16),
+            ],
+          ),
+        );
 
-class _SettingsHelpState extends State<SettingsHelp> {
-  late final _helpButton = GlobalKey();
-  bool _hovered = false;
-  bool _focused = false;
-  bool _open = false;
-
-  Future<void> _show() async {
-    final data = settings.helpById[widget.settingId]?.call(context.l10n);
-    final summary = data?.summary ?? widget.description;
-    final title = widget.title;
+  Future<void> _show(BuildContext context) async {
+    final data = this.data ?? settings.helpById[settingId]?.call(context.l10n);
+    final summary = data?.summary ?? description;
     final surface = SettingsPresentation.of(context);
     final anchored = surface.useAnchoredPanel;
     Widget content(BuildContext ctx) {
-      final theme = Theme.of(ctx);
+      final theme = FluxTheme.of(ctx);
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -76,17 +187,16 @@ class _SettingsHelpState extends State<SettingsHelp> {
                   ? theme.textTheme.bodyLarge?.copyWith(fontSize: 15)
                   : theme.textTheme.bodyLarge,
             ),
+            if (description != null && description != summary)
+              SettingsNote(description!),
             if (data != null) const SizedBox(height: 16),
           ],
           if (data != null) _HelpCard(items: data.items),
           if (!surface.useDialog) ...[
             SizedBox(height: data?.summary != null ? 16 : 20),
-            FluxThemeBridge.ensure(
-              ctx,
-              FluxButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(ctx.l10n.common_gotIt),
-              ),
+            FluxButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(ctx.l10n.common_gotIt),
             ),
           ],
         ],
@@ -94,91 +204,26 @@ class _SettingsHelpState extends State<SettingsHelp> {
     }
 
     if (anchored) {
-      if (_open) return;
-      setState(() => _open = true);
-      try {
-        await showAnchoredPanel<void>(
-          // 右键、长按与键盘也对准说明按钮。没有按钮的行从标题侧展开。
-          context: _helpButton.currentContext ?? context,
-          alignToStart: !widget.helpAtEnd,
-          semanticLabel: title,
-          width: (data?.items.length ?? 0) > 1 ? 392 : 336,
-          builder: (ctx) => Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: content(ctx),
-          ),
-        );
-      } finally {
-        if (mounted) setState(() => _open = false);
-      }
+      await showFluxAnchoredPanel<void>(
+        context: context,
+        alignToStart: _iconOnly,
+        semanticLabel: title,
+        width: (data?.items.length ?? 0) > 1 ? 392 : 336,
+        builder: (ctx) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: content(ctx),
+        ),
+      );
     } else {
       await SettingsPresentation.showPanel<void>(
         context: context,
         title: title,
-        builder: (ctx) => SingleChildScrollView(child: content(ctx)),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final structured = settings.helpById.containsKey(widget.settingId);
-    final available = structured || (widget.description?.isNotEmpty ?? false);
-    final withButton =
-        available &&
-        widget.row != null &&
-        SettingsPresentation.of(context).useAnchoredPanel;
-    final visible = structured || _hovered || _focused || _open;
-    final button = !withButton
-        ? null
-        : Visibility(
-            visible: visible,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child: IconButton(
-              key: _helpButton,
-              tooltip: context.l10n.common_viewDetails,
-              onPressed: _show,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              icon: AppIcon(
-                AppIcons.about,
-                size: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          );
-    Widget item = FluxThemeBridge.ensure(
-      context,
-      widget.row?.call(button) ?? widget.child!,
-    );
-    if (!available) return item;
-    if (withButton) {
-      item = MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: Focus(
-          canRequestFocus: false,
-          onFocusChange: (v) {
-            if (mounted) setState(() => _focused = v);
-          },
-          child: item,
+        scrollBuilder: (ctx, topInset) => SingleChildScrollView(
+          padding: EdgeInsets.only(top: topInset),
+          child: content(ctx),
         ),
       );
     }
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.contextMenu): _show,
-        const SingleActivator(LogicalKeyboardKey.f10, shift: true): _show,
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onLongPress: _show,
-        onSecondaryTap: _show,
-        child: item,
-      ),
-    );
   }
 }
 
@@ -189,7 +234,7 @@ class _HelpCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final title = theme.textTheme.titleSmall?.copyWith(
       fontSize: 15,
       fontWeight: FontWeight.w600,
@@ -198,7 +243,7 @@ class _HelpCard extends StatelessWidget {
       height: 1.55,
       color: theme.colorScheme.onSurfaceVariant,
     );
-    return Material(
+    return FluxSurface(
       color: raisedSurfaceColor(theme.colorScheme),
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(20),
@@ -212,8 +257,10 @@ class _HelpCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AppIcon(item.icon, size: 20, color: context.emphasis.accent),
-                  const SizedBox(width: 12),
+                  if (item.icon case final icon?) ...[
+                    AppIcon(icon, size: 20, color: context.emphasis.accent),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,7 +286,6 @@ class _HelpCard extends StatelessWidget {
   }
 }
 
-/// 开关的当前状态、风险提示与可收起的解释分开处理。
 class SettingsSwitchTile extends StatelessWidget {
   const SettingsSwitchTile({
     super.key,
@@ -247,36 +293,36 @@ class SettingsSwitchTile extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.description,
+    this.descriptionMode = SettingsDescriptionMode.automatic,
     this.compactDescription,
     this.settingId,
+    this.status,
   });
 
   final String title;
   final bool value;
   final ValueChanged<bool>? onChanged;
   final String? description;
+  final SettingsDescriptionMode descriptionMode;
   final String? compactDescription;
   final String? settingId;
+  final Widget? status;
 
   @override
-  Widget build(BuildContext context) {
-    final subtitle = SettingsListScope.detailed(context)
-        ? description ?? compactDescription
-        : compactDescription;
-    return SettingsHelp.row(
+  Widget build(BuildContext context) => FluxSwitchRow(
+    contentPadding: _rowPadding(context),
+    title: SettingsHelp(
       settingId: settingId,
       title: title,
       description: description,
-      helpAtEnd: true,
-      row: (help) => FluxSwitchRow(
-        secondaryAction: help,
-        title: Text(title),
-        subtitle: subtitle == null ? null : SettingsNote(subtitle),
-        value: value,
-        onChanged: onChanged,
-      ),
-    );
-  }
+      descriptionMode: descriptionMode,
+      compactDescription: compactDescription,
+      status: status,
+      child: Text(title),
+    ),
+    value: value,
+    onChanged: onChanged,
+  );
 }
 
 class SettingsRadioTile<T> extends StatelessWidget {
@@ -293,41 +339,39 @@ class SettingsRadioTile<T> extends StatelessWidget {
   final bool enabled;
 
   @override
-  Widget build(BuildContext context) => SettingsHelp(
-    title: title,
-    description: description,
-    child: FluxRadioRow<T>(
-      title: Text(title),
-      subtitle: SettingsListScope.detailed(context)
-          ? SettingsNote(description)
-          : null,
-      value: value,
-      enabled: enabled,
+  Widget build(BuildContext context) => FluxRadioRow<T>.choice(
+    contentPadding: const EdgeInsets.symmetric(horizontal: FluxSpacing.medium),
+    title: SettingsHelp(
+      title: title,
+      description: description,
+      child: Text(title),
     ),
+    mergeSemantics: false,
+    value: value,
+    enabled: enabled,
   );
 }
 
 class SettingsNote extends StatelessWidget {
-  const SettingsNote(this.text, {super.key, this.wrap = true});
+  const SettingsNote(this.text, {super.key});
   final String text;
-  final bool wrap;
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Text(
-      text,
-      maxLines: wrap ? null : 1,
-      overflow: wrap ? TextOverflow.visible : TextOverflow.ellipsis,
-      style: theme.textTheme.bodySmall?.copyWith(
-        fontSize: 13,
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
+  static TextStyle styleOf(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final base = DefaultTextStyle.of(context).style
+        .merge(theme.textTheme.bodySmall);
+    return base.copyWith(
+      fontSize: 13,
+      fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null,
+      color: theme.colorScheme.onSurfaceVariant,
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Text(text, style: styleOf(context));
 }
 
-/// 当前选择在两种模式下都可见，窄屏或长值换到标题下方。
+/// 当前选择始终可见，窄屏或长值换到标题下方。
 class SettingsActionTile extends StatelessWidget {
   const SettingsActionTile({
     super.key,
@@ -335,9 +379,12 @@ class SettingsActionTile extends StatelessWidget {
     required this.title,
     required this.onTap,
     this.value,
+    this.wrapValue,
+    this.help,
     this.description,
+    this.descriptionMode = SettingsDescriptionMode.automatic,
     this.compactDescription,
-    this.wrapDescription = true,
+    this.status,
     this.enabled = true,
     this.trailing,
     this.tileColor,
@@ -348,56 +395,97 @@ class SettingsActionTile extends StatelessWidget {
   final String title;
   final VoidCallback? onTap;
   final String? value;
+  final Widget Function(Widget)? wrapValue;
+  final SettingsHelpData? help;
   final String? description;
+  final SettingsDescriptionMode descriptionMode;
   final String? compactDescription;
-  final bool wrapDescription;
+  final Widget? status;
   final bool enabled;
   final Widget? trailing;
   final Color? tileColor;
   final FocusNode? focusNode;
 
+  Widget _content(BuildContext context) {
+    final label = SettingsHelp(
+      settingId: settingId,
+      data: help,
+      title: title,
+      description: description,
+      descriptionMode: descriptionMode,
+      compactDescription: compactDescription,
+      status: status,
+      child: Text(title),
+    );
+    final current = value;
+    if (current == null || current.isEmpty) return label;
+    final theme = FluxTheme.of(context);
+    final style = theme.text.body.copyWith(
+      color: enabled ? theme.colors.secondary : theme.colors.disabled,
+    );
+    final text = Text(current, style: style);
+    final selection = wrapValue?.call(text) ?? text;
+    // 没有行内说明时，连同帮助按钮一起测量标题，窄屏先把值移到下一行。
+    final inlineDescription =
+        description != null &&
+        descriptionMode != SettingsDescriptionMode.helpOnly &&
+        descriptionMode != SettingsDescriptionMode.searchOnly;
+    if (!inlineDescription && status == null && compactDescription == null) {
+      return FluxRowContent(title: label, value: selection);
+    }
+
+    // 先留出当前值，再让说明按左栏的实际宽度决定是否收起。标题和值
+    // 本身都放不下时，整块换行，避免把说明挤成一列单字。
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = FluxSpacing.medium;
+        final width = TextPainter.computeWidth(
+          text: TextSpan(
+            style: DefaultTextStyle.of(context).style,
+            children: [
+              TextSpan(text: title),
+              TextSpan(text: current, style: style),
+            ],
+          ),
+          textScaler: MediaQuery.textScalerOf(context),
+          textDirection: Directionality.of(context),
+          locale: Localizations.maybeLocaleOf(context),
+        );
+        if (width + gap > constraints.maxWidth) {
+          return FluxRowContent(title: label, value: selection);
+        }
+        return Row(
+          spacing: gap,
+          children: [
+            Expanded(child: label),
+            selection,
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = FluxThemeBridge.of(context).colors;
-    final current = value;
-    final note = SettingsListScope.detailed(context)
-        ? description
-        : compactDescription;
-    return SettingsHelp.row(
-      settingId: settingId,
-      title: title,
-      description: description ?? current,
-      row: (help) => ColoredBox(
-        color: tileColor ?? Colors.transparent,
-        child: FluxListRow(
-          enabled: enabled,
-          focusNode: focusNode,
-          title: help == null
-              ? Text(title)
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(child: Text(title)),
-                    help,
-                  ],
-                ),
-          value: current == null
-              ? null
-              : Text(current, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: note == null
-              ? null
-              : SettingsNote(note, wrap: wrapDescription),
-          trailing:
-              trailing ??
-              (onTap == null
-                  ? null
-                  : AppIcon(
-                      AppIcons.chevronRight,
-                      size: 19,
-                      color: enabled ? colors.outline : colors.disabled,
-                    )),
-          onTap: onTap,
-        ),
+    final theme = FluxTheme.of(context);
+    final colors = theme.colors;
+    return ColoredBox(
+      color: tileColor ?? FluxSwatches.transparent,
+      child: FluxListRow(
+        contentPadding: _rowPadding(context),
+        enabled: enabled,
+        focusNode: focusNode,
+        title: Builder(builder: _content),
+        trailing:
+            trailing ??
+            (onTap == null
+                ? null
+                : AppIcon(
+                    AppIcons.chevronRight,
+                    size: 19,
+                    color: enabled ? colors.outline : colors.disabled,
+                  )),
+        onTap: onTap,
       ),
     );
   }

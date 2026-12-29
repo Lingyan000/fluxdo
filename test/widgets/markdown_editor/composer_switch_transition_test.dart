@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/providers/core_providers.dart';
@@ -19,7 +22,6 @@ import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_import_pip
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_composer_editor.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestUser extends CurrentUserNotifier {
@@ -75,7 +77,7 @@ class _StatefulProbeState extends State<_StatefulProbe> {
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: Colors.blueGrey.shade900,
+    color: FluxSwatches.blueGrey.shade900,
     child: Center(child: Text(widget.label)),
   );
 }
@@ -109,8 +111,8 @@ void main() {
 
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox.expand(
             child: StatefulBuilder(
               builder: (context, setState) {
@@ -196,8 +198,8 @@ void main() {
     late StateSetter rebuild;
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox.expand(
             child: StatefulBuilder(
               builder: (context, setState) {
@@ -210,12 +212,12 @@ void main() {
                   child: mode == 'source'
                       ? const ColoredBox(
                           key: ValueKey('source'),
-                          color: Colors.black,
+                          color: FluxSwatches.black,
                           child: Center(child: Text('旧源码')),
                         )
                       : const ColoredBox(
                           key: ValueKey('rich'),
-                          color: Colors.indigo,
+                          color: FluxSwatches.indigo,
                           child: Center(child: Text('新富文本')),
                         ),
                 );
@@ -234,11 +236,11 @@ void main() {
     // 常规快速导入期（100ms < 200ms）：保持旧快照完全不透明，不显示进度条
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(RawImage), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(FluxLinearProgress), findsNothing);
 
     // 超过慢导入阈值后顶边出现极轻进度条
     await tester.pump(const Duration(milliseconds: 120));
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(FluxLinearProgress), findsOneWidget);
     expect(find.byType(RawImage), findsOneWidget);
 
     // 过期 token 不应揭开当前快照
@@ -249,7 +251,7 @@ void main() {
     // 正确 token 通知就绪后：进度条撤去并开始平滑失焦对焦，结束后彻底移除快照
     controller.markReady(token);
     await tester.pump();
-    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(FluxLinearProgress), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(RawImage), findsNothing);
 
@@ -262,8 +264,8 @@ void main() {
     late StateSetter rebuild;
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox.expand(
             child: StatefulBuilder(
               builder: (context, setState) {
@@ -300,8 +302,8 @@ void main() {
     await tester.pumpWidget(
       MediaQuery(
         data: const MediaQueryData(disableAnimations: true),
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: SizedBox.expand(
               child: StatefulBuilder(
                 builder: (context, setState) {
@@ -311,11 +313,11 @@ void main() {
                     child: mode == 'source'
                         ? const ColoredBox(
                             key: ValueKey('source'),
-                            color: Colors.black,
+                            color: FluxSwatches.black,
                           )
                         : const ColoredBox(
                             key: ValueKey('rich'),
-                            color: Colors.white,
+                            color: FluxSwatches.white,
                           ),
                   );
                 },
@@ -343,8 +345,8 @@ void main() {
     late StateSetter rebuild;
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -406,9 +408,9 @@ void main() {
     var rich = false;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: StatefulBuilder(
               builder: (context, setState) => ComposerModeButton(
                 rich: rich,
@@ -458,9 +460,9 @@ void main() {
           currentUserProvider.overrideWith(_TestUser.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: SizedBox(
                 width: 900,
                 height: 480,
@@ -629,7 +631,7 @@ void main() {
           ),
         ),
         DecoratedBox(
-          decoration: const BoxDecoration(color: Colors.white),
+          decoration: const BoxDecoration(color: FluxSwatches.white),
           child: Row(
             children: [
               const Text('固定工具岛外壳'),
@@ -645,8 +647,8 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             width: 390,
             height: 420,
@@ -752,8 +754,8 @@ void main() {
     });
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -854,15 +856,15 @@ void main() {
       );
     });
 
-    Widget buildTitle(FocusNode focusNode) => TextFormField(
+    Widget buildTitle(FocusNode focusNode) => FluxTextFormField(
       controller: titleController,
       focusNode: focusNode,
       autofocus: pendingTitleFocus,
     );
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             width: 390,
             height: 420,

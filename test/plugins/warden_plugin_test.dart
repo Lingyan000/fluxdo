@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
@@ -44,12 +46,11 @@ ComposerMinLengthContext _ctx({
 );
 
 Widget _host(Widget child) => TranslationProvider(
-  child: MaterialApp(
+  child: AppWindow(
     // ComposerMetaBar 内部 pills 用 S.current 取文案，依赖全局 navigatorKey
     navigatorKey: navigatorKey,
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: AppLocaleUtils.supportedLocales,
-    home: Scaffold(body: child),
+    home: FluxScaffold(body: child),
   ),
 );
 

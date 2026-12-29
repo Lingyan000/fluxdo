@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,7 +17,7 @@ Future<void> showShortcutHelpOverlay(BuildContext context, WidgetRef ref) {
 
   return showAppDialog<void>(
     context: context,
-    barrierColor: Colors.black54,
+    barrierColor: FluxSwatches.black54,
     shortcutSurface: const ShortcutSurfaceConfig(
       id: ShortcutSurfaceIds.shortcutHelp,
       triggerAction: ShortcutAction.showShortcutHelp,
@@ -47,7 +48,7 @@ class _ShortcutHelpDialogState extends State<_ShortcutHelpDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final size = MediaQuery.sizeOf(context);
     final dialogWidth = (size.width * 0.88).clamp(360.0, 920.0).toDouble();
@@ -58,7 +59,7 @@ class _ShortcutHelpDialogState extends State<_ShortcutHelpDialog> {
       query: _searchQuery,
     );
 
-    return Dialog(
+    return FluxDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       clipBehavior: Clip.antiAlias,
       backgroundColor: theme.colorScheme.surface,
@@ -82,7 +83,7 @@ class _ShortcutHelpDialogState extends State<_ShortcutHelpDialog> {
                 },
               ),
               const SizedBox(height: 14),
-              Divider(
+              FluxDivider(
                 height: 1,
                 color: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
               ),
@@ -100,7 +101,7 @@ class _ShortcutHelpDialogState extends State<_ShortcutHelpDialog> {
                     final columnCount = constraints.maxWidth >= 760 ? 2 : 1;
                     final columns = _buildMasonryColumns(groups, columnCount);
 
-                    return Scrollbar(
+                    return FluxScrollbar(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Row(
@@ -159,19 +160,19 @@ class _ShortcutSearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
-    return TextField(
+    return FluxTextField(
       controller: controller,
       onChanged: onChanged,
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         hintText: l10n.settings_searchHint,
         prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
         suffixIcon: value.isEmpty
             ? null
-            : IconButton(
-                tooltip: MaterialLocalizations.of(context).deleteButtonTooltip,
+            : FluxIconButton(
+                label: ControlLocalizations.of(context).deleteButtonTooltip,
                 onPressed: onClear,
                 icon: AppIcon(AppIcons.close, size: 18),
               ),
@@ -184,19 +185,19 @@ class _ShortcutSearchField extends StatelessWidget {
           horizontal: 14,
           vertical: 12,
         ),
-        border: OutlineInputBorder(
+        border: FluxOutlineBorder(
           borderRadius: context.shapes.borderRadius(12),
           borderSide: BorderSide(
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
           ),
         ),
-        enabledBorder: OutlineInputBorder(
+        enabledBorder: FluxOutlineBorder(
           borderRadius: context.shapes.borderRadius(12),
           borderSide: BorderSide(
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
           ),
         ),
-        focusedBorder: OutlineInputBorder(
+        focusedBorder: FluxOutlineBorder(
           borderRadius: context.shapes.borderRadius(12),
           borderSide: BorderSide(
             color: theme.colorScheme.primary.withValues(alpha: 0.65),
@@ -208,7 +209,7 @@ class _ShortcutSearchField extends StatelessWidget {
 }
 
 class _ShortcutDialogHeader extends StatelessWidget {
-  final ThemeData theme;
+  final FluxThemeData theme;
   final AppLocalizations l10n;
 
   const _ShortcutDialogHeader({required this.theme, required this.l10n});
@@ -240,10 +241,10 @@ class _ShortcutDialogHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 12),
-        IconButton(
+        FluxIconButton(
           icon: AppIcon(AppIcons.close, size: 20),
           onPressed: () => Navigator.of(context).pop(),
-          style: IconButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             padding: EdgeInsets.zero,
             minimumSize: const Size(32, 32),
           ),
@@ -261,7 +262,7 @@ class _ShortcutEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Center(
       child: Column(
@@ -302,7 +303,7 @@ class _ShortcutCategoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -337,7 +338,7 @@ class _ShortcutCategoryCard extends StatelessWidget {
             _ShortcutRow(entry: entries[i]),
             if (i != entries.length - 1) ...[
               const SizedBox(height: 8),
-              Divider(
+              FluxDivider(
                 height: 1,
                 color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
               ),
@@ -357,7 +358,7 @@ class _ShortcutRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,

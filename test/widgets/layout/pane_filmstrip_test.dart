@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/layout/pane_filmstrip.dart';
 
@@ -15,8 +18,8 @@ void main() {
     addTearDown(scroll.dispose);
     addTearDown(() => PaneProjectionBack.progress.value = 0);
     late BuildContext owner;
-    Widget page(bool detail) => MaterialApp(
-      home: Scaffold(
+    Widget page(bool detail) => AppWindow(
+      home: FluxScaffold(
         body: Builder(
           builder: (context) {
             owner = context;
@@ -31,7 +34,7 @@ void main() {
                   ? [
                       const ColoredBox(
                         key: ValueKey('exit'),
-                        color: Colors.blue,
+                        color: FluxSwatches.blue,
                       ),
                     ]
                   : [],
@@ -77,7 +80,7 @@ void main() {
           return PaneFilmstrip(
             master: const SizedBox.expand(),
             panes: detail
-                ? [ColoredBox(key: ValueKey(index), color: Colors.blue)]
+                ? [ColoredBox(key: ValueKey(index), color: FluxSwatches.blue)]
                 : [],
             viewportPanes: 1,
             masterWidth: 400,
@@ -85,7 +88,7 @@ void main() {
           );
         },
       );
-      Widget page(bool detail) => MaterialApp(
+      Widget page(bool detail) => AppWindow(
         home: Row(
           children: [
             Expanded(child: strip(0, detail)),
@@ -113,8 +116,8 @@ void main() {
     int viewportPanes = 2,
     bool animate = true,
   }) {
-    return MaterialApp(
-      home: Scaffold(
+    return AppWindow(
+      home: FluxScaffold(
         body: PaneFilmstrip(
           master: const Text('列表'),
           panes: panes,
@@ -140,7 +143,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 计数 +1
-    await tester.tap(find.byType(TextButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain));
     await tester.pump();
     expect(find.text('1'), findsOneWidget);
 
@@ -265,8 +268,8 @@ void main() {
 
   testWidgets('masterFillsWhenEmpty:栈空 master 撑满且恒无空态,压栈收窄', (tester) async {
     addTearDown(tester.view.reset);
-    Widget fillHost(List<Widget> panes) => MaterialApp(
-      home: Scaffold(
+    Widget fillHost(List<Widget> panes) => AppWindow(
+      home: FluxScaffold(
         body: PaneFilmstrip(
           master: const SizedBox.expand(key: ValueKey('m'), child: Text('资料页')),
           panes: panes,
@@ -316,6 +319,6 @@ class _CounterState extends State<_Counter> {
 
   @override
   Widget build(BuildContext context) {
-    return TextButton(onPressed: () => setState(() => n++), child: Text('$n'));
+    return FluxButton(variant: FluxButtonVariant.plain, onPressed: () => setState(() => n++), child: Text('$n'));
   }
 }

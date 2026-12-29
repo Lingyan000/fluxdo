@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/theme/app_palettes.dart';
@@ -11,9 +13,9 @@ void main() {
 
     const customColor = Color(0xFF123456);
     const themeState = ThemeState(
-      mode: ThemeMode.system,
-      seedColor: Colors.blue,
-      schemeVariant: DynamicSchemeVariant.tonalSpot,
+      mode: FluxThemeMode.system,
+      seedColor: FluxSwatches.blue,
+      schemeVariant: SeedVariant.tonalSpot,
       customColors: [customColor],
     );
 
@@ -32,7 +34,7 @@ void main() {
 
     // 色卡网格：当前生效种子 + 内置调色板（跟随当前 variant，此处 tonalSpot）
     for (final seed in <Color>{
-      Colors.blue,
+      FluxSwatches.blue,
       ...AppPalettes.builtins.map((p) => p.seedColor),
     }) {
       SeedColorScheme.from(seedColor: seed, brightness: Brightness.light);
@@ -40,11 +42,11 @@ void main() {
     // 自定义色卡
     SeedColorScheme.from(seedColor: customColor, brightness: Brightness.light);
     // 主题模式卡的亮/暗预览
-    SeedColorScheme.from(seedColor: Colors.blue, brightness: Brightness.dark);
+    SeedColorScheme.from(seedColor: FluxSwatches.blue, brightness: Brightness.dark);
     // 配色风格卡：当前生效种子 × 9 种风格
-    for (final variant in DynamicSchemeVariant.values) {
+    for (final variant in SeedVariant.values) {
       SeedColorScheme.from(
-        seedColor: Colors.blue,
+        seedColor: FluxSwatches.blue,
         brightness: Brightness.light,
         variant: variant,
       );
@@ -62,10 +64,10 @@ void main() {
 
     // 自定义来源 + 非默认配色风格：调色板色卡也应按 vibrant 预热
     const themeState = ThemeState(
-      mode: ThemeMode.system,
+      mode: FluxThemeMode.system,
       accentSource: AccentSource.custom,
       seedColor: Color(0xFF123456),
-      schemeVariant: DynamicSchemeVariant.vibrant,
+      schemeVariant: SeedVariant.vibrant,
     );
 
     AppearanceWarmup.schedule(
@@ -79,7 +81,7 @@ void main() {
     final countAfterWarmup = SeedColorScheme.cachedCount;
 
     // 配色风格卡：自定义种子 × 9 种风格
-    for (final variant in DynamicSchemeVariant.values) {
+    for (final variant in SeedVariant.values) {
       SeedColorScheme.from(
         seedColor: const Color(0xFF123456),
         brightness: Brightness.light,
@@ -91,14 +93,14 @@ void main() {
       SeedColorScheme.from(
         seedColor: palette.seedColor,
         brightness: Brightness.light,
-        variant: DynamicSchemeVariant.vibrant,
+        variant: SeedVariant.vibrant,
       );
     }
     // 主题模式卡的亮/暗预览
     SeedColorScheme.from(
       seedColor: const Color(0xFF123456),
       brightness: Brightness.dark,
-      variant: DynamicSchemeVariant.vibrant,
+      variant: SeedVariant.vibrant,
     );
 
     expect(

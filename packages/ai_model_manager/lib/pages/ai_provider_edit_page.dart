@@ -1,6 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -131,7 +131,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
     final modelId = await showAppBottomSheet<String>(
       context: context,
       useSafeArea: true,
-      builder: (ctx) => AppSheetScaffold(
+      builder: (ctx) => FluxSheetScaffold(
         title: AiL10n.current.selectModelToTest,
         contentPadding: const EdgeInsets.only(bottom: 8),
         child: ListView.builder(
@@ -140,7 +140,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
           itemCount: _models.length,
           itemBuilder: (ctx, index) {
             final model = _models[index];
-            return ListTile(
+            return FluxListRow(
               leading: ModelIcon(
                 providerName: widget.provider?.name ?? '',
                 modelName: model.name ?? model.id,
@@ -293,32 +293,32 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
   Widget build(BuildContext context) {
     final showRail = _showRail(context);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(_isEditing
             ? AiL10n.current.editProvider
             : AiL10n.current.addProvider),
         actions: [
           // 测试模型快捷入口:放 AppBar 避免在配置表单中段塞按钮显得割裂,
           // 两个 tab(配置 / 模型)都能用同一个入口。
-          IconButton(
-            tooltip: AiL10n.current.testModel,
+          FluxIconButton(
+            label: AiL10n.current.testModel,
             onPressed: _testingModelId != null ? null : _showTestModelPicker,
             icon: _testingModelId != null
                 ? AiToastDelegate.buildLoading(
                     size: 18,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: FluxTheme.of(context).colorScheme.primary,
                   )
                 : AppIcon(AppIcons.lightning),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8, left: 4),
-            child: FilledButton(
+            child: FluxButton(
               onPressed: _isSaving ? null : _save,
               child: _isSaving
                   ? AiToastDelegate.buildLoading(
                       size: 16,
-                      color: Theme.of(context).colorScheme.onPrimary,
+                      color: FluxTheme.of(context).colorScheme.onPrimary,
                     )
                   : Text(AiL10n.current.save),
             ),
@@ -329,7 +329,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
         children: [
           if (showRail) ...[
             _buildRail(context),
-            const VerticalDivider(thickness: 1, width: 1),
+            const FluxDivider.vertical(thickness: 1, width: 1),
           ],
           Expanded(
             child: DirectionalPageView(
@@ -350,7 +350,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
   // ────────────────── Rail (桌面/平板) ──────────────────
 
   Widget _buildRail(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final destinations = <(AppIconSpec, String)>[
       (AppIcons.settings, AiL10n.current.configTab),
       (AppIcons.layers, AiL10n.current.modelsTab),
@@ -369,12 +369,12 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
               return Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                child: Material(
-                  color: selected ? cs.secondaryContainer : Colors.transparent,
+                child: FluxSurface(
+                  color: selected ? cs.secondaryContainer : FluxSwatches.transparent,
                   shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(16)),
-                  child: InkWell(
-                    customBorder: RoundedSuperellipseBorder(
+                  child: FluxPressable(
+                    shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(16)),
                     onTap: () => _switchTab(i),
                     child: SizedBox(
@@ -402,16 +402,16 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
   // ────────────────── BottomNav (手机) ──────────────────
 
   Widget _buildBottomNav() {
-    return M3eNavigationBar(
+    return FluxNavigationBar(
       selectedIndex: _tabIndex,
       onDestinationSelected: _switchTab,
       destinations: [
-        NavigationDestination(
+        FluxDestination(
           icon: AppIcon(AppIcons.settings),
           selectedIcon: AppIcon(AppIcons.settings, fill: 1),
           label: AiL10n.current.configTab,
         ),
-        NavigationDestination(
+        FluxDestination(
           icon: AppIcon(AppIcons.layers),
           selectedIcon: AppIcon(AppIcons.layers, fill: 1),
           label: AiL10n.current.modelsTab,
@@ -423,28 +423,28 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
   // ────────────────── 配置 Tab ──────────────────
 
   Widget _buildConfigTab() {
-    InputDecoration inputDeco(String label, {String? hint, Widget? suffix}) =>
-        InputDecoration(labelText: label, hintText: hint, suffixIcon: suffix);
+    FluxInputDecoration inputDeco(String label, {String? hint, Widget? suffix}) =>
+        FluxInputDecoration(labelText: label, hintText: hint, suffixIcon: suffix);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: [
-        TextField(
+        FluxTextField(
           controller: _nameCtrl,
           decoration:
               inputDeco(AiL10n.current.name, hint: AiL10n.current.nameHint),
         ),
         const SizedBox(height: 14),
-        AppDropdownFormField<AiProviderType>(
+        FluxDropdownFormField<AiProviderType>(
           initialValue: _selectedType,
-          decoration: inputDeco(AiL10n.current.providerType),
+          label: AiL10n.current.providerType,
           items: AiProviderType.values
-              .map((t) => AppDropdownItem(value: t, label: t.label))
+              .map((t) => FluxDropdownItem(value: t, label: t.label))
               .toList(),
           onChanged: _onTypeChanged,
         ),
         const SizedBox(height: 14),
-        TextField(
+        FluxTextField(
           controller: _baseUrlCtrl,
           decoration: inputDeco('Base URL'),
         ),
@@ -472,8 +472,8 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
               padding: const EdgeInsets.only(top: 6, left: 4),
               child: Text(
                 AiL10n.current.baseUrlPreview('$formatted$endpoint'),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context)
+                style: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
+                      color: FluxTheme.of(context)
                           .colorScheme
                           .onSurface
                           .withValues(alpha: 0.6),
@@ -483,12 +483,12 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
           },
         ),
         const SizedBox(height: 14),
-        TextField(
+        FluxTextField(
           controller: _apiKeyCtrl,
           obscureText: _obscureApiKey,
           decoration: inputDeco(
             'API Key',
-            suffix: IconButton(
+            suffix: FluxIconButton(
               icon: AppIcon(
                 _obscureApiKey ? AppIcons.visibilityOff : AppIcons.preview,
               ),
@@ -505,7 +505,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
   // ────────────────── 模型 Tab ──────────────────
 
   Widget _buildModelsTab() {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
 
@@ -513,13 +513,12 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
       children: [
         // 模型列表
         _models.isEmpty
-            ? AppEmptyState(
+            ? FluxEmptyState(
                 icon: AppIcon(AppIcons.layers),
                 title: AiL10n.current.addModelManually,
               )
-            : ReorderableListView.builder(
+            : ReorderableList(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-                buildDefaultDragHandles: false,
                 itemCount: _models.length,
                 onReorderItem: _reorderModels,
                 itemBuilder: (ctx, index) {
@@ -546,13 +545,13 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
               decoration: ShapeDecoration(
                 color: isDark
                     ? Color.alphaBlend(
-                        Colors.white.withValues(alpha: 0.12),
+                        FluxSwatches.white.withValues(alpha: 0.12),
                         cs.surface,
                       )
                     : cs.surfaceContainerHigh,
                 shadows: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
+                    color: FluxSwatches.black.withValues(alpha: 0.08),
                     blurRadius: 8,
                     offset: const Offset(0, 2),
                   ),
@@ -590,19 +589,19 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
   }
 
   Widget _buildModelItem({
-    required ThemeData theme,
+    required FluxThemeData theme,
     required AiModel model,
     required int index,
   }) {
     final cs = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
+      child: FluxSurface(
         color: cs.surfaceContainerLow,
         shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(14)),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(14)),
           onTap: () => _editModel(index),
           child: Padding(
@@ -647,14 +646,14 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
                     ],
                   ),
                 ),
-                IconButton(
+                FluxIconButton(
                   icon: AppIcon(
                     AppIcons.trash,
                     color: cs.error.withValues(alpha: 0.7),
                     size: 20,
                   ),
-                  tooltip: AiL10n.current.remove,
-                  visualDensity: VisualDensity.compact,
+                  label: AiL10n.current.remove,
+                  density: FluxDensity.compact,
                   onPressed: () => setState(() => _removeModelAt(index)),
                 ),
               ],
@@ -685,13 +684,13 @@ class _FloatingPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Material(
-      color: filled ? cs.primary.withValues(alpha: 0.12) : Colors.transparent,
+    final cs = FluxTheme.of(context).colorScheme;
+    return FluxSurface(
+      color: filled ? cs.primary.withValues(alpha: 0.12) : FluxSwatches.transparent,
       shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(999)),
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(999)),
         onTap: onTap,
         child: Container(
@@ -851,66 +850,57 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final isLoading = _fetched == null && _error == null;
     final filtered = _filtered;
     final active = _activeIds;
     final allActive =
         filtered.isNotEmpty && filtered.every((m) => active.contains(m.id));
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        maxChildSize: 0.95,
-        minChildSize: 0.4,
-        builder: (context, scrollController) => AppSheetScaffold(
-          expandToFill: true,
-          contentPadding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              if (!isLoading && _error == null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                  child: InputFieldShell(
-                    color: cs.surfaceContainerHigh,
-                    child: TextField(
-                      onChanged: (value) => setState(() => _search = value),
-                      decoration: InputDecoration(
-                        hintText: AiL10n.current.searchModelsHint,
-                        prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
-                        isDense: true,
-                        suffixIcon: filtered.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: AppIcon(
-                                  allActive
-                                      ? AppIcons.deselect
-                                      : AppIcons.selectAll,
-                                  size: 22,
-                                  color: cs.onSurface.withValues(alpha: 0.7),
-                                ),
-                                tooltip: allActive
-                                    ? AiL10n.current.fetchModelsDeselectAll
-                                    : AiL10n.current.fetchModelsSelectAll,
-                                onPressed: _toggleAll,
-                              ),
-                      ),
-                    ),
+    return FluxResizableSheet.scrollable(
+      initialSize: 0.8,
+      builder: (context, scrollController) => Column(
+        children: [
+          if (!isLoading && _error == null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: FluxInputShell(
+                color: cs.surfaceContainerHigh,
+                child: FluxTextField(
+                  onChanged: (value) => setState(() => _search = value),
+                  decoration: FluxInputDecoration(
+                    hintText: AiL10n.current.searchModelsHint,
+                    prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
+                    isDense: true,
+                    suffixIcon: filtered.isEmpty
+                        ? null
+                        : FluxIconButton(
+                            icon: AppIcon(
+                              allActive
+                                  ? AppIcons.deselect
+                                  : AppIcons.selectAll,
+                              size: 22,
+                              color: cs.onSurface.withValues(alpha: 0.7),
+                            ),
+                            label: allActive
+                                ? AiL10n.current.fetchModelsDeselectAll
+                                : AiL10n.current.fetchModelsSelectAll,
+                            onPressed: _toggleAll,
+                          ),
                   ),
                 ),
-              Expanded(child: _buildBody(cs, scrollController)),
-            ],
-          ),
-        ),
+              ),
+            ),
+          Expanded(child: _buildBody(cs, scrollController)),
+        ],
       ),
     );
   }
 
-  Widget _buildBody(ColorScheme cs, ScrollController scrollController) {
+  Widget _buildBody(FluxPalette cs, ScrollController scrollController) {
     if (_error != null) {
-      return Center(
+      return FluxSheetPlaceholder(
+        controller: scrollController,
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -928,7 +918,8 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
     }
 
     if (_fetched == null) {
-      return Center(
+      return FluxSheetPlaceholder(
+        controller: scrollController,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -943,7 +934,8 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
 
     final grouped = _grouped;
     if (grouped.isEmpty) {
-      return Center(
+      return FluxSheetPlaceholder(
+        controller: scrollController,
         child: Text(AiL10n.current.searchModelsHint,
             style: TextStyle(color: cs.onSurfaceVariant)),
       );
@@ -965,69 +957,67 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
             models.where((m) => active.contains(m.id)).length;
         final groupAllActive = groupActiveCount == models.length;
 
+        final heading = FluxPressable(
+          minimumTarget: FluxDensity.compact.minTarget,
+          shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(8)),
+          onTap: () => setState(() {
+            if (isCollapsed) {
+              _collapsed.remove(group);
+            } else {
+              _collapsed.add(group);
+            }
+          }),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            child: Row(
+              children: [
+                AppIcon(
+                  isCollapsed ? AppIcons.chevronRight : AppIcons.chevronDown,
+                  size: 20,
+                  color: cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    group,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurface.withValues(alpha: 0.7),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '$groupActiveCount/${models.length}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
         return Column(
+          key: ValueKey(group),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            InkWell(
-              customBorder: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(8)),
-              onTap: () => setState(() {
-                if (isCollapsed) {
-                  _collapsed.remove(group);
-                } else {
-                  _collapsed.add(group);
-                }
-              }),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                child: Row(
-                  children: [
-                    AppIcon(
-                      isCollapsed
-                          ? AppIcons.chevronRight
-                          : AppIcons.chevronDown,
-                      size: 20,
-                      color: cs.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      group,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurface.withValues(alpha: 0.7),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$groupActiveCount/${models.length}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: cs.onSurfaceVariant.withValues(alpha: 0.6),
-                      ),
-                    ),
-                    const Spacer(),
-                    GestureDetector(
-                      onTap: () => _toggleGroup(group),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        child: AppIcon(
-                          groupAllActive
-                              ? AppIcons.solved
-                              : (groupActiveCount > 0
-                                    ? AppIcons.indeterminateCheckBox
-                                    : AppIcons.unanswered),
-                          size: 20,
-                          color: groupAllActive || groupActiveCount > 0
-                              ? cs.primary
-                              : cs.onSurfaceVariant.withValues(alpha: 0.5),
-                        ),
-                      ),
-                    ),
-                  ],
+            Row(
+              children: [
+                Expanded(child: heading),
+                FluxCheckbox(
+                  value: groupAllActive,
+                  mixed: !groupAllActive && groupActiveCount > 0,
+                  semanticLabel: '$group ${AiL10n.current.fetchModelsSelectAll}',
+                  density: FluxDensity.compact,
+                  onChanged: (_) => _toggleGroup(group),
                 ),
-              ),
+              ],
             ),
             if (!isCollapsed)
               ...models.map((m) {
@@ -1035,12 +1025,12 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
                 final inferred = ModelCapabilities.infer(m);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: Material(
+                  child: FluxSurface(
                     color: cs.surfaceContainerLow,
                     shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(12)),
-                    child: InkWell(
-                      customBorder: RoundedSuperellipseBorder(
+                    child: FluxPressable(
+                      shape: RoundedSuperellipseBorder(
                           borderRadius: context.shapes.borderRadius(12)),
                       onTap: () => _toggle(m),
                       child: Padding(
@@ -1048,10 +1038,10 @@ class _FetchedModelsSelectorState extends State<_FetchedModelsSelector> {
                             horizontal: 10, vertical: 10),
                         child: Row(
                           children: [
-                            Checkbox(
+                            FluxCheckbox(
                               value: checked,
                               onChanged: (_) => _toggle(m),
-                              visualDensity: VisualDensity.compact,
+                              density: FluxDensity.compact,
                             ),
                             const SizedBox(width: 8),
                             ModelIcon(

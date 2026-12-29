@@ -1,14 +1,14 @@
 import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
 
 void main() {
-  Future<(GlobalKey<NavigatorState>, MaterialPageRoute<void>)> openPage(
+  Future<(GlobalKey<NavigatorState>, InteractionPageRoute<void>)> openPage(
     WidgetTester tester, {
     ValueNotifier<bool>? canPop,
     Widget? body,
@@ -16,29 +16,29 @@ void main() {
   }) async {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
         builder: (context, child) =>
             Directionality(textDirection: textDirection, child: child!),
-        theme: ThemeData(
+        theme: FluxThemeData.standard(
           platform: defaultTargetPlatform,
-          pageTransitionsTheme: const PageTransitionsTheme(
+          extensions: [const AppRouteTransitions(
             builders: {
               TargetPlatform.iOS: FullscreenSwipeBackTransitionsBuilder(
-                CupertinoPageTransitionsBuilder(),
+                AppPageTransitionsBuilder(),
               ),
               TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
                 PredictiveBackCupertinoPageTransitionsBuilder(),
               ),
             },
-          ),
+          )],
         ),
-        home: const Scaffold(body: Text('home')),
+        home: const FluxScaffold(body: Text('home')),
       ),
     );
-    final route = MaterialPageRoute<void>(
+    final route = InteractionPageRoute<void>(
       builder: (_) {
-        final page = Scaffold(
+        final page = FluxScaffold(
           body: body ?? const SizedBox.expand(child: Text('detail')),
         );
         if (canPop == null) return page;
@@ -273,24 +273,24 @@ void main() {
             size: Size(800, 600),
             systemGestureInsets: EdgeInsets.only(left: 32, right: 32),
           ),
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigator,
-            theme: ThemeData(
+            theme: FluxThemeData.standard(
               platform: TargetPlatform.android,
-              pageTransitionsTheme: const PageTransitionsTheme(
+              extensions: [const AppRouteTransitions(
                 builders: {
                   TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
                     PredictiveBackCupertinoPageTransitionsBuilder(),
                   ),
                 },
-              ),
+              )],
             ),
-            home: const Scaffold(body: Text('home')),
+            home: const FluxScaffold(body: Text('home')),
           ),
         ),
       );
-      final route = MaterialPageRoute<void>(
-        builder: (_) => const Scaffold(body: SizedBox.expand(child: Text('detail'))),
+      final route = InteractionPageRoute<void>(
+        builder: (_) => const FluxScaffold(body: SizedBox.expand(child: Text('detail'))),
       );
       navigator.currentState!.push(route);
       await tester.pumpAndSettle();

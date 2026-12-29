@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 class _Binding extends AutomatedTestWidgetsFlutterBinding
     with DesktopScrollInteractionBinding {}
@@ -48,11 +49,11 @@ void main() {
       const SizedBox.expand(),
     ];
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         scrollBehavior: const DesktopScrollInteractionBehavior(),
-        home: Scaffold(
+        home: FluxScaffold(
           body: tabs
-              ? DefaultTabController(
+              ? FluxDefaultTabController(
                   length: 3,
                   initialIndex: 1,
                   child: DirectionalTabBarView(
@@ -343,7 +344,7 @@ void main() {
     addTearDown(enabled.dispose);
     addTearDown(pages.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: ValueListenableBuilder<bool>(
           valueListenable: enabled,
           builder: (context, value, _) => DirectionalPageView(
@@ -386,7 +387,7 @@ void main() {
     addTearDown(directional.dispose);
     addTearDown(pages.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: ValueListenableBuilder<bool>(
           valueListenable: directional,
           builder: (_, value, _) => PageView(
@@ -509,8 +510,8 @@ void main() {
     addTearDown(list.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: DirectionalPageView.builder(
             controller: pages,
             itemCount: 3,

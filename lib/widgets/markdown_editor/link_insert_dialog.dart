@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/semantic_editor.dart' show isSafeSemanticUrl;
-import 'package:material_ui/material_ui.dart';
 
 import '../../../../../l10n/s.dart';
 import '../../models/category.dart';
@@ -215,7 +216,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
     SearchTopic topic,
     Map<int, Category> categoryMap,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final category = topic.categoryId != null
         ? categoryMap[topic.categoryId]
@@ -273,7 +274,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final categoryMap = _results.isEmpty
         ? const <int, Category>{}
         : _readCategoryMap(context);
@@ -289,7 +290,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
         }
         return KeyEventResult.ignored;
       },
-      child: AlertDialog(
+      child: FluxAlertDialog(
         title: Text(widget.editing ? '编辑链接' : S.current.link_insertTitle),
         content: Form(
           key: _formKey,
@@ -299,9 +300,9 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TextFormField(
+                FluxTextFormField(
                   controller: _urlController,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: 'URL / 搜索站内话题',
                     hintText: 'https://… 或输入关键词搜话题',
                     suffixIcon: _searching
@@ -310,7 +311,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
                             child: SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: FluxCircularProgress(size: 36, strokeWidth: 2),
                             ),
                           )
                         : null,
@@ -354,7 +355,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
                       itemCount: _results.length,
                       itemBuilder: (c, i) {
                         final t = _results[i];
-                        return InkWell(
+                        return FluxPressable(
                           onTap: () => _selectTopic(t),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -395,9 +396,9 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
                   ),
                 if (!widget.hideTextInput) ...[
                   const SizedBox(height: 16),
-                  TextFormField(
+                  FluxTextFormField(
                     controller: _textController,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: S.current.link_textLabel,
                       hintText: '可空,默认用 URL',
                     ),
@@ -410,11 +411,12 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(context).pop(),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: _submit,
             child: Text(widget.editing ? '保存' : S.current.common_confirm),
           ),

@@ -1,23 +1,21 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 
+import '../../l10n/s.dart';
 import '../../models/emoji.dart';
+import '../../providers/emoji_provider.dart';
+import '../../providers/sticker_favorites_provider.dart';
+import '../../providers/sticker_provider.dart';
 import '../../utils/platform_utils.dart';
+import 'emoji_backspace_repeat.dart';
 import 'emoji_picker.dart';
+import 'picker_interaction.dart';
 import 'sticker_picker.dart';
-import '../../../../../l10n/s.dart';
 
-/// 悬浮 Tab 的高度（含上下内边距），用于给内容区预留底部空间
-const double floatingTabHeight = 48;
-
-/// 紧凑模式(桌面悬浮弹层)的悬浮 Tab 预留高度
-const double floatingTabHeightCompact = 40;
-
-/// 表情/表情包面板容器
-///
-/// 通过底部悬浮 Tab 或左右滑动切换"内置表情"和"表情包"两种模式。
-/// 使用 Stack 布局，内容区在底层，悬浮 Tab 在顶层。
+/// 表情和表情包共用悬浮工具栏，仅列表末尾留出避让空间。
 class EmojiStickerPanel extends StatefulWidget {
   /// 选中内置表情的回调
   final ValueChanged<Emoji> onEmojiSelected;
@@ -62,320 +60,348 @@ class EmojiStickerPanel extends StatefulWidget {
 }
 
 class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
-  late final PageController _pageController;
-  int _currentPage = 0;
-
-  /// 悬浮 Tab 是否可见
-  bool _tabVisible = true;
-
-  /// 滚动累积量，正值=向下滚动，负值=向上滚动
+  final _pageController = PageController();
+  final _emoji = GlobalKey<EmojiPickerState>();
+  final _stickers = GlobalKey<StickerPickerState>();
+  final _page = ValueNotifier(0);
+  final _toolsVisible = ValueNotifier(true);
+  late final _tools = Listenable.merge([_page, _toolsVisible]);
   double _scrollDelta = 0;
-
-  /// 两个 picker 页面的实例缓存。
-  ///
-  /// 悬浮 Tab 显隐(滚动阈值触发)和翻页都会 setState ——
-  /// 如果每次 build 都 new EmojiPicker/StickerPicker,这些 setState 会让
-  /// PageView 子树整体 rebuild,grid 里几百个 cell 在滚动中途一帧内全部
-  /// 重建,体感就是"滚一段卡一下"。缓存实例后 updateChild 直接跳过子树。
-  List<Widget>? _pages;
-  double? _pagesBottomPadding;
-
-  List<Widget> _buildPages(double bottomPadding) {
-    if (_pages == null || _pagesBottomPadding != bottomPadding) {
-      _pagesBottomPadding = bottomPadding;
-      _pages = [
-        EmojiPicker(
-          onEmojiSelected: widget.onEmojiSelected,
-          bottomPadding: bottomPadding,
-          inlineSearch: widget.inlineSearch,
-          compact: widget.compact,
-          initialSearch: widget.initialSearch,
-        ),
-        StickerPicker(
-          onStickerSelected: widget.onStickerSelected,
-          bottomPadding: bottomPadding,
-          compact: widget.compact,
-          inlineSearch: widget.inlineSearch,
-          onDismissRequested: widget.onDismissRequested,
-        ),
-      ];
-    }
-    return _pages!;
-  }
-
-  @override
-  void didUpdateWidget(EmojiStickerPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // 回调变了必须重建缓存页,否则点选回调指向旧闭包
-    if (widget.onEmojiSelected != oldWidget.onEmojiSelected ||
-        widget.onStickerSelected != oldWidget.onStickerSelected) {
-      _pages = null;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _pageController = PageController();
-  }
 
   @override
   void dispose() {
     _pageController.dispose();
+    _page.dispose();
+    _toolsVisible.dispose();
     super.dispose();
   }
 
-  void _onScrollUpdate(ScrollUpdateNotification notification) {
-    // 只响应垂直滚动，忽略 PageView 的水平翻页
-    if (notification.metrics.axis != Axis.vertical) return;
+  void _switchPage(int page) {
+    if (isReducedMotionEnabled(context)) {
+      _pageController.jumpToPage(page);
+    } else {
+      _pageController.animateToPage(
+        page,
+        duration: FluxMotion.controlDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
 
+  void _showTools() {
+    _scrollDelta = 0;
+    _toolsVisible.value = true;
+  }
+
+  bool _onScroll(ScrollUpdateNotification notification) {
+    final metrics = notification.metrics;
+    if (metrics.axis != Axis.vertical) return false;
+    // 回到顶部时无法再下拉，末尾留白正好放工具栏。惯性和分类跳转也要复位。
+    if (metrics.pixels <= metrics.minScrollExtent ||
+        metrics.pixels >= metrics.maxScrollExtent) {
+      _showTools();
+      return false;
+    }
+    // 其余位置只跟随手指，避免分类定位过程中工具栏突然消失。
+    if (notification.dragDetails == null) return false;
     final delta = notification.scrollDelta ?? 0;
-    if (delta == 0) return;
-
-    // 方向反转时重置累积值
-    if ((_scrollDelta > 0 && delta < 0) || (_scrollDelta < 0 && delta > 0)) {
-      _scrollDelta = 0;
-    }
-
+    if (_scrollDelta * delta < 0) _scrollDelta = 0;
     _scrollDelta += delta;
-
-    // 向下累积 80px 隐藏
-    if (_scrollDelta > 80 && _tabVisible) {
-      setState(() => _tabVisible = false);
+    if (_toolsVisible.value && _scrollDelta > 80) {
+      _toolsVisible.value = false;
       _scrollDelta = 0;
+    } else if (!_toolsVisible.value && _scrollDelta < -40) {
+      _showTools();
     }
-    // 向上累积 40px 显示
-    else if (_scrollDelta < -40 && !_tabVisible) {
-      setState(() => _tabVisible = true);
-      _scrollDelta = 0;
-    }
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
-    final tabHeight = widget.compact
-        ? floatingTabHeightCompact
-        : floatingTabHeight;
-    final totalBottomPadding = tabHeight + safeBottom;
-
-    return Stack(
-      children: [
-        // 内容区：NotificationListener 只处理垂直滚动
-        NotificationListener<ScrollUpdateNotification>(
-          onNotification: (notification) {
-            _onScrollUpdate(notification);
-            return false;
-          },
-          child: DirectionalPageView(
-            controller: _pageController,
-            onPageChanged: (index) {
-              setState(() {
-                _currentPage = index;
-                _tabVisible = true;
-                _scrollDelta = 0;
-              });
-            },
-            children: _buildPages(totalBottomPadding),
-          ),
-        ),
-
-        // 悬浮切换 Tab(紧凑模式桌面无安全区,补 6px 底距不贴边)
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: widget.compact ? safeBottom + 6 : safeBottom,
-          child: Center(
-            child: AnimatedSlide(
-              offset: _tabVisible ? Offset.zero : const Offset(0, 2),
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeInOut,
-              child: _buildFloatingTab(context),
+    final compact = widget.compact;
+    final extent = compact ? 36.0 : 44.0;
+    final bottom = MediaQuery.viewPaddingOf(context).bottom
+        .clamp(6.0, double.infinity);
+    final bottomPadding = bottom + extent + 4;
+    final showDelete = widget.onBackspace != null && PlatformUtils.isMobile;
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          NotificationListener<ScrollUpdateNotification>(
+            onNotification: _onScroll,
+            child: DirectionalPageView(
+              controller: _pageController,
+              onPageChanged: (index) {
+                _showTools();
+                _page.value = index;
+              },
+              children: [
+                EmojiPicker(
+                  key: _emoji,
+                  showSearchButton: false,
+                  bottomPadding: bottomPadding,
+                  onEmojiSelected: widget.onEmojiSelected,
+                  inlineSearch: widget.inlineSearch,
+                  compact: compact,
+                  initialSearch: widget.initialSearch,
+                ),
+                StickerPicker(
+                  key: _stickers,
+                  showSearchButton: false,
+                  bottomPadding: bottomPadding,
+                  onStickerSelected: widget.onStickerSelected,
+                  compact: compact,
+                  inlineSearch: widget.inlineSearch,
+                  onDismissRequested: widget.onDismissRequested,
+                ),
+              ],
             ),
           ),
-        ),
-
-        // 悬浮退格键(仅移动端,与 Tab 同层同显隐节奏,靠右)
-        if (widget.onBackspace != null && PlatformUtils.isMobile)
           Positioned(
-            right: 12,
-            bottom: safeBottom + 4,
-            child: AnimatedSlide(
-              offset: _tabVisible ? Offset.zero : const Offset(0, 2),
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeInOut,
-              child: Material(
-                color: theme.colorScheme.surface.withValues(alpha: 0.95),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(9999),
-                ),
-                elevation: 2,
-                shadowColor: Colors.black.withValues(alpha: 0.1),
-                child: InkWell(
-                  customBorder: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(9999),
-                  ),
-                  onTap: widget.onBackspace,
-                  child: SizedBox(
-                    width: 42,
-                    height: 42,
-                    child: Center(
-                      // backspace 字形视觉重心偏右(左侧是箭头尖),
-                      // 几何居中后看着偏右,向左 1px 光学补偿。
-                      child: Transform.translate(
-                        offset: const Offset(-1, 0),
-                        child: AppIcon(
-                          AppIcons.backspace,
-                          size: 20,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+            left: 10,
+            right: 10,
+            bottom: bottom,
+            height: extent,
+            child: ListenableBuilder(
+              listenable: _tools,
+              builder: (context, _) {
+                final visible = _toolsVisible.value;
+                final page = _page.value;
+                return ExcludeSemantics(
+                  excluding: !visible,
+                  child: IgnorePointer(
+                    ignoring: !visible,
+                    child: AnimatedSlide(
+                      offset: visible
+                          ? Offset.zero
+                          : Offset(0, (bottomPadding + 8) / extent),
+                      duration: isReducedMotionEnabled(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 200),
+                      curve: Curves.easeInOut,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _searchAction(page),
+                          Flexible(child: _modes(page)),
+                          if (showDelete)
+                            EmojiBackspaceRepeat(
+                              key: ValueKey(page),
+                              onDelete: visible ? widget.onBackspace : null,
+                              child: _action(
+                                AppIcons.backspace,
+                                S.current.common_delete,
+                                widget.onBackspace,
+                                tooltipTriggerMode: TooltipTriggerMode.manual,
+                              ),
+                            )
+                          else
+                            SizedBox(width: extent),
+                        ],
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _buildFloatingTab(BuildContext context) {
-    final theme = Theme.of(context);
+  Widget _searchAction(int page) {
+    final emoji = page == 0;
+    return Consumer(
+      builder: (context, ref, _) {
+        final enabled = emoji
+            ? ref.watch(
+                emojiGroupsProvider.select(
+                  (data) =>
+                      data.value?.values.any((group) => group.isNotEmpty) ??
+                      false,
+                ),
+              )
+            : ref.watch(
+                    subscribedStickerGroupsProvider.select(
+                      (groups) => groups.isNotEmpty,
+                    ),
+                  ) ||
+                  ref.watch(
+                    stickerFavoritesProvider.select(
+                      (groups) => groups.any((group) => group.items.isNotEmpty),
+                    ),
+                  );
+        void open() {
+          if (emoji) {
+            _emoji.currentState?.openSearch();
+          } else {
+            _stickers.currentState?.openSearch();
+          }
+        }
+
+        return _action(
+          AppIcons.magnifier,
+          emoji
+              ? S.current.emoji_searchTooltip
+              : S.current.sticker_searchTooltip,
+          enabled ? open : null,
+        );
+      },
+    );
+  }
+
+  Widget _action(
+    AppIconSpec icon,
+    String label,
+    VoidCallback? onTap, {
+    TooltipTriggerMode tooltipTriggerMode = TooltipTriggerMode.longPress,
+  }) {
+    final colors = FluxTheme.of(context).colorScheme;
     final compact = widget.compact;
-    final buttonWidth = compact ? 76.0 : 90.0;
-    const gap = 4.0;
+    final side = compact ? 36.0 : 44.0;
+    return SizedBox.square(
+      dimension: side,
+      child: Center(
+        child: FluxIconButton(
+          label: label,
+          tooltipTriggerMode: tooltipTriggerMode,
+          icon: AppIcon(icon, size: compact ? 18 : 21),
+          onPressed: onTap,
+          density: compact ? FluxDensity.compact : null,
+          style: FluxButtonStyle.fixed(
+            backgroundColor: colors.surfaceContainerHigh,
+            foregroundColor: colors.onSurface,
+            shape: RoundedRectangleBorder(
+              borderRadius: context.shapes.borderRadius(999),
+            ),
+          ),
+          constraints: BoxConstraints.tightFor(
+            width: side - 6,
+            height: side - 6,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _modes(int current) {
+    final theme = FluxTheme.of(context);
+    final colors = theme.colorScheme;
+    final compact = widget.compact;
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(24),
+    );
+    Widget label(int index, AppIconSpec icon, String text) {
+      final selected = index == current;
+      final color = selected ? colors.primary : colors.onSurfaceVariant;
+      return Expanded(
+        child: PickerTabButton(
+          label: text,
+          selected: selected,
+          radius: 24,
+          onTap: () => _switchPage(index),
+          child: Center(
+            child: ExcludeSemantics(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AppIcon(
+                    icon,
+                    size: compact ? 16 : 17,
+                    fill: selected ? 1 : 0,
+                    color: color,
+                  ),
+                  SizedBox(width: compact ? 4 : 6),
+                  Flexible(
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          (compact
+                                  ? theme.textTheme.labelMedium
+                                  : theme.textTheme.labelLarge)
+                              ?.copyWith(
+                                color: color,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Container(
-      padding: EdgeInsets.all(compact ? 3 : 4),
+      width: compact ? 172 : 202,
+      height: compact ? 34 : 40,
+      padding: const EdgeInsets.all(3),
       decoration: ShapeDecoration(
-        color: theme.colorScheme.surface.withValues(alpha: 0.95),
+        color: colors.surfaceContainerHigh,
+        shape: shape,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: compact ? 0.06 : 0.1),
+            color: colors.shadow.withValues(alpha: .12),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
         ],
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(24),
-          side: compact
-              ? BorderSide(
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.5,
-                  ),
-                )
-              : BorderSide.none,
-        ),
       ),
-      child: AnimatedBuilder(
-        animation: _pageController,
-        builder: (context, _) {
-          final page = _pageController.hasClients
-              ? (_pageController.page ?? _currentPage.toDouble())
-              : _currentPage.toDouble();
-
-          return SizedBox(
-            height: compact ? 30 : 34,
-            child: Stack(
-              children: [
-                // 滑动指示器
-                Positioned(
-                  left: page * (buttonWidth + gap),
-                  top: 0,
-                  bottom: 0,
-                  width: buttonWidth,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 指示器跟随手势平移，翻页只更新工具栏，不重建两个网格。
+          IgnorePointer(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: .5,
+                heightFactor: 1,
+                child: AnimatedBuilder(
+                  animation: _pageController,
                   child: DecoratedBox(
                     decoration: ShapeDecoration(
-                      color: theme.colorScheme.primaryContainer.withValues(
-                        alpha: 0.7,
+                      color: Color.alphaBlend(
+                        colors.primary.withValues(alpha: .19),
+                        colors.surface,
                       ),
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(20),
-                      ),
+                      shape: shape,
                     ),
                   ),
-                ),
-                // 按钮
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildTabLabel(
-                      theme: theme,
-                      icon: AppIcons.smile,
-                      label: S.current.emoji_tab,
-                      selected: _currentPage == 0,
-                      width: buttonWidth,
-                      onTap: () => _pageController.animateToPage(
+                  builder: (context, child) {
+                    final page = _pageController.hasClients
+                        ? _pageController.page
+                        : null;
+                    final sign = Directionality.of(context) == TextDirection.rtl
+                        ? -1
+                        : 1;
+                    return FractionalTranslation(
+                      translation: Offset(
+                        sign * (page ?? current.toDouble()),
                         0,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
                       ),
-                    ),
-                    const SizedBox(width: gap),
-                    _buildTabLabel(
-                      theme: theme,
-                      icon: AppIcons.stickerOutline,
-                      label: S.current.sticker_tab,
-                      selected: _currentPage == 1,
-                      width: buttonWidth,
-                      onTap: () => _pageController.animateToPage(
-                        1,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                      ),
-                    ),
-                  ],
+                      child: child,
+                    );
+                  },
                 ),
-              ],
+              ),
             ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildTabLabel({
-    required ThemeData theme,
-    required AppIconSpec icon,
-    required String label,
-    required bool selected,
-    required double width,
-    required VoidCallback onTap,
-  }) {
-    final compact = widget.compact;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: width,
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AppIcon(
-                icon,
-                size: compact ? 16 : 18,
-                fill: selected ? 1 : 0,
-                color: selected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              SizedBox(width: compact ? 5 : 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: compact ? 12 : 13,
-                  fontWeight: selected ? FontWeight.w500 : FontWeight.normal,
-                  color: selected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
+              label(0, AppIcons.smile, S.current.emoji_tab),
+              label(1, AppIcons.stickerOutline, S.current.sticker_tab),
             ],
           ),
-        ),
+        ],
       ),
     );
   }

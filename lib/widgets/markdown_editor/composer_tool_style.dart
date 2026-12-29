@@ -1,23 +1,24 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'composer_tools_anchor.dart';
 
 /// 编辑器工具栏按钮统一样式：视觉高亮块居中留出上下呼吸空隙，与浮岛外圆角同心贴合。
-ButtonStyle composerToolButtonStyle(
+FluxButtonStyle composerToolButtonStyle(
   BuildContext context, {
   bool active = false,
   bool compact = false,
 }) {
-  final colors = Theme.of(context).colorScheme;
+  final colors = FluxTheme.of(context).colorScheme;
   final motion = !isReducedMotionEnabled(context);
   final size = compact ? const Size(36, 36) : const Size(38, 36);
-  return IconButton.styleFrom(
+  return FluxButtonStyle.fixed(
     minimumSize: size,
     maximumSize: size,
     padding: EdgeInsets.zero,
-    visualDensity: VisualDensity.standard,
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    density: FluxDensity.touch,
+    target: FluxDensity.compact,
     shape: compact
         ? context.shapes.circle() as OutlinedBorder
         : RoundedSuperellipseBorder(
@@ -26,7 +27,7 @@ ButtonStyle composerToolButtonStyle(
     foregroundColor: active
         ? colors.onSecondaryContainer
         : colors.onSurfaceVariant,
-    backgroundColor: active ? colors.secondaryContainer : Colors.transparent,
+    backgroundColor: active ? colors.secondaryContainer : FluxSwatches.transparent,
   ).copyWith(
     animationDuration: motion
         ? const Duration(milliseconds: 150)
@@ -46,12 +47,12 @@ class ComposerToolbarDivider extends StatelessWidget {
   final ComposerToolsAnchor? anchor;
 
   Widget _line(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: SizedBox(
         height: height,
-        child: VerticalDivider(
+        child: FluxDivider.vertical(
           width: 1,
           thickness: 0.8,
           color: theme.colorScheme.outlineVariant.withValues(
@@ -93,14 +94,14 @@ class ComposerEditingControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final separated = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
         separated.add(
           SizedBox(
             height: 14,
-            child: VerticalDivider(
+            child: FluxDivider.vertical(
               width: 1,
               thickness: 0.8,
               color: colors.outlineVariant.withValues(alpha: 0.45),

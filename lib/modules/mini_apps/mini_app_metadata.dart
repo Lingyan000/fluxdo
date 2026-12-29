@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../pages/user_profile_page.dart';
@@ -19,11 +20,11 @@ class MiniAppDeveloper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final name = app.author.isEmpty ? app.authorUsername : app.author;
     if (name.isEmpty) return const SizedBox.shrink();
     final size = showRole ? 40.0 : 24.0;
-    return InkWell(
+    return FluxPressable(
       onTap: app.authorUsername.isEmpty
           ? null
           : () => MiniAppWindowSession.current != null
@@ -92,7 +93,7 @@ class MiniAppStatistics extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l = context.l10n;
     final style = compact
         ? theme.textTheme.labelSmall

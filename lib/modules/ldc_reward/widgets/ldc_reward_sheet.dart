@@ -1,12 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../utils/dialog_utils.dart';
 import '../../../services/toast_service.dart';
-import '../../../widgets/common/app_bottom_sheet.dart';
 import '../../../widgets/common/smart_avatar.dart';
 import '../providers/ldc_reward_provider.dart';
 
@@ -34,7 +33,7 @@ void showLdcRewardSheet(BuildContext context, RewardTargetInfo target) {
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     enableDrag: false, // 打赏表单(card):禁止下滑误关
     builder: (ctx) => _LdcRewardSheet(target: target),
   );
@@ -100,7 +99,7 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
     // 二次确认
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(context.l10n.reward_confirmTitle),
         content: Text(
           context.l10n.reward_confirmMessage(
@@ -109,11 +108,12 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(context.l10n.common_confirm),
           ),
@@ -165,11 +165,11 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final target = widget.target;
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       showCloseButton: false,
       contentPadding: const EdgeInsets.all(20),
       child: Column(
@@ -234,7 +234,7 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
                   padding: EdgeInsets.only(
                     right: amount == _quickAmounts.last ? 0 : 8,
                   ),
-                  child: ChoiceChip(
+                  child: FluxChoiceChip(
                     label: SizedBox(
                       width: double.infinity,
                       child: Text(
@@ -258,14 +258,14 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
           const SizedBox(height: 12),
 
           // 自定义金额输入
-          TextField(
+          FluxTextField(
             controller: _amountController,
             onChanged: _onCustomAmountChanged,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
             ],
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: context.l10n.reward_customAmount,
               hintText: '$_minAmount - $_maxAmount',
               suffixText: 'LDC',
@@ -275,10 +275,10 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
           const SizedBox(height: 12),
 
           // 备注
-          TextField(
+          FluxTextField(
             controller: _remarkController,
             maxLength: 50,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: context.l10n.reward_noteLabel,
               hintText: context.l10n.reward_noteHint,
               isDense: true,
@@ -289,10 +289,10 @@ class _LdcRewardSheetState extends ConsumerState<_LdcRewardSheet> {
           // 确认按钮
           SizedBox(
             width: double.infinity,
-            child: FilledButton(
+            child: FluxButton(
               onPressed: _isAmountValid && !_isSubmitting ? _submit : null,
               child: _isSubmitting
-                  ? const LoadingSpinner(size: 20, color: Colors.white)
+                  ? const FluxSpinner(size: 20, color: FluxSwatches.white)
                   : Text(
                       _isAmountValid
                           ? context.l10n.reward_submitWithAmount(

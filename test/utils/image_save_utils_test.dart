@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -65,9 +67,9 @@ void main() {
   Future<bool> save(WidgetTester tester, Uint8List bytes, String name) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );

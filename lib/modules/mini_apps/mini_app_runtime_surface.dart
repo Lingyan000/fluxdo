@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import 'mini_app.dart';
@@ -62,7 +61,7 @@ class MiniAppLaunchSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final l = context.l10n;
     return ColoredBox(
@@ -84,7 +83,7 @@ class MiniAppLaunchSurface extends StatelessWidget {
                     SizedBox.square(
                       dimension: 104,
                       child: ClipOval(
-                        child: Material(
+                        child: FluxSurface(
                           child: MiniAppCardSurface(
                             app: app,
                             prominent: true,
@@ -114,7 +113,7 @@ class MiniAppLaunchSurface extends StatelessWidget {
                     if (!failed) ...[
                       SizedBox(
                         width: 220,
-                        child: M3eLinearProgress(value: progress),
+                        child: FluxLinearProgress(value: progress),
                       ),
                       const SizedBox(height: 16),
                     ],
@@ -141,13 +140,14 @@ class MiniAppLaunchSurface extends StatelessWidget {
                     ],
                     if (failed) ...[
                       const SizedBox(height: 24),
-                      FilledButton.icon(
+                      FluxButton(
                         onPressed: onRetry,
                         icon: AppIcon(AppIcons.reload),
-                        label: Text(l.miniApp_retry),
+                        child: Text(l.miniApp_retry),
                       ),
                       if (onUseWebEngine != null)
-                        TextButton(
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: onUseWebEngine,
                           child: Text(l.miniApp_engineFallback),
                         ),
@@ -179,15 +179,16 @@ class MiniAppPermissionSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final compact = MediaQuery.sizeOf(context).height < 500;
-    final allowButton = FilledButton(
+    final allowButton = FluxButton(
       key: const ValueKey('mini-app-permission-allow'),
       onPressed: busy ? null : () => onAnswer(true),
       child: Text(request.allow, textAlign: TextAlign.center),
     );
-    final rejectButton = TextButton(
+    final rejectButton = FluxButton(
+      variant: FluxButtonVariant.plain,
       key: const ValueKey('mini-app-permission-reject'),
       autofocus: true,
       onPressed: busy ? null : () => onAnswer(false),
@@ -207,8 +208,8 @@ class MiniAppPermissionSurface extends StatelessWidget {
             child: MediaQuery.removeViewInsets(
               context: context,
               removeBottom: true,
-              child: AppSheetScaffold(
-                style: AppSheetStyle.card,
+              child: FluxSheetScaffold(
+                style: FluxSheetVariant.card,
                 titleWidget: MiniAppIdentity(app: app, compact: compact),
                 showCloseButton: false,
                 contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 12),

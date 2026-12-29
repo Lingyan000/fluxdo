@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo/modules/metaverse/plugin/runtime/flutter_js_script_engine.dart';
 import 'package:fluxdo/navigation/nav_entry.dart';
 import 'package:fluxdo/navigation/nav_action_bus.dart';
@@ -621,7 +622,7 @@ void main() {
     testWidgets('原生论坛导航只消费一次当前界面的点击', (tester) async {
       final surface = await host.open(kind: 'page', page: 'activity');
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: Builder(
             builder: (context) {
               host.attachSurface(surface, context);
@@ -662,7 +663,7 @@ void main() {
       addTearDown(scroll.dispose);
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             home: StatefulBuilder(
               builder: (context, setState) {
                 update = setState;
@@ -749,7 +750,7 @@ void main() {
       late StateSetter update;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             home: StatefulBuilder(
               builder: (context, setState) {
                 update = setState;

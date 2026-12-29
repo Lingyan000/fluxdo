@@ -21,21 +21,51 @@ class _ParallaxSpring extends Curve {
   double transformInternal(double t) => _spring.x(t * _seconds) / _end;
 }
 
+/// 子页滑动时上下两端都在面板内部。贴底面板的下角沿用同侧上角，
+/// 末段随位移收回，静止时仅由面板外壳裁切。
+BorderRadius _sheetPageRadius(BorderRadius panel, double progress) {
+  if (progress <= 0 || progress >= 1) return BorderRadius.zero;
+  const settleFraction = .1;
+  final corners = panel.copyWith(
+    bottomLeft: panel.bottomLeft == Radius.zero
+        ? panel.topLeft
+        : panel.bottomLeft,
+    bottomRight: panel.bottomRight == Radius.zero
+        ? panel.topRight
+        : panel.bottomRight,
+  );
+  final remaining = (1 - progress) / settleFraction;
+  return remaining >= 1
+      ? corners
+      : corners * Curves.easeOut.transform(remaining);
+}
+
+Widget _clipPage(BorderRadius radius, Widget child) => ClipRSuperellipse(
+  borderRadius: radius,
+  clipBehavior: radius == BorderRadius.zero ? Clip.none : Clip.antiAlias,
+  child: child,
+);
+
 /// 在同一个坐标系中平移、裁切整页（含页面背景和顶栏），暗幕留在视口里。
 class _ParallaxTransition extends StatelessWidget {
   const _ParallaxTransition({
+    this.route,
+    this.sheet,
     required this.primary,
     required this.secondary,
     required this.child,
   });
 
+  // 下层路由只委派退让时保留自身的顶栏过渡。
+  final PageRoute<dynamic>? route;
+  final BorderRadius? sheet;
   final Animation<double> primary;
   final Animation<double> secondary;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final direction = rtl ? -1.0 : 1.0;
     final screen = MediaQuery.sizeOf(context);
@@ -48,16 +78,19 @@ class _ParallaxTransition extends StatelessWidget {
       builder: (context, constraints) {
         // 分栏内的 Navigator 不贴着屏幕边缘，不能套用屏幕圆角。
         final fullPage = mobile && constraints.biggest == screen;
-        return AnimatedBuilder(
+        final barMotion = mobile && !isReducedMotionEnabled(context);
+        Widget page(Widget content) => AnimatedBuilder(
           animation: Listenable.merge([primary, secondary]),
-          child: child,
+          child: content,
           builder: (context, inner) {
             final progress = primary.value.clamp(0.0, 1.0);
             final retreat = secondary.value.clamp(0.0, 1.0) / 3;
             final slide = 1 - progress;
             final distance = (slide - retreat).abs() * screen.width;
             var radii = BorderRadius.zero;
-            if (fullPage && distance > 0 && progress > 0) {
+            if (sheet != null) {
+              radii = _sheetPageRadius(sheet!, progress);
+            } else if (fullPage && distance > 0 && progress > 0) {
               // 系统明确报告的直角和非对称圆角都要保留。未报告时，随页面
               // 离开屏幕边缘的距离展开主题圆角，归位前平滑收回。
               if (displayRadii != null) {
@@ -80,17 +113,21 @@ class _ParallaxTransition extends StatelessWidget {
                 transformHitTests: false,
                 child: FractionalTranslation(
                   translation: Offset(direction * slide, 0),
-                  child: ClipRSuperellipse(
-                    borderRadius: radii,
-                    clipBehavior: radii == BorderRadius.zero
-                        ? Clip.none
-                        : Clip.antiAlias,
-                    child: inner,
-                  ),
+                  child: _clipPage(radii, inner!),
                 ),
               ),
             );
           },
+        );
+        if (!mobile || route == null) return page(child);
+        // 操作组在页面裁切之外交接，标题与正文仍在各页自己的可见范围内。
+        return FluxPageBarTransition(
+          route: route!,
+          fullPage: fullPage,
+          primary: barMotion ? primary : kAlwaysCompleteAnimation,
+          secondary: barMotion ? secondary : kAlwaysDismissedAnimation,
+          pageTransition: page,
+          child: child,
         );
       },
     );
@@ -106,7 +143,7 @@ class _ParallaxBackdrop extends CustomPainter {
     required this.rtl,
   });
 
-  final ColorScheme scheme;
+  final FluxPalette scheme;
   final double progress;
   final bool retreating;
   final bool rtl;

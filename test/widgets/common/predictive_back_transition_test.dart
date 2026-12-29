@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:common_ui/common_ui.dart';
@@ -34,22 +35,23 @@ void main() {
   };
 
   Widget buildApp(GlobalKey<NavigatorState> navigatorKey) {
-    return MaterialApp(
+    return AppWindow(
       navigatorKey: navigatorKey,
-      theme: ThemeData(
-        pageTransitionsTheme: const PageTransitionsTheme(
+      theme: FluxThemeData.standard(
+        extensions: [const AppRouteTransitions(
           builders: {
             TargetPlatform.android:
                 PredictiveBackCupertinoPageTransitionsBuilder(),
           },
-        ),
+        )],
       ),
-      home: Scaffold(
+      home: FluxScaffold(
         body: Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute<void>(
-                builder: (_) => const Scaffold(body: Text('page B')),
+              InteractionPageRoute<void>(
+                builder: (_) => const FluxScaffold(body: Text('page B')),
               ),
             ),
             child: const Text('page A'),
@@ -272,26 +274,27 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android:
                     PredictiveBackCupertinoPageTransitionsBuilder(),
               },
-            ),
+            )],
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             body: Builder(
               builder: (context) => Container(
                 key: const ValueKey('page-a-root'),
-                color: Colors.green,
+                color: FluxSwatches.green,
                 alignment: Alignment.center,
-                child: TextButton(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => Navigator.of(context).push<void>(
                     InteractionPageRoute<void>(
-                      builder: (_) => const Scaffold(
+                      builder: (_) => const FluxScaffold(
                         body: SizedBox.expand(
                           key: ValueKey('page-b-root'),
                           child: Center(child: Text('page B')),
@@ -420,22 +423,23 @@ void main() {
       addTearDown(innerCanPop.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: rootNav,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android:
                     PredictiveBackCupertinoPageTransitionsBuilder(),
               },
-            ),
+            )],
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             body: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(context).push<void>(
                   InteractionPageRoute<void>(
-                    builder: (_) => Scaffold(
+                    builder: (_) => FluxScaffold(
                       body: Navigator(
                         key: innerNav,
                         onGenerateRoute: (_) => InteractionPageRoute<void>(
@@ -460,7 +464,7 @@ void main() {
             valueListenable: innerCanPop,
             builder: (_, allowed, _) => PopScope(
               canPop: allowed,
-              child: const Scaffold(body: Text('inner detail')),
+              child: const FluxScaffold(body: Text('inner detail')),
             ),
           ),
         ),
@@ -501,23 +505,24 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
                   PredictiveBackCupertinoPageTransitionsBuilder(),
                 ),
               },
-            ),
+            )],
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             body: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(context).push<void>(
                   InteractionPageRoute<void>(
-                    builder: (_) => const Scaffold(
+                    builder: (_) => const FluxScaffold(
                       body: SizedBox.expand(child: Text('page B')),
                     ),
                   ),
@@ -556,16 +561,16 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: Text('home')),
+          home: const FluxScaffold(body: Text('home')),
         ),
       );
 
       // InteractionPageRouteBuilder 默认自动挂接探测器
       navigatorKey.currentState!.push(
         InteractionPageRouteBuilder<void>(
-          pageBuilder: (_, _, _) => const Scaffold(body: Text('custom page')),
+          pageBuilder: (_, _, _) => const FluxScaffold(body: Text('custom page')),
           transitionsBuilder: (_, animation, _, child) =>
               FadeTransition(opacity: animation, child: child),
         ),
@@ -585,7 +590,7 @@ void main() {
       showInteractionDialog<void>(
         context: navigatorKey.currentContext!,
         barrierDismissible: false,
-        builder: (_) => const AlertDialog(content: Text('locked dialog')),
+        builder: (_) => const FluxAlertDialog(content: Text('locked dialog')),
       );
       await tester.pumpAndSettle();
       await send('startBackGesture', gestureArgs(0.0));
@@ -598,7 +603,7 @@ void main() {
       showInteractionDialog<void>(
         context: navigatorKey.currentContext!,
         barrierDismissible: true,
-        builder: (_) => const AlertDialog(
+        builder: (_) => const FluxAlertDialog(
           key: ValueKey('normal-dialog'),
           content: Text('normal dialog'),
         ),
@@ -616,7 +621,7 @@ void main() {
       expect(
         dialogRoute.animation!.value,
         1.0,
-        reason: '弹窗预演期不改 route.animation，保持暗幕与模糊稳态不闪烁',
+        reason: '弹窗预演期不改 route.animation，保持背景遮罩稳定',
       );
       final dialogDragRect =
           tester.getRect(find.byKey(const ValueKey('normal-dialog')));
@@ -640,24 +645,24 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android:
                     PredictiveBackCupertinoPageTransitionsBuilder(),
               },
-            ),
+            )],
           ),
-          home: const Scaffold(body: Text('home')),
+          home: const FluxScaffold(body: Text('home')),
         ),
       );
 
       // 模拟搜索页：InteractionPageRouteBuilder(fade)，delegatedTransition 为 null
       navigatorKey.currentState!.push(
         InteractionPageRouteBuilder<void>(
-          pageBuilder: (_, _, _) => const Scaffold(
+          pageBuilder: (_, _, _) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('search-page-root'),
               child: Text('search page'),
@@ -674,7 +679,7 @@ void main() {
       // 从搜索页打开帖子详情页：InteractionPageRoute（会向搜索页委派 delegatedTransition）
       navigatorKey.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(
+          builder: (_) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('detail-page-root'),
               child: Text('detail page'),
@@ -715,7 +720,7 @@ void main() {
       // 对照验证：常规按钮 pop 仍走 Cupertino 委派联动左移退让
       navigatorKey.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('detail page 2')),
+          builder: (_) => const FluxScaffold(body: Text('detail page 2')),
         ),
       );
       await tester.pumpAndSettle();
@@ -739,24 +744,24 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
                   PredictiveBackCupertinoPageTransitionsBuilder(),
                 ),
               },
-            ),
+            )],
           ),
-          home: const Scaffold(body: Text('home')),
+          home: const FluxScaffold(body: Text('home')),
         ),
       );
 
       navigatorKey.currentState!.push(
         InteractionPageRouteBuilder<void>(
-          pageBuilder: (_, _, _) => const Scaffold(
+          pageBuilder: (_, _, _) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('search-page-root'),
               child: Text('search page'),
@@ -772,7 +777,7 @@ void main() {
 
       navigatorKey.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(
+          builder: (_) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('detail-page-root'),
               child: Text('detail page'),
@@ -832,24 +837,24 @@ void main() {
 
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android:
                     PredictiveBackCupertinoPageTransitionsBuilder(
                       predictiveBackMode: PredictiveBackMode.off,
                     ),
               },
-            ),
+            )],
           ),
-          home: const Scaffold(body: Text('home')),
+          home: const FluxScaffold(body: Text('home')),
         ),
       );
       navigatorKey.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(
+          builder: (_) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('detail-off'),
               child: Text('detail'),
@@ -888,10 +893,10 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android:
                     PredictiveBackCupertinoPageTransitionsBuilder(
@@ -899,9 +904,9 @@ void main() {
                       predictiveBackMode: PredictiveBackMode.followTransition,
                     ),
               },
-            ),
+            )],
           ),
-          home: const Scaffold(
+          home: const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('cover-home'),
               child: Text('home'),
@@ -911,7 +916,7 @@ void main() {
       );
       navigatorKey.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => const Scaffold(
+          builder: (_) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('cover-detail'),
               child: Text('detail'),
@@ -962,19 +967,19 @@ void main() {
       ]) {
         final navigatorKey = GlobalKey<NavigatorState>();
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             key: ValueKey(style),
             navigatorKey: navigatorKey,
-            theme: ThemeData(
-              pageTransitionsTheme: PageTransitionsTheme(
+            theme: FluxThemeData.standard(
+              extensions: [AppRouteTransitions(
                 builders: {
                   TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
                     PredictiveBackCupertinoPageTransitionsBuilder(style: style),
                   ),
                 },
-              ),
+              )],
             ),
-            home: const Scaffold(
+            home: const FluxScaffold(
               body: SizedBox.expand(
                 key: ValueKey('style-home'),
                 child: Text('home'),
@@ -985,7 +990,7 @@ void main() {
 
         navigatorKey.currentState!.push(
           InteractionPageRoute<void>(
-            builder: (_) => const Scaffold(
+            builder: (_) => const FluxScaffold(
               body: SizedBox.expand(
                 key: ValueKey('style-detail'),
                 child: Text('detail'),
@@ -1040,17 +1045,17 @@ void main() {
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android:
                     PredictiveBackCupertinoPageTransitionsBuilder(),
               },
-            ),
+            )],
           ),
-          home: const Scaffold(
+          home: const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('composer-home'),
               child: Text('home'),
@@ -1061,7 +1066,7 @@ void main() {
 
       navigatorKey.currentState!.push(
         ModalComposerPageRoute<void>(
-          builder: (_) => const Scaffold(
+          builder: (_) => const FluxScaffold(
             body: SizedBox.expand(
               key: ValueKey('composer-page'),
               child: Text('composer'),

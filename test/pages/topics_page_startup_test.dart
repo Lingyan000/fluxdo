@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -151,9 +153,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: const Scaffold(body: TopicsPage()),
+            home: const FluxScaffold(body: TopicsPage()),
           ),
         ),
       ),
@@ -163,7 +165,7 @@ void main() {
     final action = find.byKey(const ValueKey('pinned-topics-mark-read'));
     await tester.tap(action);
     await tester.pump();
-    expect(tester.widget<IconButton>(action).onPressed, isNull);
+    expect(tester.widget<FluxIconButton>(action).onPressed, isNull);
     expect(service.readIds, [10]);
     service.pendingRead!.complete();
     await tester.pumpAndSettle();
@@ -206,9 +208,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: const Scaffold(body: TopicsPage()),
+            home: const FluxScaffold(body: TopicsPage()),
           ),
         ),
       ),

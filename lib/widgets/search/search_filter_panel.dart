@@ -1,27 +1,25 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/category.dart';
 import '../../models/search_filter.dart';
 import '../../providers/category_provider.dart';
+import '../../providers/core_providers.dart' show discourseServiceProvider;
 import '../../providers/discourse_providers.dart' show currentUserProvider;
-import '../../utils/dialog_utils.dart';
-import '../../utils/font_awesome_helper.dart';
-import '../../utils/tag_icon_list.dart';
-import '../common/tag_selection_sheet.dart';
-import '../common/topic_badges.dart';
-import '../../theme/app_colors.dart';
+import '../../services/preloaded_data_service.dart';
 import '../../utils/color_utils.dart';
+import '../../utils/time_utils.dart';
+import '../common/category_selection_view.dart';
+import '../common/category_tile.dart';
+import '../common/tag_selection_view.dart';
+import '../common/topic_badges.dart';
+import 'search_operator_selection_view.dart';
 
-enum SearchFilterAction { tips }
-
-/// 搜索高级过滤器面板
-/// 作为 BottomSheet 显示，支持分类、标签、状态、时间范围过滤
+/// 在同一张面板中编辑筛选草稿。个人内容保留调用方限定的搜索范围。
 class SearchFilterPanel extends ConsumerStatefulWidget {
   /// 当前过滤条件
   final SearchFilter filter;
@@ -31,7 +29,6 @@ class SearchFilterPanel extends ConsumerStatefulWidget {
 
   /// 是否隐藏搜索范围类型（主搜索页面不需要显示）
   final bool hideInType;
-  final ScrollController? scrollController;
   final bool? aiSearchEnabled;
   final ValueChanged<bool>? onAiSearchChanged;
 
@@ -40,7 +37,6 @@ class SearchFilterPanel extends ConsumerStatefulWidget {
     required this.filter,
     required this.onFilterChanged,
     this.hideInType = false,
-    this.scrollController,
     this.aiSearchEnabled,
     this.onAiSearchChanged,
   });
@@ -52,13 +48,22 @@ class SearchFilterPanel extends ConsumerStatefulWidget {
 class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
   late SearchFilter _localFilter;
   late bool? _aiSearchEnabled;
-  bool _expandedCategories = false;
+  final _pages = InteractionSheetNavigator();
+  bool _advanced = false;
 
   @override
   void initState() {
     super.initState();
     _localFilter = widget.filter;
     _aiSearchEnabled = widget.aiSearchEnabled;
+    final filter = widget.filter;
+    if (filter.categoryId != null ||
+        filter.tags.isNotEmpty ||
+        filter.beforeDate != null ||
+        filter.afterDate != null ||
+        (filter.status != null && filter.status != SearchStatus.solved)) {
+      _advanced = true;
+    }
   }
 
   void _updateFilter(SearchFilter newFilter) {
@@ -67,44 +72,36 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     });
   }
 
-  void _setCategory(Category? category) {
-    if (category == null) {
-      _updateFilter(_localFilter.copyWith(clearCategory: true));
-    } else {
-      // 查找父分类 slug
-      String? parentSlug;
-      if (category.parentCategoryId != null) {
-        final categoryMap = ref.read(categoryMapProvider).value;
-        if (categoryMap != null) {
-          final parent = categoryMap[category.parentCategoryId];
-          parentSlug = parent?.slug;
-        }
-      }
-      _updateFilter(
-        _localFilter.copyWith(
-          categoryId: category.id,
-          categorySlug: category.slug,
-          categoryName: category.name,
-          parentCategorySlug: parentSlug,
-        ),
-      );
-    }
+  Future<void> _openCategories(Map<int, Category> categories) async {
+    final options = categories.values.toList(growable: false);
+    final selectedId = _localFilter.categoryId;
+    // 返回键不带结果；主动选择「全部分类」才会清除草稿中的分类。
+    final result = await _pages.push<({Category? category})>(
+      title: context.l10n.topic_selectCategory,
+      builder: (page) => CategorySelectionView(
+        categories: options,
+        selectedIds: {?selectedId},
+        onPick: (item) => Navigator.pop(page, (category: item)),
+        onPickAll: () => Navigator.pop(page, (category: null)),
+      ),
+    );
+    if (!mounted || result == null) return;
+    final item = result.category;
+    _updateFilter(
+      _localFilter.copyWith(
+        clearCategory: item == null,
+        categoryId: item?.id,
+        categoryName: item?.name,
+        categorySlug: item?.slug,
+        parentCategorySlug: categories[item?.parentCategoryId]?.slug,
+      ),
+    );
   }
 
   void _setStatus(SearchStatus? status) {
     _updateFilter(
       _localFilter.copyWith(status: status, clearStatus: status == null),
     );
-  }
-
-  void _toggleTag(String tag) {
-    final currentTags = List<String>.from(_localFilter.tags);
-    if (currentTags.contains(tag)) {
-      currentTags.remove(tag);
-    } else {
-      currentTags.add(tag);
-    }
-    _updateFilter(_localFilter.copyWith(tags: currentTags));
   }
 
   void _setTags(List<String> tags) {
@@ -125,22 +122,27 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     _updateFilter(_localFilter.clear());
   }
 
-  Future<void> _openTagSearchSheet() async {
-    final tagsAsync = ref.read(tagsProvider);
-    final availableTags = tagsAsync.when(
-      data: (tags) => tags,
-      loading: () => <String>[],
-      error: (e, s) => <String>[],
-    );
-
-    final result = await showAppBottomSheet<List<String>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => TagSelectionSheet(
-        availableTags: availableTags,
-        selectedTags: _localFilter.tags,
-        maxTags: 99,
+  Future<void> _openTagSearch() async {
+    final searchTags = ref.read(discourseServiceProvider).searchTags;
+    var draft = _localFilter.tags;
+    final result = await _pages.push<List<String>>(
+      title: context.l10n.search_chooseTag,
+      actions: [
+        FluxButton(
+          variant: FluxButtonVariant.tonal,
+          onPressed: () => _pages.navigator?.pop(draft),
+          child: Text(context.l10n.common_confirm),
+        ),
+      ],
+      builder: (_) => Consumer(
+        builder: (_, ref, _) => TagSelectionView(
+          searchTags: searchTags,
+          onChanged: (tags) => draft = tags,
+          availableTags: ref.watch(tagsProvider).value ?? const [],
+          showAvailableOnEmpty: true,
+          selectedTags: draft,
+          maxTags: 99,
+        ),
       ),
     );
 
@@ -151,21 +153,28 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
 
   Future<void> _selectDateRange() async {
     final now = DateTime.now();
-    final initialRange = DateTimeRange(
+    final initialRange = (
       start: _localFilter.afterDate ?? now.subtract(const Duration(days: 30)),
       end: _localFilter.beforeDate ?? now,
     );
 
-    final result = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2010),
-      lastDate: now,
-      initialDateRange: initialRange,
-      locale: const Locale('zh', 'CN'),
-      helpText: context.l10n.search_selectDateRange,
-      cancelText: context.l10n.common_cancel,
-      confirmText: context.l10n.common_confirm,
-      saveText: context.l10n.common_confirm,
+    final result = await _pages.push<FluxDateRange>(
+      title: context.l10n.search_selectDateRange,
+      builder: (page) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: FluxDatePickerView.range(
+            onConfirm: (range) => Navigator.pop(page, range),
+            firstDate: DateTime(2010),
+            lastDate: now,
+            initialRange: initialRange,
+            labels: ControlLocalizations.datePicker(
+              page,
+              confirm: page.l10n.common_confirm,
+            ),
+          ),
+        ),
+      ),
     );
 
     if (result != null && mounted) {
@@ -182,43 +191,65 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     Navigator.pop(context);
   }
 
-  // 首页的常用条件直接可用，展开高级设置后才读取分类和热门标签。
-  Widget _buildQuickFilters(BuildContext context) {
+  void _reveal(bool open) {
+    if (_advanced != open) setState(() => _advanced = open);
+  }
+
+  void _openTips() {
+    _pages.push<void>(
+      title: context.l10n.search_tips,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 22),
+        child: SearchTipsList(
+          // 选中操作符需要回到原输入框，返回按钮只退出技巧页。
+          onPick: (op) => Navigator.pop(context, op),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mainSearch = widget.hideInType;
+    final loggedIn =
+        mainSearch &&
+        ref.watch(currentUserProvider.select((user) => user.value != null));
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
-    final loggedIn = ref.watch(
-      currentUserProvider.select((user) => user.value != null),
+    // 预览包含常用条件和两个操作入口，标题区按实际文字缩放预留。
+    final quickCount = loggedIn ? 3 : 2;
+    final rowHeight = theme.density.minTarget + 8;
+    final gap = FluxListItem.gapOf(context, FluxListGroup.defaultGap);
+    final preview = mainSearch
+        ? (quickCount + 2) * rowHeight + quickCount * gap + _groupGap
+        : 0.0;
+    final footerInset = (16 - MediaQuery.paddingOf(context).bottom).clamp(
+      0.0,
+      16.0,
     );
-    final filter = _localFilter;
-    final advanced =
-        filter.categoryId != null ||
-        filter.tags.isNotEmpty ||
-        filter.beforeDate != null ||
-        filter.afterDate != null ||
-        (filter.status != null && filter.status != SearchStatus.solved);
-    Widget option(
-      AppIconSpec icon,
-      String label,
-      bool value,
-      VoidCallback toggle,
-    ) => CheckboxListTile(
-      secondary: AppIcon(icon, size: 20, fill: value ? 1 : 0),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-      title: Text(label),
-      value: value,
-      onChanged: (_) => toggle(),
-    );
-    return AppSheetScaffold(
-      title: l10n.search_filterTopics,
+    final footerHeight = 8 + FluxSpacing.touchTarget + footerInset;
+    return FluxResizableSheet(
+      navigation: _pages,
+      title: mainSearch ? l10n.search_filterTopics : l10n.search_advancedSearch,
+      initiallyExpanded: _advanced,
+      onRevealChanged: mainSearch ? _reveal : null,
+      minInitialHeight:
+          FluxSheetHeader.heightOf(context, showDragHandle: true) +
+          footerHeight +
+          FluxSpacing.small +
+          preview,
       actions: [
-        if (filter.isNotEmpty)
-          TextButton(onPressed: _clearAll, child: Text(l10n.common_reset)),
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          onPressed: _localFilter.isNotEmpty ? _clearAll : null,
+          child: Text(l10n.common_reset),
+        ),
       ],
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       footer: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: FilledButton(
+        padding: EdgeInsets.fromLTRB(16, 8, 16, footerInset),
+        child: FluxButton(
           onPressed: _apply,
-          style: FilledButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             minimumSize: const Size(0, 44),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(24),
@@ -227,844 +258,369 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           child: Text(l10n.search_applyFilter),
         ),
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            option(
-              AppIcons.magnifier,
-              l10n.search_titleOnly,
-              filter.titleOnly,
-              () =>
-                  _updateFilter(filter.copyWith(titleOnly: !filter.titleOnly)),
-            ),
-            option(
-              AppIcons.checkCircle,
-              l10n.search_statusSolved,
-              filter.status == SearchStatus.solved,
-              () => _setStatus(
-                filter.status == SearchStatus.solved
-                    ? null
-                    : SearchStatus.solved,
-              ),
-            ),
-            if (loggedIn)
-              option(
-                AppIcons.bookmark,
-                l10n.search_myBookmarks,
-                filter.bookmarksOnly,
-                () => _updateFilter(
-                  filter.copyWith(bookmarksOnly: !filter.bookmarksOnly),
-                ),
-              ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-              leading: AppIcon(AppIcons.idea, size: 20),
-              title: Text(l10n.search_tips),
-              trailing: AppIcon(AppIcons.chevronRight, size: 18),
-              onTap: () => Navigator.pop(context, SearchFilterAction.tips),
-            ),
-            ExpansionTile(
-              initiallyExpanded: advanced,
-              tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-              childrenPadding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-              leading: AppIcon(AppIcons.tune, size: 20),
-              title: Text(l10n.search_advancedSearch),
-              children: [
-                Consumer(
-                  builder: (_, ref, _) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: _advancedOptions(ref),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.hideInType) return _buildQuickFilters(context);
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Material(
-      color: colorScheme.surface,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.vertical(top: context.shapes.radius(20)),
-      ),
-      child: Column(
+      builder: (_, expand) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: _groupGap,
         children: [
-          // 顶部拖动柄
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 12),
-              width: 32,
-              height: 4,
-              decoration: ShapeDecoration(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(2),
-                ),
-              ),
+          if (mainSearch) _quickOptions(loggedIn),
+          if (!mainSearch || _advanced) ...[
+            _StatusChoices(status: _localFilter.status, onChanged: _setStatus),
+            _DateChoices(
+              filter: _localFilter,
+              onChanged: _setDateRange,
+              onCustom: _selectDateRange,
             ),
-          ),
-
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    context.l10n.search_advancedSearch,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Visibility(
-                  visible: _localFilter.isNotEmpty,
-                  maintainSize: true,
-                  maintainAnimation: true,
-                  maintainState: true,
-                  child: TextButton(
-                    onPressed: _localFilter.isNotEmpty ? _clearAll : null,
-                    style: TextButton.styleFrom(
-                      foregroundColor: colorScheme.error,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: Text(context.l10n.common_reset),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-
-          // 内容区域
-          Expanded(
-            child: ListView(
-              controller: widget.scrollController,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-              children: _advancedOptions(ref),
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: FilledButton(
-                onPressed: _apply,
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(12),
-                  ),
-                ),
-                child: Text(
-                  context.l10n.search_applyFilter,
-                  style: const TextStyle(fontSize: 16),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _advancedOptions(WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final categoriesAsync = ref.watch(categoriesProvider);
-    final tagsAsync = ref.watch(tagsProvider);
-    final categories = categoriesAsync.when(
-      data: (items) => widget.hideInType
-          ? _globalCategories(items)
-          : _buildCategoryGrid(context, items, _localFilter.categoryId),
-      loading: () => const Center(child: LoadingSpinner()),
-      error: (error, _) =>
-          Text(context.l10n.search_categoryLoadFailed('$error')),
-    );
-
-    return [
-      if (widget.hideInType) ...[
-        _section(context.l10n.search_category, categories),
-        _section(context.l10n.search_dateRange, _buildDateRangeSection(theme)),
-        _section(context.l10n.search_status, _buildStatusSection(theme)),
-      ] else ...[
-        _section(context.l10n.search_status, _buildStatusSection(theme)),
-        _section(context.l10n.search_dateRange, _buildDateRangeSection(theme)),
-        _section(context.l10n.search_category, categories),
-      ],
-      // 标签选择
-      Row(
-        children: [
-          Text(
-            context.l10n.search_tags,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const Spacer(),
-          TextButton.icon(
-            onPressed: _openTagSearchSheet,
-            icon: AppIcon(AppIcons.magnifier, size: 18),
-            label: Text(context.l10n.common_searchMore),
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      tagsAsync.when(
-        data: (hotTags) {
-          // 找出已选但不在热门中的标签
-          final extraSelectedTags = _localFilter.tags
-              .where((t) => !hotTags.contains(t))
-              .toList();
-
-          if (hotTags.isEmpty && extraSelectedTags.isEmpty) {
-            return Text(
-              context.l10n.search_noPopularTags,
-              style: TextStyle(color: colorScheme.outline),
-            );
-          }
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 已选的非热门标签
-              if (extraSelectedTags.isNotEmpty) ...[
-                Text(
-                  context.l10n.search_selectedTags,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _buildTagWrap(extraSelectedTags, theme),
-                const SizedBox(height: 16),
-              ],
-              // 热门标签
-              if (hotTags.isNotEmpty) ...[
-                Text(
-                  context.l10n.search_popularTags,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _buildTagWrap(hotTags, theme),
-              ],
-            ],
-          );
-        },
-        loading: () => const Center(child: LoadingSpinner()),
-        error: (e, _) => Text(context.l10n.search_tagsLoadFailed('$e')),
-      ),
-      if (_aiSearchEnabled != null)
-        M3eSwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(context.l10n.search_aiSearch),
-          value: _aiSearchEnabled!,
-          onChanged: (value) => setState(() => _aiSearchEnabled = value),
-        ),
-    ];
-  }
-
-  Widget _section(String title, Widget choices) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: widget.hideInType
-              ? theme.textTheme.titleSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                )
-              : theme.textTheme.titleMedium,
-        ),
-        SizedBox(height: widget.hideInType ? 8 : 12),
-        choices,
-        SizedBox(height: widget.hideInType ? 16 : 24),
-      ],
-    );
-  }
-
-  // 大量分类时，先让时间和状态也能在首屏内触达，展开后使用完整父子分类树。
-  Widget _globalCategories(List<Category> categories) {
-    final selectedId = _localFilter.categoryId;
-    final top = categories.where((c) => c.parentCategoryId == null);
-    final shown = top.take(5).toList();
-    final selected = categories.where((c) => c.id == selectedId).firstOrNull;
-    if (selected != null && !shown.contains(selected)) {
-      shown.insert(0, selected);
-    }
-    if (_expandedCategories) {
-      return _buildCategoryGrid(context, categories, selectedId);
-    }
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _FilterChip(
-          label: context.l10n.common_all,
-          isSelected: selectedId == null,
-          onTap: () => _setCategory(null),
-        ),
-        for (final category in shown)
-          _FilterChip(
-            label: category.name,
-            isSelected: selectedId == category.id,
-            onTap: () =>
-                _setCategory(selectedId == category.id ? null : category),
-          ),
-        if (categories.length > shown.length)
-          _FilterChip(
-            label: context.l10n.common_more,
-            isSelected: false,
-            onTap: () => setState(() => _expandedCategories = true),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildStatusSection(ThemeData theme) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        // 全部选项
-        _FilterChip(
-          label: context.l10n.common_all,
-          isSelected: _localFilter.status == null,
-          onTap: () => _setStatus(null),
-        ),
-        // 状态选项
-        for (final status in SearchStatus.values)
-          if (!widget.hideInType || status != SearchStatus.solved)
-            _FilterChip(
-              label: status.label,
-              isSelected: _localFilter.status == status,
-              onTap: () =>
-                  _setStatus(_localFilter.status == status ? null : status),
-            ),
-      ],
-    );
-  }
-
-  Widget _buildDateRangeSection(ThemeData theme) {
-    final hasDateRange =
-        _localFilter.afterDate != null || _localFilter.beforeDate != null;
-
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        // 不限
-        _FilterChip(
-          label: context.l10n.search_noLimit,
-          isSelected: !hasDateRange,
-          onTap: () => _setDateRange(),
-        ),
-        // 快捷选项
-        _FilterChip(
-          label: context.l10n.search_lastWeek,
-          isSelected: false,
-          onTap: () {
-            final now = DateTime.now();
-            _setDateRange(
-              after: now.subtract(const Duration(days: 7)),
-              before: now,
-            );
-          },
-        ),
-        _FilterChip(
-          label: context.l10n.search_lastMonth,
-          isSelected: false,
-          onTap: () {
-            final now = DateTime.now();
-            _setDateRange(
-              after: now.subtract(const Duration(days: 30)),
-              before: now,
-            );
-          },
-        ),
-        _FilterChip(
-          label: context.l10n.search_lastYear,
-          isSelected: false,
-          onTap: () {
-            final now = DateTime.now();
-            _setDateRange(
-              after: now.subtract(const Duration(days: 365)),
-              before: now,
-            );
-          },
-        ),
-        // 自定义
-        _FilterChip(
-          label: hasDateRange ? _formatDateRange() : context.l10n.search_custom,
-          isSelected: hasDateRange,
-          onTap: _selectDateRange,
-          icon: AppIcons.calendar,
-        ),
-      ],
-    );
-  }
-
-  String _formatDateRange() {
-    final l10n = S.current;
-    final after = _localFilter.afterDate;
-    final before = _localFilter.beforeDate;
-    if (after != null && before != null) {
-      return '${_formatShortDate(after)} - ${_formatShortDate(before)}';
-    } else if (after != null) {
-      return l10n.search_afterDate(_formatShortDate(after));
-    } else if (before != null) {
-      return l10n.search_beforeDate(_formatShortDate(before));
-    }
-    return l10n.search_custom;
-  }
-
-  String _formatShortDate(DateTime date) {
-    return '${date.month}/${date.day}';
-  }
-
-  Widget _buildCategoryGrid(
-    BuildContext context,
-    List<Category> categories,
-    int? selectedId,
-  ) {
-    // 顶级分类
-    final topCategories = categories
-        .where((c) => c.parentCategoryId == null)
-        .toList();
-
-    // 父类ID -> 子类列表 映射
-    final Map<int, List<Category>> subcategoryMap = {};
-    for (final category in categories) {
-      if (category.parentCategoryId != null) {
-        subcategoryMap.putIfAbsent(category.parentCategoryId!, () => []);
-        subcategoryMap[category.parentCategoryId]!.add(category);
-      }
-    }
-
-    // 分离孤立父类和组合父类
-    final List<Category> isolatedParents = [];
-    final List<Category> groupParents = [];
-
-    for (final parent in topCategories) {
-      if (subcategoryMap.containsKey(parent.id) &&
-          subcategoryMap[parent.id]!.isNotEmpty) {
-        groupParents.add(parent);
-      } else {
-        isolatedParents.add(parent);
-      }
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 顶部区域："全部" + 孤立父类
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            // "全部" 选项
-            _CategoryFilterItem(
-              name: S.current.common_all,
-              color: context.appColors.grey,
-              isSelected: selectedId == null,
-              onTap: () => _setCategory(null),
-              isAll: true,
-            ),
-            ...isolatedParents.map((category) {
-              final isSelected = selectedId == category.id;
-              final categoryColor = ColorUtils.category(
-                category.color,
-                Theme.of(context),
-                fallback: context.appColors.grey,
-              );
-              return _CategoryFilterItem(
-                name: category.name,
-                color: categoryColor,
-                isSelected: isSelected,
-                category: category,
-                onTap: () => _setCategory(isSelected ? null : category),
-              );
-            }),
+            _scopeOptions(),
           ],
-        ),
-
-        if (groupParents.isNotEmpty) const SizedBox(height: 16),
-
-        // 分组区域
-        ...groupParents.map((parent) {
-          final subcategories = subcategoryMap[parent.id]!;
-          final isParentSelected = selectedId == parent.id;
-          final parentColor = ColorUtils.category(
-            parent.color,
-            Theme.of(context),
-            fallback: context.appColors.grey,
-          );
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (mainSearch)
+            FluxListGroup(
+              color: theme.colors.panel,
               children: [
-                // 父分类标题
-                _CategoryFilterItem(
-                  name: parent.name,
-                  color: parentColor,
-                  isSelected: isParentSelected,
-                  category: parent,
-                  onTap: () => _setCategory(isParentSelected ? null : parent),
+                if (!_advanced)
+                  FluxListRow(
+                    contentPadding: _rowPadding,
+                    leading: AppIcon(AppIcons.tune),
+                    title: Text(l10n.search_advancedSearch),
+                    trailing: AppIcon(AppIcons.chevronUp, size: 18),
+                    onTap: () {
+                      // 视口只能容纳一档时，仍可直接显示详细条件。
+                      _reveal(true);
+                      expand();
+                    },
+                  ),
+                _PickerRow(
+                  title: l10n.search_tips,
+                  icon: AppIcons.idea,
+                  onTap: _openTips,
                 ),
-                const SizedBox(height: 8),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
 
-                // 子分类列表
-                IntrinsicHeight(
-                  child: Row(
-                    children: [
-                      // 左侧引导线
-                      Container(
-                        width: 2,
-                        margin: const EdgeInsets.only(
-                          left: 12,
-                          right: 12,
-                          top: 4,
-                          bottom: 4,
-                        ),
-                        decoration: ShapeDecoration(
-                          color: parentColor.withValues(alpha: 0.3),
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: context.shapes.borderRadius(1),
+  Widget _quickOptions(bool loggedIn) {
+    final l10n = context.l10n;
+    final filter = _localFilter;
+    Widget option(
+      AppIconSpec icon,
+      String label,
+      bool value,
+      ValueChanged<bool> onChanged,
+    ) => FluxCheckboxRow(
+      secondary: AppIcon(icon, size: 20, fill: value ? 1 : 0),
+      contentPadding: _rowPadding,
+      title: Text(label),
+      value: value,
+      onChanged: onChanged,
+    );
+
+    return FluxListGroup(
+      color: FluxTheme.of(context).colors.panel,
+      children: [
+        option(
+          AppIcons.magnifier,
+          l10n.search_titleOnly,
+          filter.titleOnly,
+          (value) => _updateFilter(filter.copyWith(titleOnly: value)),
+        ),
+        if (loggedIn)
+          option(
+            AppIcons.bookmark,
+            l10n.search_myBookmarks,
+            filter.bookmarksOnly,
+            (value) => _updateFilter(filter.copyWith(bookmarksOnly: value)),
+          ),
+        // 收起时回显真实状态，展开后六个互斥选项只出现一次。
+        if (!_advanced)
+          option(
+            AppIcons.checkCircle,
+            filter.status?.label ?? l10n.search_statusSolved,
+            filter.status != null,
+            (value) => _setStatus(value ? SearchStatus.solved : null),
+          ),
+        if (_advanced && _aiSearchEnabled != null)
+          FluxSwitchRow(
+            contentPadding: _rowPadding,
+            leading: AppIcon(AppIcons.magicWand),
+            title: Text(l10n.search_aiSearch),
+            value: _aiSearchEnabled!,
+            onChanged: (value) => setState(() => _aiSearchEnabled = value),
+          ),
+      ],
+    );
+  }
+
+  Widget _scopeOptions() {
+    final l10n = context.l10n;
+    final tags = _localFilter.tags;
+    final showTags =
+        PreloadedDataService().siteSettingsSync?['tagging_enabled'] != false;
+    return FluxListGroup(
+      color: FluxTheme.of(context).colors.panel,
+      children: [
+        Consumer(
+          builder: (_, ref, _) => ref
+              .watch(categoryMapProvider)
+              .when(
+                data: (items) {
+                  final id = _localFilter.categoryId;
+                  final current = items[id];
+                  return _PickerRow(
+                    key: const ValueKey('search-category-picker'),
+                    icon: AppIcons.layers,
+                    title: l10n.search_category,
+                    value: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        if (current != null)
+                          CategoryIcon(
+                            category: current,
+                            parentCategory: items[current.parentCategoryId],
+                            size: 16,
+                            color: ColorUtils.category(
+                              current.color,
+                              FluxTheme.of(context),
+                            ),
+                          ),
+                        Flexible(
+                          child: Text(
+                            id == null
+                                ? l10n.common_all
+                                : current?.name ??
+                                      _localFilter.categoryName ??
+                                      _localFilter.categorySlug ??
+                                      id.toString(),
                           ),
                         ),
-                      ),
-                      // 子分类 Wrap
-                      Expanded(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: subcategories.map((sub) {
-                            final isSubSelected = selectedId == sub.id;
-                            final subColor = ColorUtils.category(
-                              sub.color,
-                              Theme.of(context),
-                              fallback: context.appColors.grey,
-                            );
-                            return _CategoryFilterItem(
-                              name: sub.name,
-                              color: subColor,
-                              isSelected: isSubSelected,
-                              category: sub,
-                              isSubcategory: true,
-                              onTap: () =>
-                                  _setCategory(isSubSelected ? null : sub),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    onTap: () => _openCategories(items),
+                  );
+                },
+                loading: () => FluxListRow(
+                  title: Text(l10n.search_category),
+                  trailing: const FluxSpinner(),
                 ),
-              ],
-            ),
-          );
-        }),
-      ],
-    );
-  }
-
-  Widget _buildTagWrap(List<String> tags, ThemeData theme) {
-    final colorScheme = theme.colorScheme;
-
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: tags.map((tag) {
-        final isSelected = _localFilter.tags.contains(tag);
-        final tagInfo = TagIconList.get(tag);
-
-        return Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () => _toggleTag(tag),
-            customBorder: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(8),
-            ),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: ShapeDecoration(
-                color: isSelected
-                    ? colorScheme.primaryContainer
-                    : colorScheme.surfaceContainerHighest.withValues(
-                        alpha: 0.5,
-                      ),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(8),
-                  side: BorderSide(
-                    color: isSelected
-                        ? colorScheme.primary.withValues(alpha: 0.5)
-                        : Colors.transparent,
-                    width: 1,
-                  ),
+                error: (error, _) => FluxListRow(
+                  title: Text(l10n.search_category),
+                  subtitle: Text(l10n.search_categoryLoadFailed('$error')),
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+        ),
+        if (showTags)
+          _PickerRow(
+            title: l10n.search_tags,
+            icon: AppIcons.tag,
+            value: Text(l10n.common_searchMore),
+            onTap: _openTagSearch,
+          ),
+        if (tags.isNotEmpty)
+          SizedBox(
+            width: double.infinity,
+            child: Padding(
+              padding: _rowPadding,
+              child: Wrap(
+                spacing: 8,
                 children: [
-                  if (tagInfo != null || isSelected)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: Center(
-                          child: isSelected
-                              ? AppIcon(
-                                  AppIcons.check,
-                                  size: 14,
-                                  color: context.emphasis.selected,
-                                )
-                              : FaIcon(
-                                  tagInfo!.icon,
-                                  size: 12,
-                                  color: ColorUtils.themed(
-                                    tagInfo.color,
-                                    Theme.of(context),
-                                  ),
-                                ),
-                        ),
-                      ),
+                  for (final tag in tags)
+                    FluxInputChip(
+                      label: Text(tag),
+                      avatar: TopicTagIcon(name: tag, size: 16),
+                      onDeleted: () =>
+                          _setTags([..._localFilter.tags]..remove(tag)),
                     ),
-                  Text(
-                    tag,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: isSelected
-                          ? colorScheme.primary
-                          : colorScheme.onSurfaceVariant,
-                      fontWeight: isSelected
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                    ),
-                  ),
                 ],
               ),
             ),
           ),
-        );
-      }).toList(),
+      ],
     );
   }
 }
 
-/// 过滤器选项 Chip
-class _FilterChip extends StatelessWidget {
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final AppIconSpec? icon;
+const _groupGap = 14.0;
+const _rowPadding = EdgeInsets.symmetric(horizontal: 14);
 
-  const _FilterChip({
-    required this.label,
-    required this.isSelected,
+/// 一行只触发一次导航，值过长由列表行自动移到下一行。
+class _PickerRow extends StatelessWidget {
+  const _PickerRow({
+    super.key,
+    required this.title,
+    required this.icon,
     required this.onTap,
-    this.icon,
+    this.value,
   });
+
+  final String title;
+  final AppIconSpec icon;
+  final VoidCallback onTap;
+  final Widget? value;
+
+  @override
+  Widget build(BuildContext context) => FluxListRow(
+    leading: AppIcon(icon),
+    title: Text(title),
+    value: value,
+    contentPadding: _rowPadding,
+    trailing: AppIcon(
+      AppIcons.chevronRight,
+      size: 18,
+      color: FluxTheme.of(context).colors.secondary,
+    ),
+    onTap: onTap,
+  );
+}
+
+class _StatusChoices extends StatelessWidget {
+  const _StatusChoices({required this.status, required this.onChanged});
+  final SearchStatus? status;
+  final ValueChanged<SearchStatus?> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(8),
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.search_status, style: FluxTheme.of(context).text.rowTitle),
+        const SizedBox(height: 4),
+        FluxChoiceChipGroup<SearchStatus?>(
+          values: const [null, ...SearchStatus.values],
+          label: (item) => item?.label ?? l10n.common_all,
+          selected: status,
+          onSelected: onChanged,
         ),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: ShapeDecoration(
-            color: isSelected
-                ? colorScheme.primaryContainer
-                : colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(8),
-              side: BorderSide(
-                color: isSelected
-                    ? colorScheme.primary.withValues(alpha: 0.5)
-                    : Colors.transparent,
-                width: 1,
-              ),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                AppIcon(
-                  icon!,
-                  fill: isSelected ? 1 : 0,
-                  size: 14,
-                  color: isSelected
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 4),
-              ],
-              Text(
-                label,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: isSelected
-                      ? context.emphasis.selected
-                      : colorScheme.onSurfaceVariant,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                ),
-              ),
-              if (isSelected) ...[
-                const SizedBox(width: 4),
-                AppIcon(
-                  AppIcons.check,
-                  size: 14,
-                  color: context.emphasis.selected,
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+      ],
     );
   }
 }
 
-/// 分类过滤项
-class _CategoryFilterItem extends StatelessWidget {
-  final String name;
-  final Color color;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final bool isAll;
-  final Category? category;
-  final bool isSubcategory;
+enum _Period {
+  unlimited(0),
+  week(7),
+  month(30),
+  year(365);
 
-  const _CategoryFilterItem({
-    required this.name,
-    required this.color,
-    required this.isSelected,
-    required this.onTap,
-    this.isAll = false,
-    this.category,
-    this.isSubcategory = false,
-  });
+  const _Period(this.days);
+  final int days;
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  String label(AppLocalizations l10n) => switch (this) {
+    unlimited => l10n.search_noLimit,
+    week => l10n.search_lastWeek,
+    month => l10n.search_lastMonth,
+    year => l10n.search_lastYear,
+  };
 
-    // 图标逻辑
-    FaIconData? faIcon;
+  DateTime start(DateTime end) => DateTime(end.year, end.month, end.day - days);
 
-    if (category != null) {
-      faIcon = FontAwesomeHelper.getIcon(category!.icon);
+  // 查询只携带日历日期。隔天打开的旧范围不能冒充截至今天的快捷条件。
+  static _Period? of(SearchFilter filter, DateTime today) {
+    final start = filter.afterDate;
+    final end = filter.beforeDate;
+    if (start == null && end == null) return unlimited;
+    if (start == null || end == null || !_sameDay(end, today)) return null;
+    for (final period in values) {
+      if (period != unlimited && _sameDay(start, period.start(end))) {
+        return period;
+      }
     }
+    return null;
+  }
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(6),
-        ),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: EdgeInsets.only(
-            left: isSubcategory ? 6 : 10,
-            right: 10,
-            top: 6,
-            bottom: 6,
-          ),
-          decoration: ShapeDecoration(
-            color: isSelected
-                ? color.withValues(alpha: 0.15)
-                : color.withValues(alpha: 0.08),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(6),
-              side: BorderSide(
-                color: isSelected ? color : color.withValues(alpha: 0.2),
-                width: 1,
-              ),
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+}
+
+class _DateChoices extends StatelessWidget {
+  const _DateChoices({
+    required this.filter,
+    required this.onChanged,
+    required this.onCustom,
+  });
+  final SearchFilter filter;
+  final void Function({DateTime? after, DateTime? before}) onChanged;
+  final VoidCallback onCustom;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = FluxTheme.of(context);
+    final period = _Period.of(filter, DateTime.now());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(l10n.search_dateRange, style: theme.text.rowTitle),
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isAll)
-                AppIcon(
-                  AppIcons.infinity,
-                  size: 12,
-                  color: theme.colorScheme.onSurface,
-                )
-              else if (faIcon != null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: FaIcon(faIcon, size: 12, color: color),
-                )
-              else if (category?.readRestricted ?? false)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: AppIcon(AppIcons.topicClosed, size: 12, color: color),
-                )
-              else
-                _buildDot(),
-
-              if (!isAll &&
-                  faIcon == null &&
-                  !(category?.readRestricted ?? false))
-                const SizedBox(width: 6)
-              else if (isAll)
-                const SizedBox(width: 6),
-
-              Text(
-                name,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color: theme.colorScheme.onSurface,
-                  fontSize: isSubcategory ? 12 : null,
-                ),
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              icon: AppIcon(AppIcons.calendar, size: 18),
+              style: FluxButtonStyle.fixed(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              if (isSelected) ...[
-                const SizedBox(width: 6),
-                AppIcon(AppIcons.check, size: 14, color: color),
-              ],
-            ],
-          ),
+              onPressed: onCustom,
+              child: Text(l10n.search_custom),
+            ),
+          ],
         ),
-      ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final unit = MediaQuery.textScalerOf(context).scale(13);
+            return FluxButtonGroup<_Period?>.connected(
+              items: [
+                for (final option in _Period.values)
+                  FluxButtonGroupItem(
+                    value: option,
+                    label: Text(option.label(l10n)),
+                  ),
+              ],
+              selected: period,
+              itemPadding: const EdgeInsets.symmetric(
+                horizontal: 6,
+                vertical: 10,
+              ),
+              scrollable:
+                  constraints.maxWidth / _Period.values.length < unit * 5 + 12,
+              onSelected: (value) {
+                if (value == null) return;
+                if (value == _Period.unlimited) return onChanged();
+                final now = DateTime.now();
+                onChanged(after: value.start(now), before: now);
+              },
+            );
+          },
+        ),
+        if (period == null)
+          FluxListRow(
+            title: Text(_dateSummary(filter)),
+            contentPadding: EdgeInsets.zero,
+            trailing: AppIcon(AppIcons.chevronRight, size: 18),
+            onTap: onCustom,
+          ),
+      ],
     );
   }
+}
 
-  Widget _buildDot() {
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
+String _dateSummary(SearchFilter filter) {
+  final l10n = S.current;
+  final start = filter.afterDate;
+  final end = filter.beforeDate;
+  if (start == null && end == null) return l10n.search_dateRange;
+  if (start == null) {
+    return l10n.search_beforeDate(TimeUtils.formatFullDate(end));
   }
+  if (end == null) {
+    return l10n.search_afterDate(TimeUtils.formatFullDate(start));
+  }
+  final period = _Period.of(filter, DateTime.now());
+  if (period != null) return period.label(l10n);
+  return '${TimeUtils.formatIsoDate(start)} – ${TimeUtils.formatIsoDate(end)}';
 }
 
 /// 已激活过滤条件显示条
@@ -1104,8 +660,8 @@ class ActiveSearchFiltersBar extends StatelessWidget {
           children: [
             Expanded(child: _buildChips()),
             if (onClearAll != null && filter.activeFilterCount > 1)
-              IconButton(
-                tooltip: context.l10n.search_clearAll,
+              FluxIconButton(
+                label: context.l10n.search_clearAll,
                 onPressed: onClearAll,
                 icon: AppIcon(AppIcons.filterOff, size: 20),
               ),
@@ -1113,7 +669,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
         ),
       );
     }
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 300),
@@ -1152,7 +708,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
                       ),
                       const Spacer(),
                       if (onClearAll != null)
-                        InkWell(
+                        FluxPressable(
                           onTap: onClearAll,
                           child: Padding(
                             padding: const EdgeInsets.all(4),
@@ -1224,7 +780,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: _RemovableChip(
-              label: _formatDateRange(filter.afterDate, filter.beforeDate),
+              label: _dateSummary(filter),
               icon: AppIcons.calendar,
               onDeleted: onClearDateRange,
             ),
@@ -1248,22 +804,6 @@ class ActiveSearchFiltersBar extends StatelessWidget {
       ],
     ),
   );
-
-  String _formatDateRange(DateTime? after, DateTime? before) {
-    final l10n = S.current;
-    if (after != null && before != null) {
-      return '${_formatShortDate(after)} - ${_formatShortDate(before)}';
-    } else if (after != null) {
-      return l10n.search_afterDate(_formatShortDate(after));
-    } else if (before != null) {
-      return l10n.search_beforeDate(_formatShortDate(before));
-    }
-    return l10n.search_dateRange;
-  }
-
-  String _formatShortDate(DateTime date) {
-    return '${date.month}/${date.day}';
-  }
 }
 
 /// 可移除的 Chip
@@ -1276,12 +816,12 @@ class _RemovableChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return InkWell(
+    return FluxPressable(
       onTap: onDeleted,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(10),
       ),
       child: ConstrainedBox(
@@ -1299,7 +839,11 @@ class _RemovableChip extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (icon != null) ...[
-                  AppIcon(icon!, size: 14, color: colorScheme.onPrimaryContainer),
+                  AppIcon(
+                    icon!,
+                    size: 14,
+                    color: colorScheme.onPrimaryContainer,
+                  ),
                   const SizedBox(width: 4),
                 ],
                 Text(

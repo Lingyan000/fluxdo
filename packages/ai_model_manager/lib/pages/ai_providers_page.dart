@@ -1,7 +1,7 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/ai_chat_providers.dart';
@@ -23,12 +23,12 @@ class AiProvidersPage extends ConsumerWidget {
     final providerCount = ref.watch(aiProviderListProvider).length;
     final hasModels = ref.watch(hasAvailableAiModelProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(AiL10n.current.aiModelService)),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(AiL10n.current.aiModelService)),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         children: [
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               // 供应商管理
               _SettingsEntry(
@@ -111,8 +111,8 @@ class _SettingsEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
+    final theme = FluxTheme.of(context);
+    return FluxListRow(
       leading: AppIcon(icon, color: theme.colorScheme.onSurfaceVariant),
       title: Text(title),
       subtitle: subtitle != null

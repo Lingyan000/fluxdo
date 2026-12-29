@@ -1,7 +1,7 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
 import '../../../l10n/s.dart';
 
 /// 上下文范围选择器
@@ -17,9 +17,9 @@ class AiContextSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return SwipeDismissiblePopupMenuButton<ContextScope>(
+    return FluxMenuButton<ContextScope>(
       tooltip: context.l10n.ai_selectContext,
       initialValue: currentScope,
       onSelected: onChanged,
@@ -40,12 +40,12 @@ class AiContextSelector extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
-            AppIcon(AppIcons.chevronDown, size: 18, color: theme.colorScheme.onSurfaceVariant),
+            AppIcon(AppIcons.unfold, size: 18, color: theme.colorScheme.onSurfaceVariant),
           ],
         ),
       ),
       itemBuilder: (context) => ContextScope.values.map((scope) {
-        return PopupMenuItem<ContextScope>(
+        return FluxMenuItem<ContextScope>(
           value: scope,
           child: Row(
             children: [

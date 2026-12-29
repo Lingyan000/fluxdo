@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../services/webview_settings.dart';
@@ -143,7 +144,7 @@ class _MetaverseCaptchaContentState extends State<MetaverseCaptchaContent> {
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
           child: Text(
             '${widget.pluginName} · ${widget.request.origin.host}',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: FluxTheme.of(context).textTheme.bodySmall,
           ),
         ),
         Flexible(
@@ -190,7 +191,7 @@ class _CaptchaWebView extends StatelessWidget {
       ..useOnDownloadStart = false
       ..javaScriptHandlersForMainFrameOnly = true
       ..javaScriptHandlersOriginAllowList = {'^${RegExp.escape(origin)}\$'};
-    final color = Theme.of(context).colorScheme.surface
+    final color = FluxTheme.of(context).colorScheme.surface
         .toARGB32()
         .toRadixString(16)
         .substring(2);
@@ -200,7 +201,7 @@ class _CaptchaWebView extends StatelessWidget {
         data: metaverseCaptchaHtml(
           request,
           background: '#$color',
-          dark: Theme.of(context).brightness == Brightness.dark,
+          dark: FluxTheme.of(context).brightness == Brightness.dark,
         ),
         baseUrl: Uri.parse('$origin/'),
       ),

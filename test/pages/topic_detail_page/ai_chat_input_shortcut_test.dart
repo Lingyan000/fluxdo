@@ -1,5 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -13,8 +15,8 @@ void main() {
     addTearDown(generating.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: ValueListenableBuilder<bool>(
               valueListenable: generating,
               builder: (_, busy, _) => AiChatInput(
@@ -27,7 +29,7 @@ void main() {
         ),
       ),
     );
-    await tester.enterText(find.byType(TextField), 'test');
+    await tester.enterText(find.byType(FluxTextField), 'test');
     await tester.pump();
     await tester.tap(findAppIcon(AppIcons.add));
     await tester.pumpAndSettle();
@@ -35,9 +37,9 @@ void main() {
     void expectTools({required bool enabled}) {
       for (final icon in [AppIcons.camera, AppIcons.gallery]) {
         final finder = findAppIcon(icon);
-        final tool = find.ancestor(of: finder, matching: find.byType(InkWell));
-        expect(tester.widget<InkWell>(tool).onTap != null, enabled);
-        final color = Theme.of(tester.element(finder)).colorScheme.onSurface;
+        final tool = find.ancestor(of: finder, matching: find.byType(FluxPressable));
+        expect(tester.widget<FluxPressable>(tool).onTap != null, enabled);
+        final color = FluxTheme.of(tester.element(finder)).colorScheme.onSurface;
         expect(
           tester.widget<AppIcon>(finder).color,
           enabled ? color : color.withValues(alpha: 0.4),
@@ -59,10 +61,9 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        child: AppWindow(
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: AiChatInput(
               isGenerating: false,
               onSend: (_, _) {},
@@ -75,7 +76,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byType(FluxTextField));
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();

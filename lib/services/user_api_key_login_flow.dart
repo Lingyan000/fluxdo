@@ -2,7 +2,8 @@ import 'dart:io' show Platform;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'discourse/discourse_service.dart';
@@ -11,7 +12,6 @@ import 'network/cookie/cookie_jar_service.dart';
 import 'toast_service.dart';
 import 'user_api_key_service.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// 浏览器授权登录流程编排
 ///
@@ -176,10 +176,10 @@ class _AuthLoadingOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Positioned.fill(
       child: ColoredBox(
-        color: Colors.black.withValues(alpha: 0.45),
+        color: FluxSwatches.black.withValues(alpha: 0.45),
         child: Center(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
@@ -192,7 +192,7 @@ class _AuthLoadingOverlay extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const LoadingSpinner(),
+                const FluxSpinner(),
                 const SizedBox(height: 16),
                 Text(message, style: theme.textTheme.bodyMedium),
               ],

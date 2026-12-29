@@ -1,0 +1,26 @@
+# package: flutter_riverpod
+# base-version: 3.5.0
+# description: ProviderScope 与 Consumer 只依赖 Flutter Widgets。
+diff --git a/lib/src/core.dart b/lib/src/core.dart
+--- a/lib/src/core.dart
++++ b/lib/src/core.dart
+@@ -2,7 +2,7 @@
+ 
+ import 'package:flutter/foundation.dart' hide describeIdentity;
+ import 'package:flutter_test/flutter_test.dart' as flutter_test;
+-import 'package:material_ui/material_ui.dart';
++import 'package:flutter/widgets.dart';
+ import 'package:meta/meta.dart';
+ 
+ import 'internals.dart';
+diff --git a/pubspec.yaml b/pubspec.yaml
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -26,7 +26,6 @@
+     sdk: flutter
+   flutter_test:
+     sdk: flutter
+-  material_ui: ^1.0.0
+   meta: ^1.15.0
+   riverpod: 3.5.0
+   state_notifier: ">=0.7.2 <2.0.0"

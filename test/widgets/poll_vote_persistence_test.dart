@@ -4,7 +4,9 @@
 // 跳过 → 重建时 userVotes 读空 → 回到未投票界面(票数却涨了)。
 // 修复:Post.applyPollUpdate 集中落地,??= 初始化 pollsVotes。
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html_parser;
 
@@ -61,17 +63,16 @@ void main() {
     final doc = html_parser.parse(serverCooked);
     final el = doc.querySelector('div.poll')!;
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh'), Locale('en')],
-        home: Scaffold(
+        home: FluxScaffold(
           body: Builder(
             builder: (context) => SingleChildScrollView(
               child: buildPoll(
                 context: context,
-                theme: ThemeData(),
+                theme: FluxThemeData.standard(),
                 element: el,
                 post: post,
               ),
@@ -149,7 +150,7 @@ void main() {
       await tester.pumpWidget(host(post));
       await tester.pump();
 
-      expect(find.byType(LinearProgressIndicator), findsNWidgets(2),
+      expect(find.byType(FluxLinearProgress), findsNWidgets(2),
           reason: 'hasVoted=true 应显示条形结果,而不是选项列表');
       expect(findAppIcon(AppIcons.checkCircle), findsOneWidget,
           reason: '自己投的选项应有勾选标记');
@@ -161,7 +162,7 @@ void main() {
       await tester.pumpWidget(host(makePost()));
       await tester.pump();
 
-      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byType(FluxLinearProgress), findsNothing);
       expect(findAppIcon(AppIcons.radioButtonOff),
           findsNWidgets(2));
     });

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../services/preloaded_data_service.dart';

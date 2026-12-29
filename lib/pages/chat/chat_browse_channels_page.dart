@@ -1,12 +1,13 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../providers/chat/chat_channels_provider.dart';
 import '../../providers/discourse_providers.dart';
@@ -103,72 +104,47 @@ class _ChatBrowseChannelsPageState
   void _open(ChatChannel channel) {
     Navigator.push(
       context,
-      InteractionPageRoute(builder: (_) => ChatChannelPage(channelId: channel.id)),
+      InteractionPageRoute(
+        builder: (_) => ChatChannelPage(channelId: channel.id),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.chat_browseChannels)),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                hintText: context.l10n.chat_searchChannelHint,
-                hintStyle: TextStyle(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.5,
-                  ),
-                ),
-                prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
-                isDense: true,
-                filled: true,
-                fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.4,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-              ),
-            ),
-          ),
-          Expanded(child: _buildBody(theme)),
-        ],
+    final theme = FluxTheme.of(context);
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        title: Text(context.l10n.chat_browseChannels),
+        bottom: InlineSearchBar.bottom(
+          context,
+          controller: _searchController,
+          hintText: context.l10n.chat_searchChannelHint,
+          onChanged: _onSearchChanged,
+        ),
       ),
+      scrollBody: (topInset) => _buildBody(theme, topInset),
     );
   }
 
-  Widget _buildBody(ThemeData theme) {
-    if (_loading) return const Center(child: LoadingSpinner());
+  Widget _buildBody(FluxThemeData theme, double topInset) {
+    Widget state(Widget child) => Padding(
+      padding: EdgeInsets.only(top: topInset),
+      child: child,
+    );
+    if (_loading) return state(const Center(child: FluxSpinner()));
     if (_error != null) {
-      return ErrorView(error: _error!, onRetry: _load);
+      return state(ErrorView(error: _error!, onRetry: _load));
     }
     final channels = _channels ?? const [];
     if (channels.isEmpty) {
-      return Center(
-        child: Text(
-          context.l10n.chat_noChannelsFound,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+      return state(
+        Center(
+          child: Text(
+            context.l10n.chat_noChannelsFound,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       );
@@ -176,7 +152,7 @@ class _ChatBrowseChannelsPageState
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(
         12,
-        4,
+        4 + topInset,
         12,
         16 + MediaQuery.paddingOf(context).bottom,
       ),
@@ -184,11 +160,11 @@ class _ChatBrowseChannelsPageState
       itemBuilder: (context, index) {
         final channel = channels[index];
         final following = _isFollowing(channel);
-        return SegmentedCardItem(
+        return FluxListItem(
           index: index,
           count: channels.length,
           gap: 3,
-          child: InkWell(
+          child: FluxListAction(
             onTap: following ? () => _open(channel) : null,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -233,11 +209,12 @@ class _ChatBrowseChannelsPageState
                   ),
                   const SizedBox(width: 8),
                   following
-                      ? FilledButton.tonal(
+                      ? FluxButton(
+                          variant: FluxButtonVariant.tonal,
                           onPressed: () => _open(channel),
                           child: Text(context.l10n.chat_enterChannel),
                         )
-                      : FilledButton(
+                      : FluxButton(
                           onPressed: () => _join(channel),
                           child: Text(context.l10n.chat_joinChannel),
                         ),

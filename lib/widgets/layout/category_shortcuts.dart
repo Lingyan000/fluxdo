@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -69,27 +70,27 @@ class _CategoryShortcutItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final categoryColor = ColorUtils.category(
       category.color,
-      Theme.of(context),
+      FluxTheme.of(context),
       fallback: colorScheme.primary,
     );
     final activeCategoryId = ref.watch(activeSidebarCategoryIdProvider);
     final isSelected = activeCategoryId == category.id;
     final backgroundColor = isSelected
         ? colorScheme.secondaryContainer
-        : Colors.transparent;
+        : FluxSwatches.transparent;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: Material(
+      child: FluxSurface(
         color: backgroundColor,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16),
           ),
           onTap: onTap,

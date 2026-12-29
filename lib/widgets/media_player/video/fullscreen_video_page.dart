@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_android/video_player_android.dart';
@@ -47,7 +48,7 @@ class FullscreenVideoPage extends StatefulWidget {
         InteractionPageRouteBuilder(
           settings: const RouteSettings(name: fullscreenVideoRouteName),
           opaque: true,
-          barrierColor: Colors.black,
+          barrierColor: FluxSwatches.black,
           transitionDuration: const Duration(milliseconds: 200),
           reverseTransitionDuration: const Duration(milliseconds: 180),
           pageBuilder: (_, _, _) => FullscreenVideoPage(session: session),
@@ -110,8 +111,8 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
     return Focus(
       autofocus: true,
       onKeyEvent: _handleKey,
-      child: Scaffold(
-        backgroundColor: Colors.black,
+      child: FluxScaffold(
+        backgroundColor: FluxSwatches.black,
         body: Stack(
           fit: StackFit.expand,
           children: [

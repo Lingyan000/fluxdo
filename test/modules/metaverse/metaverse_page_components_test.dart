@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
@@ -32,7 +34,7 @@ void main() {
     WidgetTester tester,
     String source, {
     double scale = 1,
-    SegmentedCardMode mode = SegmentedCardMode.segmented,
+    FluxListMode mode = FluxListMode.segmented,
   }) async {
     runtime.update(
       metaversePluginLibraryName,
@@ -40,9 +42,9 @@ void main() {
     );
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(extensions: [SegmentedCardStyle(mode: mode)]),
+          theme: FluxThemeData.standard(extensions: [FluxListGroupStyle(mode: mode)]),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
@@ -77,7 +79,7 @@ void main() {
     footer: TextInput(value: data.draft, hint: "消息", variant: "filled", minLines: 1,
       maxLines: 4, maxLength: 10, showCounter: false, readOnly: data.busy, onChanged: event "input" {}))''';
 
-  for (final mode in SegmentedCardMode.values) {
+  for (final mode in FluxListMode.values) {
     testWidgets('分组列表跳过隐藏的首中尾条目并响应状态变化 ${mode.name}', (tester) async {
       await show(tester, '''ListPage(items: [
         switch data.extra {true: ListItem(title: "首项"), default: SizedBoxShrink()},
@@ -88,19 +90,27 @@ void main() {
         switch data.extra {true: ListItem(title: "另一尾项"), default: SizedBoxShrink()}
       ])''', mode: mode);
       await tester.pumpAndSettle();
-      SegmentedCardItem row(String label) => tester.widget<SegmentedCardItem>(
-        find.ancestor(of: find.text(label), matching: find.byType(SegmentedCardItem)).first,
+      FluxListItem row(String label) => tester.widget<FluxListItem>(
+        find.ancestor(of: find.text(label), matching: find.byType(FluxListItem)).first,
       );
       expect(row('第一行').index, 0);
       expect(row('第一行').count, 2);
       expect(row('第二行').index, 1);
-      final material = find.ancestor(of: find.text('第二行'), matching: find.byType(Material)).first;
-      final shape = tester.widget<Material>(material).shape! as RoundedSuperellipseBorder;
-      expect(shape.borderRadius.resolve(TextDirection.ltr).bottomLeft.x, greaterThan(0));
-      final firstBottom = tester.getBottomLeft(find.widgetWithText(ListTile, '第一行')).dy;
-      final secondTop = tester.getTopLeft(find.widgetWithText(ListTile, '第二行')).dy;
-      expect(secondTop - firstBottom, mode == SegmentedCardMode.segmented ? 3 : 0);
-      for (final item in tester.widgetList<SegmentedCardItem>(find.byType(SegmentedCardItem))) {
+      final surface = find.ancestor(
+        of: find.text('第二行'),
+        matching: find.byType(mode == FluxListMode.segmented ? FluxListItemSurface : FluxSurface),
+      ).first;
+      final radius = mode == FluxListMode.segmented
+          ? tester.widget<FluxListItemSurface>(surface).shapes.rest
+          : (tester.widget<FluxSurface>(surface).shape! as RoundedSuperellipseBorder)
+              .borderRadius.resolve(TextDirection.ltr);
+      expect(radius.bottomLeft.x, greaterThan(0));
+      expect(radius.bottomRight.x, greaterThan(0));
+      expect(radius.bottomLeft.x, greaterThan(radius.topLeft.x));
+      final firstBottom = tester.getBottomLeft(find.widgetWithText(FluxListRow, '第一行')).dy;
+      final secondTop = tester.getTopLeft(find.widgetWithText(FluxListRow, '第二行')).dy;
+      expect(secondTop - firstBottom, mode == FluxListMode.segmented ? 3 : 0);
+      for (final item in tester.widgetList<FluxListItem>(find.byType(FluxListItem))) {
         if (item.gap == 0) {
           expect(tester.getSize(find.byWidget(item)).height, 0);
         }
@@ -127,7 +137,7 @@ void main() {
     data.update('visible', true);
     await tester.pumpAndSettle();
     expect(find.text('没有可见项目'), findsNothing);
-    final row = tester.widget<SegmentedCardItem>(find.byType(SegmentedCardItem));
+    final row = tester.widget<FluxListItem>(find.byType(FluxListItem));
     expect((row.index, row.count), (0, 1));
     data.update('visible', false);
     await tester.pumpAndSettle();
@@ -143,11 +153,11 @@ void main() {
     ])''');
     await tester.pumpAndSettle();
     expect(find.text('项目 119'), findsNothing);
-    expect(find.byType(SegmentedCardItem).evaluate().length, lessThan(30));
+    expect(find.byType(FluxListItem).evaluate().length, lessThan(30));
     await tester.scrollUntilVisible(find.text('项目 119'), 700);
     await tester.pumpAndSettle();
-    final last = tester.widget<SegmentedCardItem>(find.ancestor(
-      of: find.text('项目 119'), matching: find.byType(SegmentedCardItem),
+    final last = tester.widget<FluxListItem>(find.ancestor(
+      of: find.text('项目 119'), matching: find.byType(FluxListItem),
     ).first);
     expect((last.index, last.count), (119, 120));
     expect(tester.takeException(), isNull);
@@ -284,17 +294,17 @@ void main() {
     addTearDown(tester.view.resetViewInsets);
     data.update('items', [{'id': '最新记录'}]);
     await show(tester, timeline, scale: 1.5);
-    final input = find.byType(TextField);
+    final input = find.byType(FluxTextField);
     final initial = tester.getSize(input).height;
     await tester.enterText(input, '一\n二\n三');
     await tester.pumpAndSettle();
     expect(tester.getSize(input).height, greaterThan(initial));
     await tester.enterText(input, '😀' * 12);
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(input).controller!.text, '😀' * 10);
+    expect(tester.widget<FluxTextField>(input).controller!.text, '😀' * 10);
     data.update('busy', true);
     await tester.pump();
-    expect(tester.widget<TextField>(input).readOnly, isTrue);
+    expect(tester.widget<FluxTextField>(input).readOnly, isTrue);
     expect(tester.getRect(input).bottom, lessThanOrEqualTo(666));
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await tester.pumpAndSettle();
@@ -322,7 +332,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(scroll.position.minScrollExtent, -16);
     expect(scroll.offset, -16);
-    expect(tester.getRect(find.widgetWithText(FilledButton, '发送')).bottom, lessThanOrEqualTo(810));
+    expect(tester.getRect(findFluxButton(FluxButtonVariant.filled, '发送')).bottom, lessThanOrEqualTo(810));
     data.update('footer', false);
     await tester.pumpAndSettle();
     expect(scroll.offset, -50);
@@ -346,19 +356,19 @@ void main() {
     ]);
     await show(tester, form);
     await tester.tap(
-      find.widgetWithText(FilledButton, S.current.metaverse_formSubmit),
+      findFluxButton(FluxButtonVariant.filled, S.current.metaverse_formSubmit),
     );
     await tester.pumpAndSettle();
     expect(find.text(S.current.metaverse_formRequired('标题')), findsOneWidget);
     expect(events.where((event) => event.name == 'submit'), isEmpty);
-    await tester.enterText(find.byType(TextFormField), '新的内容');
+    await tester.enterText(find.byType(FluxTextFormField), '新的内容');
     await tester.tap(find.text('启用'));
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(FluxDropdownFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('第二项').last);
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(FilledButton, S.current.metaverse_formSubmit),
+      findFluxButton(FluxButtonVariant.filled, S.current.metaverse_formSubmit),
     );
     await tester.pumpAndSettle();
     expect(events.last.arguments['values'], {
@@ -369,11 +379,11 @@ void main() {
     data.update('loading', true);
     await tester.pump();
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled)).onPressed,
       isNull,
     );
     expect(
-      tester.widget<TextFormField>(find.byType(TextFormField)).enabled,
+      tester.widget<FluxTextFormField>(find.byType(FluxTextFormField)).enabled,
       isFalse,
     );
     expect(tester.takeException(), isNull);
@@ -385,7 +395,7 @@ void main() {
       {'name': 'title', 'label': '标题', 'value': '初始'},
     ]);
     await show(tester, form);
-    await tester.enterText(find.byType(TextFormField), '用户输入');
+    await tester.enterText(find.byType(FluxTextFormField), '用户输入');
     data.update('loading', true);
     await tester.pump();
     data.update('loading', false);
@@ -413,7 +423,7 @@ void main() {
       {'name': 'title', 'label': '标题', 'value': '超长文本', 'maxLength': 2},
     ]);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled));
     await tester.pumpAndSettle();
     expect(find.text(S.current.metaverse_formTooLong('标题', 2)), findsOneWidget);
     expect(events.where((event) => event.name == 'submit'), isEmpty);
@@ -421,7 +431,7 @@ void main() {
       {'name': 'title', 'label': '标题', 'value': '正常', 'error': '服务校验失败'},
     ]);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled));
     await tester.pumpAndSettle();
     expect(find.text('服务校验失败'), findsOneWidget);
     expect(events.where((event) => event.name == 'submit'), isEmpty);
@@ -440,7 +450,7 @@ void main() {
     data.update('error', '连接失败');
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(OutlinedButton, S.current.common_retry),
+      findFluxButton(FluxButtonVariant.outlined, S.current.common_retry),
     );
     expect(events.last.name, 'retry');
     data.update('error', '');
@@ -452,7 +462,7 @@ void main() {
     await tester.tap(find.text('条目一'));
     expect(events.last.arguments, {'id': 'one'});
     await tester.tap(
-      find.widgetWithText(OutlinedButton, S.current.common_more),
+      findFluxButton(FluxButtonVariant.outlined, S.current.common_more),
     );
     expect(events.last.name, 'more');
     data.update('loading', true);
@@ -493,11 +503,11 @@ void main() {
         {'name': 'field$index', 'label': '字段 $index'},
     ]);
     await show(tester, form, scale: 1.4);
-    await tester.ensureVisible(find.byType(TextFormField).last);
+    await tester.ensureVisible(find.byType(FluxTextFormField).last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField).last, '最后一项');
-    final submit = find.widgetWithText(
-      FilledButton,
+    await tester.enterText(find.byType(FluxTextFormField).last, '最后一项');
+    final submit = findFluxButton(
+      FluxButtonVariant.filled,
       S.current.metaverse_formSubmit,
     );
     expect(submit.hitTestable(), findsOneWidget);
@@ -533,7 +543,7 @@ void main() {
       },
     ]);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled));
     expect(events.last.arguments['values'], {'kind': null});
     expect(tester.takeException(), isNull);
   });
@@ -547,7 +557,7 @@ void main() {
     data.update('error', '服务暂不可用');
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(OutlinedButton, S.current.common_retry),
+      findFluxButton(FluxButtonVariant.outlined, S.current.common_retry),
     );
     expect(events.last.name, 'retry');
     expect(tester.takeException(), isNull);
@@ -569,7 +579,7 @@ void main() {
     scroll.jumpTo(scroll.maxScrollExtent);await tester.pumpAndSettle();
     expect(tester.getRect(find.text('行 19')).bottom, lessThan(screenHeight-34));
     data.update('footer',true);await tester.pumpAndSettle();
-    expect(tester.getRect(find.widgetWithText(FilledButton,'确认')).bottom, lessThanOrEqualTo(screenHeight-34));
+    expect(tester.getRect(findFluxButton(FluxButtonVariant.filled,'确认')).bottom, lessThanOrEqualTo(screenHeight-34));
     expect(tester.takeException(),isNull);
   });
 

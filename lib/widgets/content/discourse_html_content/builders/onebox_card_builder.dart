@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../models/topic.dart';
@@ -17,7 +18,7 @@ import '../../../../l10n/s.dart';
 /// 这是 onebox 卡片的主入口，根据检测到的类型路由到对应的专用 builder
 Widget buildOneboxCard({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   List<LinkCount>? linkCounts,
 }) {
@@ -48,7 +49,7 @@ Widget buildOneboxCard({
 /// 根据类型构建对应的 onebox
 Widget _buildByType({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   required OneboxType type,
   List<LinkCount>? linkCounts,
@@ -222,7 +223,7 @@ Widget _buildByType({
 /// 安全的默认构建（最后的回退）
 Widget _buildSafeDefault({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   List<LinkCount>? linkCounts,
 }) {

@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../models/notification.dart';
@@ -28,18 +28,18 @@ class NotificationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final selectedAccent = context.emphasis.selected;
     final unread = !notification.read;
     final backgroundColor = selected
         ? selectedAccent.withValues(alpha: 0.12)
         : unread
         ? selectedAccent.withValues(alpha: 0.055)
-        : Colors.transparent;
+        : FluxSwatches.transparent;
 
-    return Ink(
+    return ColoredBox(
       color: backgroundColor,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -83,7 +83,7 @@ class NotificationContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final secondary = colorScheme.onSurfaceVariant;
     final metaStyle = theme.textTheme.bodySmall?.copyWith(
@@ -181,7 +181,7 @@ class _ActionLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final cs = theme.colorScheme;
     final bodyMedium = theme.textTheme.bodyMedium;
     final fontSize = compact
@@ -324,7 +324,7 @@ class NotificationAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final selected = context.emphasis.selected;

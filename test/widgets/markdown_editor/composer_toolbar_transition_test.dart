@@ -1,5 +1,6 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tools_anchor.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tools_panel.dart';
@@ -20,14 +21,14 @@ Future<ComposerToolsAnchor> pumpToolbar(
   await pumpApp(
     tester,
     Builder(
-      builder: (context) => Theme(
-        data: ThemeData(brightness: brightness),
+      builder: (context) => FluxTheme(
+        data: FluxThemeData.standard(brightness: brightness),
         child: MediaQuery(
           data: MediaQuery.of(context).copyWith(
             disableAnimations: reducedMotion,
             textScaler: const TextScaler.linear(1.5),
           ),
-          child: Scaffold(
+          child: FluxScaffold(
             body: Align(
               alignment: Alignment.bottomCenter,
               child: ComposerWorkbench(
@@ -37,7 +38,7 @@ Future<ComposerToolsAnchor> pumpToolbar(
                   ComposerToolAction(
                     id: 'bold',
                     label: '粗体',
-                    icon: const Icon(Icons.format_bold),
+                    icon: const Icon(Symbols.format_bold),
                     run: () {},
                   ),
                 ], const []),
@@ -45,7 +46,7 @@ Future<ComposerToolsAnchor> pumpToolbar(
                   width: double.infinity,
                   child: ComposerCompactTools(
                     anchor: anchor,
-                    child: const Icon(Icons.format_bold),
+                    child: const Icon(Symbols.format_bold),
                   ),
                 ),
               ),
@@ -63,24 +64,25 @@ Future<ComposerToolsAnchor> pumpToolbar(
 void main() {
   for (final brightness in Brightness.values) {
     for (final size in [const Size(375, 760), const Size(760, 375)]) {
-      testWidgets('玻璃与按钮随展开进度变化，反向不中断 $brightness $size', (tester) async {
+      testWidgets('背景模糊与按钮随展开进度变化，反向不中断 $brightness $size', (tester) async {
         final anchor = await pumpToolbar(
           tester,
           brightness: brightness,
           size: size,
         );
-        final surface = find.byType(GlassSurface);
-        final originalState = tester.state(surface);
-        GlassRecipe recipe() => tester.widget<GlassSurface>(surface).recipe;
+        final surface = find.byType(FluxBlurSurface);
+        final originalElement = tester.element(surface);
+        FluxBlurRecipe recipe() =>
+            tester.widget<FluxBlurSurface>(surface).recipe;
         double compactOpacity() => tester
             .widget<Opacity>(
               find.byKey(const ValueKey('composer-compact-visibility')),
             )
             .opacity;
-        expect(recipe(), same(GlassRecipe.toolbar));
+        expect(recipe(), same(FluxBlurRecipe.toolbar));
         await tester.tap(find.byKey(const ValueKey('composer-tools-handle')));
         await tester.pump();
-        expect(recipe(), same(GlassRecipe.toolbar), reason: '展开通知不能立即切换材质');
+        expect(recipe(), same(FluxBlurRecipe.toolbar), reason: '展开通知不能立即切换材质');
         expect(compactOpacity(), 1, reason: '按钮从原位置淡出，首帧不消失');
         await tester.pump(const Duration(milliseconds: 16));
         expect(compactOpacity(), inExclusiveRange(0, 1));
@@ -89,8 +91,8 @@ void main() {
         expect(
           partial.tintAlphaFor(brightness == Brightness.dark),
           inExclusiveRange(
-            GlassRecipe.toolbar.tintAlphaFor(brightness == Brightness.dark),
-            GlassRecipe.sheet.tintAlphaFor(brightness == Brightness.dark),
+            FluxBlurRecipe.toolbar.tintAlphaFor(brightness == Brightness.dark),
+            FluxBlurRecipe.sheet.tintAlphaFor(brightness == Brightness.dark),
           ),
         );
         anchor.collapse();
@@ -109,19 +111,23 @@ void main() {
           expect(recipe().blurSigmaPx, greaterThanOrEqualTo(previous));
           previous = recipe().blurSigmaPx;
         }
-        expect(recipe(), same(GlassRecipe.sheet));
+        expect(recipe(), same(FluxBlurRecipe.sheet));
         expect(compactOpacity(), 0);
         anchor.collapse();
         await tester.pump();
-        expect(recipe(), same(GlassRecipe.sheet), reason: '收起首帧同样保持材质');
+        expect(recipe(), same(FluxBlurRecipe.sheet), reason: '收起首帧同样保持材质');
         for (var frame = 0; frame < 14; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
           expect(recipe().blurSigmaPx, lessThanOrEqualTo(previous));
           previous = recipe().blurSigmaPx;
         }
-        expect(recipe(), same(GlassRecipe.toolbar));
+        expect(recipe(), same(FluxBlurRecipe.toolbar));
         expect(compactOpacity(), 1);
-        expect(tester.state(surface), same(originalState), reason: '复用单一玻璃表面');
+        expect(
+          tester.element(surface),
+          same(originalElement),
+          reason: '复用单一模糊表面',
+        );
         expect(anchor.presenting, isFalse);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -139,14 +145,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('composer-tools-handle')));
       await tester.pump();
       expect(
-        tester.widget<GlassSurface>(find.byType(GlassSurface)).recipe,
-        same(GlassRecipe.sheet),
+        tester.widget<FluxBlurSurface>(find.byType(FluxBlurSurface)).recipe,
+        same(FluxBlurRecipe.sheet),
       );
       anchor.collapse();
       await tester.pump();
       expect(
-        tester.widget<GlassSurface>(find.byType(GlassSurface)).recipe,
-        same(GlassRecipe.toolbar),
+        tester.widget<FluxBlurSurface>(find.byType(FluxBlurSurface)).recipe,
+        same(FluxBlurRecipe.toolbar),
       );
       expect(anchor.presenting, isFalse);
       expect(anchor.animation, isNull);

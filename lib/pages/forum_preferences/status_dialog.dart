@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user.dart';
@@ -97,7 +97,7 @@ class _StatusDialogState extends State<StatusDialog> {
     FocusScope.of(context).unfocus();
     final selected = await showAppDialog<String>(
       context: context,
-      builder: (dialogContext) => Dialog(
+      builder: (dialogContext) => FluxDialog(
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           width: 400,
@@ -139,20 +139,17 @@ class _StatusDialogState extends State<StatusDialog> {
     if (expiry == -2) {
       final now = DateTime.now();
       final initial = _customExpiry ?? now.add(const Duration(hours: 1));
-      final day = await showAppDialog<DateTime>(
+      final day = await showAppDatePicker(
         context: context,
-        builder: (_) => DatePickerDialog(
-          initialDate: initial.isBefore(now) ? now : initial,
-          firstDate: now,
-          lastDate: DateTime(now.year + 10),
-          initialEntryMode: DatePickerEntryMode.calendarOnly,
-        ),
+        initialDate: initial.isBefore(now) ? now : initial,
+        firstDate: now,
+        lastDate: DateTime(now.year + 10),
+        allowInput: false,
       );
       if (day == null || !mounted) return;
-      final time = await showAppDialog<TimeOfDay>(
+      final time = await showAppTimePicker(
         context: context,
-        builder: (_) =>
-            TimePickerDialog(initialTime: TimeOfDay.fromDateTime(initial)),
+        initialTime: FluxTime.fromDateTime(initial),
       );
       if (time == null || !mounted) return;
       final end = DateTime(
@@ -226,7 +223,7 @@ class _StatusDialogState extends State<StatusDialog> {
     };
     return PopScope(
       canPop: !_saving,
-      child: AlertDialog(
+      child: FluxAlertDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
         actionsPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -255,7 +252,9 @@ class _StatusDialogState extends State<StatusDialog> {
                             children: [
                               Text(
                                 widget.user!.name ?? widget.user!.username,
-                                style: Theme.of(context).textTheme.titleMedium,
+                                style: FluxTheme.of(context)
+                                    .textTheme
+                                    .titleMedium,
                               ),
                               const SizedBox(height: 6),
                               Row(
@@ -280,15 +279,15 @@ class _StatusDialogState extends State<StatusDialog> {
                     ),
                     const SizedBox(height: 24),
                   ],
-                  TextField(
+                  FluxTextField(
                     controller: _description,
                     maxLength: 100,
                     minLines: 1,
                     maxLines: 3,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       hintText: l.forumPrefs_statusPrompt,
-                      prefixIcon: IconButton(
-                        tooltip: l.forumPrefs_statusEmoji,
+                      prefixIcon: FluxIconButton(
+                        label: l.forumPrefs_statusEmoji,
                         onPressed: _pickEmoji,
                         icon: PreferenceStatusEmoji(_emoji),
                       ),
@@ -301,7 +300,7 @@ class _StatusDialogState extends State<StatusDialog> {
                     runSpacing: 4,
                     children: [
                       for (final preset in presets.entries)
-                        ActionChip(
+                        FluxActionChip(
                           avatar: PreferenceStatusEmoji(preset.key, size: 20),
                           label: Text(preset.value),
                           onPressed: () => setState(() {
@@ -313,9 +312,9 @@ class _StatusDialogState extends State<StatusDialog> {
                     ],
                   ),
                   const SizedBox(height: 20),
-                  SegmentedCardGroup(
+                  FluxListGroup(
                     children: [
-                      ListTile(
+                      FluxListRow(
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: 12,
                         ),
@@ -336,7 +335,7 @@ class _StatusDialogState extends State<StatusDialog> {
                       child: Text(
                         _error!,
                         style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                          color: FluxTheme.of(context).colorScheme.error,
                         ),
                       ),
                     ),
@@ -346,22 +345,26 @@ class _StatusDialogState extends State<StatusDialog> {
           ),
         ),
         actions: [
-          if (widget.status.isNotEmpty)
-            TextButton(
-              onPressed: _saving ? null : () => _save(clear: true),
-              child: Text(l.common_remove),
-            ),
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-            child: Text(l.common_cancel),
-          ),
-          FilledButton(
+          FluxButton(
             onPressed: _saving || _description.text.trim().isEmpty
                 ? null
                 : _save,
             child: _saving
-                ? const LoadingSpinner(size: 20)
+                ? const FluxSpinner(size: 20)
                 : Text(l.common_save),
+          ),
+          if (widget.status.isNotEmpty)
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: _saving ? null : () => _save(clear: true),
+              child: Text(l.common_remove),
+            ),
+          FluxDialogAction.cancel(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+              child: Text(l.common_cancel),
+            ),
           ),
         ],
       ),

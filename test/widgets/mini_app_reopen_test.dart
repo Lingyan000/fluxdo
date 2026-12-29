@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -21,9 +22,8 @@ import 'package:fluxdo/modules/mini_apps/mini_app_engine.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runner_page.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runtime_surface.dart';
-import 'package:fluxdo/modules/mini_apps/mini_app_modal_blur.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_floating_controls.dart';
-import 'package:fluxdo/modules/mini_apps/mini_app_glass_backdrop.dart';
+import 'package:fluxdo/modules/mini_apps/mini_app_backdrop.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_tab_session.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_providers.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_embed_card.dart';
@@ -31,7 +31,6 @@ import 'package:fluxdo/services/browser_tabs.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/navigation/browser_dock_observer.dart';
 import 'package:fluxdo/widgets/browser/browser_dock_host.dart';
-import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/navigation/app_route_observer.dart';
@@ -143,6 +142,7 @@ class _Controller extends CfTestController {
   int? pixelWidth;
   Rect? pixelRegion;
   int captures = 0;
+  final captureRegions = <Rect?>[];
   int pauses = 0, resumes = 0;
   Completer<void>? pauseGate, hostSuspendGate;
   bool nativeSuspended = false, hostSuspended = false;
@@ -160,6 +160,7 @@ class _Controller extends CfTestController {
     ScreenshotConfiguration? screenshotConfiguration,
   }) async {
     captures++;
+    captureRegions.add(screenshotConfiguration?.rect);
     return null;
   }
 
@@ -170,6 +171,7 @@ class _Controller extends CfTestController {
     bool unobscured = false,
   }) async {
     captures++;
+    captureRegions.add(region);
     pixelWidth = width;
     pixelRegion = region;
     return screenshotGate == null ? screenshot : await screenshotGate!.future;
@@ -417,9 +419,9 @@ void main() {
             currentUserProvider.overrideWith(_Me.new),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
+              builder: (_, child) => child!,
               navigatorObservers: [appRouteObserver],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: MiniAppRunnerPage(details: configuredDetails),
             ),
@@ -433,7 +435,8 @@ void main() {
       final callbacks = controller.viewParams;
       expect(
         callbacks.initialUserScripts.any(
-          (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
+          (script) =>
+              script.source.contains('assets/polyfill/compat-polyfill.js'),
         ),
         engine == MiniAppEngine.web,
       );
@@ -654,9 +657,9 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
+            builder: (_, child) => child!,
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const MiniAppRunnerPage(details: details),
           ),
@@ -769,7 +772,7 @@ void main() {
             browserTabsProvider.overrideWithValue(tabs),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: nav,
               navigatorObservers: [
                 observer,
@@ -785,7 +788,7 @@ void main() {
                   session as MiniAppTabSession,
                 ),
               ),
-              home: Scaffold(
+              home: FluxScaffold(
                 body: MiniAppEmbedCard(url: '${details.embedUrl}&room=42'),
               ),
             ),
@@ -958,8 +961,8 @@ void main() {
 
         // 普通页面覆盖与系统后台状态叠加，pop 不能恢复仍在后台的实例。
         original.hostSuspendGate = Completer<void>();
-        final route = MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('覆盖小程序的页面')),
+        final route = InteractionPageRoute<void>(
+          builder: (_) => const FluxScaffold(body: Text('覆盖小程序的页面')),
         );
         unawaited(nav.currentState!.push(route));
         await tester.pumpAndSettle();
@@ -1149,7 +1152,7 @@ void main() {
     });
   }
 
-  testWidgets('Android 菜单立即打开，慢帧启用统一模糊；开关关闭不取帧且不重建网页', (tester) async {
+  testWidgets('Android 菜单在旧模糊偏好开启时也不截图，键盘收起和网页刷新不重建视图', (tester) async {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1171,9 +1174,8 @@ void main() {
     });
     final prefs = await SharedPreferences.getInstance();
     final nav = GlobalKey<NavigatorState>();
-    final preview = GlobalKey();
     await tester.runAsync(() async {
-      final folder = await Directory.systemTemp.createTemp('mini-app-blur-');
+      final folder = await Directory.systemTemp.createTemp('mini-app-overlay-');
       await platform.initialize(cookieDirectory: folder.path);
       await WebViewCookiePriming.instance.prime(details.embedUrl);
     });
@@ -1184,11 +1186,9 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: nav,
-            builder: (_, child) => RepaintBoundary(key: preview, child: child!),
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const MiniAppRunnerPage(details: details),
           ),
@@ -1200,158 +1200,57 @@ void main() {
     final controller = platform.current;
     controller.ready = true;
     await tester.pump(const Duration(milliseconds: 260));
-    final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawColor(Colors.green, ui.BlendMode.src);
-    final picture = recorder.endRecording();
-    controller.screenshot = await tester.runAsync(() async {
-      final image = await picture.toImage(40, 80);
-      final data = await image.toByteData();
-      image.dispose();
-      picture.dispose();
-      return (width: 40, height: 80, rgba: data!.buffer.asUint8List());
-    });
-    final frame = find.descendant(
-      of: find.byType(MiniAppModalFrame),
-      matching: find.byType(RawImage),
-    );
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     await tester.pumpAndSettle();
     final keyboardSize = tester.getSize(find.byType(WebView));
-    controller.screenshotGate = Completer<WebViewPixels?>();
-    // 在真实异步区发起解码链，但保持截图挂起，避免用等待时长模拟成功。
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
-    });
-    await tester.pumpAndSettle();
-    expect(find.text(t.miniApp_info), findsOneWidget, reason: '截图未到菜单已可操作');
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(frame, findsNothing);
-    expect(find.byType(BackdropFilter), findsNothing, reason: '不能仅模糊顶栏');
-    // 开菜单后键盘收起，首帧仍是旧尺寸。重试必须取新的尺寸，而非永久拒绝。
-    tester.view.viewInsets = const FakeViewPadding();
-    await tester.pumpAndSettle();
-    final blur = tester
-        .widget<MiniAppModalFrame>(find.byType(MiniAppModalFrame))
-        .blur;
-    controller.screenshotGate!.complete(controller.screenshot);
-    // 退避计时器走测试时钟，图像解码走真实异步区，同时推进到有效帧到达。
-    for (var i = 0; i < 20 && !blur.value; i++) {
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    await tester.pumpAndSettle();
-    expect(frame, findsOneWidget);
-    expect(
-      find.byType(BackdropFilter),
-      findsNothing,
-      reason: '原生页面的合成图直接用 ImageFiltered，公共弹层不能再拆层取背景',
-    );
-    expect(
-      find.descendant(
-        of: find.byType(MiniAppModalFrame),
-        matching: find.byType(ImageFiltered),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getSize(frame),
-      const Size(390, 844),
-      reason: '模糊底图必须覆盖顶栏和正文，不能只在 WebView 内拼接',
-    );
-    await tester.runAsync(() async {
-      final boundary =
-          preview.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final shot = await boundary.toImage();
-      final pixels = await shot.toByteData(format: ui.ImageByteFormat.rawRgba);
-      // 顶栏底部 y=56 两侧必须连续，避免平台视图边界形成硬接缝。
-      int channel(int y, int c) =>
-          pixels!.getUint8((y * shot.width + 200) * 4 + c);
-      for (var y = 52; y < 61; y++) {
-        for (var c = 0; c < 3; c++) {
-          expect((channel(y, c) - channel(y - 1, c)).abs(), lessThan(15));
-        }
-      }
-      const directory = String.fromEnvironment('MINI_APP_PREVIEW_DIR');
-      if (directory.isNotEmpty) {
-        await Directory(directory).create(recursive: true);
-        final png = await shot.toByteData(format: ui.ImageByteFormat.png);
-        await File('$directory/modal-continuous.png')
-            .writeAsBytes(png!.buffer.asUint8List());
-      }
-      shot.dispose();
-    });
-    expect(controller.captures, 2, reason: '丢弃键盘收起前的画面，重新取得有效帧');
-    expect(controller.pixelRegion, isNull, reason: '弹窗读取完整视口');
-    expect(controller.pixelWidth, lessThanOrEqualTo(360));
-    final beforeReload = tester.widget<RawImage>(frame).image!;
-    controller.screenshotGate = Completer<WebViewPixels?>();
-    controller.viewParams.onLoadStart!(controller, Uri.parse(controller.url));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(blur.value, isTrue, reason: '弹层期间网页重新加载，也保留当前模糊');
-    expect(tester.widget<RawImage>(frame).image, same(beforeReload));
-    controller.screenshotGate!.complete(controller.screenshot);
-    for (var i = 0; i < 20 && identical(blur.image, beforeReload); i++) {
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    await tester.pump();
-    expect(controller.captures, 3);
-    expect(blur.image, isNot(same(beforeReload)));
-    expect(beforeReload.debugDisposed, isTrue);
-    final captured = tester.widget<RawImage>(frame).image!;
-    nav.currentState!.pop();
+    final captures = controller.captures;
+    final menu = find.byKey(const ValueKey('mini-app-menu-button'));
+    await tester.tap(menu);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(frame, findsOneWidget, reason: '退场中仍使用同一画面');
+    expect(find.byType(BackdropFilter), findsNothing);
     await tester.pumpAndSettle();
-    // 截图解码在真实异步区执行，弹层完成后也要排空该区的 continuation。
-    await tester.runAsync(() async => Future<void>.delayed(Duration.zero));
-    await tester.pump();
-    expect(frame, findsNothing);
-    expect(captured.debugDisposed, isTrue);
+    expect(find.text(t.miniApp_info), findsOneWidget);
+    expect(find.byType(AnimatedModalBarrier), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
     expect(
       tester.getSize(find.byType(WebView)).height,
       keyboardSize.height + 200,
     );
-    expect(platform.views, hasLength(1));
-    await ProviderScope.containerOf(
-      tester.element(find.byType(MiniAppRunnerPage)),
-    ).read(preferencesProvider.notifier).setDialogBlur(false);
-    await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
-    await tester.pumpAndSettle();
-    expect(controller.captures, 3, reason: '关闭模糊完全跳过取帧');
+
+    controller.viewParams.onLoadStart!(controller, Uri.parse(controller.url));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(t.miniApp_info), findsOneWidget);
     expect(find.byType(BackdropFilter), findsNothing);
+    expect(controller.captures, captures, reason: '键盘和网页变化不应触发弹窗截图');
+
     nav.currentState!.pop();
     await tester.pumpAndSettle();
-    await ProviderScope.containerOf(
-      tester.element(find.byType(MiniAppRunnerPage)),
-    ).read(preferencesProvider.notifier).setDialogBlur(true);
-    controller.screenshotGate = null;
-    controller.screenshot = null;
-    await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
+    // 两次菜单之间，网页恢复可见时允许顶栏和底栏恢复局部取色。
+    final beforeReopen = controller.captures;
+    await tester.tap(menu);
     await tester.pumpAndSettle();
-    for (var i = 0; i < 24; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    expect(controller.captures, greaterThanOrEqualTo(6), reason: '空帧持续退避重试');
+    await tester.pump(const Duration(seconds: 2));
     expect(find.text(t.miniApp_info), findsOneWidget);
-    expect(find.byType(BackdropFilter), findsNothing, reason: '失败后不独自模糊工具栏');
-    expect(frame, findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(controller.captures, beforeReopen, reason: '重复打开不应发起截图或重试');
+    for (final region in controller.captureRegions.skip(captures)) {
+      expect(region, isNotNull, reason: '页面恢复时也不应请求整页截图');
+      expect(region!.height, lessThan(keyboardSize.height));
+    }
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(platform.views, hasLength(1));
+    expect(platform.current, same(controller));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('Android 全屏玻璃只读控件覆盖区域，收回后改用低频取色', (tester) async {
+  testWidgets('Android 全屏模糊只读控件覆盖区域，收回后改用低频取色', (tester) async {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -1379,7 +1278,10 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(home: const MiniAppRunnerPage(details: details)),
+          child: AppWindow(
+            builder: (_, child) => child!,
+            home: const MiniAppRunnerPage(details: details),
+          ),
         ),
       ),
     );
@@ -1389,7 +1291,7 @@ void main() {
     controller.ready = true;
     await tester.pump(const Duration(milliseconds: 260));
     final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawColor(Colors.green, ui.BlendMode.src);
+    ui.Canvas(recorder).drawColor(FluxSwatches.green, ui.BlendMode.src);
     final picture = recorder.endRecording();
     controller.screenshot = await tester.runAsync(() async {
       final image = await picture.toImage(40, 20);
@@ -1403,13 +1305,13 @@ void main() {
     final dock = tester.widget<MiniAppFullscreenDock>(
       find.byType(MiniAppFullscreenDock),
     );
-    MiniAppGlassFrame? patch;
+    SurfaceFrame? patch;
     for (var i = 0; i < 10 && patch == null; i++) {
       await tester.pump(const Duration(milliseconds: 150));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-      patch = await tester.runAsync<MiniAppGlassFrame?>(
+      patch = await tester.runAsync<SurfaceFrame?>(
         () => dock.captureBackdrop!(const Rect.fromLTWH(250, 200, 180, 80)),
       );
     }
@@ -1431,18 +1333,15 @@ void main() {
       reason: '原生圆弧点击展开不能等网页滚动的 500ms 空闲计时',
     );
     await tester.pumpAndSettle();
-    expect(find.byType(MiniAppGlassBackdrop), findsOneWidget);
+    expect(find.byType(MiniAppBackdrop), findsOneWidget);
     expect(
       find.byKey(const ValueKey('mini-app-fullscreen-exit')),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: find.byType(MiniAppModalFrame),
-        matching: find.byType(RawImage),
-      ),
-      findsNothing,
-    );
+    final viewSize = tester.getSize(find.byType(MiniAppRunnerPage));
+    for (final image in find.byType(RawImage).evaluate()) {
+      expect(image.size, isNot(viewSize), reason: '局部模糊不能覆盖整个页面');
+    }
     final captureCount = controller.captures;
     await tester.pump(const Duration(milliseconds: 400));
     expect(controller.captures, captureCount);
@@ -1450,9 +1349,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<MiniAppGlassBackdrop>(find.byType(MiniAppGlassBackdrop))
+          .widget<MiniAppBackdrop>(find.byType(MiniAppBackdrop))
           .mode,
-      MiniAppGlassMode.colorOnly,
+      MiniAppBackdropMode.colorOnly,
     );
     controller.screenshotGate!.complete(null);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1502,9 +1401,9 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
+            builder: (_, child) => child!,
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: MiniAppRunnerPage(details: lightDetails),
           ),
@@ -1520,7 +1419,8 @@ void main() {
     final first = platform.current;
     bool hasForumScript(_Controller controller) =>
         controller.viewParams.initialUserScripts.any(
-          (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
+          (script) =>
+              script.source.contains('assets/polyfill/compat-polyfill.js'),
         );
     expect(hasForumScript(first), isFalse);
     // 保持旧快照等待，验证新文档不被旧轮询阻塞。
@@ -1600,12 +1500,12 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
+            builder: (_, child) => child!,
             navigatorKey: nav,
             navigatorObservers: [appRouteObserver],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: const Scaffold(),
+            home: const FluxScaffold(),
           ),
         ),
       ),
@@ -1613,7 +1513,7 @@ void main() {
     Future<void> open(MiniAppDetails app) async {
       unawaited(
         nav.currentState!.push(
-          MaterialPageRoute<void>(
+          InteractionPageRoute<void>(
             builder: (_) => MiniAppRunnerPage(
               details: app,
               initialEngine: MiniAppEngine.web,

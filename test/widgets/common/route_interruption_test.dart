@@ -1,6 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/dialog_utils.dart';
@@ -19,12 +19,12 @@ void main() {
     final scroll = ScrollController(initialScrollOffset: 400);
     addTearDown(scroll.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: nav,
         navigatorObservers: [RouteInteractionObserver()],
         scrollBehavior: const DesktopScrollInteractionBehavior(),
-        theme: ThemeData(
-          pageTransitionsTheme: const PageTransitionsTheme(
+        theme: FluxThemeData.standard(
+          extensions: [const AppRouteTransitions(
             builders: {
               TargetPlatform.android: InterruptiblePageTransitionsBuilder(
                 FullscreenSwipeBackTransitionsBuilder(
@@ -33,13 +33,13 @@ void main() {
               ),
               TargetPlatform.iOS: InterruptiblePageTransitionsBuilder(
                 FullscreenSwipeBackTransitionsBuilder(
-                  CupertinoPageTransitionsBuilder(),
+                  AppPageTransitionsBuilder(),
                 ),
               ),
             },
-          ),
+          )],
         ),
-        home: Scaffold(
+        home: FluxScaffold(
           body: ListView.builder(
             controller: scroll,
             itemCount: 100,
@@ -91,17 +91,15 @@ void main() {
           case 'dialog':
             showAppDialog<void>(
               context: context,
-              blur: false,
-              builder: (_) => const Dialog(
+              builder: (_) => const FluxDialog(
                 child: SizedBox(height: 160, child: Text('overlay')),
               ),
             );
           case 'general':
             showAppGeneralDialog<void>(
               context: context,
-              blur: false,
               pageBuilder: (_, _, _) => const Center(
-                child: Material(
+                child: FluxSurface(
                   child: SizedBox(
                     width: 300,
                     height: 160,
@@ -113,22 +111,21 @@ void main() {
           case 'sheet':
             showAppBottomSheet<void>(
               context: context,
-              blur: false,
               builder: (_) =>
                   const SizedBox(height: 220, child: Text('overlay')),
             );
           case 'material':
             showInteractionDialog<void>(
               context: context,
-              builder: (_) => const Dialog(
+              builder: (_) => const FluxDialog(
                 child: SizedBox(height: 160, child: Text('overlay')),
               ),
             );
           case 'menu':
-            showSwipeDismissibleMenu<int>(
+            showFluxMenu<int>(
               context: context,
               position: const RelativeRect.fromLTRB(350, 250, 200, 200),
-              items: const [PopupMenuItem(value: 1, child: Text('overlay'))],
+              items: const [FluxMenuItem(value: 1, child: Text('overlay'))],
             );
         }
         await tester.pumpAndSettle();
@@ -158,7 +155,7 @@ void main() {
     final (nav, scroll) = await home(tester);
     void open() => showInteractionDialog<void>(
       context: nav.currentState!.overlay!.context,
-      builder: (_) => const Dialog(child: Text('overlay')),
+      builder: (_) => const FluxDialog(child: Text('overlay')),
     );
     open();
     await tester.pumpAndSettle();
@@ -176,7 +173,7 @@ void main() {
       context: nav.currentState!.overlay!.context,
       builder: (context) {
         route = ModalRoute.of(context)!;
-        return const Dialog(child: Text('overlay'));
+        return const FluxDialog(child: Text('overlay'));
       },
     );
     await tester.pumpAndSettle();
@@ -191,7 +188,7 @@ void main() {
     final (nav, scroll) = await home(tester);
     void open(String name) => showInteractionDialog<void>(
       context: nav.currentState!.overlay!.context,
-      builder: (_) => Dialog(child: Text(name)),
+      builder: (_) => FluxDialog(child: Text(name)),
     );
     open('lower');
     await tester.pumpAndSettle();
@@ -210,14 +207,14 @@ void main() {
     final page = InteractionPageRoute<void>(
       builder: (_) => GestureDetector(
         onTap: () => taps++,
-        child: const ColoredBox(color: Colors.blue),
+        child: const ColoredBox(color: FluxSwatches.blue),
       ),
     );
     nav.currentState!.push(page);
     await tester.pumpAndSettle();
     showInteractionDialog<void>(
       context: nav.currentState!.overlay!.context,
-      builder: (_) => const Dialog(child: Text('overlay')),
+      builder: (_) => const FluxDialog(child: Text('overlay')),
     );
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(50, 200));
@@ -234,7 +231,7 @@ void main() {
       addTearDown(scroll.dispose);
       nav.currentState!.push(
         InteractionPageRoute<void>(
-          builder: (_) => Scaffold(
+          builder: (_) => FluxScaffold(
             body: IgnorePointer(
               ignoring: ignore,
               child: ListView.builder(
@@ -269,12 +266,12 @@ void main() {
     final scroll = ScrollController(initialScrollOffset: 400);
     addTearDown(scroll.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Navigator(
           key: inner,
           observers: [RouteInteractionObserver()],
           onGenerateRoute: (_) => InteractionPageRoute<void>(
-            builder: (_) => Scaffold(
+            builder: (_) => FluxScaffold(
               body: ListView.builder(
                 controller: scroll,
                 itemExtent: 60,
@@ -290,7 +287,7 @@ void main() {
     showInteractionDialog<void>(
       context: inner.currentState!.overlay!.context,
       useRootNavigator: false,
-      builder: (_) => const Dialog(child: Text('overlay')),
+      builder: (_) => const FluxDialog(child: Text('overlay')),
     );
     await tester.pumpAndSettle();
     inner.currentState!.pop();
@@ -305,7 +302,7 @@ void main() {
       final scroll = ScrollController(initialScrollOffset: 400);
       addTearDown(scroll.dispose);
       final route = InteractionPageRoute<void>(
-        builder: (_) => Scaffold(
+        builder: (_) => FluxScaffold(
           body: ListView.builder(
             controller: scroll,
             itemCount: 100,
@@ -339,7 +336,7 @@ void main() {
   for (final custom in [false, true]) {
     testWidgets('普通页面 pop 首次布局后底层可滚动 custom=$custom', (tester) async {
       final (nav, scroll) = await home(tester);
-      final page = const Scaffold(body: Text('detail'));
+      final page = const FluxScaffold(body: Text('detail'));
       final route = custom
           ? InteractionPageRouteBuilder<void>(
               pageBuilder: (_, _, _) => page,
@@ -366,7 +363,7 @@ void main() {
       final detail = ScrollController(initialScrollOffset: 400);
       addTearDown(detail.dispose);
       final route = InteractionPageRoute<void>(
-        builder: (_) => Scaffold(
+        builder: (_) => FluxScaffold(
           body: ListView.builder(
             controller: detail,
             itemCount: 100,

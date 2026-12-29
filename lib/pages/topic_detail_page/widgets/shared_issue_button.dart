@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
@@ -97,18 +98,18 @@ class _SharedIssueButtonState extends ConsumerState<SharedIssueButton> {
       return const SizedBox.shrink();
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // canCreateSharedIssue 为 false 时多半是 OP 自己；此时只展示，不可点
     final bool disabled = !widget.topic.canCreateSharedIssue;
     final String tooltip = disabled
         ? S.current.sharedIssue_authorTitle
         : S.current.sharedIssue_title;
 
-    final button = Material(
-      color: Colors.transparent,
-      child: InkWell(
+    final button = FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: (disabled || _isLoading) ? null : _handleTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(24),
         ),
         child: AnimatedContainer(
@@ -144,13 +145,12 @@ class _SharedIssueButtonState extends ConsumerState<SharedIssueButton> {
                 SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(
+                  child: FluxCircularProgress(
+                    size: 36,
                     strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      _userMarked
+                    color: _userMarked
                           ? theme.colorScheme.onPrimary
                           : theme.colorScheme.primary,
-                    ),
                   ),
                 )
               else
@@ -210,7 +210,7 @@ class _SharedIssueButtonState extends ConsumerState<SharedIssueButton> {
 
     return Opacity(
       opacity: disabled ? 0.7 : 1.0,
-      child: Tooltip(message: tooltip, child: button),
+      child: FluxTooltip(message: tooltip, child: button),
     );
   }
 }

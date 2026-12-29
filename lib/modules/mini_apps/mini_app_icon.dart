@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../widgets/content/discourse_image.dart';
@@ -10,7 +11,7 @@ class MiniAppIcon extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     // A stable monogram makes missing artwork distinguishable in the launcher.
     final palette =
         app.id.codeUnits.fold<int>(0, (sum, unit) => sum + unit) % 3;

@@ -1,8 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../services/toast_service.dart';
@@ -36,73 +35,85 @@ class _CardLayoutState extends ConsumerState<MetaverseCardLayoutPage> {
     final installed = {
       for (final p in ref.watch(metaversePluginsProvider)) p.id: p,
     };
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.metaverse_arrangeCards)),
-      body: layout.isEmpty
-          ? AppEmptyState(
-              icon: AppIcon(AppIcons.plugin),
-              title: context.l10n.metaverse_marketEmpty,
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(context.l10n.metaverse_arrangeCards)),
+      scrollBody: (topInset) => layout.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: FluxEmptyState(
+                icon: AppIcon(AppIcons.plugin),
+                title: context.l10n.metaverse_marketEmpty,
+              ),
             )
-          : ReorderableListView.builder(
-              padding: const EdgeInsets.all(16),
-              buildDefaultDragHandles: false,
-              header: Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Text(context.l10n.metaverse_cardLayoutNote),
-              ),
-              itemCount: layout.length,
-              onReorderItem: (oldIndex, newIndex) => save(
-                () => ref
-                    .read(metaverseCardLayoutProvider.notifier)
-                    .reorder(oldIndex, newIndex),
-              ),
-              itemBuilder: (context, index) {
-                final item = layout[index], plugin = installed[item.id]!;
-                return SegmentedCardItem(
-                  key: ValueKey(item.id),
-                  index: index,
-                  count: layout.length,
-                  gap: 3,
-                  color: PageBackgroundScope.contentColor(
-                    context,
-                    Theme.of(context).colorScheme.surfaceContainerLow,
+          : CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
+                  sliver: SliverToBoxAdapter(
+                    child: Text(context.l10n.metaverse_cardLayoutNote),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: M3eSwitchListTile(
-                          title: Text(
-                            plugin.manifest.localizedName(
-                              context.l10n.localeName,
-                            ),
-                          ),
-                          value: item.visible,
-                          onChanged: busy
-                              ? null
-                              : (value) => save(
-                                  () => ref
-                                      .read(
-                                        metaverseCardLayoutProvider.notifier,
-                                      )
-                                      .setVisible(item.id, value),
-                                ),
-                        ),
-                      ),
-                      ReorderableDragStartListener(
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  sliver: SliverReorderableList(
+                    itemCount: layout.length,
+                    onReorderItem: (oldIndex, newIndex) => save(
+                      () => ref
+                          .read(metaverseCardLayoutProvider.notifier)
+                          .reorder(oldIndex, newIndex),
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = layout[index], plugin = installed[item.id]!;
+                      return FluxListItem(
+                        key: ValueKey(item.id),
                         index: index,
-                        enabled: !busy,
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: AppIcon(
-                            AppIcons.grabBar,
-                            semanticLabel: context.l10n.metaverse_arrangeCards,
-                          ),
+                        count: layout.length,
+                        gap: 3,
+                        color: PageBackgroundScope.contentColor(
+                          context,
+                          FluxTheme.of(context).colorScheme.surfaceContainerLow,
                         ),
-                      ),
-                    ],
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: FluxSwitchRow(
+                                title: Text(
+                                  plugin.manifest.localizedName(
+                                    context.l10n.localeName,
+                                  ),
+                                ),
+                                value: item.visible,
+                                onChanged: busy
+                                    ? null
+                                    : (value) => save(
+                                        () => ref
+                                            .read(
+                                              metaverseCardLayoutProvider
+                                                  .notifier,
+                                            )
+                                            .setVisible(item.id, value),
+                                      ),
+                              ),
+                            ),
+                            ReorderableDragStartListener(
+                              index: index,
+                              enabled: !busy,
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: AppIcon(
+                                  AppIcons.grabBar,
+                                  semanticLabel:
+                                      context.l10n.metaverse_arrangeCards,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+              ],
             ),
     );
   }

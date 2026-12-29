@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../utils/time_utils.dart';
@@ -44,7 +45,7 @@ class TopicScrubIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final accent = context.emphasis.selected;
     final screen = MediaQuery.sizeOf(context);
@@ -149,8 +150,8 @@ class TopicScrubIndicator extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: SizedBox(
                       width: infoWidth,
-                      child: Material(
-                        type: MaterialType.transparency,
+                      child: FluxSurface(
+                        kind: FluxSurfaceKind.clear,
                         child: _buildReadout(
                           context,
                           theme,
@@ -207,7 +208,7 @@ class TopicScrubIndicator extends StatelessWidget {
 
   Widget _buildReadout(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     Color accent,
     bool reduceMotion,
   ) {
@@ -345,7 +346,7 @@ class TopicScrubIndicator extends StatelessWidget {
     Color accent,
     bool reduceMotion,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final label = switch (tracker.scale) {
       TopicScrubScale.whole => l10n.topic_scrubWhole,

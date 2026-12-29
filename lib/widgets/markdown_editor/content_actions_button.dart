@@ -18,7 +18,8 @@ import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../../l10n/s.dart';
 import '../common/radial_long_press_menu.dart';
@@ -69,7 +70,7 @@ class ContentActionsButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
@@ -78,7 +79,7 @@ class ContentActionsButton extends StatelessWidget {
         return RadialLongPressMenu(
           itemsBuilder: () => _buildItems(context),
           onTap: () => _showTapMenu(context),
-          child: Tooltip(
+          child: FluxTooltip(
             message: S.current.toolbar_contentActions,
             child: SizedBox(
               width: width,
@@ -150,7 +151,7 @@ class ContentActionsButton extends StatelessWidget {
     if (items.isEmpty) return;
 
     final width = composerActionMenuWidth(context);
-    final labelStyle = Theme.of(context).textTheme.labelLarge!
+    final labelStyle = FluxTheme.of(context).textTheme.labelLarge!
         .copyWith(height: 1.25);
     var rowHeight = 76.0;
     for (final item in items) {
@@ -184,7 +185,7 @@ class ContentActionsButton extends StatelessWidget {
   }
 }
 
-class _ContentActionsGridEntry extends PopupMenuEntry<int> {
+class _ContentActionsGridEntry extends FluxMenuEntry<int> {
   const _ContentActionsGridEntry({
     required this.width,
     required this.rowHeight,
@@ -220,7 +221,7 @@ class _ContentActionsGridEntryState extends State<_ContentActionsGridEntry> {
           listenable: widget.listenable,
           builder: (context, _) {
             final items = widget.itemsBuilder();
-            final colors = Theme.of(context).colorScheme;
+            final colors = FluxTheme.of(context).colorScheme;
             return Column(
               children: [
                 for (var row = 0; row < 2; row++)
@@ -232,7 +233,8 @@ class _ContentActionsGridEntryState extends State<_ContentActionsGridEntry> {
                           Expanded(
                             child: row * 3 + col >= items.length
                                 ? const SizedBox.shrink()
-                                : TextButton(
+                                : FluxButton(
+                                    variant: FluxButtonVariant.plain,
                                     key: ValueKey(
                                       'composer-content-action-${row * 3 + col}',
                                     ),
@@ -248,7 +250,7 @@ class _ContentActionsGridEntryState extends State<_ContentActionsGridEntry> {
                                             }
                                           }
                                         : null,
-                                    style: TextButton.styleFrom(
+                                    style: FluxButtonStyle.fixed(
                                       foregroundColor: colors.onSurface,
                                       minimumSize: const Size(48, 48),
                                       padding: const EdgeInsets.symmetric(

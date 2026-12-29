@@ -2,12 +2,15 @@
 /// 结构照宿主页:共享 controller+focusNode,AnimatedSwitcher 150ms。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -24,9 +27,10 @@ class _HostState extends State<_Host> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return FluxScaffold(
       body: Column(children: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => setState(() => rich = false),
           child: const Text('SWITCH'),
         ),
@@ -52,6 +56,8 @@ class _HostState extends State<_Host> {
 }
 
 void main() {
+  setUp(() => PreloadedDataService().debugSeed(loaded: true));
+  tearDown(PreloadedDataService().reset);
   testWidgets('切换后(flush 致 selection=-1)输入与退格仍有效',
       (tester) async {
     SharedPreferences.setMockInitialValues(const {});
@@ -64,10 +70,9 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: _Host(controller: controller, focusNode: focusNode),
         ),
@@ -86,11 +91,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200)); // 动画完
 
     // 用户点正文
-    await tester.tap(find.byType(TextField).last);
+    await tester.tap(find.byType(FluxTextField).last);
     await tester.pump();
 
     // 平台键入
-    await tester.showKeyboard(find.byType(TextField).last);
+    await tester.showKeyboard(find.byType(FluxTextField).last);
     tester.testTextInput.enterText('hello worldX');
     await tester.pump();
     expect(controller.text, 'hello worldX', reason: '能输入');
@@ -113,10 +118,9 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: _Host(controller: controller, focusNode: focusNode),
         ),

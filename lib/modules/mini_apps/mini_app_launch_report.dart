@@ -42,7 +42,11 @@ abstract final class MiniAppLaunchReport {
   }
 
   /// 宿主挂载官方 loader 之前的错误没有 performance measure，单独保留受限诊断。
-  static Map<String, Object?>? hostFailure(Object? value, String appId) {
+  static Map<String, Object?>? hostFailure(
+    Object? value,
+    String appId, {
+    ({int status, bool challenge})? frameError,
+  }) {
     if (value is! Map || value['appId'] != appId) return null;
     if (!{
           'environment',
@@ -70,7 +74,11 @@ abstract final class MiniAppLaunchReport {
         }.contains(value['code'])) {
       return null;
     }
-    final status = value['httpStatus'];
+    final markerMissing =
+        value['phase'] == 'runtime' &&
+        value['code'] == 'SANDBOX_UNAVAILABLE' &&
+        value['frameHost'] == 'invalid_marker';
+    final status = markerMissing ? frameError?.status : value['httpStatus'];
     return {
       'type': 'mini_app',
       'event': 'mini_app_host_failed',
@@ -106,6 +114,8 @@ abstract final class MiniAppLaunchReport {
       }.contains(value['errorName']))
         'errorName': value['errorName'],
       if (status is int && status >= 100 && status <= 599) 'httpStatus': status,
+      if (markerMissing && frameError != null)
+        'cfChallenge': frameError.challenge,
       for (final key in ['secureContext', 'sameOrigin', 'entryMatches'])
         if (value[key] is bool) key: value[key],
     };
@@ -122,7 +132,16 @@ abstract final class MiniAppLaunchReport {
       return null;
     }
     if (value['event'] == 'mini_app_host_failed') {
-      final failure = hostFailure(value, appId);
+      final failure = hostFailure(
+        value,
+        appId,
+        frameError: switch (value) {
+          {'httpStatus': int status, 'cfChallenge': bool challenge}
+              when status >= 400 && status <= 599 =>
+            (status: status, challenge: challenge),
+          _ => null,
+        },
+      );
       return failure == null ? null : {...failure, 'independentWindow': true};
     }
     if ({

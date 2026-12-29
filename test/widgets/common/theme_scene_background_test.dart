@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +16,6 @@ import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
-import 'package:material_ui/material_ui.dart';
 
 const _frame = ValueKey('frame');
 
@@ -76,7 +77,7 @@ void main() {
     addTearDown(tester.view.reset);
     const size = Size(100, 100);
     for (final brightness in Brightness.values) {
-      final theme = ThemeData(brightness: brightness);
+      final theme = FluxThemeData.standard(brightness: brightness);
       Future<Uint32List> capture(bool grain) async {
         final image = await tester.runAsync(
           () => PaperTexture.obtain(brightness, grain: grain),
@@ -85,7 +86,7 @@ void main() {
         expect(PaperTexture.cached(brightness, grain: grain), same(image));
         return _capture(
           tester,
-          Theme(
+          FluxTheme(
             data: theme,
             child: PaperBackground(
               color: theme.colorScheme.surface,
@@ -110,8 +111,8 @@ void main() {
     const size = Size(390, 170);
     const top = 32.0;
     for (final scheme in [
-      const ColorScheme.light(),
-      const ColorScheme.dark(),
+      FluxPalette.light,
+      FluxPalette.dark,
     ]) {
       final plain = await _capture(
         tester,
@@ -168,18 +169,17 @@ void main() {
     tester.view.physicalSize = const Size(500, 720);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         builder: (_, child) => PageBackgroundScope(
           transparentContent: false,
-          backgroundBuilder: (_) => const ThemeSceneBackground(
+          backgroundBuilder: (_) => ThemeSceneBackground(
             scene: ThemeScene.winter,
-            scheme: ColorScheme.light(),
+            scheme: FluxPalette.light,
           ),
           child: child!,
         ),
-        home: const RoutePageBackground(
-          child: HomeSceneScope(active: true, child: PageBackdrop()),
-        ),
+        // AppWindow 的页面路由已经提供了一层 RoutePageBackground。
+        home: const HomeSceneScope(active: true, child: PageBackdrop()),
       ),
     );
     final views = tester
@@ -196,12 +196,12 @@ void main() {
     for (final size in [const Size(60, 108), const Size(200, 56)]) {
       final pixels = await _capture(
         tester,
-        const ThemeSceneLayout(
+        ThemeSceneLayout(
           width: 1200,
           masterWidth: 400,
           child: ThemeSceneBackground(
             scene: ThemeScene.cumulus,
-            scheme: ColorScheme.dark(),
+            scheme: FluxPalette.dark,
             thumbnail: true,
           ),
         ),
@@ -228,7 +228,7 @@ void main() {
       for (final scene in ThemeScene.values) {
         Widget sky(BuildContext _) => ThemeSceneBackground(
           scene: scene,
-          scheme: const ColorScheme.dark(),
+          scheme: FluxPalette.dark,
         );
         final reference = await _capture(
           tester,

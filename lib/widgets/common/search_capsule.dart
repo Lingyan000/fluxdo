@@ -2,7 +2,9 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../theme/style_decorations.dart';
@@ -12,15 +14,31 @@ import '../../theme/theme_style.dart';
 class SearchCapsule extends StatelessWidget {
   static const rowHeight = 48.0;
   static const height = 40.0;
-  static const editHeight = 44.0;
-  static const editRowHeight = kToolbarHeight;
-  static const backWidth = kToolbarHeight;
-  static const inset = 12.0;
+  static const editHeight = FluxSpacing.touchTarget;
+  static const editRowHeight = editHeight + 12;
+  static const inset = FluxBarActionGroup.inset;
+  static const release = Interval(.14, .56, curve: Curves.easeInOut);
+  // 先从相邻按钮脱开。右侧还有其他操作时，等旧工具栏淡出才占用它的位置。
+  static Rect flightBounds(Rect from, Rect to, double t, {required bool rtl}) {
+    final bounds = Rect.lerp(from, to, t)!;
+    final gap = FluxSpacing.small * t;
+    final blend = release.transform(t);
+    return Rect.fromLTRB(
+      rtl ? lerpDouble(from.left + gap, bounds.left, blend)! : bounds.left,
+      bounds.top,
+      rtl ? bounds.right : lerpDouble(from.right - gap, bounds.right, blend)!,
+      bounds.bottom,
+    );
+  }
+
   static const _iconInset = 16.0;
   static const _iconSize = 20.0;
   static const _iconGap = 8.0;
-  double textInset(double progress) =>
-      lerpDouble(iconLeftPadding + iconSize + _iconGap, _iconInset, progress)!;
+  double textInset(double progress) => lerpDouble(
+    iconLeftPadding + iconSize + _iconGap,
+    _iconInset + _iconSize + 12,
+    progress,
+  )!;
 
   const SearchCapsule({
     super.key,
@@ -29,7 +47,9 @@ class SearchCapsule extends StatelessWidget {
     this.iconLeftPadding = _iconInset,
     this.iconSize = _iconSize,
     this.backgroundOpacity = 1,
+    this.dockProgress = 0,
     this.editor,
+    this.onOpen,
   });
 
   final double hintOpacity;
@@ -37,76 +57,116 @@ class SearchCapsule extends StatelessWidget {
   final double iconLeftPadding;
   final double iconSize;
   final double backgroundOpacity;
+
+  /// 完成底色交接时，由操作组绘制合并轮廓，输入状态仍由本控件持有。
+  final double dockProgress;
   final Widget? editor;
+  final VoidCallback? onOpen;
 
   bool get isIcon => backgroundOpacity == 0;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    // 入组后由顶栏图标按钮区分热区和反馈轮廓，转场中的输入框仍沿原路径展开。
+    if (isIcon && onOpen != null) {
+      return FluxIconButton(
+        label: context.l10n.common_search,
+        icon: AppIcon(AppIcons.magnifier),
+        iconSize: iconSize,
+        color: context.emphasis.accent,
+        onPressed: onOpen,
+      );
+    }
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
-    return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.2,
-      child: Material(
-        animationDuration: Duration.zero,
-        color: colors.surfaceContainerHighest.withValues(
-          alpha: 0.5 * backgroundOpacity,
-        ),
-        shape: detailBorder(
-          context.themeStyle.detail,
-          colors,
-          opacity: backgroundOpacity,
-          borderRadius: context.shapes.borderRadius(
-            lerpDouble(height, editHeight, editProgress)! / 2,
+    final content = Stack(
+      fit: StackFit.expand,
+      children: [
+        PositionedDirectional(
+          start: lerpDouble(iconLeftPadding, _iconInset, editProgress),
+          top: 0,
+          bottom: 0,
+          child: ExcludeSemantics(
+            child: AppIcon(
+              AppIcons.magnifier,
+              size: lerpDouble(iconSize, _iconSize, editProgress),
+              color: Color.lerp(
+                context.emphasis.accent,
+                theme.colors.secondary,
+                editProgress,
+              ),
+            ),
           ),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (editProgress < 1)
-              Positioned(
-                left: lerpDouble(iconLeftPadding, -_iconGap, editProgress),
-                top: 0,
-                bottom: 0,
-                child: ExcludeSemantics(
-                  child: Opacity(
-                    opacity:
-                        1 - const Interval(0.12, 0.7).transform(editProgress),
-                    child: AppIcon(
-                      AppIcons.magnifier,
-                      size: iconSize,
-                      color: context.emphasis.accent,
-                    ),
-                  ),
+        if (hintOpacity > 0)
+          ExcludeSemantics(
+            child: Padding(
+              // 提示只在空输入时显示，无需给清除按钮预留空间。
+              padding: EdgeInsetsDirectional.only(
+                start: textInset(editProgress),
+                end: 12,
+              ),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Opacity(
+                  opacity: hintOpacity,
+                  child: _hint(context, theme),
                 ),
               ),
-            if (hintOpacity > 0)
-              ExcludeSemantics(
-                child: Padding(
-                  // 提示只在空输入时显示，无需给清除按钮预留空间。
-                  padding: EdgeInsets.only(
-                    left: textInset(editProgress),
-                    right: 12,
-                  ),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Opacity(
-                      opacity: hintOpacity,
-                      child: _hint(context, theme),
-                    ),
-                  ),
-                ),
+            ),
+          ),
+        ?editor,
+        if (onOpen != null)
+          FluxPressable(
+            semanticLabel: context.l10n.common_search,
+            onTap: onOpen,
+            quiet: true,
+          ),
+      ],
+    );
+    final radius = context.shapes.borderRadius(
+      lerpDouble(height, editHeight, editProgress)! / 2,
+    );
+    // 收起后由顶栏操作组统一画底色和高光，图标只保留自己的按压反馈。
+    if (isIcon || dockProgress == 1) {
+      return ClipRSuperellipse(borderRadius: radius, child: content);
+    }
+    final fill = Color.lerp(
+      colors.surfaceContainerHighest.withValues(alpha: .5),
+      theme.colors.panel,
+      editProgress,
+    )!;
+    final color = dockProgress == 0
+        ? fill.withValues(alpha: fill.a * backgroundOpacity)
+        : Color.lerp(
+            fill,
+            FluxBarActionGroup.backgroundOf(context),
+            dockProgress,
+          )!;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.2,
+      child: FluxSearchSurface.useFor(context)
+          ? ClipRSuperellipse(
+              borderRadius: radius,
+              child: FluxSearchSurface(backgroundColor: color, child: content),
+            )
+          : FluxSurface(
+              animationDuration: Duration.zero,
+              color: color,
+              shape: detailBorder(
+                context.themeStyle.detail,
+                colors,
+                opacity: backgroundOpacity * (1 - dockProgress),
+                borderRadius: radius,
               ),
-            ?editor,
-          ],
-        ),
-      ),
+              clipBehavior: Clip.antiAlias,
+              child: content,
+            ),
     );
   }
 
   // 两种提示只绘制一行，共同开头保持清晰，旧后缀隐去后再显示新后缀。
-  Widget _hint(BuildContext context, ThemeData theme) {
+  Widget _hint(BuildContext context, FluxThemeData theme) {
     final home = context.l10n.topics_searchHint;
     final editing = context.l10n.search_hintText;
     final t = const Interval(0.3, 0.86).transform(editProgress);
@@ -189,27 +249,14 @@ class _SearchCapsuleSourceState extends State<SearchCapsuleSource> {
   @override
   Widget build(BuildContext context) {
     final home = widget.capsule;
-    final quietPress = !home.isIcon;
-    final source = Semantics(
-      label: context.l10n.common_search,
-      button: true,
-      child: SearchCapsule(
-        hintOpacity: home.hintOpacity,
-        iconSize: home.iconSize,
-        iconLeftPadding: home.iconLeftPadding,
-        backgroundOpacity: home.backgroundOpacity,
-        editor: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (!_opened && !home.isIcon) _editor,
-            InkWell(
-              onTap: _open,
-              splashFactory: quietPress ? NoSplash.splashFactory : null,
-              highlightColor: quietPress ? Colors.transparent : null,
-            ),
-          ],
-        ),
-      ),
+    final source = SearchCapsule(
+      hintOpacity: home.hintOpacity,
+      iconSize: home.iconSize,
+      iconLeftPadding: home.iconLeftPadding,
+      backgroundOpacity: home.backgroundOpacity,
+      dockProgress: home.dockProgress,
+      editor: !_opened && !home.isIcon ? _editor : null,
+      onOpen: _open,
     );
     if (!_opened) return source;
     // 路由的第一帧可能只做离屏布局。保留原外观到新画面开始绘制。
@@ -273,19 +320,21 @@ class SearchCapsuleEditor extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final active = controller != null;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    final softFocus = FluxSearchSurface.useFor(context);
     final clear = active
         ? ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller!,
             builder: (context, value, _) => value.text.isEmpty
                 ? const SizedBox.shrink()
-                : IconButton(
-                    tooltip: context.l10n.common_clear,
+                : FluxIconButton(
+                    label: context.l10n.common_clear,
                     onPressed: onClear,
                     icon: AppIcon(
                       AppIcons.cancelCircle,
                       color: theme.colorScheme.onSurfaceVariant,
-                      size: 21,
+                      size: 20,
+                      fill: softFocus ? 1 : 0,
                     ),
                   ),
           )
@@ -302,40 +351,41 @@ class SearchCapsuleEditor extends StatelessWidget {
         final outline = RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(height / 2),
         );
-        return InputFieldShell(
+        return FluxInputShell(
           height: height,
           // 聚焦只过渡主题边框；外轮廓跟随本帧的搜索框尺寸，不能滞后于位移。
-          surfaceBuilder: (border, child) =>
-              TweenAnimationBuilder<ShapeBorder?>(
-                tween: ShapeBorderTween(end: border ?? InputBorder.none),
-                duration: isReducedMotionEnabled(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 110),
-                builder: (_, value, child) {
-                  final current = value is InputBorder ? value : border;
-                  return DecoratedBox(
-                    position: DecorationPosition.foreground,
-                    decoration: ShapeDecoration(
-                      shape: InputFieldShell.borderShape(
-                        outline,
-                        current?.copyWith(
-                          borderSide: BorderSide.lerp(
-                            BorderSide.none,
-                            current.borderSide,
-                            t,
+          surfaceBuilder: (border, child) => softFocus
+              ? child
+              : TweenAnimationBuilder<ShapeBorder?>(
+                  tween: FluxShapeTween(end: border ?? FluxInputBorder.none),
+                  duration: isReducedMotionEnabled(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 110),
+                  builder: (_, value, child) {
+                    final current = value is FluxInputBorder ? value : border;
+                    return DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: ShapeDecoration(
+                        shape: FluxInputShell.borderShape(
+                          outline,
+                          current?.copyWith(
+                            borderSide: BorderSide.lerp(
+                              BorderSide.none,
+                              current.borderSide,
+                              t,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    child: child,
-                  );
-                },
-                child: child,
-              ),
+                      child: child,
+                    );
+                  },
+                  child: child,
+                ),
           child: Semantics(
             label: context.l10n.common_search,
             hint: active ? context.l10n.search_hintText : null,
-            child: TextField(
+            child: FluxTextField(
               controller: controller,
               focusNode: focusNode,
               canRequestFocus: active,
@@ -344,16 +394,16 @@ class SearchCapsuleEditor extends StatelessWidget {
               textInputAction: TextInputAction.search,
               textAlignVertical: TextAlignVertical.center,
               style: theme.textTheme.bodyLarge,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 isDense: true,
-                contentPadding: EdgeInsets.only(
-                  left: (origin ?? const SearchCapsule()).textInset(t),
+                contentPadding: EdgeInsetsDirectional.only(
+                  start: (origin ?? const SearchCapsule()).textInset(t),
                   top: 8,
                   bottom: 8,
                 ),
                 // 清空按钮隐藏时仍撑满胶囊高度，避免输入首字时光标上下跳动。
                 suffixIconConstraints: BoxConstraints(
-                  maxWidth: 44,
+                  maxWidth: SearchCapsule.editHeight,
                   minHeight: height,
                 ),
                 suffixIcon: clear,
@@ -373,12 +423,14 @@ class SearchCapsuleField extends StatelessWidget {
     required this.origin,
     required this.progress,
     required this.safePadding,
+    this.closeAtEnd = false,
     required this.controller,
     required this.child,
   });
 
   final SearchCapsuleOrigin origin;
   final EdgeInsets safePadding;
+  final bool closeAtEnd;
   final Animation<double> progress;
   final TextEditingController controller;
   final Widget child;
@@ -389,7 +441,10 @@ class SearchCapsuleField extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final target = Rect.fromLTWH(
-          SearchCapsule.backWidth + safePadding.left,
+          safePadding.left +
+              ((Directionality.of(context) == TextDirection.rtl) != closeAtEnd
+                  ? SearchCapsule.inset
+                  : FluxPageBar.searchFieldStart(context)),
           safePadding.top +
               (SearchCapsule.editRowHeight - SearchCapsule.editHeight) / 2,
           constraints.maxWidth,
@@ -400,7 +455,14 @@ class SearchCapsuleField extends StatelessWidget {
           child: child,
           builder: (context, field) {
             final t = progress.value;
-            final rect = Rect.lerp(origin.bounds, target, t)!;
+            final rect = home.dockProgress == 1
+                ? SearchCapsule.flightBounds(
+                    origin.bounds,
+                    target,
+                    t,
+                    rtl: Directionality.of(context) == TextDirection.rtl,
+                  )
+                : Rect.lerp(origin.bounds, target, t)!;
             final returning =
                 progress.status == AnimationStatus.reverse ||
                 Navigator.of(context).userGestureInProgress;
@@ -419,7 +481,13 @@ class SearchCapsuleField extends StatelessWidget {
               editProgress: t,
               iconLeftPadding: home.iconLeftPadding,
               iconSize: home.iconSize,
-              backgroundOpacity: lerpDouble(home.backgroundOpacity, 1, t)!,
+              // 滚动中途点开搜索时保留已过渡的底色，整组接管后由原位绘制。
+              dockProgress: home.dockProgress == 1
+                  ? 0
+                  : home.dockProgress * (1 - t),
+              backgroundOpacity: home.dockProgress == 1
+                  ? SearchCapsule.release.transform(t)
+                  : lerpDouble(home.backgroundOpacity, 1, t)!,
               editor: Opacity(
                 opacity: showText
                     ? const Interval(0.45, 0.9).transform(textProgress)

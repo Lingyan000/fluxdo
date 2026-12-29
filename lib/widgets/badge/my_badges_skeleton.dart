@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../common/skeleton.dart';
 import '../../../../../l10n/s.dart';
@@ -10,49 +11,45 @@ class MyBadgesSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     return Skeleton(
       child: CustomScrollView(
         slivers: [
           // AppBar 骨架
-          SliverAppBar.large(
+          FluxSliverBar.large(
             title: Text(S.current.badge_myBadges),
-            centerTitle: false,
             expandedHeight: 200,
-            flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      colorScheme.surface,
-                      colorScheme.surfaceContainerHighest.withValues(
-                        alpha: 0.5,
-                      ),
-                    ],
-                  ),
+            expandedContent: Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 20 + MediaQuery.paddingOf(context).left,
+                  right: 20 + MediaQuery.paddingOf(context).right,
+                  bottom: 20,
                 ),
-                child: Stack(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    // 统计信息骨架
-                    Positioned(
-                      left: 20 + MediaQuery.of(context).padding.left,
-                      bottom: 20,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SkeletonBox(width: 50, height: 14),
-                          const SizedBox(height: 8),
-                          SkeletonBox(width: 40, height: 36),
-                          const SizedBox(height: 6),
-                          SkeletonBox(width: 36, height: 14),
-                        ],
-                      ),
-                    ),
+                    SkeletonBox(width: 50, height: 14),
+                    const SizedBox(height: 8),
+                    SkeletonBox(width: 40, height: 36),
+                    const SizedBox(height: 6),
+                    SkeletonBox(width: 36, height: 14),
+                  ],
+                ),
+              ),
+            ),
+            background: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    colorScheme.surface,
+                    colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
                   ],
                 ),
               ),
@@ -107,7 +104,7 @@ class MyBadgesSkeleton extends StatelessWidget {
   }
 
   Widget _buildBadgeItemSkeleton(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Container(
       decoration: ShapeDecoration(

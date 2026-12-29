@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/cf_verification_state.dart';
@@ -81,7 +81,7 @@ class CfVerificationDialog extends StatelessWidget {
         _ => null,
       },
     };
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final color =
         _verifying &&
             (verification.stage == CfVerificationStage.widgetError ||
@@ -98,12 +98,12 @@ class CfVerificationDialog extends StatelessWidget {
               color: color,
               size: size,
             )
-          : LoadingSpinner(size: size, color: context.emphasis.accent),
+          : FluxSpinner(size: size, color: context.emphasis.accent),
     );
   }
 
   Widget _header(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 20, end: 8),
       child: Row(
@@ -124,8 +124,8 @@ class CfVerificationDialog extends StatelessWidget {
             ),
           ),
           if (_verifying)
-            IconButton(
-              tooltip: context.l10n.common_exit,
+            FluxIconButton(
+              label: context.l10n.common_exit,
               onPressed: () =>
                   onSectionChanged(CfVerificationDialogSection.confirmExit),
               icon: AppIcon(AppIcons.close, size: 20),
@@ -136,7 +136,7 @@ class CfVerificationDialog extends StatelessWidget {
   }
 
   Widget _message(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final help = section == CfVerificationDialogSection.help;
     return Center(
@@ -182,7 +182,7 @@ class CfVerificationDialog extends StatelessWidget {
   }
 
   Widget _notice(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Semantics(
       liveRegion: true,
       child: Padding(
@@ -202,7 +202,7 @@ class CfVerificationDialog extends StatelessWidget {
 
   Widget _waitingState(BuildContext context) {
     final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final checking =
         verification.stage == CfVerificationStage.opening ||
         verification.stage == CfVerificationStage.checking;
@@ -226,7 +226,7 @@ class CfVerificationDialog extends StatelessWidget {
     };
     return Semantics(
       liveRegion: true,
-      child: AppEmptyState(
+      child: FluxEmptyState(
         animate: false,
         icon: ExcludeSemantics(
           child: SizedBox.square(
@@ -255,7 +255,7 @@ class CfVerificationDialog extends StatelessWidget {
                   ),
                 ),
                 if (checking && motion)
-                  M3eCircularProgress(
+                  FluxCircularProgress(
                     size: 88,
                     strokeWidth: 3,
                     color: context.emphasis.accent,
@@ -291,7 +291,7 @@ class CfVerificationDialog extends StatelessWidget {
               child: ClipRect(
                 child: CfVerificationWebView(
                   visible: visible,
-                  loadingBackground: Theme.of(context).colorScheme.surface,
+                  loadingBackground: FluxTheme.of(context).colorScheme.surface,
                   child: webView,
                 ),
               ),
@@ -311,37 +311,41 @@ class CfVerificationDialog extends StatelessWidget {
     void back() => onSectionChanged(CfVerificationDialogSection.verification);
     final children = switch (section) {
       CfVerificationDialogSection.help => <Widget>[
-        FilledButton.tonal(onPressed: back, child: Text(l10n.common_gotIt)),
+        FluxButton(variant: FluxButtonVariant.tonal, onPressed: back, child: Text(l10n.common_gotIt)),
       ],
       CfVerificationDialogSection.confirmExit => <Widget>[
-        TextButton(onPressed: onExit, child: Text(l10n.common_exit)),
-        FilledButton.tonal(
+        FluxButton(variant: FluxButtonVariant.plain, onPressed: onExit, child: Text(l10n.common_exit)),
+        FluxButton(
+          variant: FluxButtonVariant.tonal,
           onPressed: back,
           child: Text(l10n.cf_continueVerify),
         ),
       ],
       CfVerificationDialogSection.verification => <Widget>[
-        Tooltip(
+        FluxTooltip(
           message: l10n.common_help,
-          child: TextButton.icon(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => onSectionChanged(CfVerificationDialogSection.help),
             icon: AppIcon(AppIcons.help, size: 18),
-            label: Text(l10n.common_help),
+            child: Text(l10n.common_help),
           ),
         ),
         if (onReload != null)
-          Tooltip(
+          FluxTooltip(
             message: l10n.common_refresh,
             child: _retrySuggested
-                ? FilledButton.tonalIcon(
+                ? FluxButton(
+                    variant: FluxButtonVariant.tonal,
                     onPressed: onReload,
                     icon: AppIcon(AppIcons.reload, size: 18),
-                    label: Text(l10n.cf_retryVerify),
+                    child: Text(l10n.cf_retryVerify),
                   )
-                : TextButton.icon(
+                : FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: onReload,
                     icon: AppIcon(AppIcons.reload, size: 18),
-                    label: Text(l10n.cf_retryVerify),
+                    child: Text(l10n.cf_retryVerify),
                   ),
           ),
       ],
@@ -371,13 +375,13 @@ class CfVerificationDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final bar = _barHeight(context, bounds.height);
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(20),
       side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.65)),
     );
-    final panel = Material(
+    final panel = FluxSurface(
       elevation: 5,
       color: scheme.surface,
       shadowColor: scheme.shadow.withValues(alpha: 0.35),

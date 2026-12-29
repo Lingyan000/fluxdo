@@ -1,9 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../models/topic.dart';
 import '../../utils/url_helper.dart';
@@ -103,7 +104,7 @@ class _NestedPostAvatarState extends State<NestedPostAvatar> {
           imageUrl: imageUrl,
           radius: rect.shortestSide / 2,
           fallbackText: widget.username,
-          border: Border.all(color: Theme.of(ctx).colorScheme.primary, width: 2),
+          border: Border.all(color: FluxTheme.of(ctx).colorScheme.primary, width: 2),
         ),
       ),
       child: CompositedTransformTarget(
@@ -150,7 +151,7 @@ class NestedRootFloorBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final surface = theme.colorScheme.surface;
     final maskColor = PageBackgroundScope.isActive(context)
         ? Color.alphaBlend(

@@ -174,7 +174,7 @@ class _PluginFormPageState extends State<_PluginFormPage> {
         builder: (state) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            M3eSwitchListTile(
+            FluxSwitchRow(
               title: Text(field.label),
               value: state.value == true,
               onChanged: widget.loading
@@ -189,34 +189,35 @@ class _PluginFormPageState extends State<_PluginFormPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(
                   message,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: TextStyle(color: FluxTheme.of(context).colorScheme.error),
                 ),
               ),
           ],
         ),
       );
     }
-    final decoration = InputDecoration(
-      labelText: field.label,
-      hintText: field.hint,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-    );
     if (field.type == _PluginFieldType.choice) {
-      return InputFieldShell(hasError: error != null, child: DropdownButtonFormField<String>(
+      return FluxDropdownFormField<String>(
         key: key,
         initialValue: _values[field.name] as String?,
-        isExpanded: true,
-        decoration: decoration,
+        enabled: !widget.loading,
+        label: field.label,
+        hint: field.hint,
         forceErrorText: error,
         validator: (value) => _validate(field, value),
         items: [
           for (final option in field.options)
-            DropdownMenuItem(value: option.value, child: Text(option.label)),
+            FluxDropdownItem(value: option.value, label: option.label),
         ],
         onChanged: widget.loading ? null : (value) => _change(field, value),
-      ));
+      );
     }
-    return InputFieldShell(hasError: error != null, child: TextFormField(
+    final decoration = FluxInputDecoration(
+      labelText: field.label,
+      hintText: field.hint,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+    );
+    return FluxInputShell(hasError: error != null, child: FluxTextFormField(
       key: key,
       initialValue: _values[field.name] as String?,
       enabled: !widget.loading,
@@ -239,10 +240,10 @@ class _PluginFormPageState extends State<_PluginFormPage> {
     child: _PluginPageLayout(
       loading: widget.loading,
       footer: widget.actions.isEmpty
-          ? FilledButton.icon(
+          ? FluxButton(
               onPressed: widget.loading || widget.onSubmit == null ? null : _submit,
-              icon: widget.loading ? const LoadingSpinner(size: 18) : null,
-              label: Text(widget.submitLabel),
+              icon: widget.loading ? const FluxSpinner(size: 18) : null,
+              child: Text(widget.submitLabel),
             )
           : OverflowBar(
         alignment: MainAxisAlignment.end,
@@ -251,12 +252,12 @@ class _PluginFormPageState extends State<_PluginFormPage> {
         overflowSpacing: 8,
         children: [
           ...widget.actions,
-          FilledButton.icon(
+          FluxButton(
             onPressed: widget.loading || widget.onSubmit == null
                 ? null
                 : _submit,
-            icon: widget.loading ? const LoadingSpinner(size: 18) : null,
-            label: Text(widget.submitLabel),
+            icon: widget.loading ? const FluxSpinner(size: 18) : null,
+            child: Text(widget.submitLabel),
           ),
         ],
       ),

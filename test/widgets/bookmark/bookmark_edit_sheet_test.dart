@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
@@ -8,12 +10,11 @@ void main() {
   testWidgets('未显式传入候选时也会异步加载书签名称自动补全', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: BookmarkEditSheet(
               bookmarkId: 1,
               nameSuggestionsLoader: () async => ['image', 'icon'],
@@ -24,7 +25,7 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'i');
+    await tester.enterText(find.byType(FluxTextFormField), 'i');
     await tester.pumpAndSettle();
 
     expect(find.text('image'), findsOneWidget);
@@ -36,12 +37,11 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: BookmarkEditSheet(
               bookmarkId: 1,
               nameSuggestions: suggestions,
@@ -52,7 +52,7 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(TextFormField));
+    await tester.tap(find.byType(FluxTextFormField));
     await tester.pumpAndSettle();
 
     expect(find.text('tag-12'), findsNothing);
@@ -68,12 +68,11 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: BookmarkEditSheet(
               bookmarkId: 1,
               nameSuggestions: const ['cached'],
@@ -90,7 +89,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(loaderCalls, 1);
 
-    await tester.enterText(find.byType(TextFormField), 'i');
+    await tester.enterText(find.byType(FluxTextFormField), 'i');
     await tester.pumpAndSettle();
 
     expect(find.text('icon'), findsOneWidget);
@@ -99,9 +98,8 @@ void main() {
   testWidgets('窄屏且键盘弹起时编辑面板仍可滚动显示', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: MediaQuery(
@@ -109,7 +107,7 @@ void main() {
               size: Size(320, 480),
               viewInsets: EdgeInsets.only(bottom: 180),
             ),
-            child: Scaffold(
+            child: FluxScaffold(
               body: BookmarkEditSheet(
                 bookmarkId: 1,
                 initialReminderAt: DateTime(2026, 5, 13, 12, 34),
@@ -130,12 +128,11 @@ void main() {
   testWidgets('初始书签名为问号时输入框会视为空值', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: BookmarkEditSheet(
               bookmarkId: 1,
               initialName: '?',
@@ -148,7 +145,7 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    final field = tester.widget<TextFormField>(find.byType(TextFormField));
+    final field = tester.widget<FluxTextFormField>(find.byType(FluxTextFormField));
     expect(field.controller?.text, isEmpty);
   });
 }

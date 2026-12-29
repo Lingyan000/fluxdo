@@ -9,11 +9,10 @@
 //      滑出屏幕，暗幕同步淡出至 0 点亮下层页面，零折返、零重播；
 //    - 松手取消（cancel）：平滑弹回满屏，回弹期间支持再次侧滑无缝重抓；
 // 2. 弹框级（BottomSheet / Dialog / Dropdown / PopupMenu）：
-//    - 还原 Android Material 3 原生预测式返回：
-//      * BottomSheet（bottomSheet）：锚定屏幕底边轻度微缩蓄力（scaleX/scaleY），预演期
-//        保持背景遮罩与高斯模糊稳定不抖动，commit 保持微缩顺势下滑关闭，cancel 弹性复原；
-//      * Dialog / 菜单（dialog）：居中轻度微缩 + 顺指轻位移 + 轻上下跟手，预演期稳定遮罩
-//        与模糊，commit 保持微缩淡出离场，cancel 弹性复原；
+//    - 根据弹层的退出方式协调预演：
+//      * BottomSheet（bottomSheet）：预演时面板贴底微缩，遮罩保持稳定。
+//        确认后保持姿态下滑关闭，取消则沿原路径复原。
+//      * Dialog / 菜单（dialog）：居中微缩、轻跟指，预演期间保持遮罩稳定。
 //      * Hero / 自定义全屏页（routeAnimation）：直接驱动 route.animation，维持 Hero 跟手飞行；
 // 3. 全部手势经由 PredictiveBackCoordinator 单例仲裁，严格单认领、嵌套 Navigator 防双 pop、
 //    start 重入与锁屏/进后台安全复位、手势计数精确配对。
@@ -21,26 +20,27 @@
 import 'dart:async';
 import 'dart:ui' show clampDouble, lerpDouble;
 
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoFullscreenDialogTransition;
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'app_page_transitions.dart';
 import 'page_transition_style.dart';
 import 'predictive_back_coordinator.dart';
-import 'route_interaction.dart';
 
 /// 通用 [ModalRoute]（弹框、菜单、自定义页面路由）的预测式返回表现模式。
 enum PredictiveBackModalStyle {
   /// 直接驱动 `route.animation`（适用于 Hero 一镜到底、透明全屏查看器等）。
   routeAnimation,
 
-  /// Android M3 底部弹框原生预演：贴底锚定微缩蓄力，commit 后顺势下滑退场。
+  /// 底部面板贴底微缩，确认后顺势下滑退场。
   bottomSheet,
 
   /// Android M3 对话框 / 弹出菜单原生预演：居中微缩 + 轻跟指，commit 后淡出退场。
   dialog,
+
+  /// 预演同对话框，提交时随预览返回来源，消除外层缩放和位移。
+  anchoredDialog,
 }
 
 /// Android 预测式返回 + 可切换高跟手页面转场构建器。
@@ -84,7 +84,7 @@ class PredictiveBackCupertinoPageTransitionsBuilder
       applySettleCurveOnCommit: true,
       builder: (BuildContext context, _PredictiveBackVisualSnapshot? visual) {
         if (route.fullscreenDialog) {
-          return CupertinoFullscreenDialogTransition(
+          return AppFullscreenTransition(
             primaryRouteAnimation: animation,
             secondaryRouteAnimation: secondaryAnimation,
             linearTransition: route.popGestureInProgress,
@@ -192,7 +192,7 @@ class _PredictiveBackPageShell extends StatelessWidget {
   Widget _buildCardAndScrim(BuildContext context, Widget content) {
     final snapshot = visual;
     final active = snapshot?.active == true;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
     final maxScrimAlpha = isDark ? _kDarkScrimAlpha : _kLightScrimAlpha;
 
     return AnimatedBuilder(
@@ -230,15 +230,19 @@ class _PredictiveBackPageShell extends StatelessWidget {
         final dir = snapshot.swipeEdge == SwipeEdge.right ? -1.0 : 1.0;
         // 卡片推至距滑向侧屏幕边缘仅留 _kEdgeMargin，另一侧充分露出 ~10% 屏宽下层页。
         final xShiftMax =
-            (screenSize.width * (1.0 - _kMinScale) / 2.0 - _kEdgeMargin)
-                .clamp(12.0, 26.0);
+            (screenSize.width * (1.0 - _kMinScale) / 2.0 - _kEdgeMargin).clamp(
+              12.0,
+              26.0,
+            );
         // 纵轴留足捏卡悬浮行程，使单手拇指微抬/微压即有明显轻盈跟手。
         final yShiftMax =
-            (screenSize.height * (1.0 - _kMinScale) / 2.0 - _kEdgeMargin)
-                .clamp(24.0, 68.0);
+            (screenSize.height * (1.0 - _kMinScale) / 2.0 - _kEdgeMargin).clamp(
+              24.0,
+              68.0,
+            );
 
-        final rawY = (snapshot.currentTouchY != null &&
-                snapshot.startTouchY != null)
+        final rawY =
+            (snapshot.currentTouchY != null && snapshot.startTouchY != null)
             ? snapshot.currentTouchY! - snapshot.startTouchY!
             : 0.0;
 
@@ -250,8 +254,9 @@ class _PredictiveBackPageShell extends StatelessWidget {
             1.0,
           );
           final eased = Curves.easeOut.transform(normalized) * rawY.sign;
-          final envelope =
-              Curves.easeOut.transform(clampDouble(previewP / 0.18, 0.0, 1.0));
+          final envelope = Curves.easeOut.transform(
+            clampDouble(previewP / 0.18, 0.0, 1.0),
+          );
           return clampDouble(
             eased * yShiftMax * envelope,
             -yShiftMax,
@@ -260,8 +265,9 @@ class _PredictiveBackPageShell extends StatelessWidget {
         }
 
         BorderRadius computePreviewRadius(double previewP) {
-          final t =
-              Curves.easeOut.transform(clampDouble(previewP / 0.25, 0.0, 1.0));
+          final t = Curves.easeOut.transform(
+            clampDouble(previewP / 0.25, 0.0, 1.0),
+          );
           return BorderRadius.lerp(BorderRadius.zero, targetRadii, t)!;
         }
 
@@ -269,8 +275,9 @@ class _PredictiveBackPageShell extends StatelessWidget {
         // commit 随滑出淡至 0 点亮下层页面，cancel 随回弹归 0。
         double computePreviewScrimAlpha(double previewP) {
           if (previewP <= 0.001) return 0.0;
-          final ramp =
-              Curves.easeOut.transform(clampDouble(previewP / 0.14, 0.0, 1.0));
+          final ramp = Curves.easeOut.transform(
+            clampDouble(previewP / 0.14, 0.0, 1.0),
+          );
           final hold = lerpDouble(1.0, 0.68, previewP)!;
           return maxScrimAlpha * ramp * hold;
         }
@@ -294,8 +301,9 @@ class _PredictiveBackPageShell extends StatelessWidget {
 
           // 无论左缘还是右缘起手，commit 退场统一向逻辑右侧（RTL 为左侧）滑出，
           // 与页面入栈方向保持一致，从左到右掀开露出下层页面。
-          final exitDir =
-              Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
+          final exitDir = Directionality.of(context) == TextDirection.rtl
+              ? -1.0
+              : 1.0;
           final t = (1.0 - animation.value / releaseAnim).clamp(0.0, 1.0);
           scale = releaseScale;
           dx = lerpDouble(releaseDx, exitDir * screenSize.width, t)!;
@@ -322,7 +330,7 @@ class _PredictiveBackPageShell extends StatelessWidget {
                 ? IgnorePointer(
                     child: ColoredBox(
                       key: const ValueKey('predictive-back-page-scrim'),
-                      color: Colors.black.withValues(alpha: scrimAlpha),
+                      color: FluxSwatches.black.withValues(alpha: scrimAlpha),
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -336,7 +344,7 @@ class _PredictiveBackPageShell extends StatelessWidget {
                           borderRadius: borderRadius,
                           boxShadow: <BoxShadow>[
                             BoxShadow(
-                              color: Colors.black.withValues(
+                              color: FluxSwatches.black.withValues(
                                 alpha: 0.18 * shadowFactor.clamp(0.0, 1.0),
                               ),
                               blurRadius: 26,
@@ -546,8 +554,10 @@ class _PredictiveBackGestureDetectorState
 
   void _handleCommitBackGesture() {
     if (!_isDragging) return;
-    _commitStartAnimation =
-        (widget.route.animation?.value ?? 1.0).clamp(0.001, 1.0);
+    _commitStartAnimation = (widget.route.animation?.value ?? 1.0).clamp(
+      0.001,
+      1.0,
+    );
     _phase = _PredictiveBackPhase.commit;
     _markVisualDirty();
     _commitWithoutReplay();
@@ -747,11 +757,8 @@ class _PredictiveBackGestureDetectorState
   }
 }
 
-/// Android Material 3 原生弹框预测式返回容器（BottomSheet / Dialog / 菜单）。
-///
-/// 预演期由独立的 [_preview] 驱动原生微缩/压扁动画，**不修改 `route.controller`**，
-/// 因此背景暗幕与高斯模糊保持稳定、零闪烁零重算；松手 commit 时保持当前微缩姿态并
-/// 调用 `navigator.pop()` 走弹框自身原生退场，cancel 时弹性复原且支持中途重抓。
+/// 弹框预演和路由进度分开，避免预演带动遮罩和入场动画。
+/// 确认时从当前姿态退场，取消时沿原路径恢复，期间可以再次接手。
 class _NativeModalPredictiveBack extends StatefulWidget {
   const _NativeModalPredictiveBack({
     required this.route,
@@ -773,11 +780,6 @@ class _NativeModalPredictiveBack extends StatefulWidget {
 class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
     with SingleTickerProviderStateMixin {
   static const Curve _kCancelCurve = Curves.fastEaseInToSlowEaseOut;
-
-  // M3 BottomSheet 原生底边锚定微缩参数（参考 MDC MaterialBottomContainerBackHelper /
-  // Compose ModalBottomSheet）：底边钉死、水平与纵向比例接近，蓄力明显且文字不畸变。
-  static const double _kSheetScaleXDelta = 0.08; // 1.0 → 0.92
-  static const double _kSheetScaleYDelta = 0.07; // 1.0 → 0.93
 
   // M3 Dialog 原生居中微缩 + 轻跟指参数。
   static const double _kDialogScaleDelta = 0.10; // 1.0 → 0.90
@@ -864,7 +866,9 @@ class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
       return true;
     }
 
-    if (backEvent.isButtonEvent || !route.isCurrent || !route.popGestureEnabled) {
+    if (backEvent.isButtonEvent ||
+        !route.isCurrent ||
+        !route.popGestureEnabled) {
       return false;
     }
     final navigator = route.navigator;
@@ -894,7 +898,7 @@ class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
   void _handleCancel() {
     if (!_isDragging) return;
     _phase = _PredictiveBackPhase.cancel;
-    // cancel 后立即释放用户手势计数，允许用户在弹性回弹期间直接点击或滚动弹框内容。
+    // 立即释放手势计数，恢复期间也允许点击或滚动内容。
     _releaseUserGesture();
     final distance = _preview.value;
     if (distance <= 0.001) {
@@ -919,13 +923,21 @@ class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
 
   void _handleCommit() {
     if (!_isDragging) return;
-    _phase = _PredictiveBackPhase.commit;
     final route = widget.route;
     final navigator = _gestureNavigator;
-    if (navigator == null) return;
+    if (navigator == null || !route.isCurrent) {
+      _handleCancel();
+      return;
+    }
+    // 预演中可能开始录音或出现未保存内容，松手时再次检查退出保护。
+    if (route.popDisposition == RoutePopDisposition.doNotPop) {
+      _handleCancel();
+      route.onPopInvokedWithResult(false, null);
+      return;
+    }
+    _phase = _PredictiveBackPhase.commit;
     try {
-      // 保持当前微缩姿态，直接触发弹框自身的原生退场（下滑/淡出 + 模糊遮罩平滑退场）。
-      if (route.isCurrent) navigator.pop();
+      navigator.pop();
     } finally {
       if (route.isActive && route.animation?.isAnimating != true) {
         _preview.value = 0.0;
@@ -1023,14 +1035,24 @@ class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
       child: widget.child,
       builder: (context, child) {
         final raw = _preview.value.clamp(0.0, 1.0);
-        final eased = raw == 0.0 ? 0.0 : Curves.easeOutCubic.transform(raw);
+        var eased = raw == 0.0 ? 0.0 : Curves.easeOutCubic.transform(raw);
+        if (widget.style == PredictiveBackModalStyle.anchoredDialog &&
+            _phase == _PredictiveBackPhase.commit) {
+          // 路由每帧重建转场。按返程剩余比例释放跟手姿态，落点才能对齐屏幕锚点。
+          eased *= const FlippedCurve(
+            Curves.fastOutSlowIn,
+          ).transform(widget.route.animation!.value);
+        }
 
         if (widget.style == PredictiveBackModalStyle.bottomSheet) {
-          final sx = 1.0 - _kSheetScaleXDelta * eased;
-          final sy = 1.0 - _kSheetScaleYDelta * eased;
-          return Transform(
+          // 仅改变面板本身，取消与提交都保持底页原有的位置。
+          final width = MediaQuery.sizeOf(context).width;
+          final scale = isReducedMotionEnabled(context) || width <= 0
+              ? 1.0
+              : 1 - (2 * FluxSpacing.small / width).clamp(0.0, .08) * eased;
+          return Transform.scale(
+            scale: scale,
             alignment: widget.alignment ?? Alignment.bottomCenter,
-            transform: Matrix4.diagonal3Values(sx, sy, 1.0),
             child: child,
           );
         }
@@ -1045,11 +1067,11 @@ class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
             : 0.0;
         final dy = (rawY != 0.0 && screenHeight > 0 && eased > 0.0)
             ? Curves.easeOut.transform(
-                  clampDouble(rawY.abs() / screenHeight, 0.0, 1.0),
-                ) *
-                rawY.sign *
-                _kDialogMaxShiftY *
-                eased
+                    clampDouble(rawY.abs() / screenHeight, 0.0, 1.0),
+                  ) *
+                  rawY.sign *
+                  _kDialogMaxShiftY *
+                  eased
             : 0.0;
 
         return Transform.translate(
@@ -1109,8 +1131,9 @@ Widget buildPredictiveBackPageTransitions(
 /// 补挂 Android 预测返回手势。
 ///
 /// 通过 [style] 区分：
-/// - [PredictiveBackModalStyle.bottomSheet]：M3 贴底锚定微缩蓄力；
+/// - [PredictiveBackModalStyle.bottomSheet]：面板贴底等比微缩。
 /// - [PredictiveBackModalStyle.dialog]：M3 居中微缩 + 轻跟指；
+/// - [PredictiveBackModalStyle.anchoredDialog]：提交后消除跟手变换，归位到来源；
 /// - [PredictiveBackModalStyle.routeAnimation]：直驱路由动画（Hero/自定义页）。
 ///
 /// 只在 Android 生效；其它平台原样返回 [child]。

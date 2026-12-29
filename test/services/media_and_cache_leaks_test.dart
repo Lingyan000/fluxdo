@@ -7,10 +7,12 @@ import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_avif/flutter_avif.dart' as fa;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // 测试替换视频播放器平台后端，验证切 URL 与异步竞态释放旧 session。
 // ignore: depend_on_referenced_packages
@@ -398,23 +400,22 @@ class _VideoTestHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(
+    final scheme = buildSeedPalette(
       seedColor: const Color(0xFF4C8DFF),
       brightness: Brightness.dark,
     );
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
-        theme: ThemeData(
-          useMaterial3: true,
+        theme: FluxThemeData.standard(
           colorScheme: scheme,
           extensions: [
             UiShapes.standard,
-            UiEmphasis(accent: scheme.primary, selected: scheme.primary),
+            FluxEmphasis(accent: scheme.primary, selected: scheme.primary),
             ThemeStyle.material,
           ],
         ),
-        home: Scaffold(
+        home: FluxScaffold(
           body: Center(
             child: SizedBox(
               width: 320,

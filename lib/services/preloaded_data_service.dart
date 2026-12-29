@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show compute, visibleForTesting;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import '../constants.dart';
 import '../models/topic.dart';
 import '../models/category.dart';

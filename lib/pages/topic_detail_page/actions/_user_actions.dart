@@ -118,7 +118,6 @@ extension _UserActions on _TopicDetailPageState {
       morphFrom: morphFrom,
       morphFromRadius: morphFromRadius,
       morphFromColor: morphFromColor,
-      returnAnchor: _replyEntryMorphSource,
       onHandoffComplete: onHandoffComplete,
       morphFromSnapshot: morphFromSnapshot,
       onHandoffStart: onHandoffStart,
@@ -174,17 +173,18 @@ extension _UserActions on _TopicDetailPageState {
       builder: (dialogContext) {
         bool isDeleting = false;
         return StatefulBuilder(
-          builder: (dialogContext, setState) => AlertDialog(
+          builder: (dialogContext, setState) => FluxAlertDialog(
             title: Text(confirmTitle),
             content: Text(confirmContent),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: isDeleting
                     ? null
                     : () => Navigator.pop(dialogContext, false),
                 child: Text(dialogContext.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: isDeleting
                     ? null
                     : () async {
@@ -207,7 +207,7 @@ extension _UserActions on _TopicDetailPageState {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     : Text(confirmLabel),
               ),
@@ -1295,7 +1295,7 @@ extension _UserActions on _TopicDetailPageState {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       enableDrag: false, // 举报表单:禁止下滑误关丢失输入
       shortcutSurface: const ShortcutSurfaceConfig(
         id: ShortcutSurfaceIds.postFlag,
@@ -1317,7 +1317,7 @@ extension _UserActions on _TopicDetailPageState {
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (sheetContext) {
         _membersRoute = ModalRoute.of<bool>(sheetContext);
         return PrivateMessageMembersSheet(params: params);
@@ -1372,18 +1372,19 @@ extension _UserActions on _TopicDetailPageState {
         id: ShortcutSurfaceIds.postDeleteConfirm,
         triggerAction: ShortcutAction.deletePost,
       ),
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(context.l10n.post_deleteReplyTitle),
         content: Text(context.l10n.post_deleteReplyConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(context.l10n.common_delete),
           ),
@@ -1421,23 +1422,25 @@ extension _UserActions on _TopicDetailPageState {
         triggerAction: ShortcutAction.jumpToPost,
         repeatBehavior: ShortcutSurfaceRepeatBehavior.toggle,
       ),
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
+        scrollable: true,
         title: Text(context.l10n.topic_jump),
-        content: TextField(
+        content: FluxTextField(
           controller: controller,
           autofocus: true,
           keyboardType: TextInputType.number,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             labelText: context.l10n.topic_currentFloor,
             hintText: '1 - ${detail.postsCount}',
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               final postNumber = int.tryParse(controller.text.trim());
               Navigator.pop(context);

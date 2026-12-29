@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,10 +13,8 @@ import '../../services/discourse_cache_manager.dart';
 import '../../utils/error_utils.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/load_more_coordinator.dart';
-import '../common/app_bottom_sheet.dart';
 import '../common/error_view.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../common/paged_list_footer.dart';
 import 'sticker_group_icon.dart';
@@ -27,10 +27,7 @@ import '../../../../../l10n/s.dart';
 /// 展示市场中所有可用的表情包分组，用户可以添加/移除。
 /// 支持分页加载：首次只加载第一页，滚动到底部时自动加载下一页。
 ///
-/// 外壳由 [AppBottomSheet.showDraggable] 提供：本面板带搜索框，必须走
-/// `expandToFill` 那条分支（高度交给 DraggableScrollableSheet、不叠加键盘
-/// 内边距），否则「固定高度 + viewInsets 顶起」会在键盘弹出时把标题栏和
-/// 搜索框顶出屏幕。键盘内边距由列表自己加，与标签/分类选择面板同体例。
+/// 面板统一避让键盘，列表复用面板提供的滚动控制器。
 class StickerMarketSheet extends ConsumerStatefulWidget {
   /// 由 DraggableScrollableSheet 提供，必须交给列表才能联动拖拽缩放。
   final ScrollController scrollController;
@@ -116,7 +113,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
             }
             return groupsAsync.when(
               data: (groups) => _buildGroupList(groups, topicLabels),
-              loading: () => const Center(child: LoadingSpinner()),
+              loading: () => const Center(child: FluxSpinner()),
               error: _buildError,
             );
           })(),
@@ -145,24 +142,24 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
   Widget _buildSearchField() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: InputFieldShell(
+      child: FluxInputShell(
         child: ValueListenableBuilder<TextEditingValue>(
           valueListenable: _searchController,
           builder: (context, value, _) {
-            return TextField(
+            return FluxTextField(
               controller: _searchController,
               textInputAction: TextInputAction.search,
               textAlignVertical: TextAlignVertical.center,
               onChanged: (_) => _scheduleSearch(),
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 isDense: true,
                 hintText: S.current.sticker_marketSearchHint,
                 prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                 suffixIcon: value.text.isEmpty
                     ? null
-                    : IconButton(
-                        tooltip: S.current.common_clear,
-                        visualDensity: VisualDensity.compact,
+                    : FluxIconButton(
+                        label: S.current.common_clear,
+                        density: FluxDensity.compact,
                         icon: AppIcon(AppIcons.close, size: 18),
                         onPressed: () {
                           _searchDebounce?.cancel();
@@ -182,7 +179,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
   /// 全部是空分类时整行不占位，此时只剩「全部」的浏览行为；totalGroups == 0
   /// 的空分类不展示（点了只会看到空列表）。
   Widget _buildTopicChips(AsyncValue<List<StickerMarketTopic>> topicsAsync) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final topics = (topicsAsync.value ?? const <StickerMarketTopic>[])
         .where((t) => t.totalGroups > 0)
         .toList(growable: false);
@@ -198,7 +195,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
         itemBuilder: (context, index) {
           final topic = topics[index];
           final selected = topic.id == _selectedTopic;
-          return ChoiceChip(
+          return FluxChoiceChip(
             label: Text(topic.label),
             selected: selected,
             onSelected: (_) => _selectTopic(topic.id),
@@ -210,7 +207,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
             ),
             selectedColor: theme.colorScheme.primary,
             showCheckmark: false,
-            visualDensity: VisualDensity.compact,
+            density: FluxDensity.compact,
             side: BorderSide(
               color: selected
                   ? theme.colorScheme.primary
@@ -223,7 +220,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
   }
 
   Widget _buildError(Object error, StackTrace stackTrace) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final errorInfo = ErrorUtils.getErrorInfo(error);
     return Center(
       child: Column(
@@ -253,7 +250,8 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () {
                   _loadMoreCoordinator.resetCooldown();
                   ref.read(marketGroupsProvider.notifier).refresh();
@@ -261,7 +259,8 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
                 child: Text(S.current.common_retry),
               ),
               const SizedBox(width: 8),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => _showErrorDetails(error, stackTrace),
                 child: Text(S.current.common_viewDetails),
               ),
@@ -277,7 +276,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => ErrorDetailsSheet(details: details),
     );
   }
@@ -294,7 +293,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
               ? S.current.sticker_marketSearchEmpty
               : S.current.sticker_marketEmpty,
           style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       );
@@ -305,13 +304,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
 
     return ListView.builder(
       controller: _scrollController,
-      // 外壳走 expandToFill、不叠加键盘内边距，键盘弹出时底部由列表自己让位
-      padding: EdgeInsets.fromLTRB(
-        12,
-        8,
-        12,
-        8 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       // 离屏只预 build 约半屏:每张卡片都会拉分组详情和 6 张缩略图,
       // 预建太多会把代理通道排满,点进预览页反而要等。
       scrollCacheExtent: ScrollCacheExtent.pixels(400),
@@ -366,7 +359,7 @@ class _StickerGroupCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isSubscribed = ref.watch(
       subscribedStickerGroupsProvider.select(
         (groups) => groups.any((g) => g.id == group.id),
@@ -390,16 +383,16 @@ class _StickerGroupCard extends ConsumerWidget {
         : '$countText · $label';
 
     return RepaintBoundary(
-      child: SegmentedCardItem(
+      child: FluxListItem(
         index: index,
         count: count,
         outerRadius: _outerRadius,
         innerRadius: _innerRadius,
         gap: _gap,
         color: PageBackgroundScope.isContentTransparent(context)
-            ? Colors.transparent
+            ? FluxSwatches.transparent
             : null,
-        child: InkWell(
+        child: FluxListAction(
           onTap: () {
             // 搜索框的键盘留在预览页后面会挡住底部按钮
             FocusManager.instance.primaryFocus?.unfocus();
@@ -409,15 +402,6 @@ class _StickerGroupCard extends ConsumerWidget {
               topicLabel: topicLabel,
             );
           },
-          customBorder: RoundedSuperellipseBorder(
-            borderRadius: SegmentedCardItem.borderRadiusOf(
-              context,
-              index: index,
-              count: count,
-              outerRadius: _outerRadius,
-              innerRadius: _innerRadius,
-            ),
-          ),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -457,27 +441,29 @@ class _StickerGroupCard extends ConsumerWidget {
                     ),
                     const SizedBox(width: 8),
                     isSubscribed
-                        ? FilledButton.tonalIcon(
+                        ? FluxButton(
+                            variant: FluxButtonVariant.tonal,
                             onPressed: onToggle,
                             icon: AppIcon(AppIcons.check, size: 16),
-                            label: Text(S.current.sticker_added),
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
+                            style: FluxButtonStyle.fixed(
+                              density: FluxDensity.compact,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
                               ),
                             ),
+                            child: Text(S.current.sticker_added),
                           )
-                        : OutlinedButton.icon(
+                        : FluxButton(
+                            variant: FluxButtonVariant.outlined,
                             onPressed: onToggle,
                             icon: AppIcon(AppIcons.add, size: 16),
-                            label: Text(S.current.common_add),
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
+                            style: FluxButtonStyle.fixed(
+                              density: FluxDensity.compact,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
                               ),
                             ),
+                            child: Text(S.current.common_add),
                           ),
                   ],
                 ),
@@ -532,7 +518,7 @@ class _PreviewStripState extends ConsumerState<_PreviewStrip> {
     final items = _armed
         ? ref.watch(marketGroupPreviewProvider(widget.groupId)).value
         : null;
-    final cellColor = Theme.of(context).colorScheme.surfaceContainer;
+    final cellColor = FluxTheme.of(context).colorScheme.surfaceContainer;
     return LayoutBuilder(
       builder: (context, constraints) {
         final cell =

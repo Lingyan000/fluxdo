@@ -5,7 +5,7 @@ import 'package:scroll_to_index/scroll_to_index.dart';
 import '../../utils/platform_utils.dart';
 import '../../utils/scroll_jump.dart';
 
-/// 目录搜索和页内搜索共用。焦点始终留在输入框，方向键只更新结果列表。
+/// 设置目录搜索。焦点始终留在输入框，方向键只更新结果列表。
 class SettingsSearchNavigation {
   final controller = TextEditingController();
   final focusNode = FocusNode();
@@ -97,13 +97,12 @@ class SettingsSearchNavigation {
   Widget list({
     required int count,
     required Widget Function(int index, bool selected) itemBuilder,
-    bool shrinkWrap = false,
     EdgeInsetsGeometry? padding,
   }) {
     final desktop = PlatformUtils.isDesktop;
     return ListView.builder(
-      controller: desktop ? _scroll : null,
-      shrinkWrap: shrinkWrap,
+      // 修改关键词时两端都从第一项开始，避免触屏端保留上一次的滚动位置。
+      controller: _scroll,
       padding: padding,
       itemCount: count,
       itemBuilder: (context, index) {

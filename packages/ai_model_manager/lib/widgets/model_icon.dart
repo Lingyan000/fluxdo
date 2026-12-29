@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 模型/Provider 头像图标
 ///
@@ -27,7 +28,7 @@ class ModelIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final colorSeed = modelName.trim().isEmpty ? providerName : modelName;
     final brand = _brandColor(colorSeed, isDark: isDark);
@@ -42,14 +43,14 @@ class ModelIcon extends StatelessWidget {
       // (1) Fallback：首字母 + brand 半透明背景
       bgColor = withBackground
           ? brand.withValues(alpha: isDark ? 0.25 : 0.15)
-          : Colors.transparent;
+          : FluxSwatches.transparent;
     } else if (isColorAsset) {
       // (2) 彩色变体：保留原色 + 极浅 brand 背景。
       // alpha 取 0.08：足以让单色 -color SVG（DeepSeek/Claude）有点品牌感，
       // 又不会把渐变 -color SVG（Gemini/ChatGLM/Qwen）糊在背景里。
       bgColor = withBackground
           ? brand.withValues(alpha: isDark ? 0.18 : 0.08)
-          : Colors.transparent;
+          : FluxSwatches.transparent;
       tint = null;
     } else {
       // (3) 单色变体：白色 icon + brand 实底"瓷砖"风（参考 Cherry Studio 的
@@ -60,11 +61,11 @@ class ModelIcon extends StatelessWidget {
         // 极浅 brand：实底太浅看不清白 icon，回到 tint 模式
         bgColor = withBackground
             ? brand.withValues(alpha: isDark ? 0.3 : 0.2)
-            : Colors.transparent;
+            : FluxSwatches.transparent;
         tint = brand;
       } else {
-        bgColor = withBackground ? brand : Colors.transparent;
-        tint = Colors.white;
+        bgColor = withBackground ? brand : FluxSwatches.transparent;
+        tint = FluxSwatches.white;
       }
     }
 

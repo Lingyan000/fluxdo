@@ -1,5 +1,5 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import 'composer_shortcuts.dart';

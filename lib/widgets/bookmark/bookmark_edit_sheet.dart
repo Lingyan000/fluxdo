@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import 'package:dio/dio.dart';
@@ -17,7 +18,6 @@ import '../../services/toast_service.dart';
 import '../../services/app_error_handler.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/time_utils.dart';
-import '../common/app_bottom_sheet.dart';
 import 'bookmark_name_edit_panel.dart';
 import 'bookmark_undo_delete.dart';
 
@@ -39,7 +39,7 @@ class BookmarkEditResult {
   });
 }
 
-/// 书签编辑 BottomSheet
+/// 书签编辑 FluxBottomSheet
 class BookmarkEditSheet extends StatefulWidget {
   final int bookmarkId;
   final String? initialName;
@@ -64,7 +64,7 @@ class BookmarkEditSheet extends StatefulWidget {
     this.postId,
   });
 
-  /// 显示书签编辑 BottomSheet
+  /// 显示书签编辑 FluxBottomSheet
   static Future<BookmarkEditResult?> show(
     BuildContext context, {
     required int bookmarkId,
@@ -80,7 +80,7 @@ class BookmarkEditSheet extends StatefulWidget {
     return showAppBottomSheet<BookmarkEditResult>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       enableDrag: false, // 表单卡片:禁止下滑误关丢失输入
       builder: (context) => BookmarkEditSheet(
         bookmarkId: bookmarkId,
@@ -250,18 +250,19 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
 
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(S.current.common_deleteBookmark),
         content: Text(S.current.bookmark_deleteConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(S.current.common_delete),
           ),
@@ -363,7 +364,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
     final now = DateTime.now();
     final initialDate = _customReminderAt ?? now.add(const Duration(hours: 1));
 
-    final date = await showDatePicker(
+    final date = await showAppDatePicker(
       context: context,
       initialDate: initialDate,
       firstDate: now,
@@ -371,9 +372,9 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
     );
     if (date == null || !mounted) return null;
 
-    final time = await showTimePicker(
+    final time = await showAppTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(initialDate),
+      initialTime: FluxTime.fromDateTime(initialDate),
     );
     if (time == null || !mounted) return null;
 
@@ -423,44 +424,47 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final compactLayout =
         MediaQuery.of(context).size.width < _compactLayoutWidth;
 
-    final deleteButton = TextButton.icon(
+    final deleteButton = FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: _isDeleting ? null : _delete,
       icon: _isDeleting
           ? const SizedBox(
               width: 16,
               height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: FluxCircularProgress(size: 36, strokeWidth: 2),
             )
           : AppIcon(AppIcons.trash, color: theme.colorScheme.error),
-      label: Text(
+      child: Text(
         S.current.common_delete,
         style: TextStyle(color: theme.colorScheme.error),
       ),
     );
-    final cancelButton = TextButton(
+    final cancelButton = FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: () => Navigator.pop(context),
       child: Text(S.current.common_cancel),
     );
-    final saveButton = FilledButton(
+    final saveButton = FluxButton(
       onPressed: _isSaving ? null : _save,
       child: _isSaving
           ? const SizedBox(
               width: 16,
               height: 16,
-              child: CircularProgressIndicator(
+              child: FluxCircularProgress(
+                size: 36,
                 strokeWidth: 2,
-                color: Colors.white,
+                color: FluxSwatches.white,
               ),
             )
           : Text(S.current.common_save),
     );
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       titleWidget: Row(
         children: [
           AppIcon(AppIcons.bookmark, color: context.emphasis.selected),
@@ -588,7 +592,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
               runSpacing: 8,
               children: BookmarkReminderOption.values.map((option) {
                 final isSelected = _selectedReminder == option;
-                return ChoiceChip(
+                return FluxChoiceChip(
                   label: Text(option.label),
                   selected: isSelected,
                   onSelected: (_) => _selectReminder(option),

@@ -4,11 +4,11 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:chat_bottom_container/chat_bottom_container.dart';
-import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, kTouchSlop;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -242,6 +242,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   final _keyboardHeightTracker = ComposerKeyboardHeightTracker();
   double? _lockedEmojiPanelHeight;
   Timer? _keyboardReturnTimer;
+  Timer? _panelScrollTimer;
   bool _readOnly = false;
   // 面板意图状态：用户希望打开的自定义面板（表情/工具），
   // 用于防止焦点变化导致的面板状态竞争
@@ -637,6 +638,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     _panguTimer?.cancel();
     _switchKeyboardHoldTimer?.cancel();
     _keyboardReturnTimer?.cancel();
+    _panelScrollTimer?.cancel();
     _keyboardHeightTracker.dispose();
     widget.controller.removeListener(_handleTextChange);
     _scrollController.dispose();
@@ -1340,16 +1342,16 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                   ),
                 ]
               : items;
-          return AdaptiveTextSelectionToolbar.buttonItems(
-            anchors: editableTextState.contextMenuAnchors,
+          return FluxSelectionToolbar.editableText(
+            state: editableTextState,
             buttonItems: finalItems,
           );
         },
       );
     }
 
-    return AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: editableTextState.contextMenuAnchors,
+    return FluxSelectionToolbar.editableText(
+      state: editableTextState,
       buttonItems: items,
     );
   }
@@ -1371,7 +1373,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
 
   /// 构建文本编辑器（可选包含 @提及自动补全）
   Widget _buildTextEditor() {
-    final textField = TextField(
+    final textField = FluxTextField(
       key: _bodyFieldKey,
       inputFormatters: [
         _completion,
@@ -1410,7 +1412,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         ],
         onContentInserted: _handleContentInserted,
       ),
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         hintText: widget.hintText.isEmpty
             ? S.current.editor_hintText
             : widget.hintText,
@@ -1536,7 +1538,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
@@ -1606,7 +1608,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                                               ? _onBlankAreaSecondaryTap
                                               : null,
                                           child: const SizedBox(
-                                            height: kMinInteractiveDimension,
+                                            height: FluxSpacing.touchTarget,
                                           ),
                                         ),
                                       ),
@@ -1718,7 +1720,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         controller: _panelController,
         inputFocusNode: _focusNode,
         // 外壳默认纯白,深色主题过渡帧闪白(聊天面板同坑同修)
-        panelBgColor: Theme.of(context).colorScheme.surface,
+        panelBgColor: FluxTheme.of(context).colorScheme.surface,
         otherPanelWidget: (type) {
           switch (type) {
             case EditorPanelType.emoji:
@@ -1781,10 +1783,14 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
           });
 
           if (wasCustom != isCustom) {
+            _panelScrollTimer?.cancel();
+            _panelScrollTimer = null;
             widget.onEmojiPanelChanged?.call(isCustom);
             // 面板展开后，等 AnimatedSize 动画（200ms）结束再滚动到光标位置
             if (isCustom && wasNone) {
-              Future.delayed(const Duration(milliseconds: 200), () {
+              _panelScrollTimer = Timer(const Duration(milliseconds: 200), () {
+                _panelScrollTimer = null;
+                if (!mounted || _intendedPanel == EditorPanelType.none) return;
                 _scrollToCursor(animated: true);
               });
             }

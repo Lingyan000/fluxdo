@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/adaptive_menu.dart';
@@ -50,7 +51,7 @@ List<(AdaptiveMenuItem<String>, bool)> _browserTools(
   ];
 }
 
-List<PopupMenuEntry<String>> browserToolMenuEntries(
+List<FluxMenuEntry<String>> browserToolMenuEntries(
   BuildContext context, {
   required bool hasPage,
   required bool bookmarked,
@@ -106,7 +107,6 @@ Future<String?> showBrowserMenu(
   return AppBottomSheet.show<String>(
     context: context,
     title: l10n.webview_tools,
-    blur: false,
     builder: (context) => SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -127,7 +127,8 @@ Future<String?> showBrowserMenu(
                     SizedBox(
                       width:
                           (constraints.maxWidth - 8 * (columns - 1)) / columns,
-                      child: TextButton(
+                      child: FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: enabled
                             ? () => Navigator.of(context).pop(item.value)
                             : null,
@@ -147,21 +148,22 @@ Future<String?> showBrowserMenu(
               );
             },
           ),
-          const Divider(),
+          const FluxDivider(),
           Row(
             children: [
               Expanded(
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => Navigator.of(context).pop('close_tab'),
                     icon: AppIcon(AppIcons.close),
-                    label: Text(l10n.webview_closePage),
+                    child: Text(l10n.webview_closePage),
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: l10n.common_close,
+              FluxIconButton(
+                label: l10n.common_close,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: AppIcon(AppIcons.chevronDown),
               ),

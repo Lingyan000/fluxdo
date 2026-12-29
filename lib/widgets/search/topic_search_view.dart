@@ -1,7 +1,9 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../l10n/s.dart';
 import '../../providers/topic_search_provider.dart';
 import '../../utils/load_more_coordinator.dart';
@@ -21,7 +23,14 @@ class TopicSearchView extends ConsumerStatefulWidget {
   /// 跳转到指定帖子的回调（用于话题内跳转）
   final void Function(int postNumber)? onJumpToPost;
 
-  const TopicSearchView({super.key, required this.topicId, this.onJumpToPost});
+  final double topInset;
+
+  const TopicSearchView({
+    super.key,
+    required this.topicId,
+    this.onJumpToPost,
+    this.topInset = 0,
+  });
 
   @override
   ConsumerState<TopicSearchView> createState() => _TopicSearchViewState();
@@ -71,7 +80,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
 
     // 未搜索状态
@@ -156,35 +165,44 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
       );
     }
 
-    // 搜索结果
-    return Column(
-      children: [
-        // 结果数量
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: [
-              Text(
-                context.l10n.search_resultCount(
-                  searchState.results.length,
-                  searchState.hasMore ? '+' : '',
-                ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
-                ),
-              ),
-            ],
+    final scrollCount = widget.topInset > 0;
+    final count = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: scrollCount ? 0 : 16,
+        vertical: 8,
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          context.l10n.search_resultCount(
+            searchState.results.length,
+            searchState.hasMore ? '+' : '',
+          ),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.outline,
           ),
         ),
+      ),
+    );
+    return Column(
+      children: [
+        if (!scrollCount) count,
         Expanded(
           child: SearchPostPrewarmScope(
             posts: searchState.results,
             child: ListView.builder(
               controller: _scrollController,
               addAutomaticKeepAlives: false,
-              padding: const EdgeInsets.all(16),
-              itemCount: searchState.results.length + 1,
-              itemBuilder: (context, index) {
+              padding: EdgeInsets.fromLTRB(
+                16,
+                scrollCount ? widget.topInset : 16,
+                16,
+                16,
+              ),
+              itemCount: searchState.results.length + (scrollCount ? 2 : 1),
+              itemBuilder: (context, row) {
+                if (scrollCount && row == 0) return count;
+                final index = scrollCount ? row - 1 : row;
                 if (index == searchState.results.length) {
                   return PagedListFooter(
                     hasMore: searchState.hasMore,

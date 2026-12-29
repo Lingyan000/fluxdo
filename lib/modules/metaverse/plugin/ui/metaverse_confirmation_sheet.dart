@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../utils/link_launcher.dart';
@@ -32,31 +31,31 @@ class _ConfirmationState extends State<MetaverseConfirmationContent> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(widget.pluginName, style: Theme.of(context).textTheme.labelMedium),
+        Text(widget.pluginName, style: FluxTheme.of(context).textTheme.labelMedium),
         const SizedBox(height: 16),
         Text(widget.options['message'] as String),
         if (agreement != null) ...[
           const SizedBox(height: 20),
-          SegmentedCardGroup(children: [ListTile(
+          FluxListGroup(children: [FluxListRow(
             leading: AppIcon(AppIcons.article, color: context.emphasis.accent),
             title: Text(agreement['label'] as String),
             trailing: AppIcon(AppIcons.openInNew),
             onTap: () => launchExternalLink(context, agreement['url'] as String, mode: LinkOpenMode.inApp),
           )]),
-          CheckboxListTile(
+          FluxCheckboxRow(
             contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
+            controlPosition: FluxControlPosition.leading,
             title: Text(context.l10n.metaverse_confirmationAccept),
             value: _accepted,
             onChanged: (value) => setState(() => _accepted = value == true),
           ),
         ],
         const SizedBox(height: 20),
-        FilledButton(
+        FluxButton(
           onPressed: agreement == null || _accepted ? () => Navigator.of(context).pop(true) : null,
           child: Text(widget.options['confirmLabel'] as String),
         ),
-        TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text(context.l10n.common_cancel)),
+        FluxButton(variant: FluxButtonVariant.plain, onPressed: () => Navigator.of(context).pop(false), child: Text(context.l10n.common_cancel)),
       ],
     ));
   }

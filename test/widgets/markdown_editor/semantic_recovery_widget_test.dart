@@ -1,6 +1,9 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,15 +77,13 @@ Future<void> _pump(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.macOS : TargetPlatform.android,
-            brightness: dark ? Brightness.dark : Brightness.light,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7), brightness: dark ? Brightness.dark : Brightness.light),
           ),
           home: Builder(
             builder: (context) => MediaQuery(
@@ -93,9 +94,9 @@ Future<void> _pump(
               ),
               child: RepaintBoundary(
                 key: const ValueKey('capture-workbench'),
-                child: Scaffold(
+                child: FluxScaffold(
                   resizeToAvoidBottomInset: false,
-                  appBar: AppBar(title: const Text('新话题')),
+                  appBar: FluxPageBar(title: const Text('新话题')),
                   body: child,
                 ),
               ),
@@ -194,9 +195,9 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
       if (action == 'wrongScope' || action == 'malformed') {
-        expect(find.byType(MaterialBanner), findsNothing);
+        expect(find.byType(FluxBanner), findsNothing);
       } else {
-        expect(find.byType(MaterialBanner), findsOneWidget);
+        expect(find.byType(FluxBanner), findsOneWidget);
         expect(reopened.text, '旧正文');
         if (action == 'discard') {
           await tester.tap(find.text(S.current.common_discard));
@@ -211,8 +212,9 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
         if (action == 'restore') expect(reopened.text, contains('未同步'));
-        if (action == 'discard' || action == 'exportFailure')
+        if (action == 'discard' || action == 'exportFailure') {
           expect(reopened.text, '旧正文');
+        }
         expect(
           prefs.getStringList(SemanticRecoveryStore.storageKey),
           action == 'exportFailure' ? isNotEmpty : isEmpty,

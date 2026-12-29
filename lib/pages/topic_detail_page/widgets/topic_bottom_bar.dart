@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -8,6 +8,7 @@ import '../../../providers/preferences_provider.dart';
 import '../../../utils/responsive.dart';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../utils/time_utils.dart';
 import '../../../widgets/common/emoji_text.dart';
@@ -37,6 +38,9 @@ abstract final class TopicBottomBarMetrics {
   /// 悬浮于栏上方的按钮与栏之间的间距
   static const double gap = 12;
 
+  /// 小号悬浮按钮的可见尺寸，触控设备还会扩大点击区域。
+  static const double smallFabSize = 40;
+
   /// 底栏、悬浮按钮列、收起后进度线共用的一套动效：同时长同曲线，
   /// 显隐时作为一个整体运动
   static const Duration motionDuration = Duration(milliseconds: 220);
@@ -52,6 +56,20 @@ abstract final class TopicBottomBarMetrics {
     return isFloating(context)
         ? bar + bottomPadding + floatingMargin
         : bar + bottomPadding;
+  }
+
+  /// 按底栏展开时的布局为回顶按钮预留一行，避免收放底栏时改变滚动范围。
+  /// 目录或下一条主回复可用时再留一行，末尾内容与按钮之间保留同样的间距。
+  static double listBottomInset(
+    BuildContext context, {
+    required bool hasSecondButton,
+  }) {
+    final buttonHeight =
+        FluxTheme.of(context).density == FluxDensity.touch
+        ? FluxSpacing.touchTarget
+        : smallFabSize;
+    final rows = hasSecondButton ? 2 : 1;
+    return occupiedHeight(context) + rows * (buttonHeight + gap) + gap;
   }
 
   /// 栏收起时，悬浮按钮离底边的基准高度
@@ -105,7 +123,7 @@ class TopicBottomBar extends ConsumerStatefulWidget {
   /// 点击右侧按钮展开底栏宫格面板（为空时回退原弹出菜单）
   final VoidCallback? onOpenBottomMenu;
 
-  /// 底栏宫格面板在屏上时隐藏右侧原位按钮，避免半透明玻璃下露出重影
+  /// 底栏宫格面板在屏上时隐藏右侧原位按钮，避免半透明面板下露出重影
   final ValueListenable<bool>? menuPresentedListenable;
 
   const TopicBottomBar({
@@ -162,7 +180,7 @@ class _TopicBottomBarState extends ConsumerState<TopicBottomBar> {
     double rowWidth,
     int buttonCount,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final textScaler = MediaQuery.textScalerOf(context);
     final detail = widget.infoSource?.detail;
     final dates = [
@@ -255,15 +273,15 @@ class _TopicBottomBarState extends ConsumerState<TopicBottomBar> {
         children: [
           // 未登录时书签无从保存
           if (showBookmark)
-            IconButton(
+            FluxIconButton(
               onPressed: widget.onBookmark,
-              visualDensity: VisualDensity.compact,
+              density: FluxDensity.compact,
               icon: AppIcon(
                 AppIcons.bookmark,
                 fill: widget.bookmarked ? 1 : 0,
                 color: widget.bookmarked ? context.emphasis.selected : null,
               ),
-              tooltip: widget.bookmarked
+              label: widget.bookmarked
                   ? context.l10n.topicDetail_editBookmark
                   : context.l10n.common_addBookmark,
             ),
@@ -289,7 +307,7 @@ class _TopicBottomBarState extends ConsumerState<TopicBottomBar> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final floating = TopicBottomBarMetrics.isFloating(context);
     final showBookmark = widget.replyEntryState != TopicReplyEntryState.login;
     final gestureBar =
@@ -356,12 +374,12 @@ class _TopicBottomBarState extends ConsumerState<TopicBottomBar> {
     final Widget content = body;
 
     if (floating) {
-      return Material(
+      return FluxSurface(
         color: theme.colorScheme.surfaceContainer,
         shape: TopicBottomBarMetrics.floatingShape(context),
         clipBehavior: Clip.antiAlias,
         elevation: 3,
-        shadowColor: Colors.black26,
+        shadowColor: FluxSwatches.black26,
         child: content,
       );
     }
@@ -425,11 +443,11 @@ class TopicReplyEntry extends StatelessWidget {
     };
   }
 
-  static TextStyle? _textStyle(ThemeData theme) => theme.textTheme.bodyMedium;
+  static TextStyle? _textStyle(FluxThemeData theme) => theme.textTheme.bodyMedium;
 
   Widget _buildLabel(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     String hint,
     Color foreground,
   ) {
@@ -471,7 +489,7 @@ class TopicReplyEntry extends StatelessWidget {
   static double naturalWidth(BuildContext context, TopicReplyEntryState state) {
     final (_, label) = _content(context, state);
     final painter = TextPainter(
-      text: TextSpan(text: label, style: _textStyle(Theme.of(context))),
+      text: TextSpan(text: label, style: _textStyle(FluxTheme.of(context))),
       textDirection: TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
@@ -483,20 +501,20 @@ class TopicReplyEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final (icon, label) = _content(context, state);
     final interactive = state.interactive;
     final foreground = interactive
         ? theme.colorScheme.onSurfaceVariant
         : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6);
 
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerHighest,
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadius.all(context.shapes.radius(9999)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FluxPressable(
         onTap: interactive ? onTap : null,
         child: SizedBox(
           height: _height,
@@ -542,31 +560,31 @@ class _FloorCounter extends StatelessWidget {
   static const double horizontalPadding = 6;
   static const _tabular = [FontFeature.tabularFigures()];
 
-  static TextStyle? numberStyle(ThemeData theme) =>
+  static TextStyle? numberStyle(FluxThemeData theme) =>
       theme.textTheme.titleSmall?.copyWith(
         fontWeight: FontWeight.w600,
         fontFeatures: _tabular,
         height: 1.2,
       );
 
-  static TextStyle? totalStyle(ThemeData theme) =>
+  static TextStyle? totalStyle(FluxThemeData theme) =>
       theme.textTheme.bodySmall?.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
         fontFeatures: _tabular,
         height: 1.2,
       );
 
-  static TextStyle? dateStyle(ThemeData theme) => theme.textTheme.labelSmall
+  static TextStyle? dateStyle(FluxThemeData theme) => theme.textTheme.labelSmall
       ?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.2);
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Tooltip(
+    final theme = FluxTheme.of(context);
+    return FluxTooltip(
       message: context.l10n.progressGesture_action_openTimeline,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
         child: SizedBox(

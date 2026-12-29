@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/services/diagram_renderer.dart';
@@ -15,7 +16,7 @@ import 'package:fluxdo/widgets/markdown_editor/diagram_preview.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_renderer.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show CodeBlockNode, ScreenshotMode;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 import 'diagram_test_utils.dart';
@@ -29,15 +30,15 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
     final result = composeElement(
-      tester.element(find.byType(Scaffold)),
+      tester.element(find.byType(FluxScaffold)),
       ComposerElement.mermaid,
       'flowchart LR\n A-->B',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    final field = find.byType(TextField);
+    final field = find.byType(FluxTextField);
     final preview = find.byType(DiagramPreview);
     final confirm = find.text(S.current.common_confirm);
     final geometry = [field, preview, confirm].map(tester.getRect).toList();
@@ -82,7 +83,7 @@ void main() {
   testWidgets('Mermaid 在启动期间超时也会释放排版队列，随后重试可正常出图', (tester) async {
     await pumpApp(
       tester,
-      const Scaffold(body: DiagramPreview(source: 'flowchart LR\n A-->B')),
+      const FluxScaffold(body: DiagramPreview(source: 'flowchart LR\n A-->B')),
     );
     // 暂不让后台 isolate 回传消息，直接推进模拟时钟越过超时。
     await tester.pump(const Duration(milliseconds: 300));
@@ -99,7 +100,7 @@ void main() {
     addTearDown(input.dispose);
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: ValueListenableBuilder(
           valueListenable: input,
           builder: (_, source, _) => DiagramPreview(source: source),
@@ -149,7 +150,7 @@ void main() {
     addTearDown(preloaded.reset);
     await pumpApp(
       tester,
-      const Scaffold(
+      const FluxScaffold(
         body: MarkdownBody(data: '```mermaid\ngraph LR\n A-->B\n```'),
       ),
       desktop: false,
@@ -182,7 +183,7 @@ void main() {
     final capture = ImageCaptureController();
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: ImageCaptureScope(
           controller: capture,
           child: ScreenshotMode(
@@ -238,7 +239,7 @@ void main() {
     const dot = 'digraph {a -> b}';
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: Builder(
           builder: (context) {
             expect(

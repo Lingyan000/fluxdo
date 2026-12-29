@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 
 import '../utils/seed_color_scheme.dart';
 import 'accent_colors.dart';
@@ -7,8 +9,7 @@ import 'color_scheme_roles.dart';
 import 'neutral_ramps.dart';
 import 'theme_spec.dart';
 
-/// 一次主题解析的产出：明暗两套 ColorScheme 与语义色 + MaterialApp 的
-/// themeMode。
+/// 一次主题解析生成明暗两套 FluxPalette、语义色和 AppWindow 的 themeMode。
 class ResolvedTheme {
   const ResolvedTheme({
     required this.light,
@@ -18,11 +19,11 @@ class ResolvedTheme {
     required this.mode,
   });
 
-  final ColorScheme light;
-  final ColorScheme dark;
+  final FluxPalette light;
+  final FluxPalette dark;
   final AppColors lightColors;
   final AppColors darkColors;
-  final ThemeMode mode;
+  final FluxThemeMode mode;
 }
 
 /// 主题合成器：把 [ThemeSpec] 与用户选择（强调色、纯黑）解析成
@@ -40,61 +41,64 @@ class ThemeResolver {
   ThemeResolver._();
 
   /// 合成单个 ColorScheme：彩色 role 来自 [accent]，中性 role 来自 [neutral]。
-  static ColorScheme resolveColorScheme({
+  static FluxPalette resolveColorScheme({
     required AccentColors accent,
     required NeutralRamp neutral,
     required Brightness brightness,
   }) {
-    return ColorScheme(
-      brightness: brightness,
-      // ── 彩色 role：来自强调色组 ──
-      primary: accent.primary,
-      onPrimary: accent.onPrimary,
-      primaryContainer: accent.primaryContainer,
-      onPrimaryContainer: accent.onPrimaryContainer,
-      primaryFixed: accent.primaryFixed,
-      primaryFixedDim: accent.primaryFixedDim,
-      onPrimaryFixed: accent.onPrimaryFixed,
-      onPrimaryFixedVariant: accent.onPrimaryFixedVariant,
-      secondary: accent.secondary,
-      onSecondary: accent.onSecondary,
-      secondaryContainer: accent.secondaryContainer,
-      onSecondaryContainer: accent.onSecondaryContainer,
-      secondaryFixed: accent.secondaryFixed,
-      secondaryFixedDim: accent.secondaryFixedDim,
-      onSecondaryFixed: accent.onSecondaryFixed,
-      onSecondaryFixedVariant: accent.onSecondaryFixedVariant,
-      tertiary: accent.tertiary,
-      onTertiary: accent.onTertiary,
-      tertiaryContainer: accent.tertiaryContainer,
-      onTertiaryContainer: accent.onTertiaryContainer,
-      tertiaryFixed: accent.tertiaryFixed,
-      tertiaryFixedDim: accent.tertiaryFixedDim,
-      onTertiaryFixed: accent.onTertiaryFixed,
-      onTertiaryFixedVariant: accent.onTertiaryFixedVariant,
-      error: accent.error,
-      onError: accent.onError,
-      errorContainer: accent.errorContainer,
-      onErrorContainer: accent.onErrorContainer,
-      inversePrimary: accent.inversePrimary,
-      surfaceTint: accent.primary,
-      // ── 中性 role：来自中性层 ──
-      surface: neutral.surface,
-      onSurface: neutral.onSurface,
-      onSurfaceVariant: neutral.onSurfaceVariant,
-      surfaceDim: neutral.surfaceDim,
-      surfaceBright: neutral.surfaceBright,
-      surfaceContainerLowest: neutral.surfaceContainerLowest,
-      surfaceContainerLow: neutral.surfaceContainerLow,
-      surfaceContainer: neutral.surfaceContainer,
-      surfaceContainerHigh: neutral.surfaceContainerHigh,
-      surfaceContainerHighest: neutral.surfaceContainerHighest,
-      outline: neutral.outline,
-      outlineVariant: neutral.outlineVariant,
-      inverseSurface: neutral.inverseSurface,
-      onInverseSurface: neutral.onInverseSurface,
-      shadow: neutral.shadow,
-      scrim: neutral.scrim,
+    return FluxPalette.generate(
+      brightness,
+      (role) => switch (role) {
+        // ── 彩色 role：来自强调色组 ──
+        FluxColorRole.primary => accent.primary,
+        FluxColorRole.onPrimary => accent.onPrimary,
+        FluxColorRole.primaryContainer => accent.primaryContainer,
+        FluxColorRole.onPrimaryContainer => accent.onPrimaryContainer,
+        FluxColorRole.primaryFixed => accent.primaryFixed,
+        FluxColorRole.primaryFixedDim => accent.primaryFixedDim,
+        FluxColorRole.onPrimaryFixed => accent.onPrimaryFixed,
+        FluxColorRole.onPrimaryFixedVariant => accent.onPrimaryFixedVariant,
+        FluxColorRole.secondary => accent.secondary,
+        FluxColorRole.onSecondary => accent.onSecondary,
+        FluxColorRole.secondaryContainer => accent.secondaryContainer,
+        FluxColorRole.onSecondaryContainer => accent.onSecondaryContainer,
+        FluxColorRole.secondaryFixed => accent.secondaryFixed,
+        FluxColorRole.secondaryFixedDim => accent.secondaryFixedDim,
+        FluxColorRole.onSecondaryFixed => accent.onSecondaryFixed,
+        FluxColorRole.onSecondaryFixedVariant => accent.onSecondaryFixedVariant,
+        FluxColorRole.tertiary => accent.tertiary,
+        FluxColorRole.onTertiary => accent.onTertiary,
+        FluxColorRole.tertiaryContainer => accent.tertiaryContainer,
+        FluxColorRole.onTertiaryContainer => accent.onTertiaryContainer,
+        FluxColorRole.tertiaryFixed => accent.tertiaryFixed,
+        FluxColorRole.tertiaryFixedDim => accent.tertiaryFixedDim,
+        FluxColorRole.onTertiaryFixed => accent.onTertiaryFixed,
+        FluxColorRole.onTertiaryFixedVariant => accent.onTertiaryFixedVariant,
+        FluxColorRole.error => accent.error,
+        FluxColorRole.onError => accent.onError,
+        FluxColorRole.errorContainer => accent.errorContainer,
+        FluxColorRole.onErrorContainer => accent.onErrorContainer,
+        FluxColorRole.inversePrimary => accent.inversePrimary,
+        FluxColorRole.surfaceTint => accent.primary,
+        // ── 中性 role：来自中性层 ──
+        FluxColorRole.surface => neutral.surface,
+        FluxColorRole.onSurface => neutral.onSurface,
+        FluxColorRole.onSurfaceVariant => neutral.onSurfaceVariant,
+        FluxColorRole.surfaceDim => neutral.surfaceDim,
+        FluxColorRole.surfaceBright => neutral.surfaceBright,
+        FluxColorRole.surfaceContainerLowest => neutral.surfaceContainerLowest,
+        FluxColorRole.surfaceContainerLow => neutral.surfaceContainerLow,
+        FluxColorRole.surfaceContainer => neutral.surfaceContainer,
+        FluxColorRole.surfaceContainerHigh => neutral.surfaceContainerHigh,
+        FluxColorRole.surfaceContainerHighest =>
+          neutral.surfaceContainerHighest,
+        FluxColorRole.outline => neutral.outline,
+        FluxColorRole.outlineVariant => neutral.outlineVariant,
+        FluxColorRole.inverseSurface => neutral.inverseSurface,
+        FluxColorRole.onInverseSurface => neutral.onInverseSurface,
+        FluxColorRole.shadow => neutral.shadow,
+        FluxColorRole.scrim => neutral.scrim,
+      },
     );
   }
 
@@ -110,13 +114,13 @@ class ThemeResolver {
   /// 选择透明填充，让页面底层的自定义背景透出。
   static ResolvedTheme resolve({
     required ThemeSpec spec,
-    required ThemeMode mode,
+    required FluxThemeMode mode,
     required bool black,
     required Color seed,
-    required DynamicSchemeVariant variant,
+    required SeedVariant variant,
     String? accentId,
   }) {
-    (ColorScheme, AppColors) schemeFor(Brightness brightness) {
+    (FluxPalette, AppColors) schemeFor(Brightness brightness) {
       final useBlack =
           black && spec.supportsPureBlack && brightness == Brightness.dark;
       if (!spec.isGenerated) {
@@ -169,7 +173,7 @@ class ThemeResolver {
     );
   }
 
-  static (ColorScheme, AppColors) _fixedScheme({
+  static (FluxPalette, AppColors) _fixedScheme({
     required ThemeSpec spec,
     required Brightness brightness,
     required String? accentId,
@@ -187,7 +191,8 @@ class ThemeResolver {
     );
     // tertiary 取强调色列表里的下一个，让三色都来自主题自己的色板
     final accents = spec.accents;
-    final custom = spec.allowCustomAccent && (accentId?.startsWith('#') ?? false)
+    final custom =
+        spec.allowCustomAccent && (accentId?.startsWith('#') ?? false)
         ? ThemeSpecColor.tryParse(accentId)
         : null;
     final accent = spec.accentOf(accentId);

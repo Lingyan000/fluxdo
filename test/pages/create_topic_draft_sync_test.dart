@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import '../support/flux_ui_finders.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/draft.dart';
@@ -94,10 +96,9 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const CreateTopicPage(draftKey: 'new_topic_sync'),
           ),
@@ -105,6 +106,7 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text(S.current.common_restore));
     await tester.pump(const Duration(milliseconds: 300));
@@ -144,7 +146,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('纯水'), findsOneWidget);
     expect(
-      find.byTooltip('${S.current.tag_tabTags}: #纯水 #快问快答'),
+      findFluxTooltip('${S.current.tag_tabTags}: #纯水 #快问快答'),
       findsOneWidget,
     );
     expect(find.text('{name: 纯水}'), findsNothing);

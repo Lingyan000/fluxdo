@@ -1,12 +1,10 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../widgets/settings/settings_double_slider.dart';
-import '../widgets/settings/settings_list_style.dart';
-import '../widgets/settings/settings_presentation.dart';
 import '../widgets/settings/settings_tiles.dart';
 import 'settings_model.dart';
 
@@ -25,13 +23,14 @@ class SettingsRenderer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-
+    if (!visibilityChecked && !(model.enabledWhen?.call(ref) ?? true)) {
+      return const SizedBox.shrink();
+    }
     return switch (model) {
       SwitchModel m => _buildSwitch(ref, m),
       DoubleSliderModel m => SettingsDoubleSlider(model: m),
-      IntSliderModel m => _buildIntSlider(context, ref, theme, m),
-      ChoiceModel m => _buildChoice(context, ref, m),
+      IntSliderModel m => _buildIntSlider(ref, m),
+      ChoiceModel m => _buildChoice(ref, m),
       ActionModel m => _buildAction(context, ref, m),
       CustomModel m => m.builder(context, ref),
       PlatformConditionalModel m =>
@@ -42,17 +41,14 @@ class SettingsRenderer extends ConsumerWidget {
   }
 
   Widget _buildSwitch(WidgetRef ref, SwitchModel m) {
-    // 依赖的前置开关关闭时整行隐藏(展示无意义;前置开启当场出现)
-    if (!visibilityChecked && !(m.enabledWhen?.call(ref) ?? true)) {
-      return const SizedBox.shrink();
-    }
     final value = m.getValue(ref);
     final subtitle = m.subtitleBuilder?.call(ref) ?? m.subtitle;
     return SettingsSwitchTile(
       settingId: m.id,
       title: m.title,
       description: subtitle,
-      compactDescription: m.alwaysShowSubtitle ? subtitle : m.compactSubtitle,
+      compactDescription: m.compactSubtitle,
+      descriptionMode: m.descriptionMode,
       value: value,
       onChanged: (v) {
         HapticFeedback.selectionClick();
@@ -61,77 +57,58 @@ class SettingsRenderer extends ConsumerWidget {
     );
   }
 
-  Widget _buildIntSlider(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    IntSliderModel m,
-  ) {
+  Widget _buildIntSlider(WidgetRef ref, IntSliderModel m) {
     final value = m.getValue(ref);
     final suffix = m.valueSuffix ?? '';
-    return SettingsHelp(
-      settingId: m.id,
+    return FluxSliderRow(
       title: m.title,
-      description: m.subtitle,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(m.title, style: theme.textTheme.bodyLarge),
-                ),
-                Text(
-                  '$value$suffix',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: context.emphasis.selected,
-                  ),
-                ),
-              ],
+      value: value.toDouble(),
+      min: m.min.toDouble(),
+      max: m.max.toDouble(),
+      divisions: m.max == m.min ? null : m.max - m.min,
+      subtitle: m.descriptionMode == SettingsDescriptionMode.searchOnly
+          ? null
+          : SettingsHelp(
+              settingId: m.id,
+              title: m.title,
+              description: m.subtitle,
+              descriptionMode: m.descriptionMode,
             ),
-            if (m.subtitle != null && SettingsListScope.detailed(context))
-              SettingsNote(m.subtitle!),
-            Slider(
-              value: value.toDouble(),
-              min: m.min.toDouble(),
-              max: m.max.toDouble(),
-              divisions: m.max - m.min,
-              label: '$value$suffix',
-              onChanged: (v) => m.onChanged(ref, v.round()),
-            ),
-          ],
-        ),
-      ),
+      formatValue: (v) => '${v.round()}$suffix',
+      onChanged: (v) => m.onChanged(ref, v.round()),
     );
   }
 
-  Widget _buildChoice<T extends Object>(
-    BuildContext context,
-    WidgetRef ref,
-    ChoiceModel<T> model,
-  ) {
+  Widget _buildChoice<T>(WidgetRef ref, ChoiceModel<T> model) {
     final current = model.getValue(ref);
-    return SettingsActionTile(
-      settingId: model.id,
-      title: model.title,
-      description: model.subtitle,
-      value: model.compactLabels[current] ?? model.options[current],
-      trailing: SettingsPresentation.of(context).useAnchoredPanel
-          ? AppIcon(AppIcons.chevronDown, size: 18)
-          : null,
-      onTap: () async {
-        final selected = await SettingsPresentation.choose<T>(
-          context: context,
-          title: model.title,
-          options: model.options,
-          value: current,
-        );
-        if (context.mounted && selected != null && selected != current) {
+    return FluxDropdown<T>(
+      compact: true,
+      // 大字号和长名称允许换行，最大高度由窗口安全区决定。
+      menuMaxHeight: double.infinity,
+      value: current,
+      items: [
+        for (final entry in model.options.entries)
+          FluxDropdownItem(value: entry.key, label: entry.value),
+      ],
+      onChanged: (selected) {
+        if (selected is T && selected != current) {
           model.onChanged(ref, selected);
         }
       },
+      rowBuilder: (context, onTap, focusNode, indicator, wrapValue) =>
+          SettingsActionTile(
+            settingId: model.id,
+            title: model.title,
+            help: model.help,
+            description: model.subtitle,
+            descriptionMode: model.descriptionMode,
+            value: model.compactLabels[current] ?? model.options[current],
+            wrapValue: wrapValue,
+            trailing: indicator,
+            enabled: onTap != null,
+            focusNode: focusNode,
+            onTap: onTap,
+          ),
     );
   }
 
@@ -141,8 +118,14 @@ class SettingsRenderer extends ConsumerWidget {
       title: m.title,
       value: m.getDynamicSubtitle?.call(ref),
       description: m.subtitle,
-      wrapDescription:
-          m.wrapSubtitle || SettingsListScope.maybeOf(context) != null,
+      descriptionMode: m.descriptionMode,
+      trailing: m.trailingIcon == null
+          ? null
+          : AppIcon(
+              m.trailingIcon!,
+              size: 19,
+              color: FluxTheme.of(context).colors.outline,
+            ),
       onTap: () => m.onTap(context, ref),
     );
   }

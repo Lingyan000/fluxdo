@@ -2,7 +2,8 @@ import 'package:common_ui/common_ui.dart';
 
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
@@ -87,7 +88,7 @@ class _PageDialogScaffoldState extends State<PageDialogScaffold> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final screen = MediaQuery.sizeOf(context);
     // 正文自身有 maxContentWidth(800)约束,面板略宽留出呼吸感;带侧栏
     // 时整体加宽,内容区保持原宽。高度含顶部操作行,面板本体在
@@ -127,7 +128,7 @@ class _PageDialogScaffoldState extends State<PageDialogScaffold> {
               ),
               const SizedBox(height: 8),
               Flexible(
-                child: Material(
+                child: FluxSurface(
                   color: theme.colorScheme.surface,
                   clipBehavior: Clip.antiAlias,
                   elevation: 6,
@@ -146,7 +147,7 @@ class _PageDialogScaffoldState extends State<PageDialogScaffold> {
 }
 
 extension on _PageDialogScaffoldState {
-  Widget _buildPanelBody(ThemeData theme) {
+  Widget _buildPanelBody(FluxThemeData theme) {
     // 不做嵌套 Navigator:页内 Navigator.push 解析到根导航,二跳内容
     // 全屏盖在弹窗上,返回后弹窗原地保留(见 showPageDialog 顶注)。
     Widget content = KeyedSubtree(
@@ -162,7 +163,7 @@ extension on _PageDialogScaffoldState {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(width: widget.sidebarWidth, child: sidebar),
-        VerticalDivider(
+        FluxDivider.vertical(
           width: 1,
           thickness: 1,
           color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
@@ -187,17 +188,17 @@ class _PageDialogTopButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 8),
-      child: Material(
+      child: FluxSurface(
         color: theme.colorScheme.surfaceContainerHigh,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(9999),
         ),
         clipBehavior: Clip.antiAlias,
-        child: IconButton(
-          tooltip: tooltip,
+        child: FluxIconButton(
+          label: tooltip,
           icon: AppIcon(
             icon,
             color: onPressed == null

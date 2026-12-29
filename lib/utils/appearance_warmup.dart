@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../providers/theme_provider.dart';
@@ -90,7 +91,7 @@ class AppearanceWarmup {
     }
 
     // 配色风格卡：当前生效种子 × 9 种风格
-    for (final previewVariant in DynamicSchemeVariant.values) {
+    for (final previewVariant in SeedVariant.values) {
       queue(
         () => SeedColorScheme.from(
           seedColor: themeState.effectiveSeedColor,

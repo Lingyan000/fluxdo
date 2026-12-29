@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
@@ -10,8 +12,8 @@ void main() {
       final scroll = ScrollController();
       final list = ListController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: PositionedStreamList(
               scrollController: scroll,
               listController: list,

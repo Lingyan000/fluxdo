@@ -13,11 +13,11 @@ import 'package:dio/dio.dart';
 import '../../services/uploads/upload_progress.dart';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
+import 'package:flutter/widgets.dart';
 import 'package:mime/mime.dart' show lookupMimeType;
 import 'package:path_provider/path_provider.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../services/app_error_handler.dart';
 import '../../services/discourse/discourse_service.dart';
@@ -281,8 +281,8 @@ Future<String?> uploadMediaFileAsTag(
       final msg = e is Exception
           ? e.toString().replaceFirst('Exception: ', '')
           : '媒体上传失败';
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(msg)));
+      FluxMessenger.maybeOf(context)
+          ?.show(FluxMessage(content: Text(msg)));
     } else {
       AppErrorHandler.handleUnexpected(e, s);
     }
@@ -324,8 +324,8 @@ Future<String?> compressMediaWithDialog(
 }) async {
   final transcoder = MediaTranscoder.forCurrentPlatform();
   if (transcoder == null) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
+    FluxMessenger.maybeOf(context)?.show(
+      FluxMessage(
         content: Text(
           '当前平台不支持压缩，请压到 ${(maxBytes / 1048576).toStringAsFixed(1)} MiB 内再上传',
         ),
@@ -337,11 +337,11 @@ Future<String?> compressMediaWithDialog(
   if (!isAudio && !forceCompatible) {
     final selected = await showInteractionDialog<MediaCompressionMode>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
+      builder: (dialogContext) => FluxChoiceDialog(
         title: Text(dialogContext.l10n.mediaPlayer_compressionMode),
         children: [
           for (final option in MediaCompressionMode.values)
-            SimpleDialogOption(
+            FluxDialogOption(
               onPressed: () => Navigator.pop(dialogContext, option),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -365,7 +365,7 @@ Future<String?> compressMediaWithDialog(
                         dialogContext.l10n.mediaPlayer_compressionScreenHint,
                       MediaCompressionMode.efficient =>
                         dialogContext.l10n.mediaPlayer_compressionEfficientHint,
-                    }, style: Theme.of(dialogContext).textTheme.bodySmall),
+                    }, style: FluxTheme.of(dialogContext).textTheme.bodySmall),
                   ],
                 ),
               ),
@@ -409,8 +409,8 @@ Future<String?> compressMediaWithDialog(
   status.dispose();
   if (r.isOk) return r.path;
   if (!r.cancelled && r.error != null && context.mounted) {
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(r.error!)));
+    FluxMessenger.maybeOf(context)
+        ?.show(FluxMessage(content: Text(r.error!)));
   }
   return null;
 }
@@ -486,7 +486,7 @@ class _CompressProgressDialogState extends State<_CompressProgressDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FluxAlertDialog(
       title: const Text('压缩媒体'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -495,17 +495,18 @@ class _CompressProgressDialogState extends State<_CompressProgressDialog> {
             valueListenable: widget.status,
             builder: (_, s, _) => Align(
               alignment: Alignment.centerLeft,
-              child: Text(s, style: Theme.of(context).textTheme.bodySmall),
+              child: Text(s, style: FluxTheme.of(context).textTheme.bodySmall),
             ),
           ),
           const SizedBox(height: 12),
-          M3eLinearProgress(
+          FluxLinearProgress(
             value: _progress <= 0 ? null : _progress.clamp(0.0, 1.0),
           ),
         ],
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () async {
             widget.cancellation.cancel();
             try {

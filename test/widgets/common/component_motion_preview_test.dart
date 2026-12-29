@@ -1,12 +1,14 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// 用真实组件输出预览：flutter test --dart-define=COMPONENT_PREVIEW=true ...
 void main() {
@@ -47,17 +49,17 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: boundary,
-          child: MaterialApp(
+          child: AppWindow(
             debugShowCheckedModeBanner: false,
             key: ValueKey(brightness),
-            theme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(
+            theme: FluxThemeData.standard(
+              colorScheme: buildSeedPalette(
                 seedColor: const Color(0xff706330),
                 brightness: brightness,
               ),
               fontFamily: 'MiSans',
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Padding(
                 padding: const EdgeInsets.all(20),
                 child: StatefulBuilder(
@@ -67,25 +69,25 @@ void main() {
                       const SizedBox(height: 8),
                       Text(
                         '公共组件 · 交互预览',
-                        style: Theme.of(context).textTheme.headlineSmall,
+                        style: FluxTheme.of(context).textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 8),
                       const Text('开关形变 / 关联设置 / 空态 / 面板渐隐'),
                       const SizedBox(height: 20),
-                      SegmentedCardGroup(
+                      FluxListGroup(
                         children: [
-                          M3eSwitchListTile(
+                          FluxSwitchRow(
                             key: const ValueKey('switch'),
                             title: const Text('富文本编辑器'),
                             subtitle: const Text('拖动开关，松手后切换'),
-                            secondary: const Icon(Icons.edit_outlined),
+                            leading: const Icon(Symbols.edit),
                             value: enabled,
                             onChanged: (value) => update(() => enabled = value),
                           ),
                           if (enabled)
-                            const ListTile(
+                            const FluxListRow(
                               key: ValueKey('dependent'),
-                              leading: Icon(Icons.auto_awesome_outlined),
+                              leading: Icon(Symbols.auto_awesome),
                               title: Text('即时渲染'),
                               subtitle: Text('关联设置平滑展开与收起'),
                             ),
@@ -93,11 +95,12 @@ void main() {
                       ),
                       const SizedBox(height: 12),
                       Expanded(
-                        child: AppEmptyState(
-                          icon: const Icon(Icons.bookmark_border_rounded),
+                        child: FluxEmptyState(
+                          icon: const Icon(Symbols.bookmark_border_rounded),
                           title: '还没有收藏',
                           message: '收藏感兴趣的内容，稍后在这里查看',
-                          action: TextButton(
+                          action: FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () {},
                             child: const Text('去发现'),
                           ),
@@ -106,7 +109,7 @@ void main() {
                       const SizedBox(height: 8),
                       SizedBox(
                         height: 250,
-                        child: AppSheetScaffold(
+                        child: FluxSheetScaffold(
                           title: '浏览选项',
                           expandToFill: true,
                           showCloseButton: false,
@@ -115,8 +118,8 @@ void main() {
                             controller: scroll,
                             itemExtent: 48,
                             itemCount: 12,
-                            itemBuilder: (_, index) => ListTile(
-                              leading: const Icon(Icons.tune_rounded),
+                            itemBuilder: (_, index) => FluxListRow(
+                              leading: const Icon(Symbols.tune_rounded),
                               title: Text(
                                 ['最新内容', '热门话题', '我的收藏', '最近浏览'][index % 4],
                               ),
@@ -143,7 +146,7 @@ void main() {
         await frame();
       }
       final drag = await tester.startGesture(
-        tester.getCenter(find.byType(M3eSwitch)),
+        tester.getCenter(find.byType(FluxSwitch)),
       );
       for (var i = 0; i < 5; i++) {
         await frame();

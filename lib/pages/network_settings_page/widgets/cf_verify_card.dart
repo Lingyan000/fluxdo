@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/s.dart';
@@ -8,7 +8,7 @@ import '../../../services/cf_auto_tap/cf_native_click.dart';
 import '../../../services/cf_challenge_service.dart';
 import '../../../services/toast_service.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// Cloudflare 验证独立卡片：自动验证开关 +（Android）自动点击勾选框开关 + 立即验证入口
 class CfVerifyCard extends ConsumerWidget {
@@ -23,7 +23,7 @@ class CfVerifyCard extends ConsumerWidget {
       preferencesProvider.select((p) => p.autoTapCfCheckbox),
     );
 
-    return SegmentedCardGroup(
+    return FluxListGroup(
       children: [
         SettingsSwitchTile(
           title: context.l10n.cfVerify_autoTitle,

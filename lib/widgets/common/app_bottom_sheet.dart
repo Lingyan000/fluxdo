@@ -1,32 +1,24 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../providers/shortcut_provider.dart';
 import '../../utils/dialog_utils.dart';
 
-// AppSheetScaffold / AppSheetStyle 已下沉到 common_ui(主 app 与子包共用);
-// 这里 re-export,让现有 `import '.../app_bottom_sheet.dart'` 的代码无需改动
-// 即可继续拿到外壳组件。
-export 'package:common_ui/common_ui.dart' show AppSheetScaffold, AppSheetStyle;
-
-/// 底部弹框统一入口。内部走 [showAppBottomSheet](带背景模糊与快捷键 surface),
-/// 固定 `isScrollControlled: true` + 透明背景,并自动包裹 [AppSheetScaffold]。
-///
-/// 入口依赖主 app 的偏好(模糊)与快捷键 surface,因此留在主 app;外壳组件
-/// [AppSheetScaffold] 是纯 UI、零依赖,放在 common_ui 供子包共用。
+/// 底部弹框统一入口。由 [showAppBottomSheet] 管理遮罩和快捷键，
+/// [FluxSheetScaffold] 负责面板的布局、底色和裁切。
 abstract final class AppBottomSheet {
-  /// 弹出统一外壳的底部弹框。内容由 [builder] 返回,无需自绘外壳。
+  /// 弹出统一外壳的底部弹框。固定内容使用 [builder]，滚动列表使用 [scrollBuilder]。
   ///
   /// 高度随内容自适应,超过 [maxHeightFactor] 占屏比后由内容自身滚动。
   static Future<T?> show<T>({
     required BuildContext context,
-    AppSheetStyle style = AppSheetStyle.edge,
+    FluxSheetVariant style = FluxSheetVariant.edge,
     String? title,
     Widget? titleWidget,
     List<Widget> actions = const [],
     bool showCloseButton = true,
     bool? showDragHandle,
+    FluxBarBackground headerBackground = FluxBarBackground.blur,
     bool showTitleDivider = false,
     EdgeInsetsGeometry contentPadding = const EdgeInsets.fromLTRB(
       16,
@@ -37,92 +29,73 @@ abstract final class AppBottomSheet {
     double maxHeightFactor = 0.9,
     bool isDismissible = true,
     bool enableDrag = true,
-    bool blur = true,
-    ValueChanged<double>? onBlurSigmaChanged,
-    ValueListenable<bool>? blurReady,
-    bool filterBackdrop = true,
     ShortcutSurfaceConfig? shortcutSurface,
     Widget? footer,
-    required WidgetBuilder builder,
+    WidgetBuilder? builder,
+    Widget Function(BuildContext context, double topInset)? scrollBuilder,
   }) {
+    assert((builder == null) != (scrollBuilder == null));
     // 固定表单禁止下滑关闭，拖柄和手势共用同一判断。
-    final draggable = enableDrag && style == AppSheetStyle.edge;
+    final draggable = enableDrag && style == FluxSheetVariant.edge;
     return showAppBottomSheet<T>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       isDismissible: isDismissible,
       enableDrag: draggable,
-      blur: blur,
-      onBlurSigmaChanged: onBlurSigmaChanged,
-      blurReady: blurReady,
-      filterBackdrop: filterBackdrop,
       shortcutSurface: shortcutSurface,
-      builder: (ctx) => AppSheetScaffold(
+      builder: (ctx) => FluxSheetScaffold(
         style: style,
         title: title,
         titleWidget: titleWidget,
         actions: actions,
         showCloseButton: showCloseButton,
         showDragHandle: draggable ? showDragHandle : false,
+        headerBackground: headerBackground,
         showTitleDivider: showTitleDivider,
+        scrollBuilder: scrollBuilder,
         contentPadding: contentPadding,
         maxHeightFactor: maxHeightFactor,
         footer: footer,
-        child: Builder(builder: builder),
+        child: builder == null ? null : Builder(builder: builder),
       ),
     );
   }
 
-  /// 弹出可拖拽缩放的底部弹框(基于 [DraggableScrollableSheet])。
-  ///
-  /// [bodyBuilder] 收到的 `scrollController` 必须交给内容里的可滚动组件,
-  /// 才能支持「下拉收起 / 上拉放大」的联动。内容若是「固定头 + 列表」结构,
-  /// 通常传 `contentPadding: EdgeInsets.zero` 由内容自管内边距。
+  /// 普通列表用 [scrollBody] 把标题留白放在视口内。固定工具、分隔线或
+  /// 自行管理遮挡的内容用 [bodyBuilder]，从标题下方开始布局。
   static Future<T?> showDraggable<T>({
     required BuildContext context,
     String? title,
     Widget? titleWidget,
     List<Widget> actions = const [],
-    bool showCloseButton = false,
-    bool showDragHandle = true,
+    FluxBarBackground headerBackground = FluxBarBackground.blur,
     bool showTitleDivider = false,
     EdgeInsetsGeometry contentPadding = EdgeInsets.zero,
-    double initialSize = 0.7,
-    double minSize = 0.5,
-    double maxSize = 0.95,
-    bool blur = true,
+    double initialSize = .7,
     ShortcutSurfaceConfig? shortcutSurface,
     Widget? footer,
-    required Widget Function(
-      BuildContext context,
-      ScrollController scrollController,
-    )
-    bodyBuilder,
+    ScrollableWidgetBuilder? bodyBuilder,
+    FluxSheetScrollBodyBuilder? scrollBody,
   }) {
+    assert((bodyBuilder == null) != (scrollBody == null));
     return showAppBottomSheet<T>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      blur: blur,
+      enableDrag: false,
+      useSafeArea: true,
+      backgroundColor: FluxSwatches.transparent,
       shortcutSurface: shortcutSurface,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: initialSize,
-        minChildSize: minSize,
-        maxChildSize: maxSize,
-        expand: false,
-        builder: (context, scrollController) => AppSheetScaffold(
-          title: title,
-          titleWidget: titleWidget,
-          actions: actions,
-          showCloseButton: showCloseButton,
-          showDragHandle: showDragHandle,
-          showTitleDivider: showTitleDivider,
-          contentPadding: contentPadding,
-          expandToFill: true,
-          footer: footer,
-          child: bodyBuilder(context, scrollController),
-        ),
+      builder: (_) => FluxResizableSheet.scrollable(
+        title: titleWidget ?? (title == null ? null : Text(title)),
+        actions: actions,
+        headerBackground: headerBackground,
+        showTitleDivider: showTitleDivider,
+        contentPadding: contentPadding,
+        initialSize: initialSize,
+        footer: footer,
+        builder: bodyBuilder,
+        scrollBody: scrollBody,
       ),
     );
   }

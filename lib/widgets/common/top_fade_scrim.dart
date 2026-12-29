@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 顶栏渐隐遮罩：页面底色从状态栏下缘起向下渐隐到全透明，内容从其下
 /// 滚过时自然淡出，没有硬下边。纯渐变，不读取背景、不跑 shader。
@@ -28,7 +29,7 @@ class TopFadeScrim extends StatelessWidget {
   /// 顶栏下缘（状态栏 + AppBar）。滚动内容的顶部避让基于此值再加间距：
   /// 遮罩只在内容滚到栏下时出现，首屏不必让出尾巴
   static double barHeightFor(BuildContext context) =>
-      MediaQuery.paddingOf(context).top + kToolbarHeight;
+      MediaQuery.paddingOf(context).top + FluxPageBar.standardHeight;
 
   static const double _alpha = 0.9;
   static const int _fadeSteps = 8;
@@ -60,7 +61,7 @@ class TopFadeScrim extends StatelessWidget {
         width: double.infinity,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            gradient: _scrim(Theme.of(context).colorScheme.surface),
+            gradient: _scrim(FluxTheme.of(context).colorScheme.surface),
           ),
         ),
       ),

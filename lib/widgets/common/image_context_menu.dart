@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -17,14 +18,37 @@ import '../../pages/image_viewer_page.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/toast_service.dart';
 import 'app_bottom_sheet.dart';
-import 'image_lift_menu.dart';
+import 'app_context_menu.dart';
 import '../../utils/quote_builder.dart';
 import '../content/animated_svg_view.dart';
 import '../content/discourse_html_content/image_utils.dart';
 import '../content/image_refresh_scope.dart';
 import '../content/svg_view.dart';
 
-import 'package:common_ui/common_ui.dart';
+/// 帖内图片移交给浮层的预览内容和来源。
+class ImageLiftSpec {
+  const ImageLiftSpec({
+    required this.sourceContext,
+    required this.previewBuilder,
+    this.press = const FluxContextMenuPress.longPress(),
+    this.sourceRadius = 0,
+    this.onPreviewTap,
+  });
+
+  /// 通过来源上下文读取图像所在的可见区域。
+  final BuildContext sourceContext;
+
+  /// 预览填满可用区域，复用源图的解码结果。
+  final WidgetBuilder previewBuilder;
+
+  final FluxContextMenuPress press;
+
+  /// 来源圆角的设计值。
+  final double sourceRadius;
+
+  /// 点按预览默认查看大图，没有查看操作时关闭菜单。
+  final VoidCallback? onPreviewTap;
+}
 
 /// 图片上下文菜单
 ///
@@ -91,15 +115,16 @@ class ImageContextMenu {
     );
 
     final press = position != null
-        ? ImageMenuPress.secondaryTap(position)
-        : lift?.press ?? const ImageMenuPress.longPress();
+        ? FluxContextMenuPress.secondaryTap(position)
+        : lift?.press ?? const FluxContextMenuPress.longPress();
     if (lift != null && lift.sourceContext.mounted) {
       final previewTap =
           lift.onPreviewTap ??
           actions.where((action) => action.id == 'viewFull').firstOrNull?.run;
       final svgSession = SvgPresentationScope.of(lift.sourceContext);
       final svgRevision = SvgPresentationScope.revisionOf(lift.sourceContext);
-      final opened = ImageLiftMenu.show(
+      final opened = showAppContextMenu(
+        previewFit: FluxContextMenuPreviewFit.contain,
         context: lift.sourceContext,
         previewBuilder: (context) => SvgPresentationScope(
           session: svgSession,
@@ -113,8 +138,8 @@ class ImageContextMenu {
         press: press,
         actions: [
           for (final action in actions)
-            ImageLiftAction(
-              icon: action.icon,
+            FluxContextMenuAction(
+              icon: AppIcon(action.icon, size: 20),
               label: action.label,
               onTap: action.run,
             ),
@@ -127,7 +152,7 @@ class ImageContextMenu {
       final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
       if (overlay is RenderBox && overlay.hasSize) {
         final anchor = overlay.globalToLocal(pointer);
-        showSwipeDismissibleMenu<_ImageAction>(
+        showFluxMenu<_ImageAction>(
           context: context,
           position: RelativeRect.fromRect(
             anchor & Size.zero,
@@ -135,8 +160,8 @@ class ImageContextMenu {
           ),
           items: [
             for (final action in actions) ...[
-              if (action.id == 'close') const PopupMenuDivider(),
-              PopupMenuItem(
+              if (action.id == 'close') const FluxMenuDivider(),
+              FluxMenuItem(
                 value: action,
                 child: _MenuItemRow(icon: action.icon, label: action.label),
               ),
@@ -309,7 +334,7 @@ class ImageContextMenu {
           padding: EdgeInsets.zero,
           children: [
             for (final action in actions)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(action.icon),
                 title: Text(action.label),
                 subtitle: action.id == 'edit' && editHint != null

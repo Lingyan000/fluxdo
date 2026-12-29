@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../theme/theme_style.dart';
 import 'topic_floating_bar_edge.dart';
@@ -105,7 +106,7 @@ class TopicProgressTrack extends StatelessWidget {
     final paint = CustomPaint(
       painter: _TrackPainter(
         this,
-        Theme.of(context).colorScheme,
+        FluxTheme.of(context).colorScheme,
         context.emphasis.selected,
         context.shapes.radius(UiShapes.fullThreshold),
         context.themeStyle.detail == DetailStyle.dial,
@@ -136,14 +137,14 @@ class TopicProgressGradient extends StatelessWidget {
 
   static Color tintOf(BuildContext context) => Color.alphaBlend(
     context.emphasis.selected.withValues(alpha: .14),
-    Theme.of(context).colorScheme.surface,
+    FluxTheme.of(context).colorScheme.surface,
   );
 
   @override
   Widget build(BuildContext context) {
     final field = DecoratedBox(decoration: BoxDecoration(gradient: gradient));
     if (startFeather == 0 && endFeather == 0) return field;
-    final ink = Theme.of(context).colorScheme.surface.withValues(alpha: 1);
+    final ink = FluxTheme.of(context).colorScheme.surface.withValues(alpha: 1);
     final clear = ink.withValues(alpha: 0);
     final horizontal = axis == Axis.horizontal;
     return ShaderMask(
@@ -180,7 +181,7 @@ class _TrackPainter extends CustomPainter {
             : Listenable.merge([track.thumbTravel, track.readingProgress]),
       );
   final TopicProgressTrack track;
-  final ColorScheme scheme;
+  final FluxPalette scheme;
   final Color accent;
   final Radius radius;
   final bool dial;

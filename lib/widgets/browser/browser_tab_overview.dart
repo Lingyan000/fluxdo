@@ -1,9 +1,8 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/browser_navigation.dart';
@@ -15,7 +14,6 @@ class BrowserTabOverview extends StatelessWidget {
     super.key,
     required this.visible,
     required this.tabs,
-    required this.blurEnabled,
     required this.onDismiss,
     required this.onRestore,
     required this.onCloseTab,
@@ -35,7 +33,6 @@ class BrowserTabOverview extends StatelessWidget {
   });
   final bool visible;
   final List<BrowserTabSession> tabs;
-  final bool blurEnabled;
   final VoidCallback onDismiss, onCloseAll;
   final ValueChanged<BrowserTabSession> onRestore, onCloseTab;
   final Widget Function(BuildContext, BrowserTabSession, double)? iconBuilder;
@@ -69,9 +66,11 @@ class BrowserTabOverview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = FluxTheme.of(context);
+    final colors = theme.colorScheme;
+    final scrim = theme.modalScrim;
     final travel = _panelTravel(context);
-    final panel = Material(
+    final panel = FluxSurface(
       key: const ValueKey('browser-overview-panel'),
       color: colors.surface,
       borderRadius: context.shapes.borderRadius(28),
@@ -102,11 +101,11 @@ class BrowserTabOverview extends StatelessWidget {
                           activeTab == null
                               ? context.l10n.webview_minimizedPages
                               : context.l10n.webview_openPages,
-                          style: Theme.of(context).textTheme.titleMedium,
+                          style: FluxTheme.of(context).textTheme.titleMedium,
                         ),
                       ),
-                      IconButton(
-                        tooltip: context.l10n.common_close,
+                      FluxIconButton(
+                        label: context.l10n.common_close,
                         onPressed: onDismiss,
                         icon: AppIcon(AppIcons.close),
                       ),
@@ -139,11 +138,12 @@ class BrowserTabOverview extends StatelessWidget {
                 Expanded(
                   child: Text(
                     context.l10n.webview_minimizedCount(tabs.length),
-                    style: Theme.of(context).textTheme.bodySmall
+                    style: FluxTheme.of(context).textTheme.bodySmall
                         ?.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ),
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: tabs.isEmpty ? null : onCloseAll,
                   child: Text(context.l10n.webview_closeAll),
                 ),
@@ -164,11 +164,11 @@ class BrowserTabOverview extends StatelessWidget {
           if (onNewPage != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: FilledButton.icon(
+              child: FluxButton(
                 key: newPageKey,
                 onPressed: onNewPage,
                 icon: AppIcon(AppIcons.add),
-                label: Text(context.l10n.webview_newPage),
+                child: Text(context.l10n.webview_newPage),
               ),
             ),
         ],
@@ -186,21 +186,9 @@ class BrowserTabOverview extends StatelessWidget {
                 children: [
                   GestureDetector(
                     onTap: onDismiss,
-                    child: blurEnabled
-                        ? BackdropFilter(
-                            filter: ImageFilter.blur(
-                              sigmaX: 10 * value,
-                              sigmaY: 10 * value,
-                            ),
-                            child: ColoredBox(
-                              color: colors.scrim.withValues(
-                                alpha: .32 * value,
-                              ),
-                            ),
-                          )
-                        : ColoredBox(
-                            color: colors.scrim.withValues(alpha: .32 * value),
-                          ),
+                    child: ColoredBox(
+                      color: scrim.withValues(alpha: scrim.a * value),
+                    ),
                   ),
                   SafeArea(
                     minimum: const EdgeInsets.all(16),
@@ -249,7 +237,7 @@ class BrowserTabOverview extends StatelessWidget {
     BrowserTabSession tab,
     double previewHeight,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final host = browserDisplayHost(tab.url);
     final start = tab.isStartPage;
@@ -265,7 +253,7 @@ class BrowserTabOverview extends StatelessWidget {
       key: ObjectKey(tab),
       direction: DismissDirection.horizontal,
       onDismissed: (_) => onCloseTab(tab),
-      child: Material(
+      child: FluxSurface(
         key: ValueKey(tab),
         color: colors.surfaceContainerLow,
         shape: RoundedRectangleBorder(
@@ -280,7 +268,7 @@ class BrowserTabOverview extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Semantics(
           selected: activeTab == null ? null : tab == activeTab,
-          child: InkWell(
+          child: FluxPressable(
             onTap: () => onRestore(tab),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -303,9 +291,10 @@ class BrowserTabOverview extends StatelessWidget {
                       Positioned(
                         top: 4,
                         right: 4,
-                        child: IconButton.filledTonal(
-                          tooltip: context.l10n.common_close,
-                          style: IconButton.styleFrom(
+                        child: FluxIconButton(
+                          variant: FluxButtonVariant.tonal,
+                          label: context.l10n.common_close,
+                          style: FluxButtonStyle.fixed(
                             backgroundColor: colors.surface.withValues(
                               alpha: .94,
                             ),

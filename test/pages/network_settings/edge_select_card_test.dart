@@ -1,9 +1,13 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/widgets/settings/settings_section_header.dart';
 import 'package:fluxdo/pages/network_settings_page/network_settings_page.dart';
 import 'package:fluxdo/pages/network_settings_page/widgets/edge_select_card.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -19,9 +23,9 @@ import 'package:fluxdo/settings/search/settings_search_index.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/time_utils.dart';
 import 'package:fluxdo/widgets/settings/settings_detail_guard.dart';
-import 'package:fluxdo/widgets/settings/settings_list_style.dart';
+import 'package:fluxdo/widgets/settings/settings_group_page.dart';
+import 'package:fluxdo/settings/settings_model.dart';
 import 'package:fluxdo/widgets/settings/settings_tiles.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/edge_select_preferences.dart';
@@ -74,16 +78,38 @@ Widget _wrapApp(SharedPreferences prefs, Widget child) {
   return ProviderScope(
     overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
         locale: const Locale('zh'),
         supportedLocales: AppLocaleUtils.supportedLocales,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: child,
       ),
     ),
   );
 }
+
+Widget _settingsPage(EdgeSelectService service, {bool groupedHelp = false}) =>
+    SettingsGroupPage(
+      title: '',
+      groupsBuilder: (_) => [
+        SettingsGroup(
+          icon: AppIcons.speed,
+          title: '',
+          items: [
+            CustomModel(
+              id: EdgeSelectCard.settingId,
+              title: '',
+              builder: (_, _) => EdgeSelectCard(
+                service: service,
+                groupedHelp: groupedHelp,
+                proxyActiveOverride: false,
+                serverIpActiveOverride: false,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -116,9 +142,24 @@ void main() {
 
     final globalIndex = buildSearchIndex(context);
     expect(globalIndex.any((entry) => entry.model.id == 'edgeSelect'), isTrue);
+
+    final l = context.l10n;
+    final help = find.descendant(
+      of: find.widgetWithText(
+        SettingsSectionHeader,
+        l.networkSettings_optimization,
+      ),
+      matching: find.text(l.settings_explanation),
+    );
+    await tester.ensureVisible(help);
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(find.text(l.edgeSelect_helpTrafficBody), findsOneWidget);
+    expect(find.text(l.edgeSelect_helpPrivacyBody), findsOneWidget);
+    expect(find.text(l.vpnToggle_subtitle), findsOneWidget);
   });
 
-  testWidgets('精简列表保留延迟和隐私，长按只看说明，配置弹层可以切换来源', (tester) async {
+  testWidgets('列表保留延迟和隐私，点击说明图标不切换开关，配置弹层可以切换来源', (tester) async {
     final desktop = PlatformUtils.debugDesktopOverride;
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = desktop);
@@ -143,27 +184,28 @@ void main() {
     final service = EdgeSelectService.forTesting(coreService: core);
     addTearDown(service.disposeForTesting);
     await service.initialize(prefs);
-    await tester.pumpWidget(
-      _wrapApp(
-        prefs,
-        Scaffold(
-          body: SettingsListScope(
-            showDescriptions: false,
-            child: EdgeSelectCard(
-              service: service,
-              proxyActiveOverride: false,
-              serverIpActiveOverride: false,
-            ),
-          ),
-        ),
-      ),
-    );
+    await tester.pumpWidget(_wrapApp(prefs, _settingsPage(service)));
     await tester.pumpAndSettle();
     final l = tester.element(find.byType(EdgeSelectCard)).l10n;
+    await tester.pumpWidget(
+      _wrapApp(prefs, _settingsPage(service, groupedHelp: true)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l.edgeSelect_latency(64)), findsOneWidget);
+    expect(find.text(l.edgeSelect_atlasPrivacy), findsOneWidget);
+    expect(find.text(l.edgeSelect_usageHint), findsNothing);
+    expect(find.text(l.edgeSelect_configSummary), findsNothing);
+    await tester.pumpWidget(_wrapApp(prefs, _settingsPage(service)));
+    await tester.pumpAndSettle();
     expect(find.text(l.edgeSelect_latency(64)), findsOneWidget);
     expect(find.text(l.edgeSelect_atlasPrivacy), findsOneWidget);
     expect(find.text(l.edgeSelect_atlasTitle), findsNothing);
-    await tester.longPress(find.text(l.edgeSelect_title));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SettingsSwitchTile),
+        matching: find.byTooltip(l.common_viewDetails),
+      ),
+    );
     await tester.pumpAndSettle();
     for (final text in [
       l.edgeSelect_helpSummary,
@@ -227,20 +269,10 @@ void main() {
         prefs,
         SettingsDetailScope(
           guards: guards,
-          hasSidebarSearch: true,
           child: Navigator(
             key: detail,
             onGenerateRoute: (_) => InteractionPageRoute<void>(
-              builder: (_) => Scaffold(
-                body: SettingsListScope(
-                  showDescriptions: false,
-                  child: EdgeSelectCard(
-                    service: service,
-                    proxyActiveOverride: false,
-                    serverIpActiveOverride: false,
-                  ),
-                ),
-              ),
+              builder: (_) => _settingsPage(service),
             ),
           ),
         ),
@@ -257,9 +289,9 @@ void main() {
     await tap(l.edgeSelect_configTitle);
     expect(detail.currentState!.canPop(), isTrue);
     expect(navigatorKey.currentState!.canPop(), isFalse);
-    expect(find.byType(AppSheetScaffold), findsNothing);
-    final field = find.byType(TextField);
-    String url() => tester.widget<TextField>(field).controller!.text;
+    expect(find.byType(FluxSheetScaffold), findsNothing);
+    final field = find.byType(FluxTextField);
+    String url() => tester.widget<FluxTextField>(field).controller!.text;
     expect(url(), EdgeSelectConstants.atlasRoutesUrl);
     await tester.enterText(field, 'http://invalid.example.org');
     await tap(l.common_save);
@@ -275,7 +307,7 @@ void main() {
     expect(find.text(l.forumPrefs_leaveTitle), findsOneWidget);
     await tester.tap(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(FluxAlertDialog),
         matching: find.text(l.common_cancel),
       ),
     );
@@ -332,7 +364,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -398,7 +430,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -483,7 +515,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -541,7 +573,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: restoredService,
@@ -585,7 +617,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -616,7 +648,7 @@ void main() {
 
     final pushCountBeforeInvalid = pushedConfigs.length;
     await tester.enterText(
-      find.byType(TextField),
+      find.byType(FluxTextField),
       'http://insecure.example.com/v1/routes',
     );
     await tester.tap(find.text(context.l10n.common_save));
@@ -628,7 +660,7 @@ void main() {
 
     // 改为合法 https:// 地址 -> 保存并下发给核心
     const customUrl = 'https://custom-atlas.example.com/v1/routes';
-    await tester.enterText(find.byType(TextField), customUrl);
+    await tester.enterText(find.byType(FluxTextField), customUrl);
     await tester.tap(find.text(context.l10n.common_save));
     await tester.pumpAndSettle();
 
@@ -688,7 +720,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(service: service, proxyActiveOverride: false),
           ),
@@ -743,7 +775,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -763,7 +795,7 @@ void main() {
     await tester.tap(find.text(context.l10n.edgeSelect_atlasUrlTitle));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField), rejectedUrl);
+    await tester.enterText(find.byType(FluxTextField), rejectedUrl);
     await tester.tap(find.text(context.l10n.common_save));
     await tester.pumpAndSettle();
 
@@ -771,26 +803,26 @@ void main() {
       find.text(context.l10n.edgeSelect_atlasUrlCoreRejected),
       findsOneWidget,
     );
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(FluxAlertDialog), findsOneWidget);
     expect(service.current.customAtlasUrl, initialUrl);
     expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), initialUrl);
 
     // 改为端口越界地址 -> 区分显示格式不合法提示
     await tester.enterText(
-      find.byType(TextField),
+      find.byType(FluxTextField),
       'https://atlas.test:65536/v1/routes',
     );
     await tester.tap(find.text(context.l10n.common_save));
     await tester.pumpAndSettle();
     expect(find.text(context.l10n.edgeSelect_atlasUrlInvalid), findsOneWidget);
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(FluxAlertDialog), findsOneWidget);
 
     // 改为核心接受的地址 -> 正常落盘、关闭弹窗并更新界面
-    await tester.enterText(find.byType(TextField), acceptedUrl);
+    await tester.enterText(find.byType(FluxTextField), acceptedUrl);
     await tester.tap(find.text(context.l10n.common_save));
     await tester.pumpAndSettle();
 
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(service.current.customAtlasUrl, acceptedUrl);
     expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), acceptedUrl);
     expect(find.text(acceptedUrl), findsOneWidget);
@@ -831,7 +863,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -849,16 +881,16 @@ void main() {
     await tester.tap(find.text(l10n.edgeSelect_atlasUrlTitle));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       invalid,
     );
-    await tester.enterText(find.byType(TextField), custom);
+    await tester.enterText(find.byType(FluxTextField), custom);
     await tester.tap(find.text(l10n.common_save));
     await tester.pumpAndSettle();
 
     expect(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(FluxAlertDialog),
         matching: find.text(l10n.edgeSelect_saveFailed),
       ),
       findsOneWidget,
@@ -868,7 +900,7 @@ void main() {
     expect(received.last, isNull);
     await tester.tap(find.text(l10n.common_save));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(find.text(l10n.edgeSelect_saveFailed), findsNothing);
     expect(find.text(custom), findsOneWidget);
     expect(received.last, custom);
@@ -905,7 +937,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -983,7 +1015,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,
@@ -1000,6 +1032,10 @@ void main() {
 
     // 1. 展开自定义来源、修改后点取消 -> 保持关闭，不下发，不保留弹窗内临时修改
     await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
+    );
     await tester.pumpAndSettle();
     await tester.tap(
       find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
@@ -1019,6 +1055,10 @@ void main() {
     const customUrl = 'https://selfhosted.atlas.test/v1/routes';
     await tester.tap(find.text(context.l10n.edgeSelect_title));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(
       find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
     );
@@ -1026,7 +1066,7 @@ void main() {
 
     // 先验证非法地址在弹窗内被拦截
     await tester.enterText(
-      find.byType(TextField),
+      find.byType(FluxTextField),
       'https://selfhosted.atlas.test:65536/v1/routes',
     );
     await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
@@ -1036,7 +1076,7 @@ void main() {
     expect(enabledPushes, isEmpty);
 
     // 改为合法自定义地址并关闭社区域名后再确认
-    await tester.enterText(find.byType(TextField), customUrl);
+    await tester.enterText(find.byType(FluxTextField), customUrl);
     await tester.pumpAndSettle();
     await tester.ensureVisible(
       find.text(context.l10n.edgeSelect_communityTitle),
@@ -1063,6 +1103,10 @@ void main() {
     enabledPushes.clear();
 
     await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
+    );
     await tester.pumpAndSettle();
     await tester.tap(
       find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
@@ -1111,7 +1155,7 @@ void main() {
     await tester.pumpWidget(
       _wrapApp(
         prefs,
-        Scaffold(
+        FluxScaffold(
           body: SingleChildScrollView(
             child: EdgeSelectCard(
               service: service,

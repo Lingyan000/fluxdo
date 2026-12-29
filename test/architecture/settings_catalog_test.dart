@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/settings/search/settings_search_index.dart';
 import 'package:fluxdo/settings/settings_catalog.g.dart' as settings;
 import 'package:fluxdo/settings/settings_model.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../tool/gen_settings.dart';
 
@@ -48,7 +49,7 @@ void main() {
 
   testWidgets('声明的开关和说明都能在实际设置索引中找到唯一的设置项', (tester) async {
     await tester.pumpWidget(
-      TranslationProvider(child: const MaterialApp(home: SizedBox.shrink())),
+      TranslationProvider(child: const AppWindow(home: SizedBox.shrink())),
     );
     final context = tester.element(find.byType(Navigator));
     final index = buildSearchIndex(context);

@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 
 import '../../l10n/s.dart';
@@ -88,14 +89,15 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
             _ => false,
           };
           Widget button(EditorTableAction action) {
-            final scheme = Theme.of(context).colorScheme;
+            final scheme = FluxTheme.of(context).colorScheme;
             final destructive =
                 action == EditorTableAction.deleteRow ||
                 action == EditorTableAction.deleteColumn;
             final selectedAlign = isSelectedAlignment(action);
-            return TextButton.icon(
+            return FluxButton(
+              variant: FluxButtonVariant.plain,
               key: ValueKey('table-action-${action.name}'),
-              style: TextButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 minimumSize: const Size(48, 48),
                 foregroundColor: destructive
                     ? scheme.error
@@ -117,7 +119,6 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                 EditorTableAction.deleteRow ||
                 EditorTableAction.deleteColumn => AppIcons.trash,
               }),
-              label: Text(label(action)),
               onPressed: !valid || _busy || !table.enabled(action)
                   ? null
                   : () {
@@ -130,6 +131,7 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                         _execute(table, action);
                       }
                     },
+              child: Text(label(action)),
             );
           }
           return TextFieldTapRegion(
@@ -147,11 +149,11 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                             : t.table_column_target(
                                 number: widget.target.cell.$2 + 1,
                               ),
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: FluxTheme.of(context).textTheme.titleMedium,
                       ),
                     ),
-                    IconButton(
-                      tooltip: t.table_close,
+                    FluxIconButton(
+                      label: t.table_close,
                       onPressed: _busy ? null : widget.onClose,
                       icon: AppIcon(AppIcons.close),
                     ),
@@ -165,12 +167,13 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (_failed || !valid) Text(t.table_changed),
-                          if (_busy) const LinearProgressIndicator(),
+                          if (_busy) const FluxLinearProgress(minHeight: 4, ),
                           if (confirming) ...[
                             Text('${label(_confirmation!)}？'),
                             Text(t.table_delete_warning),
-                            TextButton(
-                              style: TextButton.styleFrom(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
+                              style: FluxButtonStyle.fixed(
                                 minimumSize: const Size(48, 48),
                               ),
                               onPressed: _busy
@@ -178,11 +181,12 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                                   : () => setState(() => _confirmation = null),
                               child: Text(t.table_cancel),
                             ),
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               key: const ValueKey('table-confirm-delete'),
-                              style: TextButton.styleFrom(
+                              style: FluxButtonStyle.fixed(
                                 minimumSize: const Size(48, 48),
-                                foregroundColor: Theme.of(context)
+                                foregroundColor: FluxTheme.of(context)
                                     .colorScheme
                                     .error,
                               ),
@@ -195,17 +199,17 @@ class _ComposerTablePanelState extends State<ComposerTablePanel> {
                             if (widget.row) ...[
                               button(EditorTableAction.rowBefore),
                               button(EditorTableAction.rowAfter),
-                              const Divider(),
+                              const FluxDivider(),
                               button(EditorTableAction.deleteRow),
                               if (table.rows <= 1) Text(t.table_keep_row),
                             ] else ...[
                               button(EditorTableAction.columnBefore),
                               button(EditorTableAction.columnAfter),
-                              const Divider(),
+                              const FluxDivider(),
                               button(EditorTableAction.alignLeft),
                               button(EditorTableAction.alignCenter),
                               button(EditorTableAction.alignRight),
-                              const Divider(),
+                              const FluxDivider(),
                               button(EditorTableAction.deleteColumn),
                               if (table.columns <= 1) Text(t.table_keep_column),
                             ],
@@ -239,15 +243,16 @@ class ComposerTableControls extends StatelessWidget {
     if (activeCell == null) return const SizedBox.shrink();
     final t = context.l10n.editor;
     Widget control(bool row) => Builder(
-      builder: (context) => TextButton.icon(
+      builder: (context) => FluxButton(
+        variant: FluxButtonVariant.plain,
         key: ValueKey(row ? 'table-row-operations' : 'table-column-operations'),
-        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        style: FluxButtonStyle.fixed(minimumSize: const Size(48, 48)),
         onPressed: () {
           final box = context.findRenderObject() as RenderBox;
           onOpen(row, box.localToGlobal(Offset.zero) & box.size);
         },
         icon: AppIcon(row ? AppIcons.tableRows : AppIcons.columns, size: 20),
-        label: Text(
+        child: Text(
           row
               ? t.table_row_target(number: activeCell.$1 + 1)
               : t.table_column_target(number: activeCell.$2 + 1),

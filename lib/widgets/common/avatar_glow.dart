@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 /// 头像脉冲光晕效果
 class AvatarGlow extends StatefulWidget {

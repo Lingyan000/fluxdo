@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../utils/emoji_shortcodes.dart';
 import 'emoji_text.dart';

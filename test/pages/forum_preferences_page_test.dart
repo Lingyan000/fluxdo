@@ -1,3 +1,6 @@
+import '../helpers/flux_button_finder.dart';
+import '../helpers/app_icon_finder.dart';
+
 import 'package:common_ui/common_ui.dart';
 
 import 'dart:io';
@@ -6,6 +9,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
@@ -29,9 +34,7 @@ import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/pages/forum_preferences/preference_controls.dart';
 import 'package:fluxdo/widgets/common/cached_image.dart';
 import 'package:fluxdo/widgets/common/tag_selection_sheet.dart';
-import 'package:fluxdo/widgets/common/topic_badges.dart';
 import 'package:fluxdo/widgets/common/flair_badge.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -41,7 +44,6 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 void main() {
   const captureDir = String.fromEnvironment('PROFILE_CAPTURE_DIR');
@@ -76,12 +78,12 @@ void main() {
       await tester.runAsync(() => ThemeRegistry.loadBuiltins());
       final themeState = ThemeState(
         themeId: width == 1400 ? 'terminal' : ThemeRegistry.materialId,
-        mode: ThemeMode.system,
-        seedColor: Colors.blue,
+        mode: FluxThemeMode.system,
+        seedColor: FluxSwatches.blue,
       );
       final resolved = ThemeResolver.resolve(
         spec: themeState.themeSpec,
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
         seed: themeState.seedColor,
         variant: themeState.schemeVariant,
@@ -238,7 +240,7 @@ void main() {
             ),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               theme: captureDir.isEmpty
                   ? appTheme
@@ -251,7 +253,6 @@ void main() {
               ),
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               home: const ForumPreferencesPage(username: 'tester'),
             ),
           ),
@@ -273,6 +274,12 @@ void main() {
       );
       expect(find.text('论坛界面'), findsNothing);
       expect(find.text('论坛导航'), findsNothing);
+      final bar = find.byType(FluxPageBar);
+      final navigation = find.byKey(
+        const PageStorageKey('forum-preferences-navigation'),
+      );
+      final navInset = tester.widget<ListView>(navigation).padding!.vertical;
+      expect(navInset, 16 + (width < 860 ? tester.getSize(bar).height : 0));
       await _capture(tester, captureDir, 'preferences-navigation-$width');
       await tester.tap(
         find.byKey(const ValueKey(ForumPreferenceSection.profile)),
@@ -282,7 +289,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 40));
       final editor = find.byWidgetPredicate(
         (widget) =>
-            widget is Scaffold &&
+            widget is FluxScaffold &&
             widget.key ==
                 const ValueKey((
                   'forum-preferences-editor',
@@ -308,13 +315,19 @@ void main() {
         closeTo(width >= 860 ? 280 : 0, 0.1),
       );
       expect(find.byType(SettingsGroupPage), findsOneWidget);
+      expect(
+        tester
+            .widget<SettingsGroupPage>(find.byType(SettingsGroupPage))
+            .topInset,
+        width < 860 ? tester.getSize(bar).height : 0,
+      );
       await _capture(tester, captureDir, 'preferences-$width');
       await tester.enterText(
-        find.widgetWithText(TextFormField, '个人简介'),
+        find.widgetWithText(FluxTextFormField, '个人简介'),
         '修改后的简介',
       );
       await tester.pump();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads, [
         {'bio_raw': '修改后的简介'},
@@ -322,12 +335,12 @@ void main() {
       expect(find.text('修改后的简介'), findsOneWidget);
       failSave = false;
       await tester.pump();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'bio_raw': '修改后的简介'});
       expect(
         tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
+            .widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '保存'))
             .onPressed,
         isNull,
       );
@@ -360,9 +373,15 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
+      if (width < 860) {
+        expect(
+          find.descendant(of: bar, matching: find.byType(BackdropFilter)),
+          findsOneWidget,
+        );
+      }
       final profileRect = tester.getRect(profilePreview);
       final cardRect = tester.getRect(cardPreview);
-      expect(cardRect.size, profileRect.size);
+      expect(tester.getSize(cardPreview), tester.getSize(profilePreview));
       if (width >= 1000) {
         expect(cardRect.top, profileRect.top);
         expect(cardRect.left, greaterThan(profileRect.right));
@@ -385,13 +404,13 @@ void main() {
       await tester.ensureVisible(
         find.descendant(
           of: imageSettings,
-          matching: find.widgetWithText(OutlinedButton, '更换图片'),
+          matching: findFluxButton(FluxButtonVariant.outlined, '更换图片'),
         ),
       );
       await tester.tap(
         find.descendant(
           of: imageSettings,
-          matching: find.widgetWithText(OutlinedButton, '更换图片'),
+          matching: findFluxButton(FluxButtonVariant.outlined, '更换图片'),
         ),
       );
       await tester.pumpAndSettle();
@@ -407,7 +426,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: imageSettings,
-          matching: find.widgetWithText(OutlinedButton, '更换图片'),
+          matching: findFluxButton(FluxButtonVariant.outlined, '更换图片'),
         ),
       );
       await tester.pumpAndSettle();
@@ -424,27 +443,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getSize(cardPreview), profileRect.size);
       expect(find.textContaining('图片选择失败'), findsNothing);
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'card_background_upload_url': ''});
       await tester.scrollUntilVisible(
-        find.widgetWithText(ListTile, '生日'),
+        find.widgetWithText(FluxListRow, '生日'),
         -200,
         scrollable: settingsScroll,
       );
       await Scrollable.ensureVisible(
-        tester.element(find.widgetWithText(ListTile, '生日')),
+        tester.element(find.widgetWithText(FluxListRow, '生日')),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
       expect(find.text('2000/2/28'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ListTile, '生日'));
+      await tester.tap(find.widgetWithText(FluxListRow, '生日'));
       await tester.pumpAndSettle();
-      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(find.byType(FluxDatePicker), findsOneWidget);
       await tester.tap(find.text('29'));
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'date_of_birth': '2000-02-29'});
       await tester.scrollUntilVisible(
@@ -459,23 +478,23 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('隐藏公开资料与活动'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'hide_profile': true});
       await tester.scrollUntilVisible(
-        find.widgetWithText(TextFormField, '个人简介'),
+        find.widgetWithText(FluxTextFormField, '个人简介'),
         -200,
         scrollable: settingsScroll,
       );
       await tester.enterText(
-        find.widgetWithText(TextFormField, '个人简介'),
+        find.widgetWithText(FluxTextFormField, '个人简介'),
         '尚未保存的简介',
       );
       await tester.pump();
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(AppBackButton));
       await tester.pumpAndSettle();
       expect(find.text('放弃未保存的修改？'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, '取消'));
       await tester.pumpAndSettle();
       expect(find.text('尚未保存的简介'), findsOneWidget);
       // 同一编辑实例跨越双栏断点，输入与选中分区保持一致。
@@ -489,10 +508,10 @@ void main() {
           find.byKey(const ValueKey(ForumPreferenceSection.account)),
         );
       } else {
-        await tester.tap(find.byType(BackButton));
+        await tester.tap(find.byType(AppBackButton));
       }
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '确定'));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, '舍弃'));
       await tester.pumpAndSettle();
       if (width < 860) {
         await tester.tap(
@@ -502,7 +521,7 @@ void main() {
       }
       picker.error = null;
       picker.path = File('assets/images/icon_modern_preview.png').absolute.path;
-      final avatarChange = find.widgetWithText(OutlinedButton, '更换图片');
+      final avatarChange = findFluxButton(FluxButtonVariant.outlined, '更换图片');
       await tester.ensureVisible(avatarChange);
       await tester.runAsync(
         () => precacheImage(
@@ -513,14 +532,14 @@ void main() {
       final beforeAvatar = payloads.length;
       await tester.tap(avatarChange);
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      expect(find.byType(FluxAlertDialog), findsOneWidget);
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, '取消'));
       await tester.pumpAndSettle();
       expect(payloads.length, beforeAvatar);
-      expect(find.byType(LoadingSpinner), findsNothing);
+      expect(find.byType(FluxSpinner), findsNothing);
       picker.path = null;
       failSave = false;
-      await tester.tap(find.widgetWithText(TextButton, '重置'));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, '重置'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'upload_id': 0, 'type': 'system'});
       final session = ProviderScope.containerOf(
@@ -532,14 +551,14 @@ void main() {
         PreloadedDataService().currentUserSync!['avatar_template'],
         backgroundUrl,
       );
-      final flairRow = find.widgetWithText(ListTile, '头像标识群组');
+      final flairRow = find.widgetWithText(FluxListRow, '头像标识群组');
       await tester.ensureVisible(flairRow);
       await tester.pumpAndSettle();
       await _capture(tester, captureDir, 'preferences-flair-$width');
       await tester.tap(flairRow);
       await tester.pumpAndSettle();
       expect(find.text('empty-flair'), findsNothing);
-      final iconChoice = find.widgetWithText(ListTile, 'g-star');
+      final iconChoice = find.widgetWithText(FluxListRow, 'g-star');
       final badge = tester.widget<FlairBadge>(
         find.descendant(of: iconChoice, matching: find.byType(FlairBadge)),
       );
@@ -554,23 +573,23 @@ void main() {
       );
       expect(preview.flairUrl, 'star');
       failSave = true;
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'flair_group_id': 12});
       expect(find.text('g-star'), findsOneWidget);
       failSave = false;
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(session.read(currentUserProvider).value!.flairUrl, 'star');
       await tester.tap(flairRow);
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, '无'));
+      await tester.tap(find.widgetWithText(FluxListRow, '无'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'flair_group_id': ''});
       expect(session.read(currentUserProvider).value!.flairUrl, isNull);
-      final statusRow = find.widgetWithText(ListTile, '用户状态');
+      final statusRow = find.widgetWithText(FluxListRow, '用户状态');
       await tester.ensureVisible(statusRow);
       await tester.pumpAndSettle();
       await _capture(tester, captureDir, 'preferences-account-$width');
@@ -581,7 +600,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(StatusDialog),
-          matching: find.byType(TextField),
+          matching: find.byType(FluxTextField),
         ),
         findsOneWidget,
       );
@@ -596,7 +615,7 @@ void main() {
       await tester.enterText(
         find.descendant(
           of: find.byType(StatusDialog),
-          matching: find.byType(TextField),
+          matching: find.byType(FluxTextField),
         ),
         '已选择表情',
       );
@@ -604,7 +623,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(StatusDialog),
-          matching: find.widgetWithText(FilledButton, '保存'),
+          matching: findFluxButton(FluxButtonVariant.filled, '保存'),
         ),
       );
       await tester.pumpAndSettle();
@@ -617,14 +636,14 @@ void main() {
         },
       });
       failSave = false;
-      await tester.tap(find.widgetWithText(ListTile, '状态有效期'));
+      await tester.tap(find.widgetWithText(FluxListRow, '状态有效期'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('不自动清除'));
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
           of: find.byType(StatusDialog),
-          matching: find.widgetWithText(FilledButton, '保存'),
+          matching: findFluxButton(FluxButtonVariant.filled, '保存'),
         ),
       );
       await tester.pumpAndSettle();
@@ -638,10 +657,12 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
-      await session.read(currentUserProvider.notifier).updateIdentity(
-        'tester',
-        status: UserStatus(description: '外部修改', emoji: 'coffee'),
-      );
+      await session
+          .read(currentUserProvider.notifier)
+          .updateIdentity(
+            'tester',
+            status: UserStatus(description: '外部修改', emoji: 'coffee'),
+          );
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: statusRow, matching: find.text('外部修改')),
@@ -650,28 +671,31 @@ void main() {
       await tester.tap(statusRow);
       await tester.pumpAndSettle();
       expect(
-        tester.widget<TextField>(
-          find.descendant(
-            of: find.byType(StatusDialog),
-            matching: find.byType(TextField),
-          ),
-        ).controller!.text,
+        tester
+            .widget<FluxTextField>(
+              find.descendant(
+                of: find.byType(StatusDialog),
+                matching: find.byType(FluxTextField),
+              ),
+            )
+            .controller!
+            .text,
         '外部修改',
       );
-      await tester.tap(find.widgetWithText(TextButton, '移除'));
+      await tester.tap(findFluxButton(FluxButtonVariant.plain, '移除'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'status': null});
       await tester.tap(statusRow);
       await tester.pumpAndSettle();
       final statusSave = find.descendant(
         of: find.byType(StatusDialog),
-        matching: find.widgetWithText(FilledButton, '保存'),
+        matching: findFluxButton(FluxButtonVariant.filled, '保存'),
       );
-      expect(tester.widget<FilledButton>(statusSave).onPressed, isNull);
-      expect(find.widgetWithText(TextButton, '移除'), findsNothing);
-      await tester.tap(find.widgetWithText(ActionChip, '专注中'));
+      expect(tester.widget<FluxButton>(statusSave).onPressed, isNull);
+      expect(findFluxButton(FluxButtonVariant.plain, '移除'), findsNothing);
+      await tester.tap(find.widgetWithText(FluxActionChip, '专注中'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, '状态有效期'));
+      await tester.tap(find.widgetWithText(FluxListRow, '状态有效期'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('2 小时'));
       await tester.pumpAndSettle();
@@ -688,7 +712,7 @@ void main() {
         inInclusiveRange(7190, 7200),
       );
       if (width < 860) {
-        await tester.tap(find.byType(BackButton));
+        await tester.tap(find.byType(AppBackButton));
         await tester.pumpAndSettle();
       }
       final usersSection = find.byKey(
@@ -697,22 +721,22 @@ void main() {
       await tester.ensureVisible(usersSection);
       await tester.tap(usersSection);
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(InputChip, '@existing'), findsOneWidget);
+      expect(find.widgetWithText(FluxInputChip, '@existing'), findsOneWidget);
       await tester.tap(find.byTooltip('添加'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, 'ali');
+      await tester.enterText(find.byType(FluxTextField).last, 'ali');
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       await tester.tap(find.text('alice'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '添加'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '添加'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(InputChip, '@alice'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      expect(find.widgetWithText(FluxInputChip, '@alice'), findsOneWidget);
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'muted_usernames': 'existing,alice'});
       if (width < 860) {
-        await tester.tap(find.byType(BackButton));
+        await tester.tap(find.byType(AppBackButton));
         await tester.pumpAndSettle();
       }
       final tracking = find.byKey(
@@ -721,7 +745,7 @@ void main() {
       await tester.ensureVisible(tracking);
       await tester.tap(tracking);
       await tester.pumpAndSettle();
-      final mutedTags = find.widgetWithText(ListTile, '静音的标签');
+      final mutedTags = find.widgetWithText(FluxListRow, '静音的标签');
       await tester.scrollUntilVisible(
         mutedTags,
         300,
@@ -733,7 +757,7 @@ void main() {
       await tester.tap(mutedTags);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byType(AppSheetScaffold), findsOneWidget);
+      expect(find.byType(FluxSheetScaffold), findsOneWidget);
       expect(find.byType(DraggableScrollableSheet), findsOneWidget);
       expect(
         tester
@@ -741,11 +765,19 @@ void main() {
             .selectedTags,
         ['静音标签'],
       );
-      await tester.tap(find.widgetWithText(RemovableTagBadge, '静音标签'));
+      await tester.tap(
+        find.descendant(
+          of: find.descendant(
+            of: find.byType(TagSelectionSheet),
+            matching: find.widgetWithText(FluxInputChip, '静音标签'),
+          ),
+          matching: findAppIcon(AppIcons.close),
+        ),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '确定'));
+      await tester.tap(findFluxButton(FluxButtonVariant.tonal, '确定'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '保存'));
       await tester.pumpAndSettle();
       expect(payloads.last, {'muted_tags': ''});
 

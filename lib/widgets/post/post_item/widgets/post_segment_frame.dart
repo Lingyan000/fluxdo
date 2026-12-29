@@ -1,7 +1,7 @@
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show TableBackgroundScope, TableNode;
-import 'package:material_ui/material_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
@@ -43,7 +43,7 @@ class PostSegmentFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final targetColor = buildPostTargetColor(
       theme,
       post,
@@ -204,7 +204,7 @@ class _PostSelectionIndicator extends StatelessWidget {
 }
 
 Color buildPostTargetColor(
-  ThemeData theme,
+  FluxThemeData theme,
   Post post,
   bool highlight, {
   Color? backgroundColor,
@@ -222,6 +222,6 @@ Color buildPostTargetColor(
       : baseColor;
 }
 
-Color buildPostSelectionIndicatorColor(ThemeData theme) {
+Color buildPostSelectionIndicatorColor(FluxThemeData theme) {
   return theme.colorScheme.primary;
 }

@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,18 +105,17 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: const Scaffold(body: Text('测试首页')),
+              home: const FluxScaffold(body: Text('测试首页')),
             ),
           ),
         ),
       );
       navigatorKey.currentState!.push(
-        MaterialPageRoute<void>(
+        InteractionPageRoute<void>(
           builder: (_) => const CreateTopicPage(
             initialTitle: '等待舍弃的标题',
             initialContent: '等待舍弃的正文',
@@ -130,7 +132,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('composer-header-discard')));
         await tester.pumpAndSettle();
         await tester.tap(
-          find.widgetWithText(TextButton, S.current.common_cancel),
+          findFluxButton(FluxButtonVariant.plain, S.current.common_cancel),
         );
         await tester.pumpAndSettle();
         final editor = tester.widget<MarkdownEditor>(
@@ -149,7 +151,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('composer-header-discard')));
       await tester.pumpAndSettle();
       await tester.tap(
-        find.widgetWithText(FilledButton, S.current.common_discard),
+        findFluxButton(FluxButtonVariant.filled, S.current.common_discard),
       );
       await tester.pumpAndSettle();
       expect(deletionStarted.isCompleted, isTrue);
@@ -170,10 +172,10 @@ void main() {
       expect(store.entry, isNull);
 
       navigatorKey.currentState!.push(
-        MaterialPageRoute<void>(builder: (_) => const CreateTopicPage()),
+        InteractionPageRoute<void>(builder: (_) => const CreateTopicPage()),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(
         tester
             .widget<MarkdownEditor>(find.byType(MarkdownEditor))

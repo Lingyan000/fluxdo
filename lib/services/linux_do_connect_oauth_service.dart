@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'linux_do_connect_navigator.dart';
 
@@ -166,7 +167,7 @@ class _LinuxDoConnectAuthDialogState extends State<LinuxDoConnectAuthDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(widget.title),
       content: SingleChildScrollView(child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -176,17 +177,18 @@ class _LinuxDoConnectAuthDialogState extends State<LinuxDoConnectAuthDialog> {
         ]],
       )),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: _isLoading ? null : () => Navigator.pop(context, false),
           child: Text(context.l10n.common_deny),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: _isLoading ? null : _handleApprove,
           child: _isLoading
               ? const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: FluxCircularProgress(size: 36, strokeWidth: 2),
                 )
               : Text(context.l10n.common_allow),
         ),

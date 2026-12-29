@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
@@ -20,19 +20,22 @@ import '../definitions/preferences_defs.dart';
 import '../definitions/reading_defs.dart';
 import '../definitions/shortcut_defs.dart';
 import '../settings_model.dart';
-import '../../theme/app_colors.dart';
+import '../../widgets/common/directory_row.dart';
 
 /// 目录显示顺序。分类身份不随语言和图标切换。
 enum SettingsCategory {
-  appearance,
-  reading,
-  network,
-  preferences,
-  bottomNav,
-  dataManagement,
-  bookmarks,
-  shortcuts,
-  about,
+  appearance(DirectoryRole.personal),
+  reading(DirectoryRole.personal),
+  bottomNav(DirectoryRole.personal),
+  preferences(DirectoryRole.personal),
+  shortcuts(DirectoryRole.personal),
+  network(DirectoryRole.connection),
+  bookmarks(DirectoryRole.connection),
+  dataManagement(DirectoryRole.management),
+  about(DirectoryRole.management);
+
+  const SettingsCategory(this.role);
+  final DirectoryRole role;
 }
 
 /// 目录和全局搜索共用同一份入口。只有执行搜索时才展开具体设置。
@@ -41,7 +44,6 @@ class SettingsDestination {
     required this.category,
     required this.name,
     required this.icon,
-    required this.color,
     required this.pageBuilder,
     this.compactName,
     this.groups,
@@ -51,7 +53,6 @@ class SettingsDestination {
   final String name;
   final String? compactName;
   final AppIconSpec icon;
-  final Color color;
   final Widget Function({String? highlightId}) pageBuilder;
   final List<SettingsGroup> Function(BuildContext context)? groups;
 
@@ -66,7 +67,6 @@ class SettingsSearchResult {
   final SettingsDestination destination;
   String get categoryName => destination.name;
   AppIconSpec get categoryIcon => destination.icon;
-  Color get categoryColor => destination.color;
   Widget pageBuilder({String? highlightId}) =>
       destination.pageBuilder(highlightId: highlightId);
 }
@@ -93,7 +93,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       name: l10n.settings_reading,
       compactName: l10n.appearance_reading,
       icon: AppIcons.readingSettings,
-      color: context.appColors.deepOrange,
       pageBuilder: ({highlightId}) =>
           ReadingSettingsPage(highlightId: highlightId),
     ),
@@ -103,7 +102,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       name: l10n.settings_preferences,
       compactName: l10n.settings_pathPreferences,
       icon: AppIcons.preferences,
-      color: context.appColors.deepPurple,
       pageBuilder: ({highlightId}) => PreferencesPage(highlightId: highlightId),
     ),
     SettingsDestination(
@@ -112,7 +110,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       name: l10n.settings_bottomNav,
       compactName: l10n.bottomNav_title,
       icon: AppIcons.bottomBar,
-      color: context.appColors.amber,
       pageBuilder: ({highlightId}) =>
           BottomNavSettingsPage(highlightId: highlightId),
     ),
@@ -122,7 +119,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       name: l10n.settings_appearance,
       compactName: l10n.appearance_title,
       icon: AppIcons.palette,
-      color: context.appColors.teal,
       pageBuilder: ({highlightId}) =>
           switch (appearanceSectionForSetting(highlightId)) {
             final section? => AppearanceSectionPage(
@@ -138,7 +134,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       name: l10n.settings_network,
       compactName: l10n.settings_pathNetwork,
       icon: AppIcons.network,
-      color: context.appColors.blueGrey,
       pageBuilder: ({highlightId}) =>
           NetworkSettingsPage(highlightId: highlightId),
     ),
@@ -147,7 +142,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       groups: buildDataManagementGroups,
       name: l10n.settings_dataManagement,
       icon: AppIcons.storage,
-      color: context.appColors.brown,
       pageBuilder: ({highlightId}) =>
           DataManagementPage(highlightId: highlightId),
     ),
@@ -158,7 +152,6 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
         groups: buildShortcutGroups,
         name: l10n.settings_shortcuts,
         icon: AppIcons.keyboard,
-        color: context.appColors.cyan,
         pageBuilder: ({highlightId}) =>
             ShortcutSettingsPage(highlightId: highlightId),
       ),
@@ -166,14 +159,12 @@ List<SettingsDestination> buildSettingsDestinations(BuildContext context) {
       category: SettingsCategory.bookmarks,
       name: l10n.bookmarkSync_settingsTitle,
       icon: AppIcons.bookmarkSync,
-      color: context.appColors.deepPurple,
       pageBuilder: ({highlightId}) => const CloudBookmarkSettingsPage(),
     ),
     SettingsDestination(
       category: SettingsCategory.about,
       name: l10n.settings_about,
       icon: AppIcons.about,
-      color: context.appColors.indigo,
       pageBuilder: ({highlightId}) => const AboutPage(),
     ),
   ];

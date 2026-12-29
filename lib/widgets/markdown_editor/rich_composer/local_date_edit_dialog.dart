@@ -12,7 +12,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show LocalDateRun, PluginBlockNode;
 
 import '../../../l10n/s.dart';
@@ -72,7 +73,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   static final _timePattern = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$');
 
   late DateTime _date;
-  TimeOfDay? _time;
+  FluxTime? _time;
   late final TextEditingController _timezoneController;
   late bool _countdown;
   bool _timeChanged = false;
@@ -128,7 +129,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
         final h = int.tryParse(match.group(1)!);
         final m = int.tryParse(match.group(2)!);
         if (h != null && m != null && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-          _time = TimeOfDay(hour: h, minute: m);
+          _time = FluxTime(hour: h, minute: m);
         }
       }
     }
@@ -172,7 +173,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
         : _date.isAfter(lastDate)
         ? lastDate
         : _date;
-    final picked = await showDatePicker(
+    final picked = await showAppDatePicker(
       context: context,
       initialDate: initialDate,
       firstDate: firstDate,
@@ -187,9 +188,9 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   }
 
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+    final picked = await showAppTimePicker(
       context: context,
-      initialTime: _time ?? const TimeOfDay(hour: 12, minute: 0),
+      initialTime: _time ?? const FluxTime(hour: 12, minute: 0),
     );
     if (picked != null && mounted) {
       setState(() {
@@ -368,9 +369,9 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = _l10n(context);
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final hasTime = _timeStr != null && _timeStr!.trim().isNotEmpty;
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(widget.event ? l10n.editor_event : l10n.editor_dateTime),
       content: SingleChildScrollView(
         child: Column(
@@ -387,7 +388,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
               ])
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: TextField(
+                  child: FluxTextField(
                     controller: controller,
                     maxLines: controller == _description ? 4 : 1,
                     minLines: controller == _description ? 2 : 1,
@@ -401,7 +402,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                               _forbiddenControlChars,
                             ),
                           ],
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: label,
                       isDense: true,
                     ),
@@ -410,23 +411,25 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     icon: AppIcon(AppIcons.calendar, size: 16),
-                    label: Text(_dateStr),
                     onPressed: _pickDate,
+                    child: Text(_dateStr),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     icon: AppIcon(AppIcons.clock, size: 16),
-                    label: Text(_timeStr ?? l10n.editor_dateAllDay),
                     onPressed: _pickTime,
+                    child: Text(_timeStr ?? l10n.editor_dateAllDay),
                   ),
                 ),
                 if (hasTime)
-                  IconButton(
-                    tooltip: l10n.editor_clearTime,
+                  FluxIconButton(
+                    label: l10n.editor_clearTime,
                     icon: AppIcon(AppIcons.close, size: 16),
                     onPressed: () => setState(() {
                       _time = null;
@@ -436,14 +439,14 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                   ),
               ],
             ),
-            CheckboxListTile(
+            FluxCheckboxRow(
               value: _range,
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(l10n.editor_endDate),
-              controlAffinity: ListTileControlAffinity.leading,
+              controlPosition: FluxControlPosition.leading,
               onChanged: (value) => setState(() {
-                _range = value ?? false;
+                _range = value;
                 if (_range && _endDateController.text.isEmpty) {
                   _endDateController.text = _dateStr;
                 }
@@ -452,7 +455,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
             ),
             if (_range) ...[
               const SizedBox(height: 12),
-              TextField(
+              FluxTextField(
                 controller: _endDateController,
                 inputFormatters: [
                   FilteringTextInputFormatter.deny(_forbiddenControlChars),
@@ -460,11 +463,11 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 onChanged: (_) {
                   if (_rangeError != null) setState(() => _rangeError = null);
                 },
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   labelText: '${l10n.editor_endDate} (YYYY-MM-DD)',
                 ),
               ),
-              TextField(
+              FluxTextField(
                 controller: _endTimeController,
                 inputFormatters: [
                   FilteringTextInputFormatter.deny(_forbiddenControlChars),
@@ -472,7 +475,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 onChanged: (_) {
                   if (_rangeError != null) setState(() => _rangeError = null);
                 },
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   labelText: '${l10n.editor_endTime} (HH:mm)',
                 ),
               ),
@@ -480,13 +483,13 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 const SizedBox(height: 6),
                 Text(
                   _rangeError!,
-                  style: Theme.of(context).textTheme.bodySmall
+                  style: FluxTheme.of(context).textTheme.bodySmall
                       ?.copyWith(color: scheme.error),
                 ),
               ],
             ],
             const SizedBox(height: 12),
-            TextField(
+            FluxTextField(
               controller: _timezoneController,
               inputFormatters: [
                 FilteringTextInputFormatter.deny(_forbiddenControlChars),
@@ -496,7 +499,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                   setState(() => _timezoneError = null);
                 }
               },
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 labelText: l10n.editor_timezone,
                 hintText: 'Asia/Shanghai',
                 errorText: _timezoneError,
@@ -512,12 +515,12 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
               ])
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: TextField(
+                  child: FluxTextField(
                     controller: controller,
                     inputFormatters: [
                       FilteringTextInputFormatter.deny(_forbiddenControlChars),
                     ],
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: label,
                       isDense: true,
                     ),
@@ -529,26 +532,27 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                   ),
                 ),
             if (!widget.event)
-              CheckboxListTile(
+              FluxCheckboxRow(
                 value: _countdown,
-                onChanged: (v) => setState(() => _countdown = v ?? false),
+                onChanged: (v) => setState(() => _countdown = v),
                 title: Text(
                   l10n.editor_countdown,
                   style: const TextStyle(fontSize: 14),
                 ),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
+                controlPosition: FluxControlPosition.leading,
               ),
           ],
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(onPressed: _submit, child: Text(l10n.composer_toolsApply)),
+        FluxButton(onPressed: _submit, child: Text(l10n.composer_toolsApply)),
       ],
     );
   }

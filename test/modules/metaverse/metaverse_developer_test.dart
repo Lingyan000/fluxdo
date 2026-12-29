@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
@@ -18,7 +21,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const Scaffold()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const FluxScaffold()),
       ),
     );
     final examples = metaverseComponentExamples(S.current);
@@ -38,7 +41,7 @@ void main() {
       );
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: MetaverseComponentPreviewPage(
               key: ValueKey(example.name),
@@ -56,24 +59,24 @@ void main() {
   testWidgets('预览开关回传事件并更新真实组件状态', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const Scaffold()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const FluxScaffold()),
       ),
     );
     final example = metaverseComponentExamples(S.current)
         .firstWhere((e) => e.name == 'Choice');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           home: MetaverseComponentPreviewPage(example: example),
         ),
       ),
     );
-    await tester.tap(find.byType(ChoiceChip));
+    await tester.tap(find.byType(FluxChoiceChip));
     await tester.pump();
-    expect(tester.widget<ChoiceChip>(find.byType(ChoiceChip)).selected, isTrue);
+    expect(tester.widget<FluxChoiceChip>(find.byType(FluxChoiceChip)).selected, isTrue);
     final recorded = find.byWidgetPredicate(
-      (widget) => widget is SelectableText && widget.data == 'select {}',
+      (widget) => widget is FluxSelectableText && widget.data == 'select {}',
     );
     await tester.scrollUntilVisible(recorded, 250, scrollable: find.byType(Scrollable).first);
     expect(recorded, findsOneWidget);
@@ -86,14 +89,14 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(navigatorKey: navigatorKey, home: const Scaffold()),
+        child: AppWindow(navigatorKey: navigatorKey, home: const FluxScaffold()),
       ),
     );
     final example = metaverseComponentExamples(S.current)
         .firstWhere((e) => e.name == 'TimelinePage');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           home: MetaverseComponentPreviewPage(example: example),
         ),
@@ -110,16 +113,16 @@ void main() {
     double messageOffset() =>
         tester.getTopLeft(message).dy - tester.getTopLeft(viewport).dy;
     final endOffset = messageOffset();
-    final start = find.widgetWithText(ChoiceChip, 'start');
+    final start = find.widgetWithText(FluxChoiceChip, 'start');
     await tester.tap(start);
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(start).selected, isTrue);
+    expect(tester.widget<FluxChoiceChip>(start).selected, isTrue);
     expect(messageOffset(), lessThan(endOffset));
     expect(
       tester
               .getTopLeft(find.descendant(
                 of: viewport,
-                matching: find.byType(TextButton),
+                matching: findFluxButton(FluxButtonVariant.plain),
               ))
               .dy -
           tester.getTopLeft(viewport).dy,
@@ -128,7 +131,7 @@ void main() {
     await tester.tap(find.byTooltip(S.current.metaverse_developerReset));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'end')).selected,
+      tester.widget<FluxChoiceChip>(find.widgetWithText(FluxChoiceChip, 'end')).selected,
       isTrue,
     );
     expect(messageOffset(), closeTo(endOffset, 1));

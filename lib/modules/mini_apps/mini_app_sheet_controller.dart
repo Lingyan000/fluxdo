@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/animation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/motion_springs.dart';
 
@@ -209,7 +209,7 @@ class MiniAppSheetController extends ChangeNotifier {
             isOpen
                 ? SpringDescription.withDampingRatio(
                     mass: 1,
-                    stiffness: M3eMotion.defaultSpatial.stiffness,
+                    stiffness: FluxMotion.defaultSpatial.stiffness,
                     ratio: 1,
                   )
                 : kHeaderSpringDescription,

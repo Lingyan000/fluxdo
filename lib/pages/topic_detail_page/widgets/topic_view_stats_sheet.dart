@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:intl/intl.dart' show NumberFormat;
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -72,7 +72,7 @@ class _TopicViewStatsState extends State<TopicViewStats> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final l10n = context.l10n;
     return FutureBuilder<List<TopicViewStat>>(
@@ -82,15 +82,16 @@ class _TopicViewStatsState extends State<TopicViewStats> {
         if (snapshot.connectionState != ConnectionState.done) {
           body = const SizedBox(
             height: 200,
-            child: Center(child: LoadingSpinner()),
+            child: Center(child: FluxSpinner()),
           );
         } else if (snapshot.hasError) {
           body = SizedBox(
             height: 200,
             child: Center(
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 icon: AppIcon(AppIcons.reload),
-                label: Text(l10n.common_loadFailedTapRetry),
+                child: Text(l10n.common_loadFailedTapRetry),
                 onPressed: () => setState(() => _future = widget.load()),
               ),
             ),
@@ -159,14 +160,14 @@ class _DailyViewList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       children: [
         for (var i = 0; i < stats.length; i++)
-          SegmentedCardItem(
+          FluxListItem(
             index: i,
             count: stats.length,
-            gap: SegmentedCardItem.gapOf(context, 3),
+            gap: FluxListItem.gapOf(context, 3),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
@@ -217,7 +218,7 @@ class _ViewsChartState extends State<_ViewsChart> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final stat = widget.stats[_selected ?? widget.stats.length - 1];
     return Column(

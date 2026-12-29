@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 分组卡片内的折叠项：外框由分组绘制，展开箭头使用应用图标。
 class MetaverseExpansionTile extends StatefulWidget {
@@ -23,7 +23,7 @@ class _MetaverseExpansionTileState extends State<MetaverseExpansionTile> {
   static const _duration = Duration(milliseconds: 200);
   bool _expanded = false;
   @override
-  Widget build(BuildContext context) => ExpansionTile(
+  Widget build(BuildContext context) => FluxExpansionRow(
     title: widget.title,
     leading: widget.leading,
     subtitle: widget.subtitle,
@@ -35,7 +35,7 @@ class _MetaverseExpansionTileState extends State<MetaverseExpansionTile> {
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : _duration,
-      curve: M3eMotion.defaultSpatial.curveFor(_duration),
+      curve: FluxMotion.defaultSpatial.curveFor(_duration),
       child: AppIcon(AppIcons.chevronDown),
     ),
     children: widget.children,

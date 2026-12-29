@@ -1,13 +1,13 @@
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../providers/shortcut_provider.dart';
 import '../utils/platform_utils.dart';
 
-/// 带桌面端快捷键刷新支持的 RefreshIndicator
+/// 支持桌面快捷键的下拉刷新容器
 ///
-/// 用法：直接替换 `RefreshIndicator`，桌面端按刷新快捷键时
+/// 用法：复用 `FluxRefreshIndicator`，桌面端按刷新快捷键时
 /// 会自动触发下拉刷新动画（与手动下拉效果一致）。
 ///
 /// [refreshNotifier] 指定监听哪个信号：
@@ -23,7 +23,7 @@ class DesktopRefreshIndicator extends StatefulWidget {
   final Widget Function(BuildContext, double, bool, bool)?
   secondaryActionBuilder;
   final ValueListenable<int>? refreshNotifier;
-  final GlobalKey<M3eRefreshIndicatorState>? refreshIndicatorKey;
+  final GlobalKey<FluxRefreshIndicatorState>? refreshIndicatorKey;
 
   /// 额外的可见性条件（如 isCurrentTab、isActive），
   /// 不满足时不响应信号
@@ -57,13 +57,13 @@ class DesktopRefreshIndicator extends StatefulWidget {
 }
 
 class _DesktopRefreshIndicatorState extends State<DesktopRefreshIndicator> {
-  late final GlobalKey<M3eRefreshIndicatorState> _key;
+  late final GlobalKey<FluxRefreshIndicatorState> _key;
   ValueListenable<int>? _notifier;
 
   @override
   void initState() {
     super.initState();
-    _key = widget.refreshIndicatorKey ?? GlobalKey<M3eRefreshIndicatorState>();
+    _key = widget.refreshIndicatorKey ?? GlobalKey<FluxRefreshIndicatorState>();
     if (PlatformUtils.isDesktop) {
       _notifier = widget.refreshNotifier ?? desktopRefreshNotifier;
       _notifier!.addListener(_onSignal);
@@ -84,7 +84,7 @@ class _DesktopRefreshIndicatorState extends State<DesktopRefreshIndicator> {
 
   @override
   Widget build(BuildContext context) {
-    return M3eRefreshIndicator(
+    return FluxRefreshIndicator(
       key: _key,
       onRefresh: widget.onRefresh,
       onSecondaryAction: widget.onSecondaryAction,

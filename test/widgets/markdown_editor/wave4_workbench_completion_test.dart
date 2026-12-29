@@ -7,10 +7,14 @@ library;
 
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/providers/emoji_provider.dart';
@@ -27,7 +31,6 @@ import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/block_completion_rules.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 BlockCompletion? _at(List<String?> texts, [int? index]) =>
@@ -173,8 +176,8 @@ void main() {
       final actions = FluxdoEditorContentActions();
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: ComposerReadingGutter(
               leading: ComposerBlockHover.gutterFor(1000, desktop: true),
               trailing: ComposerBlockHover.gutterFor(1000, desktop: true),
@@ -272,12 +275,11 @@ void main() {
 
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
             navigatorKey: navigatorKey,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Column(
                 children: [
                   GestureDetector(
@@ -321,7 +323,7 @@ void main() {
         ComposerToolAction(
           id: 'bold',
           label: '粗体',
-          icon: const Icon(Icons.format_bold),
+          icon: const Icon(Symbols.format_bold),
           run: () {},
         ),
       ], const []);
@@ -345,7 +347,7 @@ void main() {
         ComposerToolAction(
           id: 'bold',
           label: '粗体',
-          icon: const Icon(Icons.format_bold),
+          icon: const Icon(Symbols.format_bold),
           run: () {},
         ),
       ], const []);
@@ -415,12 +417,11 @@ void main() {
             ),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: MediaQuery(
                   data: const MediaQueryData(
                     size: Size(390, 760),
@@ -446,7 +447,7 @@ void main() {
       expect(find.byKey(const ValueKey('composer-tools-grid-region')), findsOneWidget);
 
       // 在源码正文区向上分步滑动超过 touchSlop(8)：应静默 dismiss 抽屉而不弹键盘
-      final bodyField = find.byType(TextField);
+      final bodyField = find.byType(FluxTextField);
       final start = tester.getTopLeft(bodyField) + const Offset(40, 80);
       final gesture = await tester.startGesture(start);
       await gesture.moveBy(const Offset(0, -12));

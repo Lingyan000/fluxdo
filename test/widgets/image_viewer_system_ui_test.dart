@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:ui' show GestureSettings;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,13 +73,13 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigator,
             builder: (context, child) => ImmersiveInsetsHoldScope(child: child!),
             home: Builder(
               builder: (context) {
                 homeContext = context;
-                return Scaffold(body: homeBody);
+                return FluxScaffold(body: homeBody);
               },
             ),
           ),

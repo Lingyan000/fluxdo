@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import 'bookmark_name_autocomplete_field.dart';
@@ -53,15 +54,16 @@ class _BookmarkNameEditorState extends State<BookmarkNameEditor> {
         final compactLayout = constraints.maxWidth < _compactLayoutWidth;
         final saveButton = SizedBox(
           width: compactLayout ? double.infinity : null,
-          child: FilledButton(
+          child: FluxButton(
             onPressed: widget.isSaving ? null : _save,
             child: widget.isSaving
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(
+                    child: FluxCircularProgress(
+                      size: 36,
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                     ),
                   )
                 : Text(context.l10n.common_save),

@@ -2,11 +2,12 @@ import 'dart:convert';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/utils/dialog_utils.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -22,11 +23,11 @@ void main() {
     WidgetTester tester,
     Widget page, {
     required GlobalKey<NavigatorState> pane,
-    required bool blur,
+    required bool legacyBlur,
   }) async {
     SharedPreferences.setMockInitialValues({
       'ai_providers': jsonEncode([provider.toJson()]),
-      'pref_dialog_blur': blur,
+      'pref_dialog_blur': legacyBlur,
     });
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(
@@ -37,7 +38,7 @@ void main() {
           aiDialogPresenterProvider.overrideWithValue(showAppDialog),
           aiBottomSheetPresenterProvider.overrideWithValue(showAppBottomSheet),
         ],
-        child: MaterialApp(
+        child: AppWindow(
           home: Navigator(
             key: pane,
             onGenerateRoute: (_) => InteractionPageRoute(builder: (_) => page),
@@ -55,7 +56,7 @@ void main() {
       tester,
       const AiProvidersPage(),
       pane: pane,
-      blur: true,
+      legacyBlur: true,
     );
     await tester.tap(find.text(AiL10n.current.modelConfig));
     await tester.pumpAndSettle();
@@ -64,10 +65,10 @@ void main() {
 
     await tester.tap(find.text(AiL10n.current.notSet).first);
     await tester.pumpAndSettle();
-    final shell = find.byType(AppSheetScaffold);
+    final shell = find.byType(FluxSheetScaffold);
     final route = ModalRoute.of(tester.element(shell));
     expect(route?.navigator, same(pane.currentState));
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
     await tester.tap(find.text('text-model'));
     await tester.pumpAndSettle();
     expect(prefs.getString('ai_default_text_model'), 'provider:text-model');
@@ -83,13 +84,13 @@ void main() {
     expect(find.byType(AiModelConfigPage), findsOneWidget);
   });
 
-  testWidgets('根层删除确认遵守模糊偏好，取消后保留供应商和窗格', (tester) async {
+  testWidgets('根层删除确认只使用遮罩，取消后保留供应商和窗格', (tester) async {
     final pane = GlobalKey<NavigatorState>();
     final prefs = await pumpPage(
       tester,
       const AiProviderListPage(),
       pane: pane,
-      blur: false,
+      legacyBlur: false,
     );
     await tester.tap(find.byKey(const ValueKey('provider_manage_button')));
     await tester.pumpAndSettle();
@@ -97,7 +98,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(AiL10n.current.deleteSelectedProviders));
     await tester.pumpAndSettle();
-    final dialogContext = tester.element(find.byType(AlertDialog));
+    final dialogContext = tester.element(find.byType(FluxAlertDialog));
     expect(
       ModalRoute.of(dialogContext)?.navigator,
       same(Navigator.of(dialogContext, rootNavigator: true)),
@@ -109,7 +110,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
     await tester.tap(find.text(AiL10n.current.cancel));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(find.text(provider.name), findsOneWidget);
     expect(jsonDecode(prefs.getString('ai_providers')!), isNotEmpty);
   });

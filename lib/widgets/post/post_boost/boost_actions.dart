@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -253,7 +254,7 @@ class BoostActions {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       enableDrag: false, // 举报表单(card):禁止下滑误关
       builder: (context) => BoostFlagSheet(
         boost: boost,
@@ -292,14 +293,16 @@ class BoostActions {
   }) async {
     final confirmed = await showInteractionDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         content: Text(S.current.boost_deleteConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(S.current.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(
               S.current.common_delete,

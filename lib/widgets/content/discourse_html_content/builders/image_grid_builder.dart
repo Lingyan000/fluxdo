@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
 import 'package:visibility_detector/visibility_detector.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/image_decode_spec_memo.dart';
@@ -16,7 +16,7 @@ import '../../../common/hero_image.dart';
 /// 支持 grid 和 carousel 两种模式
 Widget? buildImageGrid({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   required GalleryInfo galleryInfo,
 }) {
@@ -147,7 +147,7 @@ List<GridImageData> extractGridImages(dynamic element) {
 
 /// 网格图片瓦片（懒加载：进入视口才开始下载图片）
 class _GridImageTile extends StatefulWidget {
-  final ThemeData theme;
+  final FluxThemeData theme;
   final GridImageData imageData;
   final double columnWidth;
   final String heroTag;
@@ -331,19 +331,19 @@ class _GridImageTileState extends State<_GridImageTile> {
               loadingBuilder: (context, child, loadingProgress) {
                 if (loadingProgress == null) return child;
                 final total = loadingProgress.expectedTotalBytes;
-                // 无总长 = 不定态用 LoadingSpinner;有进度走 wavy 圆环
+                // 无总长 = 不定态用 FluxSpinner;有进度走 wavy 圆环
                 return Container(
                   color: widget.theme.colorScheme.surfaceContainerHighest,
                   child: Center(
                     child: RepaintBoundary(
                       child: total != null
-                          ? M3eCircularProgress(
+                          ? FluxCircularProgress(
                               value:
                                   loadingProgress.cumulativeBytesLoaded / total,
                               size: 24,
                               strokeWidth: 2,
                             )
-                          : const LoadingSpinner(size: 24),
+                          : const FluxSpinner(size: 24),
                     ),
                   ),
                 );
@@ -407,7 +407,7 @@ class _GridImageTileState extends State<_GridImageTile> {
         borderRadius: context.shapes.borderRadius(4),
         child: Container(
           color: widget.theme.colorScheme.surfaceContainerHighest,
-          child: const Center(child: LoadingSpinner(size: 24)),
+          child: const Center(child: FluxSpinner(size: 24)),
         ),
       ),
     );

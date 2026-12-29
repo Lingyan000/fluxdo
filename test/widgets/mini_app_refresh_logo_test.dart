@@ -2,7 +2,10 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +20,7 @@ void main() {
     'release preserves the pull frame and completion freezes the flow',
     (tester) async {
       Future<void> show(double progress, bool refreshing) => tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: Center(
             child: MiniAppRefreshLogo(
               progress: progress,
@@ -61,8 +64,8 @@ void main() {
     await tester.pumpWidget(
       MediaQuery(
         data: const MediaQueryData(),
-        child: Theme(
-          data: ThemeData.dark(),
+        child: FluxTheme(
+          data: FluxThemeData.standard(brightness: Brightness.dark, ),
           child: Center(
             child: RepaintBoundary(
               key: boundary,
@@ -103,8 +106,8 @@ void main() {
     ) async {
       final boundary = GlobalKey();
       await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(brightness: brightness),
+        AppWindow(
+          theme: FluxThemeData.standard(brightness: brightness),
           home: Center(
             child: RepaintBoundary(
               key: boundary,
@@ -185,14 +188,14 @@ void main() {
       await loadPreviewCjkFont();
       final themes = ThemeResolver.resolve(
         spec: ThemeRegistry.material,
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
-        seed: Colors.blue,
-        variant: DynamicSchemeVariant.tonalSpot,
+        seed: FluxSwatches.blue,
+        variant: SeedVariant.tonalSpot,
       );
-      Widget sample(ColorScheme scheme) => Expanded(
-        child: Theme(
-          data: ThemeData(colorScheme: scheme, fontFamily: 'MiSans'),
+      Widget sample(FluxPalette scheme) => Expanded(
+        child: FluxTheme(
+          data: FluxThemeData.standard(colorScheme: scheme, fontFamily: 'MiSans'),
           child: ColoredBox(
             color: scheme.surfaceContainerLow,
             child: DefaultTextStyle(

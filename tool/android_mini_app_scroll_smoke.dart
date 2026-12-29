@@ -5,18 +5,20 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
-import 'package:fluxdo/modules/mini_apps/mini_app_modal_blur.dart';
 import 'package:fluxdo/services/webview_surface_capture.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MaterialApp(home: _TouchProbe()));
+  runApp(const AppWindow(home: _TouchProbe()));
 }
 
 class _TouchProbe extends StatefulWidget {
@@ -39,21 +41,16 @@ class _TouchProbeState extends State<_TouchProbe>
   int _captures = 0;
   final _pointers = <int>{};
   DateTime _idleSince = DateTime.now();
-  final _blur = MiniAppModalBlur();
   late final AnimationController _menuAnimation;
-  MiniAppModalFrameLease? _menuFrame;
   bool _menuOpen = false;
 
   @override
   void initState() {
     super.initState();
-    _menuAnimation =
-        AnimationController(
-          vsync: this,
-          duration: const Duration(milliseconds: 280),
-        )..addListener(() {
-          _menuFrame?.onBlurSigmaChanged(18 * _menuAnimation.value);
-        });
+    _menuAnimation = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
     _webView = WebView(
       config: WebViewConfig(
         gestureRecognizers: {
@@ -184,61 +181,51 @@ class _TouchProbeState extends State<_TouchProbe>
   void dispose() {
     _sample?.cancel();
     _menuAnimation.dispose();
-    _blur.dispose();
     super.dispose();
   }
 
   Future<void> _showMenu() async {
     if (_menuOpen) return;
     _menuOpen = true;
-    final density = MediaQuery.devicePixelRatioOf(context);
-    final lease = _menuFrame = _blur.acquire(() async {
-      if (_capturing) return null;
-      final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
-      final controller = _controller;
-      if (box == null || controller == null || !box.hasSize) return null;
-      _capturing = true;
-      try {
-        return await WebViewSurfaceCapture.androidSnapshot(
-          controller,
-          width: (box.size.width * density).clamp(1, 360).round(),
-        );
-      } finally {
-        _capturing = false;
-      }
-    });
-    final route = ModalBottomSheetRoute<void>(
+    final route = InteractionModalBottomSheetRoute<void>(
       isScrollControlled: false,
       transitionAnimationController: _menuAnimation,
+      modalBarrierColor: FluxTheme.of(context).sheetBarrierColor,
       builder: (_) => const SizedBox(
         height: 240,
         child: Center(child: Text('Native menu')),
       ),
     );
-    await Navigator.of(context).push(route);
-    lease.finish();
-    await route.completed;
-    _menuFrame = null;
-    _menuOpen = false;
+    try {
+      await Navigator.of(context).push(route);
+      await route.completed;
+    } finally {
+      _menuOpen = false;
+    }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+  Widget build(BuildContext context) => FluxScaffold(
+    appBar: FluxPageBar(
       title: Text('${_encoded ? 'Encoded' : 'Pixels'} · $_down'),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => setState(() => _sampling = !_sampling),
           child: Text(_sampling ? 'Capture on' : 'Capture off'),
         ),
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () {
             setState(() => _encoded = !_encoded);
             _load();
           },
           child: const Text('Switch'),
         ),
-        IconButton(icon: const Icon(Icons.more_vert), onPressed: _showMenu),
+        FluxIconButton(
+          icon: const Icon(Symbols.more_vert),
+          onPressed: _showMenu,
+        ),
       ],
     ),
     body: SafeArea(
@@ -256,13 +243,7 @@ class _TouchProbeState extends State<_TouchProbe>
           _pointers.remove(e.pointer);
           _idleSince = DateTime.now();
         },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _webView,
-            MiniAppModalFrame(blur: _blur),
-          ],
-        ),
+        child: _webView,
       ),
     ),
   );

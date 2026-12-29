@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:common_ui/common_ui.dart';
@@ -21,10 +22,7 @@ const _selectTagsValue = #topicFilterMenuSelectTags;
 ///
 /// 菜单结构：筛选模式（带计数）/「新」子过滤（仅该模式下出现）/
 /// 排序级联子菜单（再选已选项切换升降序）/ 标签入口 / 上下文动作。
-/// titleStyle 形态的下拉指示 = M3 Expressive 式**活指示器**：chevron
-/// 住在色调小圆里（icon-in-container），菜单开合时弹性翻转 + 着色 ——
-/// 可供性靠容器与运动表达（静态字形方案：细线/实心▾/同字重/角标
-/// 四版均被否，桌面隐喻在 MD3 语境过时）。
+/// 上下箭头表示可切换当前筛选，标题模式以底色变化反馈菜单开合。
 class TopicFilterMenuButton extends ConsumerStatefulWidget {
   final TopicListFilter currentFilter;
   final bool isLoggedIn;
@@ -44,12 +42,10 @@ class TopicFilterMenuButton extends ConsumerStatefulWidget {
   final VoidCallback? onSelectTags;
   final int selectedTagCount;
 
-  /// 标题样式：按钮以页面标题形态呈现（加大加粗、无底色，Reddit
-  /// `Home ▾` 顶栏模式）；false = 灰底 chip（列表页内嵌样式）
+  /// 首页使用标题样式，列表页使用内嵌样式。
   final bool titleStyle;
 
-  /// 标题前缀槽（仅 titleStyle）：首页折叠态把当前 tab 名迁入标题
-  /// （「水源 · 最新 ▾」），动画由外部自持——本按钮不感知收放进度
+  /// 首页折叠时在筛选名称前显示当前栏目。
   final Widget? titlePrefix;
 
   const TopicFilterMenuButton({
@@ -80,7 +76,7 @@ class TopicFilterMenuButton extends ConsumerStatefulWidget {
 }
 
 class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
-  /// 菜单开合态：驱动活指示器的翻转与着色
+  /// 菜单开合态用于更新筛选图标的颜色。
   bool _menuOpen = false;
 
   void _setMenuOpen(bool open) {
@@ -94,7 +90,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
       TopicFilterMenuButton.debugOnBuild?.call();
       return true;
     }());
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
 
     // 精准 .select 仅订阅当前按钮真实展示所需的计数；未登录或不展示计数的筛选模式不订阅。
     final needsButtonCount =
@@ -123,7 +119,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
 
     final orderActive = widget.currentOrder != TopicSortOrder.defaultOrder;
 
-    return SwipeDismissiblePopupMenuButton<Object>(
+    return FluxMenuButton<Object>(
       onOpened: () => _setMenuOpen(true),
       onCanceled: () => _setMenuOpen(false),
       onSelected: (value) {
@@ -147,9 +143,6 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
         }
       },
       offset: const Offset(0, 36),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(12),
-      ),
       tooltip: S.current.topic_filterTooltip(filterLabel(widget.currentFilter)),
       itemBuilder: (context) {
         final menuCategoryId = widget.isLoggedIn
@@ -168,7 +161,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
           return count > 0 ? '$baseLabel ($count)' : baseLabel;
         }
 
-        final items = <PopupMenuEntry<Object>>[];
+        final items = <FluxMenuEntry<Object>>[];
 
         // —— 筛选模式 ——
         final visibleFilters = filterOptions.where(
@@ -180,50 +173,28 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
         );
         for (final option in visibleFilters) {
           items.add(
-            PopupMenuItem<Object>(
+            FluxCheckedMenuItem<Object>(
               value: option.$1,
-              child: Row(
-                children: [
-                  if (option.$1 == widget.currentFilter)
-                    AppIcon(
-                      AppIcons.check,
-                      size: 16,
-                      color: context.emphasis.selected,
-                    )
-                  else
-                    const SizedBox(width: 16),
-                  const SizedBox(width: 8),
-                  Text(optionLabel(option.$1, option.$2)),
-                ],
-              ),
+              checked: option.$1 == widget.currentFilter,
+              child: Text(optionLabel(option.$1, option.$2)),
             ),
           );
         }
 
         // ——「新」子过滤（仅该模式下展示，缩进呈现从属关系）——
         if (widget.currentFilter == TopicListFilter.newTopics) {
-          items.add(const PopupMenuDivider());
+          items.add(const FluxMenuDivider());
           for (final subset in NewSubset.values) {
             items.add(
-              PopupMenuItem<Object>(
+              FluxCheckedMenuItem<Object>(
                 value: subset,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 16),
-                    if (subset == widget.currentSubset)
-                      AppIcon(
-                        AppIcons.check,
-                        size: 16,
-                        color: context.emphasis.selected,
-                      )
-                    else
-                      const SizedBox(width: 16),
-                    const SizedBox(width: 8),
-                    Text(
-                      _subsetLabel(subset),
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ],
+                checked: subset == widget.currentSubset,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 16),
+                  child: Text(
+                    _subsetLabel(subset),
+                    style: const TextStyle(fontSize: 13),
+                  ),
                 ),
               ),
             );
@@ -231,18 +202,18 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
         }
 
         // —— 排序（级联子菜单；选中项带方向箭头）——
-        items.add(const PopupMenuDivider());
+        items.add(const FluxMenuDivider());
         items.add(
-          ExpandablePopupMenuEntry<Object>(
-            icon: AppIcons.sort,
+          FluxSubmenuEntry<Object>(
+            icon: AppIcon(AppIcons.sort),
             label: S.current.topic_sortTooltip(widget.currentOrder.label),
             iconColor: orderActive ? context.emphasis.selected : null,
             labelColor: orderActive ? colorScheme.primary : null,
             children: [
               for (final order in TopicSortOrder.values)
-                ExpandableMenuChild<Object>(
+                FluxSubmenuItem<Object>(
                   value: order,
-                  icon: _orderIcon(order),
+                  icon: AppIcon(_orderIcon(order)),
                   label:
                       order == widget.currentOrder &&
                           order != TopicSortOrder.defaultOrder
@@ -256,9 +227,9 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
 
         // —— 按标签筛选（拉起 TagSelectionSheet）——
         if (widget.onSelectTags != null) {
-          items.add(const PopupMenuDivider());
+          items.add(const FluxMenuDivider());
           items.add(
-            PopupMenuItem<Object>(
+            FluxMenuItem<Object>(
               value: _selectTagsValue,
               child: Row(
                 children: [
@@ -287,9 +258,9 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
 
         // —— 上下文动作：忽略（全部已读）——
         if (widget.onDismissAll != null) {
-          items.add(const PopupMenuDivider());
+          items.add(const FluxMenuDivider());
           items.add(
-            PopupMenuItem<Object>(
+            FluxMenuItem<Object>(
               value: _dismissAllValue,
               child: Row(
                 children: [
@@ -310,64 +281,69 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
       },
       child: widget.titleStyle
           ? Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // 前缀是弹性项：窄面板空间不足时先于筛选名让步
-                  // （内部文本省略号收缩），刚性并排会撑破工具栏
-                  if (widget.titlePrefix != null)
-                    Flexible(child: widget.titlePrefix!),
-                  Text(
-                    buttonLabel(),
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                  if (orderActive)
-                    Container(
-                      width: 5,
-                      height: 5,
-                      margin: const EdgeInsets.only(left: 5),
-                      decoration: BoxDecoration(
-                        color: colorScheme.primary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  const SizedBox(width: 6),
-                  // 活指示器：chevron 在 20px 色调小圆里，开合时弹性
-                  // 翻转 180° + 着色（自绘版被否——字体 glyph 的圆角
-                  // 收笔质感手绘描边给不了，回归 Icon 字形）
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOut,
-                    width: 20,
-                    height: 20,
-                    decoration: ShapeDecoration(
-                      color: _menuOpen
-                          ? colorScheme.secondaryContainer
-                          : colorScheme.surfaceContainerHighest.withValues(
-                              alpha: 0.6,
+              padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: FluxTheme.of(context).density.minTarget,
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // 筛选词优先，折叠的分类前缀只占剩余宽度。
+                    final labelWidth =
+                        (constraints.maxWidth - 26 - (orderActive ? 10 : 0))
+                            .clamp(0.0, double.infinity);
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // 前缀是弹性项：窄面板空间不足时先于筛选名让步
+                        // （内部文本省略号收缩），刚性并排会撑破工具栏
+                        if (widget.titlePrefix != null)
+                          Flexible(child: widget.titlePrefix!),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: labelWidth),
+                          child: Text(
+                            buttonLabel(),
+                            style: FluxBarTheme.titleOf(context),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (orderActive)
+                          Container(
+                            width: 5,
+                            height: 5,
+                            margin: const EdgeInsets.only(left: 5),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              shape: BoxShape.circle,
                             ),
-                      shape: context.shapes.circle(),
-                    ),
-                    child: AnimatedRotation(
-                      turns: _menuOpen ? 0.5 : 0,
-                      duration: const Duration(milliseconds: 340),
-                      curve: Curves.easeOutBack,
-                      child: AppIcon(
-                        AppIcons.chevronDown,
-                        size: 15,
-                        strokeWidth: 2.2,
-                        color: _menuOpen
-                            ? colorScheme.onSecondaryContainer
-                            : colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
+                          ),
+                        const SizedBox(width: 6),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          width: 20,
+                          height: 20,
+                          decoration: ShapeDecoration(
+                            color: _menuOpen
+                                ? colorScheme.secondaryContainer
+                                : colorScheme.surfaceContainerHighest
+                                      .withValues(alpha: 0.6),
+                            shape: context.shapes.circle(),
+                          ),
+                          child: AppIcon(
+                            AppIcons.unfold,
+                            size: 15,
+                            strokeWidth: 2.2,
+                            color: _menuOpen
+                                ? colorScheme.onSecondaryContainer
+                                : colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             )
           : Container(
@@ -403,7 +379,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
                     ),
                   const SizedBox(width: 2),
                   AppIcon(
-                    AppIcons.chevronDown,
+                    AppIcons.unfold,
                     size: 18,
                     color: colorScheme.onSurfaceVariant,
                   ),

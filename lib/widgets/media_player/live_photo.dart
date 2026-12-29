@@ -4,8 +4,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../pages/image_viewer_page.dart';
@@ -130,11 +130,12 @@ class _LivePhotoState extends State<LivePhoto> {
           height: 160,
           child: Center(
             child: snapshot.hasError
-                ? TextButton(
+                ? FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => setState(() => _poster = _resolvePoster()),
                     child: Text(context.l10n.common_retry),
                   )
-                : const LoadingSpinner(size: 24),
+                : const FluxSpinner(size: 24),
           ),
         );
       }
@@ -319,11 +320,11 @@ class _LivePhotoFrameState extends State<_LivePhotoFrame> {
               frameBuilder: (context, child, frame, synchronous) =>
                   frame != null || synchronous
                   ? child
-                  : const Center(child: LoadingSpinner(size: 24)),
+                  : const Center(child: FluxSpinner(size: 24)),
               errorBuilder: (context, error, stack) => Center(
                 child: AppIcon(
                   AppIcons.imageBroken,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),

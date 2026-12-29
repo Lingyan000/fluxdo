@@ -1,6 +1,7 @@
 name: extended_image_lite
 description: Lite version of extended_image with iOS-style physics for image gestures (bounce, inertia, snap).
 version: 1.0.0
+publish_to: none
 
 environment:
   sdk: ">=3.7.0 <4.0.0"
@@ -9,9 +10,8 @@ environment:
 resolution: workspace
 
 dependencies:
-  common_ui:
-    path: ../common_ui
-  material_ui: ^1.11.1
+  flux_ui:
+    path: ../flux_ui
   extended_image_library: ^5.0.0
   flutter:
     sdk: flutter

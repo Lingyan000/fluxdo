@@ -1,4 +1,6 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_submission_snapshot.dart';
 
 import '../widgets/markdown_editor/uploads/upload_task_labels.dart';
@@ -12,14 +14,11 @@ import '../utils/platform_utils.dart';
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/draft_store_provider.dart';
 
 import 'package:fluxdo/widgets/common/error_view.dart';
-import 'package:fluxdo/widgets/common/top_fade_scrim.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_close_confirmation.dart';
@@ -159,12 +158,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   final _formKey = GlobalKey<FormState>();
   final _chrome = ComposerChromeController();
-  double get _topChromeInset =>
-      TopFadeScrim.barHeightFor(context) +
-      (PlatformUtils.isDesktop &&
-              MediaQuery.sizeOf(context).width < ComposerPageGrid.expandedWidth
-          ? 56
-          : 0);
+  double get _topChromeInset => composerTopInset(context, hasMetadata: true);
 
   final _titleController = TextEditingController();
   // 标题与正文同样按模式拆分独立 FocusNode：
@@ -207,6 +201,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   bool _submitted = false; // 提交成功标志，防止 dispose 重新保存草稿
   bool _discarded = false; // 用户明确舍弃，防止 dispose 重新保存草稿
   bool _showPreview = false;
+  bool _showMetadataErrors = false;
   String? _templateContent;
   bool _isLoadingDraft = false;
   Draft? _pendingRestoreDraft;
@@ -501,6 +496,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         _templateContent = null;
         _selectedTags = List.of(draft.data.tags ?? const []);
         _selectedCategory = null;
+        _showMetadataErrors = false;
         _draftCategoryId = draft.data.categoryId;
         _featuredLink = null;
         _featuredLinkAutoPosted = false;
@@ -628,15 +624,16 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   Future<void> _discardDraft() async {
     final confirm = await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.createTopic_discardPost),
         content: Text(context.l10n.createTopic_discardPostContent),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(context, true),
             child: Text(context.l10n.common_discard),
           ),
@@ -1283,8 +1280,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   Future<void> _submitChecked() async {
     if (_hasPendingUploads) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
+      FluxMessenger.of(context).show(
+        FluxMessage(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
       );
       return;
     }
@@ -1342,18 +1339,16 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       return;
     }
 
-    if (_selectedCategory == null) {
-      if (_showPreview) _togglePreview();
-      ToastService.showInfo(S.current.createTopic_selectCategory);
-      return;
-    }
-
-    if (_selectedCategory!.minimumRequiredTags > 0 &&
+    if (_selectedCategory == null ||
         _selectedTags.length < _selectedCategory!.minimumRequiredTags) {
-      if (_showPreview) _togglePreview();
-      ToastService.showInfo(
-        S.current.createTopic_minTags(_selectedCategory!.minimumRequiredTags),
-      );
+      // 属性栏位于手机底部、桌面顶部。让出工具面板，退出预览时不抢回正文焦点。
+      _editorKey.currentState?.closeEmojiPanel();
+      _richKey.currentState?.closeEmojiPanel();
+      _chrome.reveal();
+      setState(() {
+        _showPreview = false;
+        _showMetadataErrors = true;
+      });
       return;
     }
 
@@ -1363,15 +1358,16 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       if (!mounted) return;
       final confirm = await showAppDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => FluxAlertDialog(
           title: Text(context.l10n.common_hint),
           content: Text(context.l10n.createTopic_templateNotModified),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.pop(context, false),
               child: Text(context.l10n.createTopic_continueEditing),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () => Navigator.pop(context, true),
               child: Text(context.l10n.createTopic_confirmPublish),
             ),
@@ -1458,16 +1454,15 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         onDiscard: _discardPendingDraft,
       );
 
-  /// 滚动头部:顶部透明 AppBar 避让 + 标题输入。写作流只留标题+正文
+  /// 首屏在顶栏下方显示标题输入，写作区只保留标题与正文。
   /// 分类/标签在顶栏或底部浮岛常驻；标题与正文同滚,
   /// 写正文时自然滚出屏,想改标题滚回顶部即可。
   Widget _buildComposerHeader(
-    ThemeData theme,
+    FluxThemeData theme,
     int minTitleLength, {
     required FocusNode titleFocusNode,
   }) {
-    // extendBodyBehindAppBar 后滚动内容从屏顶开始,首屏让出顶栏;渐隐
-    // 遮罩只在内容滚到栏下时出现,不用再让出尾巴
+    // 滚动内容从屏顶开始，首屏让出顶栏。
     final topInset = _topChromeInset;
     return ComposerReadingPadding(
       vertical: EdgeInsets.only(top: topInset + ComposerChromeScope.contentGap),
@@ -1478,11 +1473,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         children: [
           Stack(
             children: [
-              TextFormField(
+              FluxTextFormField(
                 controller: _titleController,
                 focusNode: titleFocusNode,
                 autofocus: _pendingTitleFocusAfterSwitch,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintMaxLines: 1,
                   // 对齐官方 `titlePlaceholder`：允许精选链接时提示可以粘链接
                   hintText: _featuredLinkEnabled
@@ -1556,7 +1551,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                 const Positioned(
                   right: 0,
                   top: 0,
-                  child: LoadingSpinner(size: 16),
+                  child: FluxSpinner(size: 16),
                 ),
             ],
           ),
@@ -1590,6 +1585,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       categories: categories,
       onCategorySelected: _onCategorySelected,
       showTags: canTagTopics,
+      showValidation: _showMetadataErrors,
       selectedTags: _selectedTags,
       allTags: tagsAsync.value ?? const [],
       onTagsChanged: _onTagsChanged,
@@ -1601,10 +1597,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     );
   }
 
-  Widget _buildPageTitle(bool supportsQuestions) =>
-      ComposerBarTitle(child: _buildPageTitleLabel(supportsQuestions));
-
-  Widget _buildPageTitleLabel(bool supportsQuestions) {
+  Widget _buildPageTitle(bool supportsQuestions) {
     if (!supportsQuestions) {
       return Text(
         context.l10n.createTopic_title,
@@ -1630,26 +1623,14 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     final categoriesAsync = ref.watch(categoriesProvider);
     final tagsAsync = ref.watch(tagsProvider);
     final canTagTopics = ref.watch(canTagTopicsProvider).value ?? false;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 获取站点配置的最小长度
     final minTitleLength = ref.watch(minTopicTitleLengthProvider).value ?? 15;
 
     final desktop = PlatformUtils.isDesktop;
-    // 顶栏与正文的布局网格
-    final grid = ComposerPageGrid.of(context);
-    final inlineProperties = desktop && grid.expanded;
     final supportsQuestions =
         categoriesAsync.value?.any((c) => c.hasPostVotingFields) ?? false;
-    Widget metadata() => TextFieldTapRegion(
-      child: _buildMetaBar(
-        categoriesAsync.value ?? const [],
-        canTagTopics,
-        tagsAsync,
-        floating: true,
-      ),
-    );
-
     final richActive = _richModeEnabled && !_richFallback && !_showPreview;
     final page = PopScope(
       // 非活跃富文本模式下退出由 dispose 直接保存/清理草稿，无需拦截确认，
@@ -1664,97 +1645,54 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         _editorKey.currentState?.closeEmojiPanel();
         _richKey.currentState?.closeEmojiPanel();
       },
-      child: Scaffold(
+      child: FluxScaffold(
         resizeToAvoidBottomInset: false,
-        // 顶栏渐隐:AppBar 纯透明只承载功能件,遮罩由 body Stack 顶部的
-        // TopFadeScrim 提供(从上到下渐隐到全透明,无硬下边);
-        // 分类/标签/字数在底部 ComposerMetaBar
         extendBodyBehindAppBar: true,
-        appBar: ComposerAutoHideAppBar(
-          child: AppBar(
-            centerTitle: false,
-            // 返回键与标题按网格定位（ComposerPageGrid）
-            automaticallyImplyLeading: false,
-            leading: grid.leading,
-            leadingWidth: grid.leadingWidth,
-            titleSpacing: grid.titleSpacing,
-            title: inlineProperties
-                ? Row(
-                    children: [
-                      _buildPageTitle(supportsQuestions),
-                      const SizedBox(width: 20),
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 390),
-                          child: metadata(),
-                        ),
-                      ),
-                    ],
-                  )
-                : _buildPageTitle(supportsQuestions),
-            bottom: desktop && !inlineProperties
-                ? PreferredSize(
-                    preferredSize: const Size.fromHeight(56),
-                    child: Padding(
-                      // 与标题、正文同一条左边
-                      padding: EdgeInsets.fromLTRB(
-                        grid.contentStart,
-                        0,
-                        grid.end,
-                        12,
-                      ),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: metadata(),
-                      ),
-                    ),
+        appBar: buildComposerPageBar(
+          context,
+          scrolledUnder: _chrome.scrolledUnder,
+          title: _buildPageTitle(supportsQuestions),
+          centerTitle: false,
+          metadata: desktop
+              ? _buildMetaBar(
+                  categoriesAsync.value ?? const [],
+                  canTagTopics,
+                  tagsAsync,
+                  floating: true,
+                )
+              : null,
+          actions: ComposerHeaderActions(
+            availableWidth:
+                MediaQuery.sizeOf(context).width -
+                MediaQuery.paddingOf(context).horizontal,
+            compact: true,
+            endInset: 0,
+            submitLabel: context.l10n.common_publish,
+            onSubmit: _isSubmitting ? null : _submit,
+            submitting: _isSubmitting,
+            previewing: _showPreview,
+            onTogglePreview: !_isSubmitting ? _togglePreview : null,
+            draftStatus: _draftController.statusNotifier,
+            onRetryDraft: _isSubmitting ? null : _retryDraftSave,
+            showDiscard: true,
+            onDiscard: _isSubmitting ? null : _discardDraft,
+            reviewBuilder: ref.watch(preferencesProvider).aiPostReviewEnabled
+                ? (builder) => AiPostReviewButton(
+                    titleBuilder: () => _titleController.text,
+                    contentBuilder: () {
+                      if (!_flushRichContent()) return '';
+                      return _contentController.text;
+                    },
+                    target: AiPostReviewTarget.topic,
+                    enabled: !_isSubmitting,
+                    categoryNameBuilder: () => _selectedCategory?.name,
+                    categoryDescriptionBuilder: () =>
+                        _selectedCategory?.description,
+                    tagsBuilder: () => _selectedTags,
+                    builder: (_, reviewing, trigger) =>
+                        builder(reviewing, trigger),
                   )
                 : null,
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            // 透明背景下 Material 推导不出状态栏图标亮暗(会给成浅色
-            // 图标,浅色主题下隐形),按主题显式指定
-            systemOverlayStyle: ComposerAutoHideAppBar.overlayStyle(
-              theme.brightness,
-            ),
-            actions: [
-              ComposerHeaderActions(
-                availableWidth:
-                    MediaQuery.sizeOf(context).width -
-                    MediaQuery.paddingOf(context).horizontal,
-                floating: true,
-                endInset: grid.end,
-                submitLabel: context.l10n.common_publish,
-                onSubmit: _isSubmitting ? null : _submit,
-                submitting: _isSubmitting,
-                previewing: _showPreview,
-                onTogglePreview: !_isSubmitting ? _togglePreview : null,
-                draftStatus: _draftController.statusNotifier,
-                onRetryDraft: _isSubmitting ? null : _retryDraftSave,
-                showDiscard: true,
-                onDiscard: _isSubmitting ? null : _discardDraft,
-                reviewBuilder:
-                    ref.watch(preferencesProvider).aiPostReviewEnabled
-                    ? (builder) => AiPostReviewButton(
-                        titleBuilder: () => _titleController.text,
-                        contentBuilder: () {
-                          if (!_flushRichContent()) return '';
-                          return _contentController.text;
-                        },
-                        target: AiPostReviewTarget.topic,
-                        enabled: !_isSubmitting,
-                        categoryNameBuilder: () => _selectedCategory?.name,
-                        categoryDescriptionBuilder: () =>
-                            _selectedCategory?.description,
-                        tagsBuilder: () => _selectedTags,
-                        builder: (_, reviewing, trigger) =>
-                            builder(reviewing, trigger),
-                      )
-                    : null,
-              ),
-            ],
           ),
         ),
         body: Stack(
@@ -1768,7 +1706,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
             else
               Builder(
                 builder: (context) {
-                  final categories = categoriesAsync.value ?? const <Category>[];
+                  final categories =
+                      categoriesAsync.value ?? const <Category>[];
                   return Column(
                     children: [
                       Expanded(
@@ -1800,9 +1739,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                       initialHeldKeyboardHeight:
                                           _pendingSwitchHeldKeyboardHeight,
                                       onReady: _handleRichEditorReady,
-                                      onSwitchToSource: () => _setViewMode(
-                                        ComposerViewMode.source,
-                                      ),
+                                      onSwitchToSource: () =>
+                                          _setViewMode(ComposerViewMode.source),
                                       header: _buildComposerHeader(
                                         theme,
                                         minTitleLength,
@@ -1972,7 +1910,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                     ),
                                   const Padding(
                                     padding: EdgeInsets.symmetric(vertical: 24),
-                                    child: Divider(height: 1),
+                                    child: FluxDivider(height: 1),
                                   ),
                                   if (_contentController.text.isEmpty)
                                     Text(
@@ -1985,7 +1923,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                   else
                                     MarkdownBody(
                                       data: _contentController.text,
-                                      calendarController: _richModeEnabled && !_richFallback
+                                      calendarController:
+                                          _richModeEnabled && !_richFallback
                                           ? null
                                           : _contentController,
                                       // 富文本通过图片菜单修改尺寸；直接改 raw 会使语义镜像失效。
@@ -2014,14 +1953,12 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                   );
                 },
               ),
-            // 顶栏渐隐:内容从透明 AppBar 下滚过,遮罩自上而下渐隐到
-            // 全透明(尾巴伸出 AppBar 下缘)
+            // 写作时收起顶栏，只保留状态栏下的窄幅遮罩。
             Positioned(
               top: 0,
               left: 0,
               right: 0,
               child: ComposerTopFade(
-                height: _topChromeInset + TopFadeScrim.tail,
                 statusBarHeight: MediaQuery.viewPaddingOf(context).top,
               ),
             ),

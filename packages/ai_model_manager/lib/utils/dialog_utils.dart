@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 typedef AiDialogPresenter = Future<T?> Function<T>({
   required BuildContext context,
@@ -36,7 +37,7 @@ Future<T?> showAppDialog<T>({
 Future<T?> showAppBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
-  bool useSafeArea = false,
+  bool useSafeArea = true,
 }) {
   final presenter = ProviderScope.containerOf(context, listen: false)
       .read(aiBottomSheetPresenterProvider);
@@ -45,7 +46,7 @@ Future<T?> showAppBottomSheet<T>({
     builder: builder,
     isScrollControlled: true,
     useSafeArea: useSafeArea,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     showDragHandle: false,
   );
 }

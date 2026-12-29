@@ -8,11 +8,11 @@ final _nonCode = RegExp(
   r"""'(?:\\.|[^'\\\r\n])*'|["](?:\\.|[^"\\\r\n])*["]""",
 );
 final _nonNewline = RegExp(r'[^\r\n]');
-final _decoration = RegExp(r'\bInputDecoration\s*\(');
-final _rawNone = RegExp(r'^InputBorder\s*\.\s*none$');
+final _decoration = RegExp(r'\bFluxInputDecoration\s*\(');
+final _rawNone = RegExp(r'^FluxInputBorder\s*\.\s*none$');
 final _noSide = RegExp(r'^BorderSide\s*\.\s*none$');
 final _shapeBorder = RegExp(
-  r'^(?:(?:const|new)\s+)?(?:OutlineInputBorder|UnderlineInputBorder)\s*\(',
+  r'^(?:(?:const|new)\s+)?(?:FluxOutlineBorder|FluxUnderlineBorder)\s*\(',
 );
 final _delimiters = RegExp(r'[()\[\]{},]');
 final _argumentName = RegExp(r'^\s*(\w+)\s*:\s*');
@@ -69,16 +69,16 @@ void main() {
   test('识别只覆盖默认边框或漏掉一种状态边框的输入框', () {
     expect(
       _missingStateBorders('''
-InputDecoration(border: InputBorder.none);
-InputDecoration(
-  border: OutlineInputBorder(
+FluxInputDecoration(border: FluxInputBorder.none);
+FluxInputDecoration(
+  border: FluxOutlineBorder(
     borderRadius: context.shapes.borderRadius(24),
     borderSide: BorderSide.none,
   ),
   enabledBorder: localBorder,
 );
-InputDecoration(
-  border: const UnderlineInputBorder(borderSide: BorderSide.none),
+FluxInputDecoration(
+  border: const FluxUnderlineBorder(borderSide: BorderSide.none),
   enabledBorder: null,
   focusedBorder: localBorder,
 );
@@ -90,14 +90,14 @@ InputDecoration(
   test('已接管状态边框、正常继承主题的输入框不报错', () {
     expect(
       _missingStateBorders('''
-InputDecoration(
-  border: OutlineInputBorder(borderSide: BorderSide.none),
+FluxInputDecoration(
+  border: FluxOutlineBorder(borderSide: BorderSide.none),
   enabledBorder: localBorder,
   focusedBorder: localBorder,
 );
-InputDecoration(border: OutlineInputBorder());
-InputDecoration(hintText: 'InputDecoration(border: InputBorder.none)');
-InputDecoration().withoutBorder();
+FluxInputDecoration(border: FluxOutlineBorder());
+FluxInputDecoration(hintText: 'FluxInputDecoration(border: FluxInputBorder.none)');
+FluxInputDecoration().withoutBorder();
 '''),
       isEmpty,
     );
@@ -129,7 +129,7 @@ InputDecoration().withoutBorder();
     expect(
       violations,
       isEmpty,
-      reason: '无边框输入框用 withoutBorder()；自带底色和圆角的输入框用 InputFieldShell 绘制主题边线。',
+      reason: '无边框输入框用 withoutBorder()；自带底色和圆角的输入框用 FluxInputShell 绘制主题边线。',
     );
   });
 }

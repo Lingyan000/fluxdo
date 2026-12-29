@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'media_overlay_style.dart';
 
@@ -60,7 +61,7 @@ class VolumeBrightnessIndicator extends StatelessWidget {
                           // 无 Material 内建动画插值,跟手零滞后
                           FractionallySizedBox(
                             widthFactor: clamped,
-                            child: const ColoredBox(color: Colors.white),
+                            child: const ColoredBox(color: FluxSwatches.white),
                           ),
                         ],
                       ),

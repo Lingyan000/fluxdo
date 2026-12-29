@@ -1,11 +1,10 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../l10n/s.dart';
 import '../../../widgets/settings/settings_tiles.dart';
-
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../app_logs_page.dart';
 
@@ -47,7 +46,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedCardGroup(
+    return FluxListGroup(
       children: [
         SettingsActionTile(
           title: context.l10n.appLogs_title,
@@ -55,14 +54,12 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
         ),
         SettingsActionTile(
           title: context.l10n.debugTools_networkLogs,
-          description: context.l10n.debugTools_networkLogsDesc,
           onTap: () => _openLogs(LogTypeFilter.network),
         ),
         // CF 验证日志（开发者模式）
         if (_isDeveloperMode)
           SettingsActionTile(
             title: context.l10n.debugTools_cfLogs,
-            description: context.l10n.debugTools_cfLogsDesc,
             onTap: () => _openLogs(LogTypeFilter.cfChallenge),
           ),
       ],

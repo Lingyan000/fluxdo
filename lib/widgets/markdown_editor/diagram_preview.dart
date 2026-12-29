@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show CodeBlockNode;
 import 'package:fluxdo_render/editor.dart' show IslandBlock;
 import 'package:fluxdo_render/semantic_editor.dart'
     show SemanticEditorProjection;
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../content/diagram_view.dart';
@@ -43,9 +43,9 @@ class _DiagramPreviewState extends State<DiagramPreview> {
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final source = _sourceVisible && widget.showSourceButton;
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       borderRadius: context.shapes.borderRadius(12),
       clipBehavior: Clip.antiAlias,
@@ -66,7 +66,7 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                       style: theme.textTheme.labelMedium,
                     ),
                   ),
-                  IconButton(
+                  FluxIconButton(
                     icon: AppIcon(
                       !source
                           ? AppIcons.sourceCode
@@ -74,7 +74,7 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                           ? AppIcons.flowchart
                           : AppIcons.graphviz,
                     ),
-                    tooltip: source ? s.common_preview : s.editor_showSource,
+                    label: source ? s.common_preview : s.editor_showSource,
                     onPressed: () => setState(() => _sourceVisible = !source),
                   ),
                 ],
@@ -92,7 +92,7 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                         engine: widget.engine,
                         delay: widget.delay,
                         keepFrameWhileEditing: !widget.showSourceButton,
-                        loading: const Center(child: LoadingSpinner.standard()),
+                        loading: const Center(child: FluxSpinner.standard()),
                         errorBuilder: (error, retry) => SingleChildScrollView(
                           padding: const EdgeInsets.all(12),
                           child: Column(
@@ -104,23 +104,24 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                               ),
                               if (error.isNotEmpty)
                                 Text(error, style: theme.textTheme.bodySmall),
-                              TextButton.icon(
+                              FluxButton(
+                                variant: FluxButtonVariant.plain,
                                 icon: AppIcon(AppIcons.reload),
-                                label: Text(s.common_retry),
                                 onPressed: retry,
+                                child: Text(s.common_retry),
                               ),
                             ],
                           ),
                         ),
-                        builder: (canvas, openViewer) => Tooltip(
+                        builder: (canvas, openViewer) => FluxTooltip(
                           message: s.common_fullscreenOpen,
-                          child: InkWell(onTap: openViewer, child: canvas),
+                          child: FluxPressable(onTap: openViewer, child: canvas),
                         ),
                       ),
                       if (source)
                         SingleChildScrollView(
                           padding: const EdgeInsets.all(12),
-                          child: SelectableText(
+                          child: FluxSelectableText(
                             widget.source,
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontFamily: 'monospace',

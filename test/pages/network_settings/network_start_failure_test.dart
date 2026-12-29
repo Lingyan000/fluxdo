@@ -4,18 +4,18 @@ library;
 
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/network_settings_page/widgets/engine_card.dart';
-import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/vpn_auto_toggle_service.dart';
 import 'package:fluxdo/services/windows_webview_environment_service.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -58,18 +58,13 @@ void main() {
         .flushPendingProxySync(deferWebViewEnvironment: true)
         .timeout(limit);
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-        child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navigatorKey,
-            theme: ThemeData(splashFactory: NoSplash.splashFactory),
-            locale: const Locale('zh'),
-            supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: const Scaffold(
-              body: SingleChildScrollView(child: EngineCard()),
-            ),
+      TranslationProvider(
+        child: AppWindow(
+          navigatorKey: navigatorKey,
+          locale: const Locale('zh'),
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          home: const FluxScaffold(
+            body: SingleChildScrollView(child: EngineCard()),
           ),
         ),
       ),
@@ -77,7 +72,7 @@ void main() {
     await tester.pumpAndSettle();
     final l10n = tester.element(find.byType(EngineCard)).l10n;
     VoidCallback retryAction() => tester
-        .widget<TextButton>(find.widgetWithText(TextButton, l10n.common_retry))
+        .widget<FluxButton>(find.widgetWithText(FluxButton, l10n.common_retry))
         .onPressed!;
 
     Future<String> openDetails() async {
@@ -86,7 +81,7 @@ void main() {
       await tester.tap(details);
       await tester.pumpAndSettle();
       final text = tester
-          .widget<SelectableText>(find.byType(SelectableText))
+          .widget<FluxSelectableText>(find.byType(FluxSelectableText))
           .data!;
       await tester.tap(find.text(l10n.common_close));
       await tester.pumpAndSettle();

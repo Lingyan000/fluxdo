@@ -1,6 +1,8 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
@@ -138,20 +140,19 @@ Future<void> _pump(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             brightness: dark ? Brightness.dark : Brightness.light,
           ),
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: MediaQuery(
             data: MediaQueryData(
               size: size,
               textScaler: TextScaler.linear(scale),
             ),
-            child: Scaffold(
+            child: FluxScaffold(
               body: Consumer(
                 builder: (context, ref, _) => NestedPostList(
                   controller: navigationController,

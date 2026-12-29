@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../providers/topic_list/filter_provider.dart';
@@ -26,10 +27,8 @@ String filterLabel(TopicListFilter filter) {
   return S.current.topic_filterLatest;
 }
 
-/// 筛选下拉 + 排序下拉 + 标签 chips（固定在 Tab 和列表之间）
-///
-/// 纯 callback-based，不再内部读写任何 provider。
-class SortAndTagsBar extends StatelessWidget {
+/// 分类和标签页的筛选行，与上方标题共用 [FluxPageBar] 的背景。
+class SortAndTagsBar extends StatelessWidget implements PreferredSizeWidget {
   final TopicListFilter currentFilter;
   final bool isLoggedIn;
   final ValueChanged<TopicListFilter> onFilterChanged;
@@ -42,7 +41,6 @@ class SortAndTagsBar extends StatelessWidget {
   final List<String> selectedTags;
   final ValueChanged<String> onTagRemoved;
   final VoidCallback? onAddTag;
-  final Widget? trailing;
 
   const SortAndTagsBar({
     super.key,
@@ -58,91 +56,76 @@ class SortAndTagsBar extends StatelessWidget {
     required this.selectedTags,
     required this.onTagRemoved,
     this.onAddTag,
-    this.trailing,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+  Size get preferredSize => const Size.fromHeight(FluxSpacing.touchTarget);
 
-    // 吸顶条属于「页面底」：有自定义背景时画对齐的背景副本
-    return PageBackdrop(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Row(
-          children: [
-            // 筛选下拉
-            FilterDropdown(
-              currentFilter: currentFilter,
-              isLoggedIn: isLoggedIn,
-              onFilterChanged: onFilterChanged,
-            ),
-            // 「新话题」子过滤下拉
-            if (currentFilter == TopicListFilter.newTopics) ...[
-              const SizedBox(width: 4),
-              NewSubsetDropdown(
-                currentSubset: currentSubset,
-                onSubsetChanged: onSubsetChanged,
-              ),
-            ],
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = FluxTheme.of(context).colorScheme;
+
+    // 新话题子筛选、计数和长标签同时出现时，窄屏仍可滑到末端操作。
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: FluxBarActionGroup.inset),
+      child: Row(
+        children: [
+          FilterDropdown(
+            currentFilter: currentFilter,
+            isLoggedIn: isLoggedIn,
+            onFilterChanged: onFilterChanged,
+          ),
+          if (currentFilter == TopicListFilter.newTopics) ...[
             const SizedBox(width: 4),
-            // 排序下拉
-            OrderDropdown(
-              currentOrder: currentOrder,
-              ascending: ascending,
-              onOrderChanged: onOrderChanged,
-              onToggleAscending: onToggleAscending,
+            NewSubsetDropdown(
+              currentSubset: currentSubset,
+              onSubsetChanged: onSubsetChanged,
             ),
-            const SizedBox(width: 8),
-            // 标签区域
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    ...selectedTags.map(
-                      (tag) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: RemovableTagBadge(
-                          name: tag,
-                          onDeleted: () => onTagRemoved(tag),
-                          size: const BadgeSize(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            radius: 6,
-                            iconSize: 12,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (onAddTag != null)
-                      _AddTagButton(colorScheme: colorScheme, onTap: onAddTag!),
-                  ],
+          ],
+          const SizedBox(width: 4),
+          OrderDropdown(
+            currentOrder: currentOrder,
+            ascending: ascending,
+            onOrderChanged: onOrderChanged,
+            onToggleAscending: onToggleAscending,
+          ),
+          const SizedBox(width: 8),
+          for (final tag in selectedTags)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: RemovableTagBadge(
+                name: tag,
+                onDeleted: () => onTagRemoved(tag),
+                size: const BadgeSize(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  radius: 6,
+                  iconSize: 12,
+                  fontSize: 12,
                 ),
               ),
             ),
-            if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-          ],
-        ),
+          if (onAddTag != null)
+            _AddTagButton(colorScheme: colorScheme, onTap: onAddTag!),
+        ],
       ),
     );
   }
 }
 
 class _AddTagButton extends StatelessWidget {
-  final ColorScheme colorScheme;
+  final FluxPalette colorScheme;
   final VoidCallback onTap;
 
   const _AddTagButton({required this.colorScheme, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      semanticLabel: context.l10n.topic_addTags,
+      minimumTarget: FluxTheme.of(context).density.minTarget,
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(6),
       ),
       child: Container(

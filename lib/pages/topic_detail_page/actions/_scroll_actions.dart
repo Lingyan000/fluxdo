@@ -356,7 +356,7 @@ extension _ScrollActions on _TopicDetailPageState {
       return false;
     }
 
-    final topBoundary = kToolbarHeight + MediaQuery.of(context).padding.top;
+    final topBoundary = FluxPageBar.standardHeight + MediaQuery.of(context).padding.top;
     final viewportHeight = MediaQuery.of(context).size.height;
     final pageDelta = viewportHeight - 3 * topBoundary;
     if (pageDelta <= 0) return false;

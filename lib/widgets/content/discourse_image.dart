@@ -1,7 +1,7 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../services/discourse/discourse_service.dart';
 import '../../services/blob_image_cache.dart';
@@ -122,7 +122,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     if (_isLoading) {
       return _buildPlaceholder(theme);
@@ -170,7 +170,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
 
   /// 动图渲染 — 走 native_animated_image (Rust pipeline),不踩 Flutter Skia
   /// multi_frame_codec 的 #85831 / #94205 bug。
-  Widget _buildNativeAnimatedImage(ThemeData theme) {
+  Widget _buildNativeAnimatedImage(FluxThemeData theme) {
     return Image(
       image: ImageDecodeSpecMemo.remember(_resolvedUrl!, _contentProvider()),
       width: widget.width,
@@ -204,7 +204,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
     );
   }
 
-  Widget _buildCachedImage(ThemeData theme) {
+  Widget _buildCachedImage(FluxThemeData theme) {
     return Image(
       image: ImageDecodeSpecMemo.remember(_resolvedUrl!, _contentProvider()),
       width: widget.width,
@@ -240,7 +240,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
     );
   }
 
-  Widget _buildSvgImage(ThemeData theme) {
+  Widget _buildSvgImage(FluxThemeData theme) {
     // 统一走 DiscourseSvgView:内容嗅探动画,静态 jovial_svg /
     // 动画 full_svg_flutter(首帧快照 + 点击播放 + 防注入)。
     return DiscourseSvgView(
@@ -273,7 +273,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
     );
   }
 
-  Widget _buildPlaceholder(ThemeData theme) {
+  Widget _buildPlaceholder(FluxThemeData theme) {
     final custom = widget.placeholderBuilder;
     if (custom != null) return custom(context);
     return Container(
@@ -286,7 +286,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
         ),
       ),
       child: Center(
-        child: LoadingSpinner(
+        child: FluxSpinner(
           size: 20,
           color: theme.colorScheme.outline.withValues(alpha: 0.5),
         ),
@@ -294,7 +294,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
     );
   }
 
-  Widget _buildErrorWidget(ThemeData theme) {
+  Widget _buildErrorWidget(FluxThemeData theme) {
     final custom = widget.errorBuilder;
     if (custom != null) return custom(context);
     return Container(

@@ -1,6 +1,9 @@
 import 'dart:ui' show GestureSettings;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/radial_long_press_menu.dart';
 
@@ -12,7 +15,7 @@ void main() {
 
   final items = [
     for (final label in labels)
-      RadialMenuItem(icon: Icons.circle, label: label, onSelected: () {}),
+      RadialMenuItem(icon: Symbols.circle, label: label, onSelected: () {}),
   ];
 
   testWidgets('列表中的头像斜移超过设备点击容差后可继续滚动', (tester) async {
@@ -24,8 +27,8 @@ void main() {
     addTearDown(scroll.dispose);
     var taps = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: ListView(
             controller: scroll,
             children: [
@@ -34,7 +37,7 @@ void main() {
                 onTap: () => taps++,
                 child: const SizedBox(
                   height: 120,
-                  child: ColoredBox(color: Colors.blue),
+                  child: ColoredBox(color: FluxSwatches.blue),
                 ),
               ),
               const SizedBox(height: 1200),
@@ -78,7 +81,7 @@ void main() {
       direction: direction,
     );
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: ListenableBuilder(
           listenable: Listenable.merge([highlighted, closing]),
           builder: (context, _) => RadialMenuOverlay(
@@ -100,7 +103,7 @@ void main() {
   }
 
   Rect labelRect(WidgetTester tester, String label) => tester.getRect(
-    find.ancestor(of: find.text(label), matching: find.byType(Material)).first,
+    find.ancestor(of: find.text(label), matching: find.byType(FluxSurface)).first,
   );
 
   Offset itemCenter(WidgetTester tester, int index) =>

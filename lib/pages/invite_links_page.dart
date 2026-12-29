@@ -2,12 +2,12 @@ import 'dart:convert';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../constants.dart';
 import '../models/invite_link.dart';
@@ -505,12 +505,12 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.invite_title)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(context.l10n.invite_title)),
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
         children: [
           _buildSummaryCard(theme),
           if (_showAdvancedOptions) ...[
@@ -529,8 +529,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     );
   }
 
-  Widget _buildSummaryCard(ThemeData theme) {
-    return Card(
+  Widget _buildSummaryCard(FluxThemeData theme) {
+    return FluxCard(
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
       ),
@@ -554,10 +554,11 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               ),
             ),
             const SizedBox(height: 12),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () =>
                   setState(() => _showAdvancedOptions = !_showAdvancedOptions),
-              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              style: FluxButtonStyle.fixed(padding: EdgeInsets.zero),
               child: Text(
                 _showAdvancedOptions
                     ? context.l10n.invite_collapseOptions
@@ -568,12 +569,12 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: FilledButton.icon(
+                child: FluxButton(
                   onPressed: _isSubmitting ? null : () => _createInviteLink(),
                   icon: _isSubmitting
-                      ? const LoadingSpinner(size: 18)
+                      ? const FluxSpinner(size: 18)
                       : AppIcon(AppIcons.link),
-                  label: Text(
+                  child: Text(
                     _isSubmitting
                         ? context.l10n.invite_creating
                         : context.l10n.invite_createLink,
@@ -587,8 +588,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     );
   }
 
-  Widget _buildAdvancedOptionsCard(ThemeData theme) {
-    return Card(
+  Widget _buildAdvancedOptionsCard(FluxThemeData theme) {
+    return FluxCard(
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
       ),
@@ -604,18 +605,18 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               ),
             ),
             const SizedBox(height: 16),
-            TextField(
+            FluxTextField(
               controller: _descriptionController,
               maxLength: 100,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 labelText: context.l10n.invite_description,
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
+            FluxTextField(
               controller: _restrictionController,
               keyboardType: TextInputType.emailAddress,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 labelText: context.l10n.invite_restriction,
                 helperText: context.l10n.invite_restrictionHelper,
                 hintText: context.l10n.invite_restrictionHint,
@@ -642,7 +643,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               spacing: 8,
               runSpacing: 8,
               children: _InviteExpiryPreset.values.map((preset) {
-                return ChoiceChip(
+                return FluxChoiceChip(
                   label: Text(preset.label),
                   selected: _expiryPreset == preset,
                   onSelected: (_) => setState(() => _expiryPreset = preset),
@@ -652,14 +653,14 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
+              child: FluxButton(
                 onPressed: _isSubmitting
                     ? null
                     : () => _createInviteLink(useAdvancedOptions: true),
                 icon: _isSubmitting
-                    ? const LoadingSpinner(size: 18)
+                    ? const FluxSpinner(size: 18)
                     : AppIcon(AppIcons.link),
-                label: Text(
+                child: Text(
                   _isSubmitting
                       ? context.l10n.invite_creating
                       : context.l10n.invite_createLink,
@@ -672,9 +673,9 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     );
   }
 
-  Widget _buildReadOnlyField(ThemeData theme, {required String value}) {
-    return InputDecorator(
-      decoration: const InputDecoration(
+  Widget _buildReadOnlyField(FluxThemeData theme, {required String value}) {
+    return FluxInputDecorator(
+      decoration: const FluxInputDecoration(
         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       ),
       child: Row(
@@ -692,10 +693,10 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     );
   }
 
-  Widget _buildResultCard(ThemeData theme) {
+  Widget _buildResultCard(FluxThemeData theme) {
     final invite = _latestInvite!;
     final inviteLink = _effectiveInviteLink ?? invite.inviteLink;
-    return Card(
+    return FluxCard(
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
       ),
@@ -722,7 +723,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: SelectableText(
+              child: FluxSelectableText(
                 inviteLink,
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
               ),
@@ -757,18 +758,19 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     onPressed: _copyInviteLink,
                     icon: AppIcon(AppIcons.copy),
-                    label: Text(context.l10n.common_copyLink),
+                    child: Text(context.l10n.common_copyLink),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FilledButton.icon(
+                  child: FluxButton(
                     onPressed: _shareInviteLink,
                     icon: AppIcon(AppIcons.share),
-                    label: Text(context.l10n.common_share),
+                    child: Text(context.l10n.common_share),
                   ),
                 ),
               ],
@@ -779,8 +781,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     );
   }
 
-  Widget _buildEmptyStateCard(ThemeData theme) {
-    return Card(
+  Widget _buildEmptyStateCard(FluxThemeData theme) {
+    return FluxCard(
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
       ),
@@ -805,7 +807,7 @@ class _MetaChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: ShapeDecoration(

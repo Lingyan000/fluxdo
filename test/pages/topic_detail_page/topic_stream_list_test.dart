@@ -1,6 +1,8 @@
 import 'dart:math';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
@@ -34,8 +36,8 @@ void main() {
     height.dispose();
   });
 
-  Widget app({bool variableHeights = false}) => MaterialApp(
-    home: Scaffold(
+  Widget app({bool variableHeights = false}) => AppWindow(
+    home: FluxScaffold(
       body: ValueListenableBuilder<List<String>>(
         valueListenable: rows,
         builder: (context, keys, _) => PositionedStreamList(

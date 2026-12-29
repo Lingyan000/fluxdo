@@ -1,5 +1,7 @@
 import 'dart:typed_data';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
@@ -31,7 +33,7 @@ void main() {
       final data=DynamicContent({'layout':mode.name,'items':List.generate(100,(i)=>{
         'url':'https://images.example/$i','title':'Item $i','height': i.isEven ? 110.0 : 170.0,
       })});
-      await tester.pumpWidget(TranslationProvider(child:MaterialApp(home:Scaffold(body:RemoteWidget(
+      await tester.pumpWidget(TranslationProvider(child:AppWindow(home:FluxScaffold(body:RemoteWidget(
         runtime:runtime,widget:const FullyQualifiedWidgetName(metaversePluginLibraryName,'Grid'),data:data,
         onEvent:(name,args){if(name=='more')more++;},
       )))));

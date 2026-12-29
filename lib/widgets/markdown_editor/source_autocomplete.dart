@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../services/emoji_alias_service.dart';

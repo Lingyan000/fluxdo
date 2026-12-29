@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
@@ -116,10 +118,10 @@ void main() {
       final boundary = GlobalKey();
       final brightness = dark ? Brightness.dark : Brightness.light;
       final theme = buildAppTheme(
-        ColorScheme.fromSeed(seedColor: Colors.indigo, brightness: brightness),
+        buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness),
         AppColors.material(brightness),
         UiShapes.standard,
-        const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+        const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
         fullscreenSwipeBack: false,
         pageBackground: false,
       );
@@ -143,7 +145,7 @@ void main() {
             child: RepaintBoundary(
               key: boundary,
               child: TranslationProvider(
-                child: MaterialApp(
+                child: AppWindow(
                   navigatorKey: navigatorKey,
                   theme: snapshots
                       ? theme.copyWith(
@@ -229,9 +231,10 @@ void main() {
       expectNoSaveError();
       await capture('settings');
       await show(
-        Scaffold(
+        FluxScaffold(
           body: Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => showMetaversePluginInstallSheet(
                 context,
                 updatePackage('2.0.0', expanded: true).manifest,
@@ -249,7 +252,7 @@ void main() {
       await capture('review');
       expect(find.textContaining('network'), findsNothing);
       await show(
-        Scaffold(
+        FluxScaffold(
           body: MetaversePluginErrorView(
             message: '恢复旧版会增加访问范围，请到插件管理审阅后再恢复。',
             pluginId: 'example.updates',

@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
 import 'package:fluxdo/widgets/bookmark/bookmark_name_editor.dart';
@@ -11,11 +14,10 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: BookmarkNameEditor(
               controller: controller,
               suggestions: const ['image', 'icon', 'beta'],
@@ -28,7 +30,7 @@ void main() {
       ),
     );
 
-    await tester.enterText(find.byType(TextFormField), 'icon');
+    await tester.enterText(find.byType(FluxTextFormField), 'icon');
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -44,11 +46,10 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: Scaffold(
+          home: FluxScaffold(
             body: BookmarkNameEditor(
               controller: controller,
               suggestions: const ['image', 'icon', 'beta'],
@@ -61,9 +62,9 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    final fieldTop = tester.getTopLeft(find.byType(TextFormField)).dy;
+    final fieldTop = tester.getTopLeft(find.byType(FluxTextFormField)).dy;
     final saveTop = tester
-        .getTopLeft(find.widgetWithText(FilledButton, '保存'))
+        .getTopLeft(findFluxButton(FluxButtonVariant.filled, '保存'))
         .dy;
 
     expect(saveTop, greaterThan(fieldTop + 40));

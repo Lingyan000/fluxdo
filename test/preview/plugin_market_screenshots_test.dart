@@ -5,8 +5,10 @@ import 'dart:ui' as ui;
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/modules/metaverse/core/metaverse_service.dart';
@@ -25,7 +27,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:rfw/formats.dart';
 import 'package:rfw/rfw.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -197,10 +199,10 @@ void main() {
           : Brightness.light;
       const seed = Color(0xFF4A6785);
       final theme = buildAppTheme(
-        ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
+        buildSeedPalette(seedColor: seed, brightness: brightness),
         AppColors.material(brightness),
         UiShapes.standard,
-        const ThemeState(mode: ThemeMode.system, seedColor: seed),
+        const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
         fullscreenSwipeBack: false,
         pageBackground: false,
       );
@@ -208,7 +210,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               debugShowCheckedModeBanner: false,
               theme: theme.copyWith(
@@ -289,7 +291,7 @@ class _Presentation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final card = scene['card'] == true;
     return ColoredBox(

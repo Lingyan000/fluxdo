@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import '../../services/discourse_cache_manager.dart';
@@ -105,9 +106,9 @@ class FlairBadge extends StatelessWidget {
       // 有背景时图标缩小一点，留出内边距
       final iconSize = hasBgColor ? size * 0.6 : size * 0.8;
       // 图标颜色：优先使用 flairColor，否则有背景用白色，无背景用主题色
-      final iconColor = fgColor ?? (hasBgColor ? Colors.white : Theme.of(context).colorScheme.onSurface);
+      final iconColor = fgColor ?? (hasBgColor ? FluxSwatches.white : FluxTheme.of(context).colorScheme.onSurface);
 
-      return Tooltip(
+      return FluxTooltip(
         message: flairName ?? '',
         child: Container(
           width: size,
@@ -141,7 +142,7 @@ class FlairBadge extends StatelessWidget {
         return AppIcon(
           AppIcons.imageBroken,
           size: imageSize * 0.8,
-          color: Theme.of(context).colorScheme.outline,
+          color: FluxTheme.of(context).colorScheme.outline,
         );
       }
       return Text(
@@ -154,7 +155,7 @@ class FlairBadge extends StatelessWidget {
       );
     }
 
-    return Tooltip(
+    return FluxTooltip(
       message: flairName ?? '',
       child: Container(
         width: size,

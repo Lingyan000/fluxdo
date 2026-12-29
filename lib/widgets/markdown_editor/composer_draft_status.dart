@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/draft_controller.dart';
@@ -14,26 +15,30 @@ Future<bool> confirmComposerDraftOverwrite(
 }) async {
   final choice = await showAppDialog<_DraftConflictChoice>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => FluxAlertDialog(
       scrollable: true,
       title: Text(context.l10n.composer_draftConflictTitle),
       content: Text(context.l10n.composer_draftConflictBody),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(context.l10n.common_cancel),
-        ),
-        TextButton(
-          onPressed: () =>
-              Navigator.pop(context, _DraftConflictChoice.overwrite),
-          child: Text(context.l10n.composer_draftOverwrite),
-        ),
         if (onReload != null)
-          FilledButton(
+          FluxButton(
             onPressed: () =>
                 Navigator.pop(context, _DraftConflictChoice.reload),
             child: Text(context.l10n.composer_draftUseRemote),
           ),
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          onPressed: () =>
+              Navigator.pop(context, _DraftConflictChoice.overwrite),
+          child: Text(context.l10n.composer_draftOverwrite),
+        ),
+        FluxDialogAction.cancel(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.l10n.common_cancel),
+          ),
+        ),
       ],
     ),
   );
@@ -53,7 +58,7 @@ String composerDraftStatusLabel(BuildContext context, DraftSaveStatus status) =>
     };
 
 /// 草稿状态只在菜单中展示，打开菜单期间继续跟随真实保存结果。
-class ComposerDraftMenuEntry<T> extends PopupMenuEntry<T> {
+class ComposerDraftMenuEntry<T> extends FluxMenuEntry<T> {
   const ComposerDraftMenuEntry({
     super.key,
     required this.status,
@@ -81,7 +86,7 @@ class _ComposerDraftMenuEntryState<T> extends State<ComposerDraftMenuEntry<T>> {
   Widget build(BuildContext context) => ValueListenableBuilder<DraftSaveStatus>(
     valueListenable: widget.status,
     builder: (context, status, _) {
-      final colors = Theme.of(context).colorScheme;
+      final colors = FluxTheme.of(context).colorScheme;
       final error =
           status == DraftSaveStatus.error || status == DraftSaveStatus.conflict;
       final retryable = error || status == DraftSaveStatus.local;
@@ -92,7 +97,7 @@ class _ComposerDraftMenuEntryState<T> extends State<ComposerDraftMenuEntry<T>> {
         DraftSaveStatus.saved => AppIcons.cloudDone,
         _ => AppIcons.cloudUpload,
       };
-      return PopupMenuItem<T>(
+      return FluxMenuItem<T>(
         key: const ValueKey('composer-draft-status-item'),
         value: widget.retryValue,
         enabled: retryable && widget.canRetry,
@@ -104,7 +109,8 @@ class _ComposerDraftMenuEntryState<T> extends State<ComposerDraftMenuEntry<T>> {
                     MediaQuery.reduceMotionOf(context)))
               SizedBox.square(
                 dimension: 20,
-                child: CircularProgressIndicator(
+                child: FluxCircularProgress(
+                  size: 36,
                   strokeWidth: 1.5,
                   color: color,
                 ),
@@ -159,7 +165,7 @@ class ComposerDraftAttention extends StatelessWidget {
               child: DecoratedBox(
                 key: const ValueKey('composer-draft-attention'),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.error,
+                  color: FluxTheme.of(context).colorScheme.error,
                   shape: BoxShape.circle,
                 ),
                 child: const SizedBox.square(dimension: 6),

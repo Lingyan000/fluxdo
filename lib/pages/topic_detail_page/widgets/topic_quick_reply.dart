@@ -3,7 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -279,8 +281,8 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
     final name = await AppBottomSheet.showDraggable<String>(
       context: context,
       initialSize: 0.55,
-      minSize: 0.4,
       bodyBuilder: (pickerContext, scrollController) => EmojiPicker(
+        scrollController: scrollController,
         onEmojiSelected: (emoji) => Navigator.pop(pickerContext, emoji.name),
       ),
     );
@@ -314,7 +316,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
     widget.onExpand((
       rect: boundary.localToGlobal(Offset.zero) & boundary.size,
       radius: context.shapes.resolve(_panelRadius),
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
       snapshot: snapshot,
       onShown: _onEditorShown,
     ));
@@ -328,7 +330,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final floating = TopicBottomBarMetrics.isFloating(context);
     return AnimatedBuilder(
       animation: Listenable.merge([_controller, _handoffFade]),
@@ -347,7 +349,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _session.close,
-                child: ColoredBox(color: Colors.black.withValues(alpha: scrim)),
+                child: ColoredBox(color: FluxSwatches.black.withValues(alpha: scrim)),
               ),
             ),
             // 编辑器接替后面板只隐藏不卸载：输入框焦点与键盘保持，
@@ -382,7 +384,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
   /// 卡片（四角圆角、离底边留白）
   Widget _buildMorphingPanel(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     double t,
     double contentOpacity,
     bool floating,
@@ -429,7 +431,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                     ),
                     // 本层挂在 Scaffold 之外，面板自己提供 Material：输入框、
                     // 水波纹与图标按钮都要求有 Material 祖先
-                    child: Material(
+                    child: FluxSurface(
                       color: Color.lerp(
                         theme.colorScheme.surfaceContainerHighest,
                         theme.colorScheme.surfaceContainerLow,
@@ -461,7 +463,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
     );
   }
 
-  Widget _buildPanel(BuildContext context, ThemeData theme, bool floating) {
+  Widget _buildPanel(BuildContext context, FluxThemeData theme, bool floating) {
     final l10n = context.l10n;
     return ListenableBuilder(
       listenable: _session,
@@ -508,10 +510,10 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                         ),
                       ),
                     ),
-                    IconButton(
+                    FluxIconButton(
                       onPressed: _session.clearTarget,
-                      tooltip: l10n.common_cancel,
-                      visualDensity: VisualDensity.compact,
+                      label: l10n.common_cancel,
+                      density: FluxDensity.compact,
                       iconSize: 16,
                       icon: AppIcon(AppIcons.close),
                     ),
@@ -531,7 +533,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                     borderRadius: context.shapes.borderRadius(16),
                   ),
                 ),
-                child: TextField(
+                child: FluxTextField(
                   controller: _session.text,
                   focusNode: _session.focusNode,
                   // 表情面板打开时只读：系统键盘收起，焦点与光标保留
@@ -545,7 +547,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                   // 退格删到表情时整个短代码一起删（与 Boost、聊天输入一致）
                   inputFormatters: const [EmojiShortcodeDeleteFormatter()],
                   style: theme.textTheme.bodyLarge,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     hintText: widget.hint,
                     isDense: true,
                     contentPadding: const EdgeInsets.all(14),
@@ -567,9 +569,9 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
               Row(
                 children: [
                   // 表情面板打开时变为键盘按钮，点按切回键盘
-                  IconButton(
+                  FluxIconButton(
                     onPressed: _toggleEmojiPanel,
-                    tooltip: _emojiMode
+                    label: _emojiMode
                         ? l10n.topicDetail_quickReplyKeyboard
                         : l10n.topicDetail_quickReplyEmoji,
                     icon: AppIcon(
@@ -582,14 +584,15 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                   ),
                   // 内容含格式时突出展开按钮
                   suggestExpand
-                      ? IconButton.filledTonal(
+                      ? FluxIconButton(
+                          variant: FluxButtonVariant.tonal,
                           onPressed: _expand,
-                          tooltip: l10n.topicDetail_quickReplyExpand,
+                          label: l10n.topicDetail_quickReplyExpand,
                           icon: AppIcon(AppIcons.expand),
                         )
-                      : IconButton(
+                      : FluxIconButton(
                           onPressed: _expand,
-                          tooltip: l10n.topicDetail_quickReplyExpand,
+                          label: l10n.topicDetail_quickReplyExpand,
                           icon: AppIcon(AppIcons.expand),
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -605,16 +608,17 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                       ),
                     ),
                   ),
-                  FilledButton(
+                  FluxButton(
                     onPressed: canSend ? widget.onSend : null,
-                    style: FilledButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       minimumSize: const Size(72, 38),
                       padding: const EdgeInsets.symmetric(horizontal: 18),
                     ),
                     child: _session.submitting
                         ? SizedBox.square(
                             dimension: 16,
-                            child: CircularProgressIndicator(
+                            child: FluxCircularProgress(
+                              size: 36,
                               strokeWidth: 2,
                               color: theme.colorScheme.onPrimary,
                             ),
@@ -675,9 +679,9 @@ class _RecentEmojiStrip extends StatelessWidget {
           itemCount: names.length,
           itemBuilder: (context, index) {
             final name = names[index];
-            return InkWell(
+            return FluxPressable(
               onTap: () => onSelected(name),
-              customBorder: RoundedSuperellipseBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               child: Padding(

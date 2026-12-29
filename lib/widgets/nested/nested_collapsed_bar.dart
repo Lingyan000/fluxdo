@@ -1,7 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../common/smart_avatar.dart';
@@ -27,7 +27,7 @@ class NestedCollapsedBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return GestureDetector(
       onTap: onTap,
@@ -99,7 +99,7 @@ class NestedRepliesCapsule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final pillShape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(9999),
@@ -112,16 +112,16 @@ class NestedRepliesCapsule extends StatelessWidget {
         : theme.colorScheme.surface;
     final shownRepliers = repliers.take(3).toList(growable: false);
 
-    return M3eElasticPress(
-      child: Material(
+    return FluxElasticPress(
+      child: FluxSurface(
         color: theme.colorScheme.surfaceContainerHighest.withValues(
           alpha: isDark ? 0.65 : 0.72,
         ),
         shape: pillShape,
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FluxPressable(
           onTap: isLoading ? null : onTap,
-          customBorder: pillShape,
+          shape: pillShape,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 30),
             child: Padding(
@@ -152,7 +152,7 @@ class NestedRepliesCapsule extends StatelessWidget {
                       child: SizedBox(
                         width: 12,
                         height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 1.8),
                       ),
                     )
                   else

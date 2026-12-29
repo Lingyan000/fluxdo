@@ -1,12 +1,13 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_message.dart';
 import '../../providers/discourse_providers.dart';
 import '../../widgets/common/emoji_text.dart';
@@ -45,22 +46,27 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
 
   void _onQueryChanged(String term) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () {
-      final query = term.trim();
-      if (query.isEmpty) {
-        setState(() {
-          _results = [];
-          _activeQuery = '';
-          _error = null;
-        });
-        return;
-      }
-      _search(query);
-    });
+    final query = term.trim();
+    if (query.isEmpty) {
+      _searchVersion++;
+      setState(() {
+        _results = [];
+        _activeQuery = '';
+        _error = null;
+        _hasMore = _loading = _loadingMore = false;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 350), () => _search(query));
   }
 
+  // 清空再搜索同一个词时，旧分页请求也不能覆盖新结果。
+  int _searchVersion = 0;
+
   Future<void> _search(String query) async {
+    final version = ++_searchVersion;
     setState(() {
+      _hasMore = _loadingMore = false;
       _loading = true;
       _error = null;
       _activeQuery = query;
@@ -69,7 +75,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
       final result = await ref
           .read(discourseServiceProvider)
           .searchChatMessages(query, channelId: widget.channelId);
-      if (mounted && _activeQuery == query) {
+      if (mounted && version == _searchVersion) {
         setState(() {
           _results = result.messages;
           _hasMore = result.hasMore;
@@ -77,7 +83,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
         });
       }
     } catch (e) {
-      if (mounted && _activeQuery == query) {
+      if (mounted && version == _searchVersion) {
         setState(() {
           _error = e;
           _loading = false;
@@ -88,6 +94,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore || _activeQuery.isEmpty) return;
+    final version = _searchVersion;
     setState(() => _loadingMore = true);
     try {
       final result = await ref
@@ -97,7 +104,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
             channelId: widget.channelId,
             offset: _results.length,
           );
-      if (mounted) {
+      if (mounted && version == _searchVersion) {
         setState(() {
           final existing = _results.map((m) => m.id).toSet();
           _results.addAll(
@@ -108,7 +115,9 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && version == _searchVersion) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
@@ -127,82 +136,51 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Padding(
-          padding: const EdgeInsets.only(right: 12),
-          child: TextField(
-            controller: _queryController,
-            autofocus: true,
-            onChanged: _onQueryChanged,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (v) {
-              _debounce?.cancel();
-              final query = v.trim();
-              if (query.isNotEmpty) _search(query);
-            },
-            decoration: InputDecoration(
-              hintText: widget.channelId != null
-                  ? context.l10n.chat_searchInChannelHint
-                  : context.l10n.chat_searchAllHint,
-              hintStyle: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.5,
-                ),
-              ),
-              isDense: true,
-              filled: true,
-              fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.4,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: context.shapes.borderRadius(20),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: context.shapes.borderRadius(20),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: context.shapes.borderRadius(20),
-                borderSide: BorderSide.none,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 10,
-              ),
-              prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
-            ),
-          ),
-        ),
+    final theme = FluxTheme.of(context);
+    return FluxScaffold(
+      appBar: InlineSearchBar.pageBar(
+        context,
+        controller: _queryController,
+        hintText: widget.channelId != null
+            ? context.l10n.chat_searchInChannelHint
+            : context.l10n.chat_searchAllHint,
+        scrollResults: true,
+        onClose: () => Navigator.of(context).maybePop(),
+        onChanged: _onQueryChanged,
+        onSubmitted: (value) {
+          _debounce?.cancel();
+          final query = value.trim();
+          if (query.isNotEmpty) _search(query);
+        },
       ),
-      body: _buildBody(theme),
+      scrollBody: (topInset) => _buildBody(theme, topInset),
     );
   }
 
-  Widget _buildBody(ThemeData theme) {
-    if (_loading) return const Center(child: LoadingSpinner());
-    if (_error != null) {
-      return ErrorView(error: _error!, onRetry: () => _search(_activeQuery));
-    }
-    if (_activeQuery.isEmpty) {
-      return Center(
-        child: Text(
-          context.l10n.chat_searchPrompt,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+  Widget _buildBody(FluxThemeData theme, double topInset) {
+    if (_loading) {
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: const Center(child: FluxSpinner()),
       );
     }
-    if (_results.isEmpty) {
-      return Center(
-        child: Text(
-          context.l10n.chat_searchNoResults,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+    if (_error != null) {
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: ErrorView(error: _error!, onRetry: () => _search(_activeQuery)),
+      );
+    }
+    if (_activeQuery.isEmpty || _results.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: Center(
+          child: Text(
+            _activeQuery.isEmpty
+                ? context.l10n.chat_searchPrompt
+                : context.l10n.chat_searchNoResults,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       );
@@ -215,7 +193,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
       child: ListView.builder(
         padding: EdgeInsets.fromLTRB(
           12,
-          8,
+          8 + topInset,
           12,
           16 + MediaQuery.paddingOf(context).bottom,
         ),
@@ -224,15 +202,15 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
           if (index >= _results.length) {
             return const Padding(
               padding: EdgeInsets.all(16),
-              child: Center(child: LoadingSpinner()),
+              child: Center(child: FluxSpinner()),
             );
           }
           final message = _results[index];
-          return SegmentedCardItem(
+          return FluxListItem(
             index: index,
             count: _results.length,
             gap: 3,
-            child: InkWell(
+            child: FluxListAction(
               onTap: () => _openResult(message),
               child: Padding(
                 padding: const EdgeInsets.symmetric(

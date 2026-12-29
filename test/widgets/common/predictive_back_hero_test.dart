@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:common_ui/common_ui.dart';
@@ -29,42 +30,43 @@ void main() {
         flightShuttleBuilder: (_, _, _, _, _) {
           onFlight();
           return ColoredBox(
-            color: Colors.red,
+            color: FluxSwatches.red,
             child: SizedBox.square(dimension: size),
           );
         },
         child: ColoredBox(
-          color: Colors.red,
+          color: FluxSwatches.red,
           child: SizedBox.square(dimension: size),
         ),
       );
     }
 
-    return MaterialApp(
+    return AppWindow(
       navigatorKey: navigatorKey,
       // 显式用本仓库 builder:框架默认 Android 主题(官方
       // PredictiveBackPageTransitionsBuilder)内部有同名私有转场类,
       // 会被下方 runtimeType 字符串断言误中
-      theme: ThemeData(
-        pageTransitionsTheme: const PageTransitionsTheme(
+      theme: FluxThemeData.standard(
+        extensions: [const AppRouteTransitions(
           builders: {
             TargetPlatform.android:
                 PredictiveBackCupertinoPageTransitionsBuilder(),
           },
-        ),
+        )],
       ),
-      home: Scaffold(
+      home: FluxScaffold(
         body: Builder(
           builder: (context) => Column(
             children: [
               buildHero(48),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () {
                   Navigator.of(context).push(
                     PageRouteBuilder<void>(
                       opaque: false,
-                      pageBuilder: (_, _, _) => Scaffold(
-                        backgroundColor: Colors.black,
+                      pageBuilder: (_, _, _) => FluxScaffold(
+                        backgroundColor: FluxSwatches.black,
                         body: Center(child: buildHero(240)),
                       ),
                       transitionsBuilder:
@@ -164,7 +166,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 取消后查看器仍在,Hero 归位不残留
-      expect(find.byType(Scaffold), findsWidgets);
+      expect(find.byType(FluxScaffold), findsWidgets);
       expect(navigatorKey.currentState!.userGestureInProgress, isFalse);
       expect(navigatorKey.currentState!.canPop(), isTrue);
     },

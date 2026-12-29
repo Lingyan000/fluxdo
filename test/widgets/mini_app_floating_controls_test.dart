@@ -4,14 +4,16 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_dock_liquid_shape.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_floating_controls.dart';
-import 'package:fluxdo/modules/mini_apps/mini_app_glass_backdrop.dart';
+import 'package:fluxdo/modules/mini_apps/mini_app_backdrop.dart';
 
 void main() {
   setUpAll(() async {
@@ -66,7 +68,7 @@ void main() {
     addTearDown(tester.view.reset);
     final key = GlobalKey();
     final backgrounds = [
-      Colors.white,
+      FluxSwatches.white,
       const Color(0xff101215),
       const Color(0xff6e7783),
       const Color(0xff384f61),
@@ -85,14 +87,14 @@ void main() {
       RepaintBoundary(
         key: key,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             debugShowCheckedModeBanner: false,
             home: Row(
               children: [
                 for (final color in backgrounds)
                   Expanded(
-                    child: Theme(
-                      data: ThemeData(brightness: Brightness.dark),
+                    child: FluxTheme(
+                      data: FluxThemeData.standard(brightness: Brightness.dark),
                       child: Stack(
                         children: [
                           Positioned.fill(child: ColoredBox(color: color)),
@@ -103,7 +105,7 @@ void main() {
                           Positioned.fill(
                             child: MiniAppFullscreenDock(
                               captureBackdrop: (bounds, {maxWidth}) async =>
-                                  MiniAppGlassFrame(
+                                  SurfaceFrame(
                                     samples[color]!.clone(),
                                     bounds,
                                   ),
@@ -155,11 +157,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final scroll = ScrollController();
-    final gate = Completer<MiniAppGlassFrame?>();
+    final gate = Completer<SurfaceFrame?>();
     var captures = 0;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: Stack(
             children: [
               ListView.builder(
@@ -207,16 +209,16 @@ void main() {
     addTearDown(tester.view.reset);
     final scene = GlobalKey();
     final regions = <Rect>[];
-    var gate = Completer<MiniAppGlassFrame?>();
+    var gate = Completer<SurfaceFrame?>();
     await tester.pumpWidget(
       RepaintBoundary(
         key: scene,
         child: TranslationProvider(
-          child: MaterialApp(
-            home: GlassSettingsScope(
-              settings: const GlassSettings(level: GlassEffectLevel.basic),
+          child: AppWindow(
+            home: BlurSettingsScope(
+              settings: const BlurSettings(),
               child: ColoredBox(
-                color: Colors.black,
+                color: FluxSwatches.black,
                 child: MiniAppFullscreenDock(
                   onExit: () {},
                   onMenu: (_) {},
@@ -262,14 +264,14 @@ void main() {
 
     Future<void> complete(Color color) async {
       final pending = gate;
-      gate = Completer<MiniAppGlassFrame?>();
+      gate = Completer<SurfaceFrame?>();
       await tester.runAsync(() async {
         final recorder = ui.PictureRecorder();
         Canvas(recorder).drawColor(color, BlendMode.src);
         final picture = recorder.endRecording();
         final image = await picture.toImage(80, 40);
         picture.dispose();
-        pending.complete(MiniAppGlassFrame(image, regions.last));
+        pending.complete(SurfaceFrame(image, regions.last));
       });
       await tester.pump();
       // capture 的回执先在测试微任务中接续，随后取色才会调用引擎的
@@ -292,17 +294,17 @@ void main() {
       reason: '展开途中即按最终宽度取样，不先拿到窄圆弧的背景',
     );
     expect((await pixel()).r, greaterThan(.95), reason: '慢截图期间也不能透出黑色底图');
-    await complete(Colors.green);
+    await complete(FluxSwatches.green);
     expect(coverAlpha(), 1);
     await tester.pump(const Duration(milliseconds: 80));
     expect(coverAlpha(), inExclusiveRange(0, 1));
     await tester.pump(const Duration(milliseconds: 80));
     expect(coverAlpha(), 0);
     final ready = await pixel();
-    expect(ready.g, greaterThan(ready.r), reason: '真实图像经过公共玻璃材质后参与画面');
-    // 新帧替换不中断材质透明度；按住/拖动仅停采，底图与玻璃一起移动。
+    expect(ready.g, greaterThan(ready.r), reason: '真实图像经过公共模糊材质后参与画面');
+    // 新帧替换不中断材质透明度；按住/拖动仅停采，底图与模糊一起移动。
     await tester.pump(const Duration(milliseconds: 170));
-    await complete(Colors.blue);
+    await complete(FluxSwatches.blue);
     expect(coverAlpha(), 0);
     final updated = await pixel();
     expect(updated.b, greaterThan(updated.r));
@@ -331,12 +333,12 @@ void main() {
       RepaintBoundary(
         key: preview,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             debugShowCheckedModeBanner: false,
-            theme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
+            theme: FluxThemeData.standard(
+              colorScheme: buildSeedPalette(seedColor: FluxSwatches.blue),
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Stack(
                 children: [
                   Positioned.fill(
@@ -604,7 +606,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(dock).width, 44);
     expect(
-      find.byKey(const ValueKey('mini-app-dock-glass')),
+      find.byKey(const ValueKey('mini-app-dock-blur')),
       findsNothing,
       reason: '收回后不持续过滤游戏画面',
     );
@@ -617,7 +619,7 @@ void main() {
     addTearDown(tester.view.reset);
     final widths = <int?>[];
     Widget menu({bool highContrast = false}) => _fixture(
-      settings: const GlassSettings(level: GlassEffectLevel.basic),
+      settings: const BlurSettings(),
       highContrast: highContrast,
       textureBackdrop: true,
       capture: (bounds, {maxWidth}) async {
@@ -629,17 +631,12 @@ void main() {
     final dock = find.byKey(const ValueKey('mini-app-fullscreen-dock'));
     await tester.tap(dock);
     await tester.pumpAndSettle();
-    final sample = find.byType(MiniAppGlassBackdrop);
+    final sample = find.byType(MiniAppBackdrop);
     expect(
-      tester.widget<MiniAppGlassBackdrop>(sample).mode,
-      MiniAppGlassMode.texture,
-    );
-    expect(
-      tester.widget<GlassSurface>(find.byType(GlassSurface)).textureBackdrop,
-      isTrue,
+      tester.widget<MiniAppBackdrop>(sample).mode,
+      MiniAppBackdropMode.texture,
     );
     expect(find.byType(BackdropFilter), findsOneWidget);
-    expect(find.byType(GlassBackdrop), findsNothing);
     expect(
       find.byKey(const ValueKey('mini-app-dock-frame-cover')),
       findsNothing,
@@ -652,37 +649,37 @@ void main() {
     await tester.pump();
     expect(find.byType(BackdropFilter), findsNothing);
     expect(
-      tester.widget<MiniAppGlassBackdrop>(sample).mode,
-      MiniAppGlassMode.colorOnly,
+      tester.widget<MiniAppBackdrop>(sample).mode,
+      MiniAppBackdropMode.colorOnly,
     );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('菜单遵循公共玻璃档位和开关，切换保留位置；减少动画立即完成变形', (tester) async {
+  testWidgets('菜单遵循公共背景模糊开关，切换保留位置；减少动画立即完成变形', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      _fixture(settings: const GlassSettings(level: GlassEffectLevel.basic)),
+      _fixture(settings: const BlurSettings()),
     );
     final dock = find.byKey(const ValueKey('mini-app-fullscreen-dock'));
     await tester.tap(dock);
     await tester.pumpAndSettle();
     final element = tester.element(dock);
     final rect = tester.getRect(dock);
-    final glass = tester.widget<GlassSurface>(find.byType(GlassSurface));
-    expect(glass.recipe, same(GlassRecipe.toolbar));
-    expect(find.byType(GlassBackdrop), findsOneWidget);
+    final blur = tester.widget<FluxBlurSurface>(find.byType(FluxBlurSurface));
+    expect(blur.recipe, same(FluxBlurRecipe.toolbar));
+    expect(find.byType(BackdropFilter), findsOneWidget);
     await tester.pumpWidget(
-      _fixture(settings: const GlassSettings(enabled: false)),
+      _fixture(settings: const BlurSettings(enabled: false)),
     );
     await tester.pumpAndSettle();
     expect(tester.element(dock), same(element));
     expect(tester.getRect(dock), rect);
-    expect(find.byType(GlassBackdrop), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
     await tester.pumpWidget(_fixture(highContrast: true));
     await tester.pumpAndSettle();
-    expect(find.byType(GlassBackdrop), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
     await tester.pumpWidget(_fixture(reduced: true));
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(100, 600));
@@ -696,20 +693,20 @@ void main() {
 }
 
 Widget _fixture({
-  GlassSettings settings = const GlassSettings(),
+  BlurSettings settings = const BlurSettings(),
   bool highContrast = false,
   bool reduced = false,
   bool textureBackdrop = false,
-  MiniAppGlassCapture? capture,
+  SurfaceCapture? capture,
 }) => TranslationProvider(
-  child: MaterialApp(
-    home: GlassSettingsScope(
+  child: AppWindow(
+    home: BlurSettingsScope(
       settings: settings,
       child: Builder(
         builder: (context) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(highContrast: highContrast, disableAnimations: reduced),
-          child: Scaffold(
+          child: FluxScaffold(
             body: MiniAppFullscreenDock(
               textureBackdrop: textureBackdrop,
               captureBackdrop: capture,

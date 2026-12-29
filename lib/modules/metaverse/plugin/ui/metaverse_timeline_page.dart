@@ -196,14 +196,15 @@ class _PluginTimelinePageState extends State<_PluginTimelinePage> {
                       Expanded(
                         child: Text(
                           widget.error,
-                          style: Theme.of(context).textTheme.bodyMedium
+                          style: FluxTheme.of(context).textTheme.bodyMedium
                               ?.copyWith(
-                                color: Theme.of(context).colorScheme.error,
+                                color: FluxTheme.of(context).colorScheme.error,
                               ),
                         ),
                       ),
                       if (widget.onRetry != null)
-                        TextButton(
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
                           onPressed: widget.onRetry,
                           child: Text(context.l10n.common_retry),
                         ),
@@ -293,13 +294,13 @@ class _PluginTimelinePageState extends State<_PluginTimelinePage> {
                                     }
                                     if (items.isEmpty) {
                                       return widget.loadingPlaceholder ??
-                                          const Center(child: LoadingSpinner());
+                                          const Center(child: FluxSpinner());
                                     }
                                     if (widget.loadingMore) {
                                       return const Padding(
                                         padding: EdgeInsets.all(12),
                                         child: Center(
-                                          child: LoadingSpinner(size: 24),
+                                          child: FluxSpinner(size: 24),
                                         ),
                                       );
                                     }
@@ -308,7 +309,8 @@ class _PluginTimelinePageState extends State<_PluginTimelinePage> {
                                       return const SizedBox.shrink();
                                     }
                                     return Center(
-                                      child: TextButton(
+                                      child: FluxButton(
+                                        variant: FluxButtonVariant.plain,
                                         onPressed:
                                             widget.loading ||
                                                 widget.error.isNotEmpty
@@ -347,10 +349,11 @@ class _PluginTimelinePageState extends State<_PluginTimelinePage> {
             PositionedDirectional(
               end: 16,
               bottom: 12,
-              child: FilledButton.tonalIcon(
+              child: FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: _latest,
                 icon: AppIcon(AppIcons.down, size: 18),
-                label: Text(context.l10n.metaverse_timelineLatest),
+                child: Text(context.l10n.metaverse_timelineLatest),
               ),
             ),
         ],

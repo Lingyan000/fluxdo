@@ -98,7 +98,7 @@ class _ThemeLoadingIndicatorState extends State<ThemeLoadingIndicator>
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final painter = widget._illustrated
         ? ThemeRefreshPainter(
             scene: widget.scene!,

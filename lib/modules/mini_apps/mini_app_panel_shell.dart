@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/platform_utils.dart';
-import '../../widgets/common/app_bottom_sheet.dart';
 import '../../widgets/browser/browser_dock_motion.dart';
 import 'mini_app_panel_motion.dart';
 
@@ -27,23 +27,6 @@ class MiniAppPanelShell extends StatefulWidget {
 
 class _MiniAppPanelShellState extends State<MiniAppPanelShell> {
   bool _fullscreen = false;
-  final _headerBounds = GlobalKey();
-
-  bool _canStart(PointerEvent event) {
-    if (_fullscreen || widget.motion?.canDrag?.call() != true) return false;
-    final box = _headerBounds.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return false;
-    final point = box.globalToLocal(event.position);
-    final toolbar = MediaQuery.orientationOf(context) == Orientation.landscape
-        ? 48
-        : 56;
-    // 包含公共把手的 24dp 与原生工具栏；不让识别器参加网页内容区的竞争。
-    return point.dx >= 0 &&
-        point.dx < box.size.width &&
-        point.dy >= 0 &&
-        point.dy < 24 + toolbar;
-  }
-
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
@@ -79,51 +62,27 @@ class _MiniAppPanelShellState extends State<MiniAppPanelShell> {
                         .toDouble()
                   : constraints.maxWidth,
               height: height,
-              child: RawGestureDetector(
-                key: _headerBounds,
-                behavior: HitTestBehavior.translucent,
-                gestures: {
-                  if (!desktop && widget.motion != null)
-                    _HeaderDragRecognizer:
-                        GestureRecognizerFactoryWithHandlers<
-                          _HeaderDragRecognizer
-                        >(
-                          _HeaderDragRecognizer.new,
-                          (recognizer) => recognizer
-                            ..allowed = _canStart
-                            ..onDown = (_) {
-                              widget.motion?.hold();
-                            }
-                            ..onUpdate = (event) {
-                              widget.motion?.drag(event.delta.dy);
-                            }
-                            ..onEnd = (event) {
-                              widget.motion?.release(
-                                event.primaryVelocity ?? 0,
-                              );
-                            }
-                            ..onCancel = () {
-                              widget.motion?.cancel();
-                            },
+              child: RepaintBoundary(
+                child: FluxSheetScaffold(
+                  expandToFill: true,
+                  showCloseButton: false,
+                  header: desktop || _fullscreen
+                      ? const SizedBox.shrink()
+                      : MiniAppPanelDragRegion(
+                          motion: widget.motion,
+                          child: const FluxSheetGrip(height: 24),
                         ),
-                },
-                child: RepaintBoundary(
-                  child: AppSheetScaffold(
-                    expandToFill: true,
-                    showCloseButton: false,
-                    showDragHandle: !desktop && !_fullscreen,
-                    contentPadding: EdgeInsets.zero,
-                    borderRadius: _fullscreen
-                        ? BorderRadius.zero
-                        : desktop
-                        ? context.shapes.borderRadius(28)
-                        : BorderRadius.vertical(top: context.shapes.radius(28)),
-                    child: widget.builder((value) {
-                      if (mounted && value != _fullscreen) {
-                        setState(() => _fullscreen = value);
-                      }
-                    }),
-                  ),
+                  contentPadding: EdgeInsets.zero,
+                  borderRadius: _fullscreen
+                      ? BorderRadius.zero
+                      : desktop
+                      ? context.shapes.borderRadius(28)
+                      : null,
+                  child: widget.builder((value) {
+                    if (mounted && value != _fullscreen) {
+                      setState(() => _fullscreen = value);
+                    }
+                  }),
                 ),
               ),
             ),
@@ -132,6 +91,41 @@ class _MiniAppPanelShellState extends State<MiniAppPanelShell> {
       );
     },
   );
+}
+
+/// 仅在实际拖柄和工具栏内参加手势竞争。网页滚动区域不注册拖动识别器。
+class MiniAppPanelDragRegion extends StatelessWidget {
+  const MiniAppPanelDragRegion({
+    super.key,
+    required this.motion,
+    required this.child,
+  });
+
+  final MiniAppPanelMotion? motion;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final drag = motion;
+    if (drag == null) return child;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        _HeaderDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<_HeaderDragRecognizer>(
+              _HeaderDragRecognizer.new,
+              (recognizer) {
+                recognizer.allowed = (_) => drag.canDrag?.call() == true;
+                recognizer.onDown = (_) => drag.hold();
+                recognizer.onUpdate = (event) => drag.drag(event.delta.dy);
+                recognizer.onEnd = (event) => drag.release(event.primaryVelocity ?? 0);
+                recognizer.onCancel = drag.cancel;
+              },
+            ),
+      },
+      child: child,
+    );
+  }
 }
 
 class _HeaderDragRecognizer extends VerticalDragGestureRecognizer {

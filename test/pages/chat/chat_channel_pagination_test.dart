@@ -2,31 +2,40 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_upload_dialog.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+
+import '../../support/chat_reactions.dart';
+import '../../support/flux_ui_finders.dart';
+
 import 'package:fluxdo/widgets/markdown_editor/composer_submit_button.dart';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/chat/chat_message.dart';
+import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/chat/channel/chat_channel_page.dart';
+import 'package:fluxdo/pages/chat/channel/chat_message_menu.dart';
 import 'package:fluxdo/providers/chat/chat_channels_provider.dart';
 import 'package:fluxdo/providers/chat/chat_messages_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
+import 'package:fluxdo/providers/emoji_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart'
     show sharedPreferencesProvider;
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/common/height_reporter.dart';
+import 'package:fluxdo/widgets/markdown_editor/emoji_sticker_panel.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _ImagePicker extends ImagePickerPlatform {
@@ -240,15 +249,20 @@ Future<ScrollController> _pumpPage(
   WidgetTester tester,
   _Messages messages, {
   TargetPlatform platform = TargetPlatform.android,
-  ThemeData? theme,
+  FluxThemeData? theme,
   TextScaler textScaler = TextScaler.noScaling,
   int? initialMessageId,
+  bool highContrast = false,
+  bool blurEnabled = true,
 }) async {
   final prefs = await SharedPreferences.getInstance();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        emojiGroupsProvider.overrideWith(
+          (ref) => Stream.value(const <String, List<Emoji>>{}),
+        ),
         currentUserProvider.overrideWith(_CurrentUser.new),
         chatChannelsProvider.overrideWith(_Channels.new),
         if (!messages.isThread)
@@ -260,15 +274,18 @@ Future<ScrollController> _pumpPage(
         )).overrideWith(() => messages),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          theme: theme ?? ThemeData(platform: platform),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: textScaler),
-            child: child!,
+          theme: theme ?? FluxThemeData.standard(platform: platform),
+          builder: (context, child) => BlurSettingsScope(
+            settings: BlurSettings(enabled: blurEnabled),
+            child: MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: textScaler, highContrast: highContrast),
+              child: child!,
+            ),
           ),
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: ChatChannelPage(
             channelId: 1,
@@ -290,6 +307,17 @@ Future<void> _disposePage(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
+Future<void> _historyStart(
+  WidgetTester tester,
+  ScrollController controller,
+) async {
+  // 变高消息物化后，最老一行可能超出初次估算的滚动范围。
+  for (var i = 0; i < 3 && controller.position.extentAfter > 0; i++) {
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+  }
+}
+
 Future<void> _nearHistory(
   WidgetTester tester,
   ScrollController controller,
@@ -302,8 +330,8 @@ Future<void> _nearHistory(
 }
 
 Finder _visibleMessage(WidgetTester tester) {
-  final viewport = tester.getRect(find.byType(CustomScrollView));
-  final bottom = tester.getTopLeft(find.byType(TextField)).dy;
+  final top = tester.getBottomLeft(find.byType(FluxPageBar)).dy;
+  final bottom = tester.getTopLeft(find.byType(FluxTextField)).dy;
   final visible = find
       .byWidgetPredicate(
         (widget) =>
@@ -314,7 +342,7 @@ Finder _visibleMessage(WidgetTester tester) {
       .evaluate()
       .firstWhere((element) {
         final rect = tester.getRect(find.byKey(element.widget.key!));
-        return rect.top >= viewport.top && rect.bottom <= bottom;
+        return rect.top >= top && rect.bottom <= bottom;
       });
   return find.byKey(visible.widget.key!);
 }
@@ -327,13 +355,89 @@ void main() {
 
   tearDown(() => PlatformUtils.debugDesktopOverride = null);
 
+  testWidgets('倒序消息首屏贴底即有顶栏模糊，到历史起点恢复实色', (tester) async {
+    final controller = await _pumpPage(tester, _Messages());
+    final bar = find.byType(FluxPageBar);
+    final surface = find.descendant(
+      of: bar,
+      matching: find.byType(FluxBarSurface),
+    );
+    final viewport = tester.getRect(find.byType(CustomScrollView));
+    expect(viewport.top, tester.getRect(bar).top);
+    expect(tester.widget<FluxBarSurface>(surface).mode, FluxBarBackground.blur);
+
+    await _historyStart(tester, controller);
+    expect(
+      tester.widget<FluxBarSurface>(surface).mode,
+      FluxBarBackground.solid,
+    );
+    final first = find.byKey(const ValueKey('chat_msg_101'));
+    expect(
+      tester.getTopLeft(first).dy,
+      closeTo(tester.getRect(bar).bottom + 8, 1),
+    );
+    controller.jumpTo(controller.position.maxScrollExtent - 64);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FluxBarSurface>(surface).mode, FluxBarBackground.blur);
+    await _disposePage(tester);
+  });
+
+  testWidgets('短消息列表不模糊，历史补齐后无需手动滚动就能开启', (tester) async {
+    final messages = _Messages(count: 1);
+    final controller = await _pumpPage(tester, messages);
+    final surface = find.descendant(
+      of: find.byType(FluxPageBar),
+      matching: find.byType(FluxBarSurface),
+    );
+    expect(
+      tester.widget<FluxBarSurface>(surface).mode,
+      FluxBarBackground.solid,
+    );
+    messages.finishPast(count: 40);
+    await tester.pumpAndSettle();
+    expect(controller.position.extentBefore, 0);
+    expect(tester.widget<FluxBarSurface>(surface).mode, FluxBarBackground.blur);
+    await _disposePage(tester);
+  });
+
+  for (final (highContrast, blurEnabled) in [
+    (false, true),
+    (true, true),
+    (false, false),
+  ]) {
+    testWidgets('频道置顶横幅和消息各避让一次 高对比度=$highContrast 模糊=$blurEnabled', (
+      tester,
+    ) async {
+      final controller = await _pumpPage(
+        tester,
+        _Messages(threadId: null),
+        highContrast: highContrast,
+        blurEnabled: blurEnabled,
+      );
+      final bar = tester.getRect(find.byType(FluxPageBar));
+      final banner = tester.getRect(
+        find.ancestor(
+          of: find.text(S.current.chat_pinnedBanner),
+          matching: find.byType(HeightReporter),
+        ),
+      );
+      final viewport = tester.getRect(find.byType(CustomScrollView));
+      expect(viewport.top, highContrast || !blurEnabled ? bar.bottom : bar.top);
+      expect(banner.top, bar.bottom);
+      await _historyStart(tester, controller);
+      final first = find.byKey(const ValueKey('chat_msg_101'));
+      expect(tester.getTopLeft(first).dy, closeTo(banner.bottom + 8, 1));
+      await _disposePage(tester);
+    });
+  }
+
   testWidgets('通知从历史消息进入时准确定位且不触发分页', (tester) async {
     final messages = _Messages(count: 200, variedHeights: true);
     await _pumpPage(tester, messages, initialMessageId: 120);
     final target = find.byKey(const ValueKey('chat_msg_120'));
     expect(target, findsOneWidget);
-    final viewport = tester.getRect(find.byType(CustomScrollView));
-    expect(tester.getTopLeft(target).dy, closeTo(viewport.top, 1));
+    final bar = tester.getRect(find.byType(FluxPageBar));
+    expect(tester.getTopLeft(target).dy, closeTo(bar.bottom, 1));
     expect(messages.pastCalls, 0);
     expect(messages.futureCalls, 0);
     await _disposePage(tester);
@@ -402,11 +506,85 @@ void main() {
     });
   }
 
+  testWidgets('消息菜单取消保留草稿，长按滑选回复绑定原消息', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await cacheChatReactions(tester, await loadQuickReactions());
+    await _pumpPage(tester, _Messages(count: 6));
+    final field = find.byType(FluxTextField);
+    final input = tester.widget<FluxTextField>(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '没写完的草稿');
+    await tester.pumpAndSettle();
+    expect(input.controller!.text, '没写完的草稿');
+    final row = find.descendant(
+      of: find.byKey(const ValueKey('chat_msg_103')),
+      matching: find.byType(FluxContextMenuSource),
+    );
+    await tester.longPress(row);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.chat_menuReply), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(FluxContextMenu.activeSource.value, isNull);
+    expect(input.focusNode!.hasFocus, isTrue);
+    expect(input.controller!.text, '没写完的草稿');
+
+    final gesture = await tester.startGesture(tester.getCenter(row));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await gesture.moveTo(tester.getCenter(find.text(S.current.chat_menuReply)));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(FluxContextMenu.activeSource.value, isNull);
+    expect(find.text(S.current.chat_replyingTo('')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-composer-surface')),
+        matching: find.text('消息 103', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    expect(input.controller!.text, '没写完的草稿');
+    await _disposePage(tester);
+  });
+
+  testWidgets('消息菜单取消后回到原表情面板', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await cacheChatReactions(tester, await loadQuickReactions());
+    await _pumpPage(tester, _Messages(count: 6));
+    await tester.tap(find.byTooltip(S.current.chat_emoji));
+    await tester.pumpAndSettle();
+    expect(find.byType(EmojiStickerPanel), findsOneWidget);
+    await tester.longPress(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat_msg_104')),
+        matching: find.byType(FluxContextMenuSource),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.chat_menuReply), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(FluxContextMenu.activeSource.value, isNull);
+    expect(find.byType(EmojiStickerPanel), findsOneWidget);
+    expect(
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).readOnly,
+      isTrue,
+    );
+    await _disposePage(tester);
+  });
+
   testWidgets('输入框失焦与重新聚焦时输入条不上下跳', (tester) async {
     await _pumpPage(tester, _Messages());
     final surface = find.byKey(const ValueKey('chat-composer-surface'));
-    final field = find.byType(TextField);
-    final focusNode = tester.widget<TextField>(field).focusNode!;
+    final field = find.byType(FluxTextField);
+    final focusNode = tester.widget<FluxTextField>(field).focusNode!;
     // 进页 autofocus:聚焦但键盘未弹
     expect(focusNode.hasFocus, isTrue);
     final focusedBottom = tester.getRect(surface).bottom;
@@ -423,25 +601,24 @@ void main() {
     await _disposePage(tester);
   });
 
-  testWidgets('聊天工具条玻璃与发送忙碌状态不重复提交', (tester) async {
+  testWidgets('聊天输入条复用工具栏背景，发送中不重复提交', (tester) async {
     final messages = _Messages()..sendRequest = Completer<void>();
     await _pumpPage(tester, messages);
-    final surface = tester.widget<GlassSurfaceFrame>(
+    final surface = tester.widget<FluxBlurSurface>(
       find.byKey(const ValueKey('chat-composer-surface')),
     );
-    expect(surface.recipe, GlassRecipe.toolbar);
-    tester.widget<TextField>(find.byType(TextField)).controller!.text = '测试发送';
+    expect(surface.recipe, FluxBlurRecipe.toolbar);
+    tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text =
+        '测试发送';
     await tester.pumpAndSettle();
     final submit = find.byType(ComposerSubmitButton);
     expect(tester.getSize(submit), const Size.square(48));
     expect(
-      tester.getSize(
-        find.descendant(of: submit, matching: find.byType(Material)),
-      ),
+      tester.getSize(findFluxButtonFace(submit)),
       const Size.square(36),
       reason: '圆形外观仍紧凑，只恢复触控区域',
     );
-    final fieldRect = tester.getRect(find.byType(TextField));
+    final fieldRect = tester.getRect(find.byType(FluxTextField));
     expect(
       (tester.getCenter(submit).dy - fieldRect.center.dy).abs(),
       lessThanOrEqualTo(3),
@@ -471,16 +648,11 @@ void main() {
         PlatformUtils.debugDesktopOverride = desktop;
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final theme = ThemeData(
+        final theme = FluxThemeData.standard(
           platform: platform,
           brightness: desktop ? Brightness.dark : Brightness.light,
-          visualDensity: desktop
-              ? VisualDensity.compact
-              : VisualDensity.standard,
-          materialTapTargetSize: desktop
-              ? MaterialTapTargetSize.shrinkWrap
-              : MaterialTapTargetSize.padded,
-          textTheme: const TextTheme(
+          density: desktop ? FluxDensity.compact : FluxDensity.touch,
+          textTheme: const FluxTypeScale(
             bodyLarge: TextStyle(fontSize: 16, height: 1.5),
           ),
         );
@@ -490,7 +662,7 @@ void main() {
           theme: theme,
           textScaler: TextScaler.linear(scale),
         );
-        final field = find.byType(TextField);
+        final field = find.byType(FluxTextField);
         final send = find.byType(ComposerSubmitButton);
         final emoji = find.byTooltip(S.current.chat_emoji);
         final attachment = find.byTooltip(S.current.chat_attach);
@@ -515,9 +687,7 @@ void main() {
         // 底色由装饰内部容器绘制，需与输入框外框一致，否则底色偏上
         final fill = find.descendant(
           of: field,
-          matching: find.byWidgetPredicate(
-            (widget) => widget.runtimeType.toString() == '_BorderContainer',
-          ),
+          matching: find.byType(FluxInputDecorator),
         );
         expect(
           tester.getRect(fill).top,
@@ -530,7 +700,7 @@ void main() {
         );
         final distanceFromBottom =
             tester.getBottomLeft(field).dy - tester.getCenter(send).dy;
-        tester.widget<TextField>(field).controller!.text = '第一行\n第二行\n第三行';
+        tester.widget<FluxTextField>(field).controller!.text = '第一行\n第二行\n第三行';
         await tester.pumpAndSettle();
         expectAligned();
         expect(
@@ -574,6 +744,10 @@ void main() {
     expect(messages.pastCalls, 1);
     expect(messages.futureCalls, 0);
     expect(find.byKey(_pastLoading), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(_pastLoading)).dy,
+      tester.getRect(find.byType(FluxPageBar)).bottom,
+    );
     final viewport = tester.getRect(find.byType(CustomScrollView));
     expect(
       viewport.contains(tester.getCenter(find.byKey(_pastLoading))),
@@ -637,7 +811,7 @@ void main() {
     expect(find.byKey(_pastLoading), findsNothing);
     expect(
       tester.getBottomLeft(find.byKey(_futureLoading)).dy,
-      lessThan(tester.getTopLeft(find.byType(TextField)).dy),
+      lessThan(tester.getTopLeft(find.byType(FluxTextField)).dy),
     );
 
     messages.finishFuture();
@@ -863,7 +1037,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.position.maxScrollExtent, greaterThan(600));
     expect(controller.position.extentBefore, greaterThan(600));
-    await tester.tap(find.byType(FloatingActionButton));
+    await tester.tap(find.byType(FluxFloatingButton));
     await tester.pumpAndSettle();
 
     expect(controller.position.extentBefore, closeTo(0, 1));
@@ -941,18 +1115,18 @@ void main() {
     await tester.pumpAndSettle();
     messages.reloadRequest = Completer<ChatMessagesState>();
 
-    await tester.tap(find.byType(FloatingActionButton));
+    await tester.tap(find.byType(FluxFloatingButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(CustomScrollView), findsNothing);
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSpinner), findsOneWidget);
 
     messages.reloadRequest!.complete(
       ChatMessagesState(messages: _messages(201, 240), canLoadMorePast: true),
     );
     await tester.pump();
     await tester.pumpAndSettle();
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     expect(find.byKey(const ValueKey('chat_msg_240')), findsOneWidget);
     expect(controller.position.extentBefore, closeTo(0, 1));
     await _disposePage(tester);
@@ -974,7 +1148,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(CustomScrollView), findsNothing);
     // 定位尚未结束时回底不能重建 provider 或启动第二个窗口请求。
-    await tester.tap(find.byType(FloatingActionButton));
+    await tester.tap(find.byType(FluxFloatingButton));
     await tester.pump();
     expect(messages.windowRequest!.isCompleted, isFalse);
     messages.windowRequest!.complete();
@@ -988,15 +1162,15 @@ void main() {
     expect(messages.futureCalls, 0);
 
     messages.reloadRequest = Completer<ChatMessagesState>();
-    await tester.tap(find.byType(FloatingActionButton));
+    await tester.tap(find.byType(FluxFloatingButton));
     await tester.pump();
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSpinner), findsOneWidget);
     messages.reloadRequest!.complete(
       ChatMessagesState(messages: _messages(201, 240), canLoadMorePast: true),
     );
     await tester.pump();
     await tester.pumpAndSettle();
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     expect(find.byKey(const ValueKey('chat_msg_240')), findsOneWidget);
     await _disposePage(tester);
   });
@@ -1011,14 +1185,11 @@ void main() {
     messages.windowRequest!.complete();
     await tester.pump();
     await tester.pumpAndSettle();
-    for (var i = 0; i < 3; i++) {
-      controller.jumpTo(controller.position.maxScrollExtent);
-      await tester.pumpAndSettle();
-    }
+    await _historyStart(tester, controller);
     final first = find.byKey(const ValueKey('chat_msg_50'));
     expect(first, findsOneWidget);
-    final viewport = tester.getRect(find.byType(CustomScrollView));
-    expect(tester.getTopLeft(first).dy - viewport.top, closeTo(8, 1));
+    final bar = tester.getRect(find.byType(FluxPageBar));
+    expect(tester.getTopLeft(first).dy - bar.bottom, closeTo(8, 1));
     await _disposePage(tester);
   });
 

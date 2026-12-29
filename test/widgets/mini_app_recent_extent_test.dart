@@ -1,5 +1,7 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_launch_shelf.dart';
@@ -13,10 +15,10 @@ void main() {
       final apps = List.generate(8, (i) => MiniApp(id: '$i', name: '应用$i'));
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             home: MediaQuery(
               data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-              child: Scaffold(
+              child: FluxScaffold(
                 body: MiniAppRecentSection(
                   apps: apps,
                   onOpen: (_) {},

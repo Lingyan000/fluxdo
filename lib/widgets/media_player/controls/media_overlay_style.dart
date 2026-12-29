@@ -2,7 +2,8 @@ import 'package:common_ui/common_ui.dart';
 
 import '../../../theme/color_contrast.dart';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 媒体覆盖层的共享视觉令牌(黑底白字体系)。
 ///
@@ -12,16 +13,16 @@ import 'package:material_ui/material_ui.dart';
 abstract final class MediaOverlayStyle {
   /// 强调色(倍速非 1x、菜单选中项):跟随主题强调色，并保证深色媒体底上的对比度。
   static Color accent(BuildContext context) => ColorContrast.ensure(
-    Theme.of(context).colorScheme.primary,
+    FluxTheme.of(context).colorScheme.primary,
     const Color(0xFF1A1A1A),
     ColorContrast.text,
   );
 
   /// 主文字/图标。
-  static const Color foreground = Colors.white;
+  static const Color foreground = FluxSwatches.white;
 
   /// 次级文字(总时长、辅助标签)。
-  static const Color foregroundDim = Colors.white54;
+  static const Color foregroundDim = FluxSwatches.white54;
 
   /// 浮层胶囊统一装饰。
   static ShapeDecoration pill(BuildContext context, {double radius = 10}) =>
@@ -44,14 +45,14 @@ abstract final class MediaOverlayStyle {
   static const LinearGradient bottomScrim = LinearGradient(
     begin: Alignment.bottomCenter,
     end: Alignment.topCenter,
-    colors: [Color(0xB3000000), Color(0x4D000000), Colors.transparent],
+    colors: [Color(0xB3000000), Color(0x4D000000), FluxSwatches.transparent],
     stops: [0.0, 0.55, 1.0],
   );
 
   static const LinearGradient topScrim = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [Color(0xB3000000), Color(0x4D000000), Colors.transparent],
+    colors: [Color(0xB3000000), Color(0x4D000000), FluxSwatches.transparent],
     stops: [0.0, 0.55, 1.0],
   );
 

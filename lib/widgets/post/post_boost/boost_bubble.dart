@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../models/topic.dart';
@@ -52,7 +53,7 @@ class BoostBubble extends StatelessWidget {
       );
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final parsed = BoostContentParser.parse(boost!.cooked);
     final displayText = parsed.displayText.isNotEmpty
         ? parsed.displayText
@@ -128,7 +129,7 @@ class _GroupedBoostBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final displayText = group.displayText.isNotEmpty
         ? group.displayText
         : 'Boost';
@@ -238,7 +239,7 @@ class _AvatarStack extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: Theme.of(context).colorScheme.surface,
+                    color: FluxTheme.of(context).colorScheme.surface,
                     width: 1.5,
                   ),
                 ),

@@ -161,7 +161,7 @@
   "miniApp_launchPreparing": "Getting your app ready",
   "miniApp_launchFailed": "The app could not start",
   "miniApp_permissionChoice": "Review the purpose above before making your choice.",
-  "miniApp_pullSetting": "Pull down to open Mini Apps",
+  "miniApp_pullSetting": "Pull further down on Home to open the app market",
   "miniApp_pullSettingDescription": "Pull further on Home to open Mini Apps. When off, pulling only refreshes; Mini Apps remains available in your profile.",
   "miniApp_contentLabel": "Mini App",
   "miniApp_contentHint": "Open to use; collapse to keep reading the topic.",

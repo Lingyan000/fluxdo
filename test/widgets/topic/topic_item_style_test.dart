@@ -1,5 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,8 +29,8 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
@@ -100,8 +102,8 @@ void main() {
       for (final pageOwnsWidth in [false, true]) {
         await tester.pumpWidget(
           ProviderScope(
-            child: MaterialApp(
-              home: Scaffold(
+            child: AppWindow(
+              home: FluxScaffold(
                 body: Center(
                   child: SizedBox(
                     width: 1032,
@@ -163,8 +165,8 @@ void main() {
       );
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: Scaffold(
+          child: AppWindow(
+            home: FluxScaffold(
               body: Builder(
                 builder: (context) => buildTopicItem(
                   context: context,

@@ -10,9 +10,9 @@ import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/translation_engine.dart';
@@ -30,6 +30,7 @@ import '../ai/ai_translation_sheet.dart';
 import 'app_bottom_sheet.dart';
 import 'error_view.dart';
 import 'image_text_sheet.dart';
+import 'image_viewer_pill.dart';
 
 /// 图片查看器原位叠加层工作模式。
 enum ImageLiveOverlayMode { liveText, translate }
@@ -270,6 +271,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   /// 供宿主快捷键（Esc）调用：若存在选区先清选区，否则返回 false 由宿主关闭覆盖层。
   bool clearSelectionIfAny() {
     if (_selection == null) return false;
+    _clearQuickTapWindow();
     setState(() => _selection = null);
     return true;
   }
@@ -1035,6 +1037,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   }
 
   void _selectParagraphRange(({int start, int end}) range) {
+    _clearQuickTapWindow();
     HapticFeedback.selectionClick();
     setState(() => _selection = range);
   }
@@ -1151,7 +1154,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
               children: [
                 Text(
                   ctx.l10n.ai_translationEngine,
-                  style: Theme.of(ctx).textTheme.labelMedium,
+                  style: FluxTheme.of(ctx).textTheme.labelMedium,
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -1159,7 +1162,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   runSpacing: 8,
                   children: [
                     for (final item in TranslationEngine.values)
-                      ChoiceChip(
+                      FluxChoiceChip(
                         selected: engine == item,
                         label: Text(translationEngineLabel(item)),
                         onSelected: (_) => setSheetState(() => engine = item),
@@ -1169,7 +1172,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 const SizedBox(height: 16),
                 Text(
                   ctx.l10n.ai_translationTargetLanguage,
-                  style: Theme.of(ctx).textTheme.labelMedium,
+                  style: FluxTheme.of(ctx).textTheme.labelMedium,
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -1177,7 +1180,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   runSpacing: 8,
                   children: [
                     for (final entry in aiTranslationLanguages.entries)
-                      ChoiceChip(
+                      FluxChoiceChip(
                         selected: target == entry.key,
                         label: Text(entry.value),
                         onSelected: (_) =>
@@ -1188,14 +1191,14 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 const SizedBox(height: 16),
                 Text(
                   ctx.l10n.imageViewer_translateGrouping,
-                  style: Theme.of(ctx).textTheme.labelMedium,
+                  style: FluxTheme.of(ctx).textTheme.labelMedium,
                 ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    ChoiceChip(
+                    FluxChoiceChip(
                       selected:
                           grouping ==
                           ImageTranslationGroupingMode.smartParagraph,
@@ -1207,7 +1210,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                             ImageTranslationGroupingMode.smartParagraph,
                       ),
                     ),
-                    ChoiceChip(
+                    FluxChoiceChip(
                       selected: grouping == ImageTranslationGroupingMode.byLine,
                       label: Text(ctx.l10n.imageViewer_translateGroupingLine),
                       onSelected: (_) => setSheetState(
@@ -1217,7 +1220,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   ],
                 ),
                 const SizedBox(height: 20),
-                FilledButton(
+                FluxButton(
                   onPressed: () {
                     Navigator.pop(ctx);
                     _applyTranslationConfig(
@@ -1546,7 +1549,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                       _activeDragKind != PointerDeviceKind.mouse
                   ? _dragFinger
                   : null,
-              accentColor: Theme.of(context).colorScheme.primary,
+              accentColor: FluxTheme.of(context).colorScheme.primary,
               shapes: context.shapes,
             ),
           );
@@ -1558,7 +1561,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 child: MouseRegion(
                   onEnter: (_) => widget.onChromeHoverChanged?.call(true),
                   onExit: (_) => widget.onChromeHoverChanged?.call(false),
-                  child: _buildBottomGlassDock(context),
+                  child: _buildBottomDock(context),
                 ),
               );
 
@@ -1639,7 +1642,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 },
               ),
 
-            // 4. 底部统一紧凑毛玻璃控制坞（静默直选模式下不显示，下滑关闭时随顶栏同步渐隐）。
+            // 4. 底部统一紧凑控制坞（静默直选模式下不显示，下滑关闭时随顶栏同步渐隐）。
             if (!widget.passive)
               Positioned(
                 left: 16,
@@ -1734,7 +1737,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       child: MouseRegion(
         onEnter: (_) => widget.onChromeHoverChanged?.call(true),
         onExit: (_) => widget.onChromeHoverChanged?.call(false),
-        child: _FrostedMediaPill(
+        child: ImageViewerPill(
           radius: 22,
           opacity: 0.92,
           child: SizedBox(
@@ -1773,27 +1776,27 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     );
   }
 
-  Widget _buildBottomGlassDock(BuildContext context) {
+  Widget _buildBottomDock(BuildContext context) {
     final l10n = context.l10n;
     final totalMiB = (OcrModelStore.downloadBytes / 1048576).toStringAsFixed(1);
 
     if (_downloading) {
       final p = _downloadProgress;
-      return _FrostedMediaPill(
+      return ImageViewerPill(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (p == null)
-                const LoadingSpinner(size: 16, color: Colors.white)
+                const FluxSpinner(size: 16, color: FluxSwatches.white)
               else
-                M3eCircularProgress(
+                FluxCircularProgress(
                   value: p,
                   size: 18,
                   strokeWidth: 2.5,
-                  color: Colors.white,
-                  trackColor: Colors.white24,
+                  color: FluxSwatches.white,
+                  trackColor: FluxSwatches.white24,
                 ),
               const SizedBox(width: 10),
               Flexible(
@@ -1801,7 +1804,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   p == null
                       ? l10n.imageViewer_downloadingOcr
                       : '${l10n.imageViewer_downloadingOcr} ${(p * 100).round()}%',
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: FluxSwatches.white, fontSize: 13),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1818,7 +1821,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     }
 
     if (_errorTitle != null) {
-      return _FrostedMediaPill(
+      return ImageViewerPill(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
@@ -1831,7 +1834,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   _errorTitle!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: FluxSwatches.white, fontSize: 13),
                 ),
               ),
               _DockTextAction(
@@ -1856,7 +1859,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     }
 
     if (_needsDownload) {
-      return _FrostedMediaPill(
+      return ImageViewerPill(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
@@ -1865,7 +1868,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
               Flexible(
                 child: Text(
                   '${l10n.imageViewer_downloadOcr}（$totalMiB MiB）',
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: FluxSwatches.white, fontSize: 13),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1901,18 +1904,18 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       } else {
         label = l10n.imageViewer_recognizing;
       }
-      return _FrostedMediaPill(
+      return ImageViewerPill(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const LoadingSpinner(size: 16, color: Colors.white),
+              const FluxSpinner(size: 16, color: FluxSwatches.white),
               const SizedBox(width: 10),
               Flexible(
                 child: Text(
                   label,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: FluxSwatches.white, fontSize: 13),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1930,7 +1933,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
 
     // 译图态：紧凑单排纯图标 + 短语言标签，不压画面
     if (widget.mode == ImageLiveOverlayMode.translate) {
-      return _FrostedMediaPill(
+      return ImageViewerPill(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           child: Row(
@@ -1993,8 +1996,8 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       );
     }
 
-    // 实况选字空闲态：极致紧凑单排玻璃坞
-    return _FrostedMediaPill(
+    // 实况选字空闲态：极致紧凑单排控制坞
+    return ImageViewerPill(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         child: Row(
@@ -2114,51 +2117,6 @@ class _ConditionalPanGestureRecognizer extends PanGestureRecognizer {
   }
 }
 
-class _FrostedMediaPill extends StatelessWidget {
-  const _FrostedMediaPill({
-    required this.child,
-    this.radius = 24,
-    this.opacity = 0.72,
-  });
-
-  final Widget child;
-  final double radius;
-  final double opacity;
-
-  @override
-  Widget build(BuildContext context) {
-    final borderRadius = context.shapes.borderRadius(radius);
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ClipRSuperellipse(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: const Color(0xFF26282E).withValues(alpha: opacity),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: borderRadius,
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-              ),
-            ),
-            child: Material(type: MaterialType.transparency, child: child),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _DockTextAction extends StatelessWidget {
   const _DockTextAction({
     this.icon,
@@ -2174,8 +2132,8 @@ class _DockTextAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = emphasize ? Theme.of(context).colorScheme.primary : Colors.white;
-    return InkWell(
+    final fg = emphasize ? FluxTheme.of(context).colorScheme.primary : FluxSwatches.white;
+    return FluxPressable(
       onTap: onTap,
       borderRadius: context.shapes.borderRadius(16),
       child: Padding(
@@ -2221,16 +2179,16 @@ class _DockIconAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final size = compact ? 32.0 : 40.0;
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       child: SizedBox.square(
         dimension: size,
-        child: IconButton(
+        child: FluxIconButton(
           padding: EdgeInsets.zero,
           onPressed: busy ? null : onTap,
           icon: busy
-              ? const LoadingSpinner(size: 15, color: Colors.white)
-              : AppIcon(icon, size: compact ? 18 : 20, color: Colors.white),
+              ? const FluxSpinner(size: 15, color: FluxSwatches.white)
+              : AppIcon(icon, size: compact ? 18 : 20, color: FluxSwatches.white),
         ),
       ),
     );
@@ -2313,7 +2271,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
         final radius = shapes.radius(math.min(6.0, r.height * 0.2));
         canvas.drawRRect(
           RRect.fromRectAndRadius(r, radius),
-          Paint()..color = Colors.white.withValues(alpha: litAlpha * shown),
+          Paint()..color = FluxSwatches.white.withValues(alpha: litAlpha * shown),
         );
       }
     }
@@ -2358,7 +2316,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
       Offset(x, cy),
       dotRadius,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.85)
+        ..color = FluxSwatches.white.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.4,
     );
@@ -2388,7 +2346,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
     );
     final dst = Rect.fromCircle(center: center, radius: radius);
 
-    canvas.drawCircle(center, radius, Paint()..color = Colors.black);
+    canvas.drawCircle(center, radius, Paint()..color = FluxSwatches.black);
     canvas.save();
     canvas.clipPath(Path()..addOval(dst));
     canvas.drawImageRect(
@@ -2402,7 +2360,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
       center,
       radius,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.85)
+        ..color = FluxSwatches.white.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.8,
     );
@@ -2502,7 +2460,7 @@ class _TranslatedOverlayPainter extends CustomPainter {
       );
       canvas.drawRect(
         r,
-        Paint()..color = Colors.white.withValues(alpha: alpha * shown),
+        Paint()..color = FluxSwatches.white.withValues(alpha: alpha * shown),
       );
     }
   }

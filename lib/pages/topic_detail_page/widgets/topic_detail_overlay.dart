@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 
@@ -10,6 +11,7 @@ import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
 import '../../../providers/theme_provider.dart';
 import '../../../utils/responsive.dart';
+import '../../../widgets/layout/fab_appearance.dart';
 import '../../../widgets/layout/pane_projection_back_scope.dart';
 import '../controllers/topic_position_info.dart';
 import 'topic_bottom_bar.dart';
@@ -115,9 +117,6 @@ class TopicDetailOverlay extends ConsumerStatefulWidget {
       ? TopicBottomBarMetrics.occupiedHeight(context) +
             TopicBottomBarMetrics.gap
       : TopicBottomBarMetrics.collapsedBase(context);
-
-  /// 悬浮于栏上方的小号按钮（回顶、目录）尺寸
-  static const double smallFabSize = 40;
 
   /// 悬浮于栏上方的元素与栏同宽对齐（贴底形态即屏幕两侧留白）
   static Widget alignWithBar(BuildContext context, Widget child) {
@@ -282,7 +281,7 @@ class _TopicDetailOverlayState extends ConsumerState<TopicDetailOverlay> {
                       valueListenable: widget.nextRootListenable!,
                       builder: (context, nextRoot, _) => _FloatingButtonSlot(
                         visible: nextRoot != null,
-                        child: FloatingActionButton.small(
+                        child: FluxFloatingButton.small(
                           heroTag: null,
                           onPressed: nextRoot,
                           tooltip: context.l10n.nested_nextRoot,
@@ -303,7 +302,7 @@ class _TopicDetailOverlayState extends ConsumerState<TopicDetailOverlay> {
                       widget.showBottomBarListenable,
                       widget.showBackToTopListenable,
                     ]),
-                    child: FloatingActionButton.small(
+                    child: FluxFloatingButton.small(
                       heroTag: null,
                       onPressed: widget.onScrollToTop,
                       tooltip: context.l10n.topicDetail_scrollToTop,
@@ -362,7 +361,7 @@ class _TopicDetailOverlayState extends ConsumerState<TopicDetailOverlay> {
                 child: Padding(
                   padding: const EdgeInsets.only(
                     right:
-                        TopicDetailOverlay.smallFabSize +
+                        TopicBottomBarMetrics.smallFabSize +
                         TopicBottomBarMetrics.gap,
                   ),
                   child: widget.returnButton,
@@ -508,15 +507,15 @@ class _GestureHintBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final foreground = theme.colorScheme.onInverseSurface;
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.inverseSurface,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
       ),
       elevation: 4,
-      shadowColor: Colors.black26,
+      shadowColor: FluxSwatches.black26,
       child: Padding(
         padding: const EdgeInsets.only(left: 14, top: 4, bottom: 4, right: 4),
         child: Row(
@@ -530,11 +529,11 @@ class _GestureHintBubble extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(color: foreground),
               ),
             ),
-            IconButton(
+            FluxIconButton(
               onPressed: onClose,
               icon: AppIcon(AppIcons.close, size: 18, color: foreground),
-              tooltip: context.l10n.common_close,
-              visualDensity: VisualDensity.compact,
+              label: context.l10n.common_close,
+              density: FluxDensity.compact,
             ),
           ],
         ),
@@ -553,27 +552,12 @@ class _FloatingButtonSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: visible ? 1 : 0),
-      duration: TopicBottomBarMetrics.motionDuration,
-      curve: TopicBottomBarMetrics.motionCurve,
+    return FabAppearance(
+      visible: visible,
+      collapseHeight: true,
       child: Padding(
         padding: const EdgeInsets.only(bottom: TopicBottomBarMetrics.gap),
         child: child,
-      ),
-      // 不裁剪：按钮阴影要完整；折叠到 0 时内容已淡出
-      builder: (context, v, child) => IgnorePointer(
-        ignoring: !visible,
-        // widthFactor 1：槽位宽度收缩到按钮本身，否则 Align 撑满整列、
-        // 按钮会被居中到栏中间
-        child: Align(
-          widthFactor: 1,
-          heightFactor: v,
-          child: Opacity(
-            opacity: v,
-            child: Transform.scale(scale: 0.6 + 0.4 * v, child: child),
-          ),
-        ),
       ),
     );
   }

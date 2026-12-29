@@ -1,5 +1,8 @@
+import '../../helpers/flux_button_finder.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -10,7 +13,7 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/widgets/common/app_link_confirm_dialog.dart';
-import 'package:fluxdo/widgets/common/image_lift_menu.dart';
+import 'package:fluxdo/widgets/common/app_context_menu.dart';
 import 'package:fluxdo/widgets/common/spotlight_overlay.dart';
 import 'package:fluxdo/widgets/markdown_editor/emoji_popover.dart';
 import 'package:fluxdo/widgets/notification/notification_quick_panel.dart';
@@ -46,11 +49,11 @@ void main() {
           siteNotificationTypesProvider.overrideWith((ref) async => const {}),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             navigatorObservers: [RouteInteractionObserver()],
             scrollBehavior: const DesktopScrollInteractionBehavior(),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Builder(
                 builder: (value) {
                   context = value;
@@ -70,7 +73,7 @@ void main() {
                             key: anchor,
                             width: 100,
                             height: 50,
-                            child: const ColoredBox(color: Colors.blue),
+                            child: const ColoredBox(color: FluxSwatches.blue),
                           ),
                         ),
                       if (notifications) const SidebarNotificationPanel(),
@@ -106,7 +109,7 @@ void main() {
     final controller = EmojiPopoverController();
     addTearDown(controller.dispose);
     final (context, scroll) = await home(tester, anchor: controller.anchorKey);
-    controller.show(context, panel: const ColoredBox(color: Colors.red));
+    controller.show(context, panel: const ColoredBox(color: FluxSwatches.red));
     await tester.pumpAndSettle();
     final at = tester.getCenter(
       find.byKey(const ValueKey('composer-emoji-popover')),
@@ -125,7 +128,7 @@ void main() {
     Widget panel() => GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => taps++,
-      child: const ColoredBox(color: Colors.red),
+      child: const ColoredBox(color: FluxSwatches.red),
     );
     controller.show(context, panel: panel());
     await tester.pumpAndSettle();
@@ -167,10 +170,17 @@ void main() {
     final anchor = GlobalKey();
     final (_, scroll) = await home(tester, anchor: anchor);
     expect(
-      ImageLiftMenu.show(
+      showAppContextMenu(
+        previewFit: FluxContextMenuPreviewFit.contain,
         context: anchor.currentContext!,
-        previewBuilder: (_) => const ColoredBox(color: Colors.blue),
-        actions: [ImageLiftAction(icon: Icons.copy, label: '复制', onTap: () {})],
+        previewBuilder: (_) => const ColoredBox(color: FluxSwatches.blue),
+        actions: [
+          FluxContextMenuAction(
+            icon: AppIcon(AppIcons.copy, size: 20),
+            label: '复制',
+            onTap: () {},
+          ),
+        ],
       ),
       isTrue,
     );
@@ -178,7 +188,7 @@ void main() {
     await tester.tapAt(const Offset(20, 80));
     await swipe(tester, scroll, const Offset(20, 300));
     await tester.pumpAndSettle();
-    expect(ImageLiftMenu.activeSource.value, isNull);
+    expect(FluxContextMenu.activeSource.value, isNull);
   });
 
   testWidgets('应用链接横幅确认后立即交还输入且保留结果', (tester) async {
@@ -189,11 +199,11 @@ void main() {
       appName: '示例',
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled));
     expect(await result, isTrue);
     await swipe(tester, scroll, const Offset(400, 45));
     await tester.pumpAndSettle();
-    expect(find.byType(FilledButton), findsNothing);
+    expect(findFluxButton(FluxButtonVariant.filled), findsNothing);
   });
 
   testWidgets('侧边通知面板关闭立即放行原面板区域', (tester) async {

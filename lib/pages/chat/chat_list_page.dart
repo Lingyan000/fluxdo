@@ -1,18 +1,19 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../models/chat/chat_user.dart';
+import '../../navigation/navigation_activity_scope.dart';
 import '../../providers/chat/chat_channels_provider.dart';
 import '../../providers/discourse_providers.dart';
 import '../../services/toast_service.dart';
-import '../../widgets/common/app_bottom_sheet.dart';
+import '../../utils/adaptive_menu.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/relative_time_text.dart';
@@ -31,6 +32,8 @@ import '../../utils/color_utils.dart';
 /// 聊天窗是常驻会话流,不是"层"语义)
 final selectedChatChannelProvider = StateProvider<int?>((ref) => null);
 
+enum _ChannelAction { star, read, mute, leave }
+
 /// 会话列表页(私聊/群聊)
 ///
 /// 移动端:单栏列表,点进全屏聊天窗。
@@ -47,7 +50,7 @@ class ChatListPage extends ConsumerStatefulWidget {
 
 class _ChatListPageState extends ConsumerState<ChatListPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController = TabController(
+  late final FluxTabController _tabController = FluxTabController(
     length: 2,
     vsync: this,
   );
@@ -93,8 +96,8 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
     return (channelBadge, dmBadge);
   }
 
-  /// 长按/右键会话:标记已读 / 静音切换 / 退出
-  Future<void> _showChannelMenu(ChatChannel channel) async {
+  /// 右键以松开位置为锚点，触屏长按保留底部操作面板。
+  Future<void> _showChannelMenu(ChatChannel channel, Offset? position) async {
     final muted = channel.currentUserMembership?.muted == true;
     final hasUnread =
         (ref
@@ -105,75 +108,58 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
             0) >
         0;
     final starred = channel.currentUserMembership?.starred == true;
-    final action = await AppBottomSheet.show<String>(
+    final labels = context.l10n;
+    final action = await showAdaptiveMenu<_ChannelAction>(
       context: context,
-      showCloseButton: false,
-      contentPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-      builder: (sheetContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: AppIcon(AppIcons.star, fill: starred ? 1 : 0),
-            title: Text(
-              starred
-                  ? sheetContext.l10n.chat_unstar
-                  : sheetContext.l10n.chat_star,
-            ),
-            onTap: () => Navigator.pop(sheetContext, 'star'),
+      globalPosition: position,
+      items: [
+        AdaptiveMenuItem(
+          value: _ChannelAction.star,
+          icon: AppIcons.star,
+          iconFill: starred ? 1 : 0,
+          label: starred ? labels.chat_unstar : labels.chat_star,
+        ),
+        if (hasUnread)
+          AdaptiveMenuItem(
+            value: _ChannelAction.read,
+            icon: AppIcons.chatRead,
+            label: labels.chat_markRead,
           ),
-          if (hasUnread)
-            ListTile(
-              leading: AppIcon(AppIcons.chatRead),
-              title: Text(sheetContext.l10n.chat_markRead),
-              onTap: () => Navigator.pop(sheetContext, 'read'),
-            ),
-          ListTile(
-            leading: AppIcon(
-              muted ? AppIcons.notification : AppIcons.notificationOff,
-            ),
-            title: Text(
-              muted
-                  ? sheetContext.l10n.chat_unmute
-                  : sheetContext.l10n.chat_mute,
-            ),
-            onTap: () => Navigator.pop(sheetContext, 'mute'),
-          ),
-          ListTile(
-            leading: AppIcon(
-              AppIcons.logout,
-              color: Theme.of(sheetContext).colorScheme.error,
-            ),
-            title: Text(
-              channel.isDirectMessage
-                  ? sheetContext.l10n.chat_leave
-                  : sheetContext.l10n.chat_leaveChannel,
-              style: TextStyle(color: Theme.of(sheetContext).colorScheme.error),
-            ),
-            onTap: () => Navigator.pop(sheetContext, 'leave'),
-          ),
-        ],
-      ),
+        AdaptiveMenuItem(
+          value: _ChannelAction.mute,
+          icon: muted ? AppIcons.notification : AppIcons.notificationOff,
+          label: muted ? labels.chat_unmute : labels.chat_mute,
+        ),
+        AdaptiveMenuItem(
+          value: _ChannelAction.leave,
+          icon: AppIcons.logout,
+          label: channel.isDirectMessage
+              ? labels.chat_leave
+              : labels.chat_leaveChannel,
+          destructive: true,
+        ),
+      ],
     );
     if (action == null || !mounted) return;
     final service = ref.read(discourseServiceProvider);
     final notifier = ref.read(chatChannelsProvider.notifier);
     try {
       switch (action) {
-        case 'star':
+        case _ChannelAction.star:
           await service.starChatChannel(channel.id, starred: !starred);
           await notifier.refresh();
-        case 'read':
+        case _ChannelAction.read:
           final lastId = channel.lastMessage?.id;
           if (lastId != null) {
             await service.markChatChannelRead(channel.id, messageId: lastId);
           }
-        case 'mute':
+        case _ChannelAction.mute:
           await service.updateChatChannelNotificationsSettings(
             channel.id,
             muted: !muted,
           );
           await notifier.refresh();
-        case 'leave':
+        case _ChannelAction.leave:
           await service.leaveChatChannel(channel.id);
           await notifier.refresh();
       }
@@ -191,37 +177,38 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
         ? _tabBadges(channelsAsync.value!)
         : (0, 0);
 
-    final listScaffold = Scaffold(
-      appBar: AppBar(
+    final listScaffold = FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.chat_title),
+        centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
         actions: [
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.magnifier),
-            tooltip: context.l10n.chat_searchAll,
+            label: context.l10n.chat_searchAll,
             onPressed: () => Navigator.push(
               context,
               InteractionPageRoute(builder: (_) => const ChatSearchPage()),
             ),
           ),
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.compass),
-            tooltip: context.l10n.chat_browseChannels,
+            label: context.l10n.chat_browseChannels,
             onPressed: () => Navigator.push(
               context,
               InteractionPageRoute(builder: (_) => const ChatBrowseChannelsPage()),
             ),
           ),
         ],
-        bottom: TabBar(
+        bottom: FluxTabBar.segmented(
           controller: _tabController,
           tabs: [
-            Tab(
+            FluxTab(
               child: _TabLabel(
                 label: context.l10n.chat_sectionChannels,
                 badge: channelBadge,
               ),
             ),
-            Tab(
+            FluxTab(
               child: _TabLabel(
                 label: context.l10n.chat_sectionDirect,
                 badge: dmBadge,
@@ -230,7 +217,8 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
           ],
         ),
       ),
-      body: DesktopRefreshIndicator(
+      scrollBody: (topInset) => DesktopRefreshIndicator(
+        edgeOffset: topInset,
         onRefresh: () => ref.read(chatChannelsProvider.notifier).refresh(),
         // 列表在 TabBarView 内(水平 pager 占 depth 0,频道列表是
         // depth 1),默认 predicate 只认 depth 0 → 下拉永远不触发
@@ -242,44 +230,55 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
             controller: _tabController,
             children: [
               _ChannelListView(
+                key: const PageStorageKey('chat-channels'),
+                topInset: topInset,
                 channels: state.publicChannels,
                 tracking: state.tracking,
                 selectedId: canShowDetailPane ? selectedId : null,
                 emptyMessage: context.l10n.chat_emptyChannels,
                 onTap: _openChannel,
-                onLongPress: _showChannelMenu,
+                onMenu: _showChannelMenu,
               ),
               _ChannelListView(
+                key: const PageStorageKey('chat-direct'),
+                topInset: topInset,
                 channels: state.directMessageChannels,
+                direct: true,
                 tracking: state.tracking,
                 selectedId: canShowDetailPane ? selectedId : null,
                 emptyMessage: context.l10n.chat_empty,
                 onTap: _openChannel,
-                onLongPress: _showChannelMenu,
+                onMenu: _showChannelMenu,
               ),
             ],
           ),
-          loading: () => const _ChatListSkeleton(),
-          error: (error, stack) => ErrorView(
-            error: error,
-            stackTrace: stack,
-            onRetry: () => ref.read(chatChannelsProvider.notifier).refresh(),
+          loading: () => Padding(
+            padding: EdgeInsets.only(top: topInset),
+            child: const _ChatListSkeleton(),
+          ),
+          error: (error, stack) => Padding(
+            padding: EdgeInsets.only(top: topInset),
+            child: ErrorView(
+              error: error,
+              stackTrace: stack,
+              onRetry: () => ref.read(chatChannelsProvider.notifier).refresh(),
+            ),
           ),
         ),
       ),
       // 新建会话只对私信有意义;频道 tab 隐藏 FAB
-      floatingActionButton: BottomNavClearance(
-        mediaQuery: MediaQuery.of(context),
-        child: AnimatedBuilder(
-          animation: _tabController,
-          builder: (context, _) => _tabController.index == 1
-              ? FloatingActionButton(
-                  heroTag: 'newChat',
-                  onPressed: _openNewChat,
-                  tooltip: context.l10n.chat_newChat,
-                  child: AppIcon(AppIcons.addCommentBubble),
-                )
-              : const SizedBox.shrink(),
+      floatingActionButton: AnimatedBuilder(
+        animation: _tabController,
+        builder: (_, child) => BottomNavClearance(
+          mediaQuery: MediaQuery.of(context),
+          active: widget.isActive && _tabController.index == 1,
+          child: child!,
+        ),
+        child: FluxFloatingButton(
+          heroTag: 'newChat',
+          onPressed: _openNewChat,
+          tooltip: context.l10n.chat_newChat,
+          child: AppIcon(AppIcons.addCommentBubble),
         ),
       ),
     );
@@ -313,7 +312,9 @@ class _TabLabel extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label),
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
         if (badge > 0) ...[
           const SizedBox(width: 6),
           _UnreadPill(text: badge > 99 ? '99+' : '$badge'),
@@ -325,42 +326,51 @@ class _TabLabel extends StatelessWidget {
 
 /// 单 tab 频道列表(分段卡)
 class _ChannelListView extends StatelessWidget {
+  final bool direct;
+  final double topInset;
   final List<ChatChannel> channels;
   final Map<int, ChatChannelTracking> tracking;
   final int? selectedId;
   final String emptyMessage;
   final void Function(ChatChannel) onTap;
-  final void Function(ChatChannel) onLongPress;
+  final void Function(ChatChannel channel, Offset? position) onMenu;
 
   const _ChannelListView({
+    super.key,
+    this.direct = false,
+    required this.topInset,
     required this.channels,
     required this.tracking,
     required this.selectedId,
     required this.emptyMessage,
     required this.onTap,
-    required this.onLongPress,
+    required this.onMenu,
   });
 
   @override
   Widget build(BuildContext context) {
     if (channels.isEmpty) {
-      return MasterDetailEmptyState(
-        icon: AppIcons.chat,
-        message: emptyMessage,
-        detail: false,
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: MasterDetailEmptyState(
+          icon: AppIcons.chat,
+          message: emptyMessage,
+          detail: false,
+        ),
       );
     }
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(
         12,
-        8,
+        8 + topInset,
         12,
-        88 + MediaQuery.paddingOf(context).bottom,
+        12 + MediaQuery.paddingOf(context).bottom +
+            (direct ? BottomNavClearance.extraInset(context) : 0),
       ),
       itemCount: channels.length,
       itemBuilder: (context, index) {
         final channel = channels[index];
-        return SegmentedCardItem(
+        return FluxListItem(
           index: index,
           count: channels.length,
           gap: 3,
@@ -369,7 +379,7 @@ class _ChannelListView extends StatelessWidget {
             tracking: tracking[channel.id] ?? const ChatChannelTracking(),
             selected: selectedId == channel.id,
             onTap: () => onTap(channel),
-            onLongPress: () => onLongPress(channel),
+            onMenu: (position) => onMenu(channel, position),
           ),
         );
       },
@@ -383,19 +393,19 @@ class _ChatChannelTile extends StatelessWidget {
   final ChatChannelTracking tracking;
   final bool selected;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final ValueChanged<Offset?> onMenu;
 
   const _ChatChannelTile({
     required this.channel,
     required this.tracking,
     required this.selected,
     required this.onTap,
-    required this.onLongPress,
+    required this.onMenu,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final last = channel.lastMessage;
     final title = channel.title?.isNotEmpty == true
         ? channel.title!
@@ -413,14 +423,15 @@ class _ChatChannelTile extends StatelessWidget {
     final silentUnread = !muted && urgent == 0 && tracking.unreadCount > 0;
     final hasAnyUnread = urgent > 0 || silentUnread;
 
-    return Material(
+    return FluxSurface(
       color: selected
           ? theme.colorScheme.surfaceContainerHighest
-          : Colors.transparent,
-      child: InkWell(
+          : FluxSwatches.transparent,
+      child: FluxListAction(
+        selected: selected,
         onTap: onTap,
-        onLongPress: onLongPress,
-        onSecondaryTap: onLongPress,
+        onLongPress: () => onMenu(null),
+        onSecondaryTapUp: (event) => onMenu(event.globalPosition),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
@@ -536,7 +547,7 @@ class ChatChannelAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     // 公共频道:分类色圆底 + # 号(Discourse 频道即分类聊天室)
     if (channel.isPublicChannel) {
-      final theme = Theme.of(context);
+      final theme = FluxTheme.of(context);
       final colorHex = channel.categoryColor;
       final bg = ColorUtils.category(
         colorHex != null && colorHex.length >= 6
@@ -546,8 +557,8 @@ class ChatChannelAvatar extends StatelessWidget {
         fallback: theme.colorScheme.primaryContainer,
       );
       // 分类色亮度决定前景黑白
-      final fg = bg.computeLuminance() > 0.55 ? Colors.black87 : Colors.white;
-      return CircleAvatar(
+      final fg = bg.computeLuminance() > 0.55 ? FluxSwatches.black87 : FluxSwatches.white;
+      return FluxAvatar(
         radius: radius,
         backgroundColor: bg,
         child: Text(
@@ -571,7 +582,7 @@ class ChatChannelAvatar extends StatelessWidget {
     }
     // 群聊:左上大 + 右下小 两枚叠加,右下带底色描边分层
     final size = radius * 2;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return SizedBox(
       width: size,
       height: size,
@@ -619,7 +630,7 @@ class _UnreadPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       constraints: const BoxConstraints(minWidth: 20),
@@ -714,7 +725,7 @@ class _ChatListSkeleton extends StatelessWidget {
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
         itemCount: 8,
-        itemBuilder: (context, index) => SegmentedCardItem(
+        itemBuilder: (context, index) => FluxListItem(
           index: index,
           count: 8,
           gap: 3,

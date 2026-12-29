@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/s.dart';
@@ -17,10 +18,9 @@ Future<bool> showComposerQuickPanel(
 ) async {
   final picked = await showAppDialog<ComposerToolAction>(
     context: context,
-    blur: false,
     builder: (context) {
-      final colors = Theme.of(context).colorScheme;
-      return Dialog(
+      final colors = FluxTheme.of(context).colorScheme;
+      return FluxDialog(
         alignment: const Alignment(0, -.45),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         clipBehavior: Clip.antiAlias,
@@ -197,7 +197,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final theme = Theme.of(context);
+      final theme = FluxTheme.of(context);
       final colors = theme.colorScheme;
       final matches = _matches;
       return Focus(
@@ -214,7 +214,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: TextField(
+                      child: FluxTextField(
                         key: const ValueKey('composer-tools-search'),
                         controller: _search,
                         focusNode: _searchFocus,
@@ -222,7 +222,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                         textAlignVertical: TextAlignVertical.center,
                         textInputAction: TextInputAction.search,
                         onSubmitted: (_) => _choose(),
-                        decoration: InputDecoration(
+                        decoration: FluxInputDecoration(
                           hintText: S.current.composer_searchTools,
                           prefixIcon: AppIcon(
                             AppIcons.magnifier,
@@ -250,13 +250,13 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                       ),
                     ),
                     if (_search.text.isNotEmpty)
-                      IconButton(
-                        tooltip: S.current.common_reset,
-                        style: IconButton.styleFrom(
+                      FluxIconButton(
+                        label: S.current.common_reset,
+                        style: FluxButtonStyle.fixed(
                           minimumSize: const Size(32, 32),
                           maximumSize: const Size(32, 32),
                           padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          target: FluxDensity.compact,
                         ),
                         onPressed: () {
                           _search.clear();
@@ -272,13 +272,13 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
-                    IconButton(
-                      tooltip: S.current.common_cancel,
-                      style: IconButton.styleFrom(
+                    FluxIconButton(
+                      label: S.current.common_cancel,
+                      style: FluxButtonStyle.fixed(
                         minimumSize: const Size(34, 34),
                         maximumSize: const Size(34, 34),
                         padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        target: FluxDensity.compact,
                       ),
                       onPressed: () => Navigator.pop(context),
                       icon: AppIcon(
@@ -290,7 +290,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                   ],
                 ),
               ),
-              Divider(
+              FluxDivider(
                 height: 1,
                 thickness: 0.6,
                 color: colors.outlineVariant.withValues(alpha: 0.35),
@@ -323,22 +323,22 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                                   setState(() => _selected = index);
                                 }
                               },
-                              child: Material(
-                                color: Colors.transparent,
+                              child: FluxSurface(
+                                color: FluxSwatches.transparent,
                                 clipBehavior: Clip.antiAlias,
                                 shape: RoundedSuperellipseBorder(
                                   borderRadius: context.shapes.borderRadius(10),
                                 ),
-                                child: ListTile(
+                                child: FluxListRow(
                                   key: ObjectKey(action),
                                   dense: true,
-                                  visualDensity: VisualDensity.compact,
+                                  density: FluxDensity.compact,
                                   contentPadding: const EdgeInsets.symmetric(
                                     horizontal: 10,
                                   ),
                                   enabled: action.enabled,
                                   selected: selected,
-                                  selectedTileColor: colors.primaryContainer
+                                  selectedFill: colors.primaryContainer
                                       .withValues(alpha: .42),
                                   leading: IconTheme.merge(
                                     data: IconThemeData(
@@ -413,7 +413,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                 ),
               ),
               if (bounds.maxHeight > 220) ...[
-                Divider(
+                FluxDivider(
                   height: 1,
                   thickness: 0.6,
                   color: colors.outlineVariant.withValues(alpha: 0.35),
@@ -465,7 +465,7 @@ class _KeyHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     return Row(
       mainAxisSize: MainAxisSize.min,

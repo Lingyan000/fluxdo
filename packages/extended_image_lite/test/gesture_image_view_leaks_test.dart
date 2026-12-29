@@ -2,10 +2,30 @@ import 'dart:ui' as ui;
 
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 // workspace 统一提供 flutter_test。
 // ignore: depend_on_referenced_packages
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+
+const _surface = Color(0xfffafafa);
+
+Widget _host({required Widget home, GlobalKey<NavigatorState>? navigatorKey}) =>
+    WidgetsApp(
+      color: _surface,
+      navigatorKey: navigatorKey,
+      pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(
+        settings: settings,
+        pageBuilder: (context, _, _) => builder(context),
+      ),
+      home: home,
+    );
+
+Color _background(Offset offset, Size pageSize) =>
+    defaultSlidePageBackgroundHandler(
+      offset: offset,
+      pageSize: pageSize,
+      color: _surface,
+    );
 
 Future<ui.Image> _createSolidImage(
   WidgetTester tester,
@@ -88,7 +108,7 @@ void main() {
     addTearDown(controller.dispose);
     var heroBuilds = 0;
     await tester.pumpWidget(
-      MaterialApp(
+      _host(
         home: GestureImageView(
           controller: controller,
           image: _ControllableImageProvider(stream),
@@ -139,7 +159,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      MaterialApp(
+      _host(
         home: GestureImageView(
           image: mainProvider,
           placeholder: placeholderProvider,
@@ -160,7 +180,7 @@ void main() {
 
     // 切换为矢量 contentBuilder
     await tester.pumpWidget(
-      MaterialApp(
+      _host(
         home: GestureImageView(
           image: mainProvider,
           placeholder: placeholderProvider,
@@ -199,7 +219,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      MaterialApp(
+      _host(
         home: GestureImageView(
           image: mainProvider,
           placeholder: placeholderProvider,
@@ -259,7 +279,7 @@ void main() {
 
     var outerHeroBuilds = 0;
     Widget buildTree({required bool tickerEnabled}) {
-      return MaterialApp(
+      return _host(
         home: TickerMode(
           enabled: tickerEnabled,
           child: GestureImageView(
@@ -337,7 +357,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      MaterialApp(
+      _host(
         home: GestureImageView(
           image: mainProvider,
           controller: controller,
@@ -395,8 +415,9 @@ void main() {
       ImageGestureController? activeController, {
       ImageProvider? provider,
     }) {
-      return MaterialApp(
+      return _host(
         home: ExtendedImageSlidePage(
+          slidePageBackgroundHandler: _background,
           key: slideKey,
           slideType: SlideType.onlyImage,
           child: activeController == null
@@ -462,8 +483,9 @@ void main() {
     });
 
     Widget buildTree({required bool mountView, ImageProvider? provider}) {
-      return MaterialApp(
+      return _host(
         home: ExtendedImageSlidePage(
+          slidePageBackgroundHandler: _background,
           key: slideKey,
           slideType: SlideType.onlyImage,
           child: mountView
@@ -555,13 +577,14 @@ void main() {
     });
 
     await tester.pumpWidget(
-      MaterialApp(
+      _host(
         navigatorKey: navigatorKey,
         home: ValueListenableBuilder<bool>(
           valueListenable: showReusedOnHome,
           builder: (context, showReused, _) {
             if (!showReused) return const SizedBox.shrink();
             return ExtendedImageSlidePage(
+              slidePageBackgroundHandler: _background,
               slideType: SlideType.onlyImage,
               child: GestureImageView(
                 image: remountProvider,
@@ -582,6 +605,7 @@ void main() {
         transitionDuration: const Duration(milliseconds: 200),
         reverseTransitionDuration: const Duration(milliseconds: 200),
         pageBuilder: (_, _, _) => ExtendedImageSlidePage(
+          slidePageBackgroundHandler: _background,
           key: slideKey,
           slideType: SlideType.onlyImage,
           child: GestureImageView(

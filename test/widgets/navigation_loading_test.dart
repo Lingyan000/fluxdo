@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -50,7 +50,7 @@ class _Observer extends NavigatorObserver {
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (route is InteractionPageRoute) {
+    if (previousRoute != null && route is InteractionPageRoute) {
       final page = route.builder(navigator!.context);
       opened.add(page);
       // 只验证解析后的落点，不在本测试启动目标页的网络与平台服务。
@@ -97,9 +97,8 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorObservers: [observer],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: HomeWorkspaceScope(
               onShowFeed: () {},
@@ -108,8 +107,9 @@ void main() {
               child: Builder(
                 builder: (context) {
                   sourceContext = context;
-                  return Scaffold(
-                    body: TextButton(
+                  return FluxScaffold(
+                    body: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => open(context),
                       child: const Text('打开'),
                     ),
@@ -136,14 +136,14 @@ void main() {
       await tester.tap(find.text('打开'));
       await tester.pump();
       if (cached) {
-        expect(find.byType(LoadingSpinner), findsNothing);
+        expect(find.byType(FluxSpinner), findsNothing);
         expect(service.categoryCalls, 0);
       } else {
-        expect(find.byType(LoadingSpinner), findsOneWidget);
+        expect(find.byType(FluxSpinner), findsOneWidget);
         expect(selected, isNull);
         service.category.complete(category);
         await tester.pumpAndSettle();
-        expect(find.byType(LoadingSpinner), findsNothing);
+        expect(find.byType(FluxSpinner), findsNothing);
       }
       expect(selected, same(category));
       await tester.pumpWidget(const SizedBox.shrink());
@@ -163,7 +163,7 @@ void main() {
       );
       await tester.tap(find.text('打开'));
       await tester.pump();
-      expect(find.byType(LoadingSpinner), findsOneWidget);
+      expect(find.byType(FluxSpinner), findsOneWidget);
       if (cancel) {
         Navigator.of(sourceContext, rootNavigator: true).pop();
         await tester.pumpAndSettle();
@@ -171,7 +171,7 @@ void main() {
       const resolved = 'https://linux.do/uploads/default/original/document.pdf';
       service.upload.complete(resolved);
       await tester.pumpAndSettle();
-      expect(find.byType(LoadingSpinner), findsNothing);
+      expect(find.byType(FluxSpinner), findsNothing);
       expect(downloaded, cancel ? isNull : resolved);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -188,7 +188,7 @@ void main() {
       });
       await tester.tap(find.text('打开'));
       await tester.pump();
-      expect(find.byType(LoadingSpinner), findsOneWidget);
+      expect(find.byType(FluxSpinner), findsOneWidget);
       expect(observer.opened, isEmpty);
       if (outcome == 'cancel') {
         Navigator.of(sourceContext, rootNavigator: true).pop();
@@ -210,7 +210,7 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      expect(find.byType(LoadingSpinner), findsNothing);
+      expect(find.byType(FluxSpinner), findsNothing);
       if (outcome == 'success') {
         final page = observer.opened.single as TopicDetailPage;
         expect(page.topicId, 42);
@@ -238,14 +238,14 @@ void main() {
       });
       await tester.tap(find.text('打开'));
       await tester.pump();
-      expect(find.byType(LoadingSpinner), findsOneWidget);
+      expect(find.byType(FluxSpinner), findsOneWidget);
       if (fail) {
         pending.completeError(StateError('暂时离线'));
       } else {
         pending.complete(42);
       }
       await tester.pumpAndSettle();
-      expect(find.byType(LoadingSpinner), findsNothing);
+      expect(find.byType(FluxSpinner), findsNothing);
       expect(result, fail ? isNull : 42);
       expect(caught, fail ? isA<StateError>() : isNull);
       expect(Navigator.of(sourceContext).canPop(), isFalse);
@@ -268,14 +268,14 @@ void main() {
     final navigator = Navigator.of(sourceContext);
     navigator.push(
       InteractionPageRouteBuilder(
-        pageBuilder: (_, _, _) => const Scaffold(body: Text('新页面')),
+        pageBuilder: (_, _, _) => const FluxScaffold(body: Text('新页面')),
       ),
     );
     await tester.pump(const Duration(milliseconds: 400));
     pending.complete(42);
     await tester.pumpAndSettle();
     expect(find.text('新页面'), findsOneWidget);
-    expect(find.byType(LoadingSpinner, skipOffstage: false), findsNothing);
+    expect(find.byType(FluxSpinner, skipOffstage: false), findsNothing);
     expect(completed, isTrue);
     expect(result, isNull);
     expect(tester.takeException(), isNull);
@@ -294,7 +294,7 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     expect(caught, isA<StateError>());
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     expect(Navigator.of(sourceContext).canPop(), isFalse);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

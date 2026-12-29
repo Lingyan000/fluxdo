@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show RenderStateSlot;
 
@@ -131,7 +132,7 @@ class _PostLinksState extends State<PostLinks>
     final links = _internalLinks;
     if (links.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Container(
       margin: const EdgeInsets.only(top: 16),
@@ -148,9 +149,9 @@ class _PostLinksState extends State<PostLinks>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 可点击的标题栏
-          InkWell(
+          FluxPressable(
             onTap: () => _setView(expanded: !_expanded),
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: _expanded
                   ? BorderRadius.only(
                       topLeft: context.shapes.radius(12),
@@ -223,7 +224,7 @@ class _PostLinksState extends State<PostLinks>
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Divider(
+                      FluxDivider(
                         height: 1,
                         thickness: 0.5,
                         color: theme.colorScheme.outlineVariant.withValues(
@@ -234,9 +235,9 @@ class _PostLinksState extends State<PostLinks>
                         (link) => _buildLinkItem(link, theme),
                       ),
                       if (_canShowMore)
-                        InkWell(
+                        FluxPressable(
                           onTap: () => _setView(showAll: true),
-                          customBorder: RoundedSuperellipseBorder(
+                          shape: RoundedSuperellipseBorder(
                             borderRadius: BorderRadius.only(
                               bottomLeft: context.shapes.radius(12),
                               bottomRight: context.shapes.radius(12),
@@ -272,8 +273,8 @@ class _PostLinksState extends State<PostLinks>
     );
   }
 
-  Widget _buildLinkItem(LinkCount link, ThemeData theme) {
-    return InkWell(
+  Widget _buildLinkItem(LinkCount link, FluxThemeData theme) {
+    return FluxPressable(
       onTap: () => _onLinkTap(link),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

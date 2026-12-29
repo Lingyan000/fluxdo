@@ -5,7 +5,8 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -436,8 +437,8 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
     final tracker = _tracker;
     if (rect == null || tracker == null) return const SizedBox.shrink();
     final source = _scrubSource;
-    return Theme(
-      data: Theme.of(context),
+    return FluxTheme(
+      data: FluxTheme.of(context),
       child: TopicScrubIndicator(
         visibility: _scrubFade,
         thumbTravel: _thumbMotion.travel,
@@ -724,7 +725,7 @@ class _SwipePreviewOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final meta = progressGestureActionMeta(context, action);
     final progress = (-delta.dy / triggerDistance).clamp(0.0, 1.0);
     final dy =
@@ -743,7 +744,7 @@ class _SwipePreviewOverlay extends StatelessWidget {
         : theme.colorScheme.onSurface;
     final shadow = triggerable
         ? theme.colorScheme.primary.withValues(alpha: 0.4)
-        : Colors.black.withValues(alpha: 0.12);
+        : FluxSwatches.black.withValues(alpha: 0.12);
 
     final screenSize = MediaQuery.sizeOf(context);
     final clampedX = pillCenter.dx.clamp(60.0, screenSize.width - 60.0);
@@ -761,7 +762,7 @@ class _SwipePreviewOverlay extends StatelessWidget {
                 duration: const Duration(milliseconds: 140),
                 curve: Curves.easeOutBack,
                 scale: triggerable ? 1.04 : 1.0,
-                child: Material(
+                child: FluxSurface(
                   color: bgColor,
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(20),

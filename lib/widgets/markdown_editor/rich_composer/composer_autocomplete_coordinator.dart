@@ -13,12 +13,13 @@ import 'dart:math' show max, min;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
-    show UiEmphasisContext, UiShapesContext;
+    show UiShapesContext;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show MentionRun;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../constants.dart';
 import '../../../l10n/s.dart';
@@ -245,13 +246,13 @@ class ComposerFloatingPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Container(
       decoration: ShapeDecoration(
         color: scheme.surfaceContainerLow,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.18),
+            color: FluxSwatches.black.withValues(alpha: 0.18),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
@@ -263,8 +264,8 @@ class ComposerFloatingPanel extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       // Material 祖先确保 OverlayEntry 内 InkWell/TextField 拥有有效绘制表面。
-      child: Material(
-        type: MaterialType.transparency,
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: child,
@@ -1324,7 +1325,7 @@ class _MentionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final mentionName = item.mentionName;
     final displayName = item.displayName;
     final showName = displayName.isNotEmpty && displayName != mentionName;
@@ -1333,16 +1334,16 @@ class _MentionRow extends StatelessWidget {
         : null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -1356,7 +1357,7 @@ class _MentionRow extends StatelessWidget {
                     fallbackText: mentionName,
                   )
                 else
-                  CircleAvatar(
+                  FluxAvatar(
                     radius: 12,
                     backgroundColor: item.isGroup
                         ? scheme.secondaryContainer
@@ -1445,19 +1446,19 @@ class _EmojiCandidateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -1515,19 +1516,19 @@ class _EmojiMoreRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(

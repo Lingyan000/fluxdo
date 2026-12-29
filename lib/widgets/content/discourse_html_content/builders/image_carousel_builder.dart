@@ -2,11 +2,11 @@ import 'dart:async' show unawaited;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ContentTapTarget, RenderStateSlot;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/image_decode_spec_memo.dart';
@@ -32,7 +32,7 @@ int? _galleryIndex(GalleryInfo gallery, GridImageData image) =>
 Widget buildImageCarousel({
   required BuildContext context,
   String? nodeId,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required List<GridImageData> images,
   required GalleryInfo galleryInfo,
   Widget? Function(BuildContext context, int index)? linkedImageBuilder,
@@ -53,7 +53,7 @@ Widget buildImageCarousel({
 /// 参考 Discourse image-carousel.gjs 实现
 class _ImageCarousel extends StatefulWidget {
   final String? nodeId;
-  final ThemeData theme;
+  final FluxThemeData theme;
   final List<GridImageData> images;
   final GalleryInfo galleryInfo;
   final Widget? Function(BuildContext context, int index)? linkedImageBuilder;
@@ -415,7 +415,7 @@ class _CarouselSlide extends StatefulWidget {
   final GridImageData imageData;
   final GalleryInfo galleryInfo;
   final double carouselHeight;
-  final ThemeData theme;
+  final FluxThemeData theme;
   final Widget? Function(BuildContext context, int index)? linkedImageBuilder;
   final void Function(
     BuildContext context,
@@ -468,7 +468,7 @@ class _CarouselSlideState extends State<_CarouselSlide>
     final url = widget.resolvedUrl;
     if (url == null) {
       // URL 还在解析中
-      return const Center(child: LoadingSpinner(size: 24));
+      return const Center(child: FluxSpinner(size: 24));
     }
 
     final globalIndex =
@@ -539,15 +539,15 @@ class _CarouselSlideState extends State<_CarouselSlide>
       loadingBuilder: (context, child, loadingProgress) {
         if (loadingProgress == null) return child;
         final total = loadingProgress.expectedTotalBytes;
-        // 无总长 = 不定态用 LoadingSpinner;有进度走 wavy 圆环
+        // 无总长 = 不定态用 FluxSpinner;有进度走 wavy 圆环
         return Center(
           child: total != null
-              ? M3eCircularProgress(
+              ? FluxCircularProgress(
                   value: loadingProgress.cumulativeBytesLoaded / total,
                   size: 24,
                   strokeWidth: 2,
                 )
-              : const LoadingSpinner(size: 24),
+              : const FluxSpinner(size: 24),
         );
       },
       errorBuilder: (context, error, stackTrace) {
@@ -571,7 +571,7 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return ContentTapTarget(
       onTap: onTap,
       child: AnimatedOpacity(
@@ -584,7 +584,7 @@ class _NavButton extends StatelessWidget {
             color: theme.colorScheme.surface.withValues(alpha: 0.8),
             shadows: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.1),
+                color: FluxSwatches.black.withValues(alpha: 0.1),
                 blurRadius: 4,
               ),
             ],
@@ -612,7 +612,7 @@ class _DotsIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: List.generate(count, (index) {

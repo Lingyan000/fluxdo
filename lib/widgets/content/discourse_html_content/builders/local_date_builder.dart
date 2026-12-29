@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ContentTapTarget;
-import 'package:material_ui/material_ui.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:intl/intl.dart';
 import 'package:app_icons/app_icons.dart';
@@ -18,7 +19,7 @@ import '../../../../utils/time_utils.dart';
 /// 返回 null 时(date 缺失/解析失败)由调用方兜底。
 Widget? buildLocalDateChip({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   required double baseFontSize,
 }) {
@@ -163,7 +164,7 @@ class _LocalDateChipState extends State<_LocalDateChip> {
       _scheduleCountdownTick();
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final past = _isPast;
     final color = past ? theme.colorScheme.outline : theme.colorScheme.primary;
     final fontSize = widget.baseFontSize;
@@ -199,7 +200,7 @@ class _LocalDateChipState extends State<_LocalDateChip> {
   }
 
   void _showTimezonePopover(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     showPopover(
       context: context,
       bodyBuilder: (ctx) => _LocalDatePopover(opts: widget.opts),
@@ -209,11 +210,11 @@ class _LocalDateChipState extends State<_LocalDateChip> {
         arrowHeight: 8,
         arrowWidth: 12,
         backgroundColor: theme.colorScheme.surfaceContainerHigh,
-        barrierColor: Colors.transparent,
+        barrierColor: FluxSwatches.transparent,
         radius: 8,
         shadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.15),
+            color: FluxSwatches.black.withValues(alpha: 0.15),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
@@ -230,7 +231,7 @@ class _LocalDatePopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final chinese = _isChineseLocale(context);
     final entries = _buildTimezoneEntries(chinese: chinese);
     final screenWidth = MediaQuery.of(context).size.width;
@@ -247,7 +248,7 @@ class _LocalDatePopover extends StatelessWidget {
               for (int i = 0; i < entries.length; i++) ...[
                 _buildRow(theme, entries[i]),
                 if (i != entries.length - 1)
-                  Divider(
+                  FluxDivider(
                     height: 10,
                     thickness: 0.5,
                     color: theme.colorScheme.outlineVariant.withValues(
@@ -262,7 +263,7 @@ class _LocalDatePopover extends StatelessWidget {
     );
   }
 
-  Widget _buildRow(ThemeData theme, _TimezoneEntry entry) {
+  Widget _buildRow(FluxThemeData theme, _TimezoneEntry entry) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: ShapeDecoration(

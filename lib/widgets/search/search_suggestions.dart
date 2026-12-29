@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/search_result.dart';
@@ -97,7 +98,7 @@ class SearchSuggestionsList extends ConsumerWidget {
             leading: AppIcon(
               AppIcons.magnifier,
               size: 20,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
             ),
             title: Text(context.l10n.search_forTopics(term)),
             onTap: onSearch,
@@ -194,7 +195,7 @@ class SearchSuggestionsList extends ConsumerWidget {
           height: SearchUserSuggestion.diameter,
           decoration: ShapeDecoration(
             shape: context.shapes.circle(),
-            color: Theme.of(context).colorScheme.primaryContainer
+            color: FluxTheme.of(context).colorScheme.primaryContainer
                 .withValues(alpha: 0.55),
           ),
           child: AppIcon(
@@ -233,7 +234,7 @@ class SearchUserSuggestion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final display = name?.trim();
     final hasName =
         display != null && display.isNotEmpty && display != username;

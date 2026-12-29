@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble, SemanticsRole;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -42,7 +43,7 @@ Future<T?> showComposerAnchoredPanel<T>({
     reduceMotion:
         (MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.reduceMotionOf(context)),
-    barrierLabel: MaterialLocalizations.of(context).menuDismissLabel,
+    barrierLabel: ControlLocalizations.of(context).menuDismissLabel,
   );
   final value = await navigator.push<T>(route);
   // Keep the originating control pressed until the panel has folded back.
@@ -128,7 +129,7 @@ class _ComposerPanelRoute<T> extends PopupRoute<T> with InterruptibleRoute<T> {
             atPointer: atPointer,
             animation: animation,
             reduceMotion: reduceMotion,
-            child: Scrollbar(
+            child: FluxScrollbar(
               controller: _scroll,
               thumbVisibility: true,
               child: SingleChildScrollView(

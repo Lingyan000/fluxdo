@@ -1,7 +1,8 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
@@ -105,17 +106,18 @@ class _RateLimitPageState extends ConsumerState<_RateLimitPage> {
     final l10n = context.l10n;
     final ok = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(l10n.networkSettings_rateLimitReset),
         content: Text(_summary(l10n, _Preset.balanced.limits!)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+            child: Text(ControlLocalizations.of(ctx).cancelButtonLabel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
+            child: Text(ControlLocalizations.of(ctx).okButtonLabel),
           ),
         ],
       ),
@@ -123,9 +125,9 @@ class _RateLimitPageState extends ConsumerState<_RateLimitPage> {
     if (ok != true || !mounted) return;
     await _select(_Preset.balanced);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.networkSettings_rateLimitResetDone)),
-    );
+    FluxMessenger.of(
+      context,
+    ).show(FluxMessage(content: Text(l10n.networkSettings_rateLimitResetDone)));
   }
 
   @override
@@ -147,6 +149,8 @@ class _RateLimitPageState extends ConsumerState<_RateLimitPage> {
         SettingsGroup(
           title: '',
           icon: AppIcons.speed,
+          wrapInCard: false,
+          footnote: _summary(l10n, limits),
           items: [
             CustomModel(
               id: 'rateLimitPreset',
@@ -155,8 +159,7 @@ class _RateLimitPageState extends ConsumerState<_RateLimitPage> {
               builder: (context, ref) => RadioGroup<_Preset>(
                 groupValue: _selected,
                 onChanged: _select,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                child: FluxListGroup(
                   children: [
                     for (final preset in _Preset.values)
                       SettingsRadioTile(
@@ -164,10 +167,6 @@ class _RateLimitPageState extends ConsumerState<_RateLimitPage> {
                         description: preset.description(l10n),
                         value: preset,
                       ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                      child: SettingsNote(_summary(l10n, limits)),
-                    ),
                   ],
                 ),
               ),

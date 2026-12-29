@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../constants.dart';
@@ -271,7 +272,7 @@ class _ShareImageWidgetState extends State<ShareImageWidget> {
           ],
         );
       case ShareImageLayout.ticket:
-        final ink = c.dark ? c.paper : Colors.white;
+        final ink = c.dark ? c.paper : FluxSwatches.white;
         return ColoredBox(
           color: c.accent,
           child: CustomPaint(
@@ -613,7 +614,7 @@ class _ShareImageWidgetState extends State<ShareImageWidget> {
                   const SizedBox(width: 12),
                   SizedBox(
                     height: 33,
-                    child: VerticalDivider(width: 1, color: c.hairline),
+                    child: FluxDivider.vertical(width: 1, color: c.hairline),
                   ),
                   const SizedBox(width: 12),
                   Expanded(child: _author(post, showFloor: false)),
@@ -780,7 +781,7 @@ class _ShareImageWidgetState extends State<ShareImageWidget> {
                   data: url,
                   size: size,
                   padding: EdgeInsets.all(size / 8),
-                  backgroundColor: Colors.white,
+                  backgroundColor: FluxSwatches.white,
                 ),
               ),
             ],

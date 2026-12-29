@@ -1,22 +1,12 @@
 import 'dart:async';
 
-import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:flutter/rendering.dart'
-    show RenderAbstractViewport, ScrollCacheExtent;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
-import '../../l10n/s.dart';
-import '../../providers/settings_list_style_provider.dart';
 import '../../settings/settings_model.dart';
 import '../../settings/settings_renderer.dart';
-import 'settings_detail_guard.dart';
-import 'settings_list_style.dart';
 import 'settings_presentation.dart';
-import 'settings_search_navigation.dart';
 import 'settings_section_header.dart';
 
 /// 通用数据驱动设置页
@@ -39,6 +29,9 @@ class SettingsGroupPage extends ConsumerStatefulWidget {
   /// 嵌入已有表单外壳，沿用分组、搜索定位和设置项渲染。
   final bool embedded;
 
+  /// 嵌入分页时由外层传入顶栏实测高度，只作为列表开头的留白。
+  final double topInset;
+
   /// 搜索可直达某个子页，侧栏分类名无法完整表达当前位置。
   final bool isSubpage;
 
@@ -50,8 +43,13 @@ class SettingsGroupPage extends ConsumerStatefulWidget {
     this.actions,
     this.maxContentWidth,
     this.embedded = false,
+    this.topInset = 0,
     this.isSubpage = false,
   });
+
+  /// 内嵌组合项沿用所在分组的外框，也可以在独立表单中自行提供外框。
+  static SettingsGroupPage? maybeOf(BuildContext context) =>
+      context.findAncestorWidgetOfExactType<SettingsGroupPage>();
 
   @override
   ConsumerState<SettingsGroupPage> createState() => _SettingsGroupPageState();
@@ -60,53 +58,7 @@ class SettingsGroupPage extends ConsumerStatefulWidget {
 class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
   final Map<String, GlobalKey> _itemKeys = {};
   String? _highlightedId;
-  bool _restoringPosition = false;
   Timer? _highlightTimer;
-
-  /// 切换说明会改变上方各行的高度。按首个可见设置项的位置恢复视口，
-  /// 不用固定的行高估算，也不影响搜索定位。
-  void _preservePosition() {
-    if (!mounted || _restoringPosition) return;
-    for (final key in _itemKeys.values) {
-      final box = key.currentContext?.findRenderObject();
-      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
-      final viewport = RenderAbstractViewport.maybeOf(box);
-      if (viewport == null) continue;
-      final position = Scrollable.of(key.currentContext!).position;
-      if (!position.hasContentDimensions || position.pixels <= 0) return;
-      final top = viewport.getOffsetToReveal(box, 0).offset - position.pixels;
-      if (top < 0 || top >= position.viewportDimension) continue;
-      _restoringPosition = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() => _restoringPosition = false);
-        final current = key.currentContext?.findRenderObject();
-        if (current is! RenderBox || !current.attached || !current.hasSize) {
-          return;
-        }
-        final view = RenderAbstractViewport.maybeOf(current);
-        if (view == null) return;
-        final scroll = Scrollable.of(key.currentContext!).position;
-        final target = view.getOffsetToReveal(current, 0).offset - top;
-        scroll.jumpTo(
-          target.clamp(scroll.minScrollExtent, scroll.maxScrollExtent),
-        );
-      });
-      return;
-    }
-  }
-
-  Future<void> _search(List<SettingsModel> items) async {
-    final id = await SettingsPresentation.showPanel<String>(
-      context: context,
-      title: widget.title,
-      builder: (_) => _SearchSettings(items: items),
-    );
-    if (id == null || !mounted) return;
-    _highlightTimer?.cancel();
-    setState(() => _highlightedId = id);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlight());
-  }
 
   @override
   void initState() {
@@ -119,15 +71,7 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
 
   void _scrollToHighlight() {
     if (!mounted) return;
-    final key = _itemKeys[_highlightedId];
-    if (key?.currentContext != null) {
-      Scrollable.ensureVisible(
-        key!.currentContext!,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-        alignment: 0.3,
-      );
-    }
+    SettingsPresentation.revealItem(_itemKeys[_highlightedId]?.currentContext);
     // 2 秒后清除高亮
     _highlightTimer?.cancel();
     _highlightTimer = Timer(const Duration(seconds: 2), () {
@@ -144,53 +88,48 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
   @override
   Widget build(BuildContext context) {
     final groups = widget.groupsBuilder(context);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
+    final defaultWidth = SettingsPresentation.defaultContentWidthOf(context);
+    final desktop = defaultWidth != null;
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
     final visible = [
       for (final group in groups)
         (group, group.items.where((item) => item.isVisible(ref)).toList()),
     ];
-    final items = [for (final (_, rows) in visible) ...rows];
-    final hasDescriptions = items.any((item) => item.subtitle != null);
-    final detailed = hasDescriptions && ref.watch(settingsDescriptionsProvider);
-    if (hasDescriptions) {
-      ref.listen(settingsDescriptionsProvider, (_, _) => _preservePosition());
-    }
-    final listView = ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      // 搜索跳转定位依赖 GlobalKey.currentContext,而懒加载列表不会为视口外
-      // 的条目挂载 Element,ensureVisible 拿不到 context 会静默失败。带
-      // highlightId 进来时强制全量布局(设置页条目有限,代价可控)保证可达。
-      scrollCacheExtent:
-          widget.highlightId != null ||
-              _highlightedId != null ||
-              _restoringPosition
-          ? const ScrollCacheExtent.pixels(double.maxFinite)
-          : null,
-      children: [
-        for (final (group, rows) in visible)
-          if (rows.isNotEmpty) ...[
-            if (group.title.isNotEmpty) ...[
-              SettingsSectionHeader(
-                title: group.title,
-                icon: group.icon,
-                trailing: group.trailing,
-                fontWeight: FontWeight.w600,
-              ),
-              const SizedBox(height: 8),
-            ],
-            _buildGroupItems(theme, group, rows),
-            const SizedBox(height: 18),
+    final children = <Widget>[
+      for (final (group, rows) in visible)
+        if (rows.isNotEmpty) ...[
+          if (_hasHeading(group, rows)) ...[
+            SettingsSectionHeader(
+              title: group.title,
+              trailing: group.trailing,
+              wrapActions: true,
+            ),
+            if (group.trailing == null) const SizedBox(height: 8),
           ],
-      ],
-    );
+          _buildGroupItems(theme, group, rows, desktop: desktop),
+          if (group.footnote case final note? when note.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SettingsSectionNote(note),
+          ],
+          SizedBox(height: gap),
+        ],
+    ];
+    Widget content(double topInset) {
+      final listView = ListView(
+        padding: EdgeInsets.fromLTRB(inset, 12 + topInset, inset, 12),
+        // 搜索跳转定位依赖 GlobalKey.currentContext,而懒加载列表不会为视口外
+        // 的条目挂载 Element,ensureVisible 拿不到 context 会静默失败。带
+        // highlightId 进来时强制全量布局(设置页条目有限,代价可控)保证可达。
+        scrollCacheExtent: _highlightedId != null
+            ? const ScrollCacheExtent.pixels(double.maxFinite)
+            : null,
+        children: children,
+      );
 
-    final surface = SettingsPresentation.of(context);
-    final maxWidth =
-        widget.maxContentWidth ??
-        (surface.preciseInput ? SettingsPresentation.maxContentWidth : null);
-    final body = SettingsListScope(
-      showDescriptions: detailed,
-      child: maxWidth == null
+      final maxWidth = widget.maxContentWidth ?? defaultWidth;
+      final body = maxWidth == null
           ? listView
           : Align(
               alignment: Alignment.topCenter,
@@ -198,155 +137,79 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
                 constraints: BoxConstraints(maxWidth: maxWidth),
                 child: listView,
               ),
-            ),
-    );
-    final content = surface.preciseInput
-        ? FluxTheme(
-            data: FluxThemeBridge.of(context)
-                .copyWith(density: FluxDensity.compact),
-            child: body,
-          )
-        : body;
-    if (widget.embedded) return content;
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: widget.title,
-        isSubpage: widget.isSubpage,
-        actions: [
-          ...?widget.actions,
-          if (items.length > 1 &&
-              SettingsDetailScope.maybeOf(context)?.hasSidebarSearch != true)
-            IconButton(
-              tooltip: MaterialLocalizations.of(context).searchFieldLabel,
-              onPressed: () => _search(items),
-              icon: AppIcon(AppIcons.magnifier),
-            ),
-          if (hasDescriptions) const SettingsListStyleButton(),
-        ],
-      ),
-      body: content,
+            );
+      return SettingsPresentation.withDensity(context, body);
+    }
+
+    if (widget.embedded) return content(widget.topInset);
+    return SettingsScaffold(
+      title: widget.title,
+      maxContentWidth: widget.maxContentWidth,
+      isSubpage: widget.isSubpage,
+      actions: widget.actions ?? const [],
+      scrollBody: content,
     );
   }
 
+  bool _hasHeading(SettingsGroup group, List<SettingsModel> rows) {
+    if (group.trailing != null) return true;
+    if (group.title.isEmpty || group.title == widget.title) return false;
+    if (rows.length != 1) return true;
+    final row = rows.single;
+    final item = row is PlatformConditionalModel ? row.inner : row;
+    // 自定义项的搜索名称不一定呈现在页面上，不能用它推断标题重复。
+    return item is CustomModel || item.title != group.title;
+  }
+
   Widget _buildGroupItems(
-    ThemeData theme,
+    FluxThemeData theme,
     SettingsGroup group,
-    List<SettingsModel> effectiveItems,
-  ) {
+    List<SettingsModel> effectiveItems, {
+    required bool desktop,
+  }) {
     if (!group.wrapInCard) {
-      return Column(
+      final rows = [for (final item in effectiveItems) _buildItem(theme, item)];
+      final columnWidth = group.desktopColumnMinWidth;
+      final column = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (int i = 0; i < effectiveItems.length; i++) ...[
-            if (i > 0) const SizedBox(height: 12),
-            _buildItem(theme, effectiveItems[i]),
-          ],
-        ],
+        spacing: 12,
+        children: rows,
+      );
+      if (!desktop || columnWidth == null || rows.length < 2) return column;
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          const gap = 16.0;
+          final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+          final width =
+              (constraints.maxWidth - gap * (rows.length - 1)) / rows.length;
+          if (width < columnWidth || width < columnWidth * scale) return column;
+          return Row(
+            spacing: gap,
+            children: [for (final row in rows) Expanded(child: row)],
+          );
+        },
       );
     }
 
-    return SegmentedCardGroup(
-      gap: 2,
+    return FluxListGroup(
+      gap: desktop ? 2 : FluxListGroup.defaultGap,
       children: [for (final item in effectiveItems) _buildItem(theme, item)],
     );
   }
 
-  Widget _buildItem(ThemeData theme, SettingsModel item) {
+  Widget _buildItem(FluxThemeData theme, SettingsModel item) {
     final model = item is PlatformConditionalModel ? item.inner : item;
     final key = _itemKeys.putIfAbsent(model.id, () => GlobalKey());
     final isHighlighted = _highlightedId == model.id;
 
     // 高亮底色与 ListTile 的 ink 由同一层 Material 绘制，避免底色遮住水波。
-    return Material(
+    return FluxSurface(
       key: key,
       animationDuration: const Duration(milliseconds: 500),
       color: isHighlighted
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
-          : Colors.transparent,
+          : FluxSwatches.transparent,
       child: SettingsRenderer(model: model, visibilityChecked: true),
-    );
-  }
-}
-
-/// 复用设置定义的匹配逻辑，说明收起时也能搜到正文中的关键词。
-class _SearchSettings extends StatefulWidget {
-  const _SearchSettings({required this.items});
-  final List<SettingsModel> items;
-
-  @override
-  State<_SearchSettings> createState() => _SearchSettingsState();
-}
-
-class _SearchSettingsState extends State<_SearchSettings> {
-  final _search = SettingsSearchNavigation();
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final query = _search.query;
-    final results = widget.items.where((m) => m.matchesQuery(query)).toList();
-    void select(SettingsModel item) => Navigator.of(context).pop(item.id);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        InputFieldShell(
-          radius: 16,
-          child: _search.field(
-            results: results,
-            onSelect: select,
-            builder: (submit) => TextField(
-              controller: _search.controller,
-              focusNode: _search.focusNode,
-              autofocus: true,
-              onChanged: (_) => setState(_search.reset),
-              onSubmitted: submit,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: context.l10n.settings_searchHint,
-                prefixIcon: AppIcon(AppIcons.magnifier),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (results.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(context.l10n.settings_searchEmpty),
-          )
-        else
-          Flexible(
-            child: _search.list(
-              shrinkWrap: true,
-              count: results.length,
-              itemBuilder: (index, selected) {
-                final item = results[index];
-                final colors = Theme.of(context).colorScheme;
-                return ListTile(
-                  selected: selected,
-                  selectedColor: colors.onSecondaryContainer,
-                  selectedTileColor: colors.secondaryContainer,
-                  title: Text(item.title),
-                  subtitle: item.subtitle == null
-                      ? null
-                      : Text(
-                          item.subtitle!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  trailing: AppIcon(AppIcons.chevronRight),
-                  onTap: () => select(item),
-                );
-              },
-            ),
-          ),
-      ],
     );
   }
 }

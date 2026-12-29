@@ -1,4 +1,6 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:async';
 import 'dart:collection' show UnmodifiableListView;
@@ -6,7 +8,6 @@ import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
@@ -473,7 +474,6 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final action = await showAdaptiveMenu<String>(
       context: context,
       globalPosition: position,
-      blur: false,
       items: [
         AdaptiveMenuItem(
           value: 'duplicate',
@@ -1182,15 +1182,16 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   Future<void> _closeAllPages() async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(ctx.l10n.webview_closeAll),
         content: Text(ctx.l10n.webview_closeAllConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(ctx.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(ctx.l10n.webview_closeAll),
           ),
@@ -1482,7 +1483,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     // 网页声明的底色 → 截图取色 → 浏览器画布色 → 主题色。
     final declared = _pageSafeArea?.background;
     final fallback =
-        _pageSafeArea?.canvas ?? Theme.of(context).colorScheme.surface;
+        _pageSafeArea?.canvas ?? FluxTheme.of(context).colorScheme.surface;
     final letterboxTop =
         declared ??
         AdaptiveSurfaceColors.resolve(
@@ -1570,7 +1571,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             key: _pageStackKey,
             fit: StackFit.expand,
             children: [
-              Scaffold(
+              FluxScaffold(
                 // 地址编辑器独立避让键盘，后方的起始页和原生网页保持原有尺寸。
                 resizeToAvoidBottomInset: _desktop || !_addressEditing,
                 appBar: _desktop
@@ -1776,7 +1777,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                                         const SizedBox(
                                                           height: 12,
                                                         ),
-                                                        FilledButton(
+                                                        FluxButton(
                                                           onPressed:
                                                               _retryWebViewInit,
                                                           child: Text(
@@ -1823,7 +1824,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                             }
                                           },
                                           child: ColoredBox(
-                                            color: Theme.of(context)
+                                            color: FluxTheme.of(context)
                                                 .colorScheme
                                                 .surface,
                                             child: Image.memory(
@@ -1886,7 +1887,6 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                     previewKeyBuilder: (tab) =>
                         _previewKeys.putIfAbsent(tab, GlobalKey.new),
                     hiddenPreview: flyPreview ? _overviewSession : null,
-                    blurEnabled: false,
                     onDragStart: _startOverviewDrag,
                     onDragUpdate: _updateOverviewDrag,
                     onDragEnd: _endOverviewDrag,
@@ -2713,9 +2713,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _navigateToUrl(BrowserSearchEngine.bing.search(query).toString());
   }
 
-  Widget _buildSearchFallback() => Material(
+  Widget _buildSearchFallback() => FluxSurface(
     key: const ValueKey('browser-slow-search'),
-    color: Theme.of(context).colorScheme.surfaceContainerLow,
+    color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
     child: Align(
       heightFactor: 1,
       child: ConstrainedBox(
@@ -2726,14 +2726,15 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             builder: (context, constraints) {
               final message = Text(
                 context.l10n.webview_googleSlow,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: FluxTheme.of(context).textTheme.bodySmall,
               );
-              final action = TextButton(
+              final action = FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _searchWithBingOnce,
                 child: Text(context.l10n.webview_tryBing),
               );
-              final dismiss = IconButton(
-                tooltip: context.l10n.common_close,
+              final dismiss = FluxIconButton(
+                label: context.l10n.common_close,
                 onPressed: () => setState(() => _suggestAlternative = false),
                 icon: AppIcon(AppIcons.close, size: 18),
               );
@@ -2770,7 +2771,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final l10n = context.l10n;
     return ColoredBox(
       key: const ValueKey('browser-load-error'),
-      color: Theme.of(context).colorScheme.surface,
+      color: FluxTheme.of(context).colorScheme.surface,
       child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
@@ -2782,20 +2783,20 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                 AppIcon(
                   AppIcons.wifiOff,
                   size: 48,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: 20),
                 Text(
                   alternative
                       ? l10n.webview_searchFailed
                       : l10n.webview_loadFailed,
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: FluxTheme.of(context).textTheme.titleLarge,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
                 Text(
                   alternative ? _googleQuery! : browserDisplayHost(_currentUrl),
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  style: FluxTheme.of(context).textTheme.bodyMedium,
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -2814,25 +2815,27 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                   runSpacing: 8,
                   children: [
                     if (alternative) ...[
-                      FilledButton.icon(
+                      FluxButton(
                         onPressed: _searchWithBingOnce,
                         icon: AppIcon(AppIcons.magnifier),
-                        label: Text(l10n.webview_tryBing),
+                        child: Text(l10n.webview_tryBing),
                       ),
-                      OutlinedButton.icon(
+                      FluxButton(
+                        variant: FluxButtonVariant.outlined,
                         onPressed: _reloadOrStop,
                         icon: AppIcon(AppIcons.reload),
-                        label: Text(l10n.common_retry),
+                        child: Text(l10n.common_retry),
                       ),
                     ] else
-                      FilledButton.icon(
+                      FluxButton(
                         onPressed: _reloadOrStop,
                         icon: AppIcon(AppIcons.reload),
-                        label: Text(l10n.common_retry),
+                        child: Text(l10n.common_retry),
                       ),
                   ],
                 ),
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: _beginAddressEditing,
                   child: Text(context.l10n.webview_editAddress),
                 ),
@@ -2887,18 +2890,18 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     });
   }
 
-  Widget _buildFindBar() => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerLow,
+  Widget _buildFindBar() => FluxSurface(
+    color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
     child: Padding(
       padding: const EdgeInsets.only(left: 16),
       child: Row(
         children: [
           Expanded(
-            child: TextField(
+            child: FluxTextField(
               key: const ValueKey('browser-find-input'),
               controller: _findText,
               focusNode: _findFocus,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: context.l10n.webview_findInPage,
               ).withoutBorder(),
               onChanged: _findChanged,
@@ -2913,22 +2916,22 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             '${_matchCount == 0 ? 0 : _matchIndex + 1}/$_matchCount',
             semanticsLabel: context.l10n.webview_findMatches(_matchCount),
           ),
-          IconButton(
-            tooltip: context.l10n.webview_previousMatch,
+          FluxIconButton(
+            label: context.l10n.webview_previousMatch,
             onPressed: _matchCount == 0
                 ? null
                 : () => _findController.findNext(forward: false),
             icon: AppIcon(AppIcons.chevronUp),
           ),
-          IconButton(
-            tooltip: context.l10n.webview_nextMatch,
+          FluxIconButton(
+            label: context.l10n.webview_nextMatch,
             onPressed: _matchCount == 0
                 ? null
                 : () => _findController.findNext(),
             icon: AppIcon(AppIcons.chevronDown),
           ),
-          IconButton(
-            tooltip: context.l10n.common_close,
+          FluxIconButton(
+            label: context.l10n.common_close,
             onPressed: _endFind,
             icon: AppIcon(AppIcons.close),
           ),

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -30,7 +31,7 @@ class EditsIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final base = theme.colorScheme.onSurfaceVariant;
     final color = base.withValues(alpha: 0.8);
     final disabledColor = base.withValues(alpha: 0.35);
@@ -67,9 +68,8 @@ class EditsIndicator extends StatelessWidget {
     );
 
     final tappable = enabled
-        ? InkResponse(
-            radius: 14,
-            customBorder: RoundedSuperellipseBorder(
+        ? FluxPressable(
+            shape: RoundedSuperellipseBorder(
               borderRadius: BorderRadius.all(context.shapes.radius(9999)),
             ),
             onTap: () {
@@ -89,7 +89,7 @@ class EditsIndicator extends StatelessWidget {
             child: content,
           );
 
-    return Tooltip(message: tooltip, preferBelow: false, child: tappable);
+    return FluxTooltip(message: tooltip, preferBelow: false, child: tappable);
   }
 
   String _buildTooltip(BuildContext context, {required bool enabled}) {

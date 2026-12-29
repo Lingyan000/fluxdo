@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter/services.dart';
 
@@ -61,7 +62,8 @@ class _TwoFactorDialogState extends State<_TwoFactorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FluxAlertDialog(
+      scrollable: true,
       title: const Text('二步验证'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -69,10 +71,10 @@ class _TwoFactorDialogState extends State<_TwoFactorDialog> {
         children: [
           Text(
             widget.hint ?? '请输入身份验证器 App 显示的 6 位验证码',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: FluxTheme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
-          TextField(
+          FluxTextField(
             controller: _controller,
             focusNode: _focusNode,
             keyboardType: TextInputType.number,
@@ -87,7 +89,7 @@ class _TwoFactorDialogState extends State<_TwoFactorDialog> {
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
             ],
-            decoration: const InputDecoration(hintText: '000000'),
+            decoration: const FluxInputDecoration(hintText: '000000'),
             onChanged: (v) {
               if (v.length == 6) _submit();
             },
@@ -97,7 +99,8 @@ class _TwoFactorDialogState extends State<_TwoFactorDialog> {
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () {
                   Navigator.of(context).pop();
                   widget.onUseBackupCode!();
@@ -109,7 +112,8 @@ class _TwoFactorDialogState extends State<_TwoFactorDialog> {
         ],
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
@@ -117,7 +121,7 @@ class _TwoFactorDialogState extends State<_TwoFactorDialog> {
           valueListenable: _controller,
           builder: (_, value, _) {
             final enabled = value.text.trim().length == 6;
-            return FilledButton(
+            return FluxButton(
               onPressed: enabled ? _submit : null,
               child: const Text('验证'),
             );

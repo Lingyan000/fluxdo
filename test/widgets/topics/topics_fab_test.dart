@@ -1,10 +1,11 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart' show M3eFabMenuButton;
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/shortcut_binding.dart';
 import 'package:fluxdo/providers/shortcut_provider.dart';
@@ -24,8 +25,17 @@ import '../../helpers/app_icon_finder.dart';
 void main() {
   final trigger = find.byKey(const ValueKey('topics-create-menu'));
   final refresh = find.byKey(const ValueKey('topics-refresh'));
-  final items = find.byType(FilledButton);
-  late int refreshCount;
+  final panel = find.byType(FluxMenuPanel);
+  final layers = find.descendant(
+    of: panel,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is FluxSurface && widget.kind == FluxSurfaceKind.panel,
+    ),
+  );
+  final items = find.descendant(
+    of: find.byType(FluxFabMenuItems),
+    matching: find.byWidgetPredicate((widget) => widget is FluxMenuItem<void>),
+  );
   late int createCount;
   late int draftsCount;
   late ProviderContainer container;
@@ -33,9 +43,9 @@ void main() {
 
   setUp(() async {
     navigatorKey = GlobalKey<NavigatorState>();
-    SharedPreferences.setMockInitialValues({'pref_home_refresh_button': true});
+    SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    refreshCount = createCount = draftsCount = 0;
+    createCount = draftsCount = 0;
     container = ProviderContainer(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
     );
@@ -45,11 +55,13 @@ void main() {
   Future<void> pumpFab(
     WidgetTester tester, {
     bool canCreate = true,
+    VoidCallback? onBehind,
     bool isActive = true,
     double textScale = 1,
     bool disableAnimations = false,
     bool reduceMotion = false,
-    ThemeData? theme,
+    bool highContrast = false,
+    FluxThemeData? theme,
     Size screen = const Size(390, 844),
     double? paneWidth,
     bool settle = true,
@@ -64,7 +76,7 @@ void main() {
         child: KeyboardShortcutHandler(
           navigatorKey: navigatorKey,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               theme: theme,
               home: MediaQuery(
@@ -75,14 +87,27 @@ void main() {
                   textScaler: TextScaler.linear(textScale),
                   disableAnimations: disableAnimations,
                   reduceMotion: reduceMotion,
+                  highContrast: highContrast,
                 ),
-                child: Scaffold(
+                child: FluxScaffold(
                   body: SizedBox(
                     width: paneWidth ?? screen.width,
                     height: screen.height,
                     child: Stack(
                       children: [
-                        const Positioned(left: 20, top: 20, child: Text('列表')),
+                        Positioned(
+                          left: 20,
+                          top: 20,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onBehind,
+                            child: const SizedBox(
+                              width: 80,
+                              height: 50,
+                              child: Text('列表'),
+                            ),
+                          ),
+                        ),
                         Positioned(
                           right: 16,
                           bottom: 40,
@@ -91,7 +116,6 @@ void main() {
                             child: TopicsFab(
                               canCreate: canCreate,
                               isActive: isActive,
-                              onRefresh: () => refreshCount++,
                               onCreateTopic: () => createCount++,
                               onOpenDrafts: () => draftsCount++,
                             ),
@@ -110,12 +134,11 @@ void main() {
     if (settle) await tester.pumpAndSettle();
   }
 
-  testWidgets('刷新独立触发，底栏变化不改变主按钮功能', (tester) async {
+  testWidgets('底栏变化不改变主按钮功能，刷新不占用创作区', (tester) async {
     await pumpFab(tester);
     expect(items, findsNothing);
     final barrierCount = find.byType(ModalBarrier).evaluate().length;
-    await tester.tap(refresh);
-    expect(refreshCount, 1);
+    expect(refresh, findsNothing);
     final before = tester.getCenter(trigger);
     container.read(barVisibilityProvider.notifier).state = 0;
     await tester.pumpAndSettle();
@@ -126,134 +149,205 @@ void main() {
     await tester.tap(trigger);
     await tester.pumpAndSettle();
     expect(items, findsNWidgets(2));
-    expect(refresh.hitTestable(), findsNothing);
     expect(find.byType(BackdropFilter), findsNothing);
     expect(find.byType(ModalBarrier), findsNWidgets(barrierCount));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('菜单整块可点击且右对齐，发帖和草稿各触发一次', (tester) async {
+  testWidgets('首页单层菜单保持两行图标与入口对齐，分界两侧各触发对应操作', (tester) async {
+    await LocaleSettings.setLocale(AppLocale.zh);
     await pumpFab(tester);
-    final before = tester.getCenter(trigger);
+    final before = tester.getRect(trigger);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
-    expect(tester.getCenter(trigger), before);
+    expect(tester.getRect(trigger), before);
+    expect(panel, findsOneWidget);
+    final bounds = tester.getRect(panel);
+    expect(bounds.right, before.right);
+    expect(bounds.bottom, before.top - 8);
+    expect(bounds.width, 154);
+    expect(layers, findsOneWidget);
+    expect(tester.getRect(layers), bounds);
+    expect(
+      tester.getRect(items.first).top,
+      bounds.top + FluxMenuStyle.verticalInset,
+    );
+    expect(
+      tester.getRect(items.last).bottom,
+      bounds.bottom - FluxMenuStyle.verticalInset,
+    );
+    for (final icon in [AppIcons.draft, AppIcons.compose]) {
+      expect(tester.getCenter(findAppIcon(icon)).dx, before.center.dx);
+    }
     for (final item in items.evaluate()) {
       final rect = tester.getRect(find.byWidget(item.widget));
-      expect(rect.height, greaterThanOrEqualTo(56));
-      expect(rect.right, 374);
-      expect(rect.bottom, lessThan(tester.getTopLeft(trigger).dy));
+      expect(rect.height, greaterThanOrEqualTo(48));
+      expect(rect.right, bounds.right - FluxMenuStyle.rowInset);
+      expect(rect.left, bounds.left + FluxMenuStyle.rowInset);
+      expect(rect.bottom, lessThan(before.top));
     }
-    await tester.tap(items.last);
+    final seam = tester.getRect(items.last).topCenter;
+    expect(tester.getRect(items.first).bottomCenter, seam);
+    await tester.tapAt(seam + const Offset(0, 1));
     await tester.pumpAndSettle();
     expect(createCount, 1);
     expect(items, findsNothing);
-    expect(refresh.hitTestable(), findsOneWidget);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
-    await tester.tap(items.first);
+    await tester.tapAt(seam - const Offset(0, 1));
     await tester.pumpAndSettle();
     expect(draftsCount, 1);
-    expect(refreshCount, 0);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    await tester.tap(findAppIcon(AppIcons.draft));
+    await tester.pumpAndSettle();
+    expect(draftsCount, 2);
+    expect(createCount, 1);
   });
 
-  testWidgets('切换明暗墨色主题后，主按钮和已展开的菜单使用同一对控件色', (tester) async {
-    Material surface(Finder widget) => tester.widget<Material>(
-      find.descendant(of: widget, matching: find.byType(Material)).first,
+  testWidgets('切换明暗墨色主题后，主按钮保留强调色，操作面板沿用菜单主题', (tester) async {
+    FluxSurface surface(Finder widget) => tester.widget<FluxSurface>(
+      find.descendant(of: widget, matching: find.byType(FluxSurface)).first,
     );
+
     Color? iconColor(AppIconSpec icon) =>
         IconTheme.of(tester.element(findAppIcon(icon))).color;
 
     await pumpFab(tester);
-    final material = Theme.of(tester.element(trigger)).colorScheme;
-    expect(surface(trigger).color, material.primaryContainer);
-    await tester.tap(trigger);
-    await tester.pumpAndSettle();
+    final material = FluxTheme.of(tester.element(trigger)).colorScheme;
     expect(surface(trigger).color, material.primary);
-    expect(surface(items.last).color, material.primaryContainer);
+    expect(surface(trigger).shape, isA<FluxEdgeBorder>());
+    expect(iconColor(AppIcons.add), material.onPrimary);
+    await tester.tap(trigger);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    expect(surface(trigger).color, isNot(material.primary));
+    expect(surface(trigger).color, isNot(material.surfaceContainerHigh));
+    expect(surface(trigger).shape, isA<FluxEdgeBorder>());
+    for (var i = 0; i < 6; i++) {
+      final background = surface(trigger).color!;
+      final icon = iconColor(AppIcons.close)!;
+      expect(AdaptiveSurfaceColors.contrast(icon, background), greaterThan(3));
+      await tester.pump(const Duration(milliseconds: 12));
+    }
+    await tester.pumpAndSettle();
+    expect(surface(trigger).color, material.surfaceContainerHigh);
+    expect(surface(trigger).shape, isA<FluxEdgeBorder>());
+    expect(iconColor(AppIcons.close), material.onSurface);
+    expect(
+      tester.widget<FluxSurface>(layers).color,
+      material.surfaceContainerLowest,
+    );
+    final secondary = FluxTheme.of(tester.element(panel)).colors.secondary;
+    expect(iconColor(AppIcons.compose), secondary);
+    expect(iconColor(AppIcons.draft), secondary);
+    expect(
+      find.descendant(of: items, matching: find.byType(FluxSurface)),
+      findsNothing,
+    );
 
     const seed = Color(0xff3366cc);
     for (final brightness in Brightness.values) {
-      final scheme = ColorScheme.fromSeed(
-        seedColor: seed,
-        brightness: brightness,
-      );
+      final scheme = buildSeedPalette(seedColor: seed, brightness: brightness);
       final theme = buildAppTheme(
         scheme,
         AppColors.material(brightness),
         const UiShapes(scale: 0.2, max: 3),
-        const ThemeState(mode: ThemeMode.system, seedColor: seed),
+        const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
         fullscreenSwipeBack: false,
         pageBackground: false,
         style: const ThemeStyle(controls: ControlStyle.ink, shadows: false),
       );
       await pumpFab(tester, theme: theme);
-      expect(surface(trigger).color, scheme.onSurface);
+      expect(surface(trigger).color, scheme.surfaceContainerHigh);
       expect(surface(trigger).elevation, 0);
-      expect(iconColor(AppIcons.close), scheme.surface);
+      expect(iconColor(AppIcons.close), scheme.onSurface);
+      expect(tester.widget<FluxSurface>(layers).elevation, 0);
       for (final item in [items.first, items.last]) {
-        expect(surface(item).color, scheme.onSurface);
         final text = find.descendant(of: item, matching: find.byType(Text));
         expect(
           DefaultTextStyle.of(tester.element(text)).style.color,
-          scheme.surface,
+          theme.colors.foreground,
         );
       }
-      expect(iconColor(AppIcons.compose), scheme.surface);
+      expect(iconColor(AppIcons.compose), theme.colors.secondary);
+      expect(iconColor(AppIcons.draft), theme.colors.secondary);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
       expect(surface(trigger).color, scheme.onSurface);
       expect(iconColor(AppIcons.add), scheme.surface);
-      expect(iconColor(AppIcons.reload), scheme.onSurfaceVariant);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
     }
   });
 
-  testWidgets('菜单从右缘依次展开，文字保持原宽，收起时远端项先退', (tester) async {
+  testWidgets('大字号英文菜单按文案撑开，高对比度仍可点击图标激活整行', (tester) async {
+    await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.en));
+    addTearDown(() => LocaleSettings.setLocale(AppLocale.zh));
+    await pumpFab(tester, highContrast: true, textScale: 2);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(find.text('Create Topic'), findsOneWidget);
+    expect(tester.getSize(panel).width, greaterThan(154));
+    expect(tester.getRect(items.first).bottom, tester.getRect(items.last).top);
+    final surface = tester.widget<FluxSurface>(layers);
+    expect(surface.shape, isNot(isA<FluxEdgeBorder>()));
+    expect(tester.takeException(), isNull);
+    await tester.tap(findAppIcon(AppIcons.compose));
+    await tester.pumpAndSettle();
+    expect(createCount, 1);
+    expect(draftsCount, 0);
+    expect(items, findsNothing);
+  });
+
+  testWidgets('面板从右下角整块揭开，开合不重新排版或移动入口', (tester) async {
     await pumpFab(tester);
     final anchor = tester.getRect(trigger);
     await tester.tap(trigger);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.pump(const Duration(milliseconds: 20));
-    final entering = tester.getRect(items.last);
+    await tester.pump(const Duration(milliseconds: 70));
+    final bounds = tester.getRect(panel);
     final label = find.descendant(of: items.last, matching: find.byType(Text));
-    final labelWidth = tester.getSize(label).width;
-    expect(tester.getSize(items.first).width, 0);
+    final labelSize = tester.getSize(label);
+    final entering = tester.getRect(items.last);
     expect(items.first.hitTestable(), findsNothing);
     expect(entering.width, greaterThan(0));
-    expect(entering.right, anchor.right);
+    expect(entering.right, lessThanOrEqualTo(anchor.right));
+    expect(tester.getRect(items.first).width, closeTo(entering.width, .01));
     await tester.pumpAndSettle();
     final near = tester.getRect(items.last);
-    final far = tester.getRect(items.first);
     expect(near.width, greaterThan(entering.width));
-    expect(near.centerRight, entering.centerRight);
-    expect(tester.getSize(label).width, labelWidth);
+    expect(near.top, lessThan(entering.top));
+    expect(tester.getSize(label), labelSize);
+    expect(tester.getRect(panel), bounds);
     expect(tester.getRect(trigger), anchor);
     expect(tester.getSize(trigger), const Size.square(56));
     expect(IconTheme.of(tester.element(findAppIcon(AppIcons.close))).size, 20);
 
     await tester.tap(trigger);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(tester.getRect(items.last), near);
-    final leaving = tester.getRect(items.first);
-    expect(leaving.width, inExclusiveRange(0, far.width));
-    expect(leaving.centerRight, far.centerRight);
+    await tester.pump(const Duration(milliseconds: 70));
+    final leaving = tester.getRect(items.last);
+    expect(leaving.width, inExclusiveRange(0, near.width));
+    expect(leaving.top, greaterThan(near.top));
+    expect(tester.getSize(label), labelSize);
     expect(items.hitTestable(), findsNothing);
     await tester.pumpAndSettle();
     expect(items, findsNothing);
+    expect(panel, findsNothing);
   });
 
-  testWidgets('外部点击、ESC 和返回均收起菜单', (tester) async {
-    await pumpFab(tester);
+  testWidgets('外部点击不穿透，ESC 和返回均收起菜单', (tester) async {
+    var behind = 0;
+    await pumpFab(tester, onBehind: () => behind++);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(30, 30));
     await tester.pumpAndSettle();
     expect(items, findsNothing);
+    expect(behind, 0);
+    await tester.tapAt(const Offset(30, 30));
+    expect(behind, 1);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -287,11 +381,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未登录保留刷新，大字体和减少动画仍可使用菜单', (tester) async {
+  testWidgets('未登录无悬浮按钮，登录后大字体和减少动画仍可使用菜单', (tester) async {
     await pumpFab(tester, canCreate: false);
     expect(trigger, findsNothing);
-    await tester.tap(refresh);
-    expect(refreshCount, 1);
+    expect(refresh, findsNothing);
     await pumpFab(tester, textScale: 2, disableAnimations: true);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
@@ -306,7 +399,7 @@ void main() {
 
   testWidgets('系统减弱动态效果时仍可立即展开菜单并发帖', (tester) async {
     await pumpFab(tester, reduceMotion: true, settle: false);
-    expect(find.byType(M3eFabMenuButton), findsOneWidget);
+    expect(find.byType(FluxFabMenuButton), findsOneWidget);
     await tester.tap(trigger);
     await tester.pump();
     expect(items.hitTestable(), findsNWidgets(2));
@@ -316,7 +409,7 @@ void main() {
     expect(items, findsNothing);
   });
 
-  testWidgets('收起途中失去发帖权限会释放遮住刷新的浮层', (tester) async {
+  testWidgets('收起途中失去发帖权限会释放创作浮层', (tester) async {
     await pumpFab(tester);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
@@ -324,8 +417,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
     await pumpFab(tester, canCreate: false);
     expect(items, findsNothing);
-    await tester.tap(refresh);
-    expect(refreshCount, 1);
+    expect(trigger, findsNothing);
     await pumpFab(tester);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
@@ -386,14 +478,12 @@ void main() {
       isEmpty,
     );
   });
-  double opacity(WidgetTester tester, [String id = 'create']) => tester
-      .widget<Opacity>(find.byKey(ValueKey('topics-$id-appearance-opacity')))
+  double opacity(WidgetTester tester) => tester
+      .widget<Opacity>(find.byKey(const ValueKey('fab-appearance-opacity')))
       .opacity;
 
   double scale(WidgetTester tester) => tester
-      .widget<Transform>(
-        find.byKey(const ValueKey('topics-create-appearance-scale')),
-      )
+      .widget<Transform>(find.byKey(const ValueKey('fab-appearance-scale')))
       .transform
       .storage[0];
 
@@ -416,7 +506,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 90));
     expect(opacity(tester), inExclusiveRange(0, 1));
     await tester.pumpAndSettle();
-    expect(opacity(tester), 0);
+    expect(trigger, findsNothing);
     await pumpFab(tester, settle: false);
     await tester.pump(const Duration(milliseconds: 100));
     expect(opacity(tester), inExclusiveRange(0, 1));
@@ -425,7 +515,6 @@ void main() {
     await tester.pump();
     expect(opacity(tester), closeTo(0.4, 0.001));
     expect(scale(tester), closeTo(0.4, 0.001));
-    expect(opacity(tester, 'refresh'), closeTo(0.4, 0.001));
     container.read(barVisibilityProvider.notifier).state = 1;
     await tester.pump();
     expect(opacity(tester), 1);
@@ -443,7 +532,10 @@ void main() {
     expect(opacity(tester), 1);
   });
 
-  testWidgets('滚动隐藏立即清理菜单，恢复时不自动展开', (tester) async {
+  testWidgets('滚动隐藏立即清理菜单，恢复时只显示刷新和创作按钮', (tester) async {
+    await container
+        .read(preferencesProvider.notifier)
+        .setHomeRefreshButton(true);
     await pumpFab(tester);
     await tester.tap(trigger);
     await tester.pumpAndSettle();
@@ -461,6 +553,7 @@ void main() {
     container.read(barVisibilityProvider.notifier).state = 1;
     await tester.pump();
     expect(trigger.hitTestable(), findsOneWidget);
+    expect(refresh.hitTestable(), findsOneWidget);
     expect(items, findsNothing);
   });
 
@@ -479,21 +572,46 @@ void main() {
     expect(opacity(tester), 1);
   });
 
-  testWidgets('刷新开关实时生效且不移动主按钮', (tester) async {
-    await pumpFab(tester);
-    final center = tester.getCenter(trigger);
-    await container
-        .read(preferencesProvider.notifier)
-        .setHomeRefreshButton(false);
-    await tester.pump();
-    expect(refresh, findsNothing);
-    expect(tester.getCenter(trigger), center);
+  testWidgets('访客和登录用户使用同一中性刷新按钮，展开创作面板时刷新让位', (tester) async {
     await container
         .read(preferencesProvider.notifier)
         .setHomeRefreshButton(true);
+    await pumpFab(tester, canCreate: false);
+    expect(refresh.hitTestable(), findsOneWidget);
+    expect(trigger, findsNothing);
+    final upper = find.descendant(
+      of: refresh,
+      matching: find.byType(FluxSurface),
+    );
+    final neutral = FluxTheme.of(tester.element(refresh)).colors.panelHigh;
+    expect(tester.widget<FluxSurface>(upper).color, neutral);
+    expect(tester.getSize(upper), const Size.square(44));
+    await pumpFab(tester);
+    final anchor = tester.getRect(trigger);
+    final hot = tester.getRect(refresh);
+    expect(hot.size, const Size.square(48));
+    expect(hot.bottom, anchor.top - 8);
+    expect(hot.center.dx, anchor.center.dx);
+    expect(tester.getSize(upper), const Size.square(44));
+    expect(tester.getRect(upper).bottom, anchor.top - 10);
+    expect(tester.widget<FluxSurface>(upper).color, neutral);
+    expect(tester.widget<FluxSurface>(upper).shape, isA<FluxEdgeBorder>());
+    await tester.tap(trigger);
     await tester.pump();
-    expect(refresh, findsOneWidget);
-    expect(tester.getCenter(trigger), center);
+    expect(refresh.hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+    expect(items, findsNWidgets(2));
+    expect(refresh, findsNothing);
+    expect(tester.getRect(panel).bottom, anchor.top - 8);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(refresh), hot);
+    await container
+        .read(preferencesProvider.notifier)
+        .setHomeRefreshButton(false);
+    await tester.pumpAndSettle();
+    expect(refresh, findsNothing);
+    expect(tester.getRect(trigger), anchor);
   });
 
   testWidgets('减少动画直接显示与隐藏，不播放缩放', (tester) async {
@@ -506,8 +624,7 @@ void main() {
       isActive: false,
       settle: false,
     );
-    expect(opacity(tester), 0);
-    expect(scale(tester), 1);
+    expect(trigger, findsNothing);
     await pumpFab(tester, disableAnimations: true, settle: false);
     expect(opacity(tester), 1);
     await tester.tap(trigger);
@@ -521,7 +638,9 @@ void main() {
   testWidgets('push 覆盖时退场，pop 回列表时重新入场', (tester) async {
     await pumpFab(tester);
     navigatorKey.currentState!.push(
-      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('详情'))),
+      InteractionPageRoute<void>(
+        builder: (_) => const FluxScaffold(body: Text('详情')),
+      ),
     );
     await tester.pumpAndSettle();
     expect(trigger.hitTestable(), findsNothing);

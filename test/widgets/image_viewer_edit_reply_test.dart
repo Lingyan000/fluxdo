@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:image/image.dart' as img;
-import 'package:pro_image_editor/pro_image_editor.dart';
+import 'package:fluxdo/widgets/markdown_editor/app_image_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -104,9 +106,9 @@ void main() {
               discourseServiceProvider.overrideWithValue(service),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: QuoteImageScope(
                     handler: (text, target) => replies.add((text, target)),
                     child: ImageReplyScope(
@@ -114,7 +116,8 @@ void main() {
                       child: Builder(
                         builder: (context) {
                           sourceContext = context;
-                          return TextButton(
+                          return FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () => ImageViewerPage.open(context, url),
                             child: const Text('打开图片'),
                           );
@@ -150,7 +153,7 @@ void main() {
         await tester.tap(find.text('编辑图片并回复'));
         for (
           var attempt = 0;
-          attempt < 20 && find.byType(ProImageEditor).evaluate().isEmpty;
+          attempt < 20 && find.byType(AppImageEditor).evaluate().isEmpty;
           attempt++
         ) {
           await tester.runAsync(() async {
@@ -159,11 +162,11 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.byType(ProImageEditor), findsOneWidget);
-        final editor = tester.widget<ProImageEditor>(
-          find.byType(ProImageEditor),
+        expect(find.byType(AppImageEditor), findsOneWidget);
+        final editor = tester.widget<AppImageEditor>(
+          find.byType(AppImageEditor),
         );
-        await editor.callbacks.onImageEditingComplete!(edited);
+        editor.onComplete(edited);
         if (failFirst) {
           for (
             var attempt = 0;
@@ -192,7 +195,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('编辑图片并回复'));
           await tester.pump();
-          expect(find.byType(ProImageEditor), findsNothing);
+          expect(find.byType(AppImageEditor), findsNothing);
         }
         for (
           var attempt = 0;

@@ -1,9 +1,8 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../l10n/s.dart';
@@ -33,30 +32,18 @@ class MiniAppFeedbackDialog extends ConsumerStatefulWidget {
     BuildContext context, {
     required MiniAppDetails details,
     required MiniAppFeedback action,
-    bool blur = true,
-    ValueChanged<double>? onBlurSigmaChanged,
-    ValueListenable<bool>? blurReady,
-    bool filterBackdrop = true,
   }) {
     if (PlatformUtils.isDesktop) {
       return showAppDialog<bool>(
         context: context,
-        blur: blur,
-        onBlurSigmaChanged: onBlurSigmaChanged,
-        blurReady: blurReady,
-        filterBackdrop: filterBackdrop,
         barrierDismissible: false,
         builder: (_) => MiniAppFeedbackDialog(details: details, action: action),
       );
     }
     return showAppBottomSheet<bool>(
       context: context,
-      blur: blur,
-      onBlurSigmaChanged: onBlurSigmaChanged,
-      blurReady: blurReady,
-      filterBackdrop: filterBackdrop,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       isDismissible: false,
       enableDrag: false,
       builder: (_) => MiniAppFeedbackDialog(
@@ -188,7 +175,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
       MiniAppFeedback.tip => l.miniApp_tip,
       MiniAppFeedback.report => l.miniApp_report,
     };
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final amounts = _amounts;
     final balance = _balance;
@@ -200,7 +187,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SegmentedCardItem(
+            FluxListItem(
               index: 0,
               count: 1,
               child: Padding(
@@ -212,7 +199,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
             if (_loading)
               const Padding(
                 padding: EdgeInsets.all(24),
-                child: Center(child: LoadingSpinner(size: 32)),
+                child: Center(child: FluxSpinner(size: 32)),
               )
             else ...[
               if (widget.action == MiniAppFeedback.rating)
@@ -240,14 +227,15 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
                           width: (constraints.maxWidth - 10) / 2,
                           child: Semantics(
                             selected: _selected == amount,
-                            child: SegmentedCardItem(
+                            child: FluxListItem(
                               index: 0,
                               count: 1,
                               outerRadius: 20,
                               color: _selected == amount
                                   ? colors.primaryContainer
                                   : colors.surfaceContainerLow,
-                              child: InkWell(
+                              child: FluxListAction(
+                                selected: _selected == amount,
                                 key: ValueKey('mini-app-tip-$amount'),
                                 onTap:
                                     _saving ||
@@ -309,17 +297,14 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
               ],
               if (widget.action == MiniAppFeedback.report &&
                   _flags.isNotEmpty) ...[
-                SwipeDismissiblePopupMenuButton<int>(
+                FluxMenuButton<int>(
                   key: const ValueKey('mini-app-report-type'),
                   enabled: !_saving && _sessionValid,
                   initialValue: _selected,
-                  position: PopupMenuPosition.under,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(12),
-                  ),
+                  position: FluxMenuPosition.under,
                   itemBuilder: (_) => [
                     for (final flag in _flags)
-                      CheckedPopupMenuItem(
+                      FluxCheckedMenuItem(
                         value: (flag['id'] as num).toInt(),
                         checked: _selected == (flag['id'] as num).toInt(),
                         child: Text(
@@ -329,12 +314,12 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
                       ),
                   ],
                   onSelected: (v) => setState(() => _selected = v),
-                  child: InputDecorator(
+                  child: FluxInputDecorator(
                     isEmpty: _selected == null,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: l.miniApp_reportType,
                       enabled: !_saving && _sessionValid,
-                      suffixIcon: AppIcon(AppIcons.chevronDown),
+                      suffixIcon: AppIcon(AppIcons.unfold),
                     ),
                     child: Text(
                       _flags
@@ -351,12 +336,12 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                TextField(
+                FluxTextField(
                   controller: _message,
                   maxLines: 4,
                   maxLength: 2000,
                   enabled: !_saving && _sessionValid,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     labelText: l.miniApp_reportReason,
                   ),
                 ),
@@ -377,7 +362,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
                   (_tip == null && widget.action == MiniAppFeedback.tip ||
                       _flags.isEmpty &&
                           widget.action == MiniAppFeedback.report))
-                TextButton(onPressed: _load, child: Text(l.miniApp_retry)),
+                FluxButton(variant: FluxButtonVariant.plain, onPressed: _load, child: Text(l.miniApp_retry)),
             ],
             if (!_sessionValid)
               _notice(context, l.miniApp_sessionChanged, error: true),
@@ -386,11 +371,12 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
       ),
     );
     final actions = [
-      TextButton(
+      FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: _saving ? null : () => Navigator.pop(context),
         child: Text(l.miniApp_cancel),
       ),
-      FilledButton(
+      FluxButton(
         onPressed:
             _loading ||
                 _saving ||
@@ -402,7 +388,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
         child: _saving
             ? const SizedBox.square(
                 dimension: 18,
-                child: LoadingSpinner(size: 18),
+                child: FluxSpinner(size: 18),
               )
             : Text(
                 widget.action == MiniAppFeedback.tip
@@ -416,8 +402,8 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
     return PopScope(
       canPop: !_saving,
       child: widget.asSheet
-          ? AppSheetScaffold(
-              style: AppSheetStyle.card,
+          ? FluxSheetScaffold(
+              style: FluxSheetVariant.card,
               title: title,
               showCloseButton: !_saving,
               contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
@@ -433,13 +419,13 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
               ),
               child: content,
             )
-          : AlertDialog(title: Text(title), content: content, actions: actions),
+          : FluxAlertDialog(title: Text(title), content: content, actions: actions),
     );
   }
 
   Widget _ratingPicker(BuildContext context) {
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final descriptions = [
       l.miniApp_rating1,
       l.miniApp_rating2,
@@ -463,9 +449,9 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
               Expanded(
                 child: Semantics(
                   selected: _selected == score,
-                  child: IconButton(
+                  child: FluxIconButton(
                     key: ValueKey('mini-app-rating-$score'),
-                    tooltip: l.miniApp_ratingValue(score),
+                    label: l.miniApp_ratingValue(score),
                     onPressed: _saving || !_sessionValid
                         ? null
                         : () => setState(() => _selected = score),
@@ -496,7 +482,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
   }
 
   Widget _notice(BuildContext context, String text, {bool error = false}) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Semantics(
@@ -512,7 +498,7 @@ class _MiniAppFeedbackDialogState extends ConsumerState<MiniAppFeedbackDialog> {
           ),
           child: Text(
             text,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            style: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
               color: error ? colors.onErrorContainer : colors.onSurfaceVariant,
             ),
           ),

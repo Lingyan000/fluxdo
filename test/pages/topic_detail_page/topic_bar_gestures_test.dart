@@ -2,6 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show RenderCustomPaint;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bar_gestures.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bottom_bar.dart';
@@ -16,7 +18,6 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -45,7 +46,7 @@ void main() {
     WidgetTester tester, {
     Size viewport = const Size(390, 720),
     double? paneWidth,
-    ThemeData? barTheme,
+    FluxThemeData? barTheme,
     ValueNotifier<double>? readingPosition,
     int totalCount = 10000,
   }) async {
@@ -68,14 +69,14 @@ void main() {
       },
       filter: const TopicFilterControls(),
     );
-    final content = barTheme == null ? bar : Theme(data: barTheme, child: bar);
+    final content = barTheme == null ? bar : FluxTheme(data: barTheme, child: bar);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               bottomNavigationBar: paneWidth == null
                   ? content
                   : Align(
@@ -128,7 +129,7 @@ void main() {
       find.descendant(of: trackFinder, matching: find.byType(CustomPaint)),
     );
     final size = render.size;
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final read = Color.alphaBlend(context.emphasis.selected, scheme.surface);
     final unread = Color.alphaBlend(
       scheme.outlineVariant.withValues(alpha: .55),
@@ -334,7 +335,7 @@ void main() {
       tester,
       viewport: const Size(960, 720),
       paneWidth: 420,
-      barTheme: ThemeData.dark(),
+      barTheme: FluxThemeData.standard(brightness: Brightness.dark, ),
     );
     final indicator = find.byType(TopicScrubIndicator);
     final track = find.byType(TopicProgressTrack);
@@ -412,12 +413,12 @@ void main() {
         tester.widget<CustomPaint>(field).painter!
             as TopicFloatingScrubBackdrop;
     expect(backdrop.edge, same(edge));
-    final material = tester.widget<Material>(
+    final material = tester.widget<FluxSurface>(
       find
           .ancestor(
             of: find.byType(TopicBarGestures),
             matching: find.byWidgetPredicate(
-              (w) => w is Material && w.shape == edge.shape,
+              (w) => w is FluxSurface && w.shape == edge.shape,
             ),
           )
           .first,
@@ -667,9 +668,9 @@ void main() {
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: TopicDetailOverlay(
                   key: ValueKey(id),
                   showBottomBarListenable: visible,

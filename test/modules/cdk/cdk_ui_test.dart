@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/cdk_user_info.dart';
@@ -28,7 +31,7 @@ import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 
-import '../../support/material_ui_finders.dart';
+import '../../support/flux_ui_finders.dart';
 import 'cdk_fixture.dart';
 
 class _Account extends CurrentUserNotifier {
@@ -98,18 +101,18 @@ void main() {
     Brightness brightness = Brightness.light,
     double scale = 1,
     bool reduceMotion = false,
-    VisualDensity? density,
+    FluxDensity? density,
   }) {
-    const seed = Colors.indigo;
+    const seed = FluxSwatches.indigo;
     var theme = buildAppTheme(
-      ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
+      buildSeedPalette(seedColor: seed, brightness: brightness),
       AppColors.material(brightness),
       UiShapes.standard,
-      const ThemeState(mode: ThemeMode.system, seedColor: seed),
+      const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
       fullscreenSwipeBack: false,
       pageBackground: false,
     );
-    if (density != null) theme = theme.copyWith(visualDensity: density);
+    if (density != null) theme = theme.copyWith(density: density);
     if (snapshots) {
       theme = theme.copyWith(
         textTheme: theme.textTheme.apply(fontFamily: 'ReviewFont'),
@@ -124,7 +127,7 @@ void main() {
       child: RepaintBoundary(
         key: capture,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             debugShowCheckedModeBanner: false,
             theme: theme,
@@ -136,8 +139,8 @@ void main() {
                   ),
               child: child!,
             ),
-            home: Scaffold(
-              appBar: AppBar(title: const Text('LINUX DO CDK')),
+            home: FluxScaffold(
+              appBar: FluxPageBar(title: const Text('LINUX DO CDK')),
               body: child,
             ),
           ),
@@ -235,12 +238,12 @@ void main() {
           CdkHomeContent(client: api.client),
           scale: scale,
           brightness: compact ? Brightness.dark : Brightness.light,
-          density: compact ? VisualDensity.compact : VisualDensity.standard,
+          density: compact ? FluxDensity.compact : FluxDensity.touch,
         ),
       );
       await tester.pumpAndSettle();
       final all = find
-          .widgetWithText(ChoiceChip, S.current.common_all)
+          .widgetWithText(FluxChoiceChip, S.current.common_all)
           .hitTestable();
       final bar = find
           .ancestor(of: all, matching: find.byType(SingleChildScrollView))
@@ -271,9 +274,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     final all = find
-        .widgetWithText(ChoiceChip, S.current.common_all)
+        .widgetWithText(FluxChoiceChip, S.current.common_all)
         .hitTestable();
-    final tag = find.widgetWithText(ChoiceChip, '工具');
+    final tag = find.widgetWithText(FluxChoiceChip, '工具');
     expect(all, findsOneWidget);
     expect(tag, findsNothing);
     final list = find.byType(ListView).first;
@@ -308,7 +311,7 @@ void main() {
     await snapshot(tester, 'filter-ready');
     await tester.tap(tag);
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(tag).selected, isTrue);
+    expect(tester.widget<FluxChoiceChip>(tag).selected, isTrue);
     expect(
       api.requests.where((r) => r.uri.queryParameters['tags'] == '工具'),
       hasLength(1),
@@ -317,7 +320,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.current.cdk_explore));
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(tag).selected, isTrue);
+    expect(tester.widget<FluxChoiceChip>(tag).selected, isTrue);
     expect(api.requests.where((r) => r.path.endsWith('/tags')), hasLength(1));
     expect(tester.takeException(), isNull);
   });
@@ -330,7 +333,7 @@ void main() {
         app(CdkHomeContent(client: api.client), reduceMotion: failed),
       );
       await tester.pumpAndSettle();
-      final tabs = tester.getBottomLeft(find.byType(TabBar)).dy;
+      final tabs = tester.getBottomLeft(find.byType(FluxTabBar)).dy;
       final list = find.byType(ListView).first;
       final before = tester.getTopLeft(list).dy;
       expect(before, greaterThan(tabs));
@@ -350,7 +353,7 @@ void main() {
       }
       expect(tester.getTopLeft(list).dy, closeTo(tabs, 0.1));
       expect(
-        find.widgetWithText(ChoiceChip, S.current.common_all).hitTestable(),
+        find.widgetWithText(FluxChoiceChip, S.current.common_all).hitTestable(),
         findsNothing,
       );
       expect(find.text('社区工具体验码 1').hitTestable(), findsOneWidget);
@@ -396,11 +399,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final action = find.widgetWithText(
-        FilledButton,
+      final action = findFluxButton(
+        FluxButtonVariant.filled,
         S.current.cdk_verifyAndContinue,
       );
-      expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
+      expect(tester.widget<FluxButton>(action).onPressed, isNotNull);
       expect(
         tester.getRect(action).right,
         closeTo(tester.view.physicalSize.width - 16, 1),
@@ -439,7 +442,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, S.current.cdk_receive));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, S.current.cdk_receive));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text(S.current.common_cancel));
@@ -448,7 +451,7 @@ void main() {
     for (final accepted in [false, true]) {
       token = accepted ? 'fixture' : null;
       await tester.tap(
-        find.widgetWithText(FilledButton, S.current.cdk_receive),
+        findFluxButton(FluxButtonVariant.filled, S.current.cdk_receive),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -462,11 +465,11 @@ void main() {
     expect(payments, 0);
     expect(find.text('SAMPLE-ONLY-1234'), findsNothing);
     await tester.scrollUntilVisible(
-      findMaterialTooltip(S.current.cdk_showContent),
+      findFluxTooltip(S.current.cdk_showContent),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(findMaterialTooltip(S.current.cdk_showContent));
+    await tester.tap(findFluxTooltip(S.current.cdk_showContent));
     await tester.pumpAndSettle();
     expect(find.text('SAMPLE-ONLY-1234'), findsOneWidget);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -538,7 +541,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(findMaterialTooltip(S.current.cdk_showContent));
+    await tester.tap(findFluxTooltip(S.current.cdk_showContent));
     await tester.pumpAndSettle();
     expect(find.text('SAMPLE-ONLY-1234'), findsOneWidget);
     api.client.dispose();
@@ -556,7 +559,8 @@ void main() {
       await tester.pumpWidget(
         app(
           Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () async {
                 result = await showCaptchaSheet<String>(
                   context: context,
@@ -689,12 +693,12 @@ void main() {
       expect(tester.takeException(), isNull);
       await snapshot(tester, 'detail-en-${viewport.$1.toInt()}');
       await tester.tap(
-        find.widgetWithText(FilledButton, S.current.cdk_verifyAndContinue),
+        findFluxButton(FluxButtonVariant.filled, S.current.cdk_verifyAndContinue),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      final confirm = find.widgetWithText(
-        FilledButton,
+      final confirm = findFluxButton(
+        FluxButtonVariant.filled,
         S.current.common_confirm,
       );
       expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(viewport.$2));
@@ -728,17 +732,17 @@ void main() {
           cdkOAuthServiceProvider.overrideWithValue(oauth),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             theme: buildAppTheme(
-              ColorScheme.fromSeed(seedColor: Colors.indigo),
+              buildSeedPalette(seedColor: FluxSwatches.indigo),
               AppColors.material(Brightness.light),
               UiShapes.standard,
-              const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+              const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
               fullscreenSwipeBack: false,
               pageBackground: false,
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: CdkSessionGate(builder: (_) => const Text('CDK 就绪')),
             ),
           ),

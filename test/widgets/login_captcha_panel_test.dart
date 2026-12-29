@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../helpers/flux_button_finder.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -17,8 +20,7 @@ import 'package:fluxdo/widgets/auth/login_form.dart';
 import 'package:fluxdo/widgets/auth/webview_login_dialog.dart';
 import 'package:fluxdo/widgets/common/captcha_panel.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
@@ -86,7 +88,7 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigator,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -95,7 +97,7 @@ void main() {
               ),
               child: child!,
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: Stack(
                 children: [
                   WebViewLoginHost(key: host),
@@ -280,11 +282,11 @@ void main() {
     final firstView = platform.webView;
     final button = find.descendant(
       of: find.byType(LoginForm),
-      matching: find.byType(FilledButton),
+      matching: findFluxButton(FluxButtonVariant.filled),
     );
     final spinner = find.descendant(
       of: button,
-      matching: find.byType(LoadingSpinner),
+      matching: find.byType(FluxSpinner),
     );
     final bounds = tester.getRect(button);
     expect(tester.getSize(spinner), const Size.square(24));
@@ -309,7 +311,7 @@ void main() {
       tester.getRect(spinner).expandToInclude(tester.getRect(hint)).center,
       bounds.center,
     );
-    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    expect(tester.widget<FluxButton>(button).onPressed, isNull);
     expect(platform.controller.submissions, 1);
     final spinnerBeforeSignIn = tester.element(spinner);
     send('login_submitting');
@@ -318,7 +320,7 @@ void main() {
     expect(find.text(l.login_captchaSubmitting), findsOneWidget);
     expect(tester.element(spinner), same(spinnerBeforeSignIn));
     expect(tester.getRect(button), bounds);
-    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(FluxLinearProgress), findsNothing);
     send(
       'login_result',
       jsonEncode({
@@ -380,15 +382,15 @@ void main() {
     expect(result?.status, WebViewLoginStatus.failure);
     expect(find.text(l.login_confirmingVerification), findsNothing);
     expect(find.text(l.login_captchaSubmitting), findsNothing);
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled)).onPressed,
       isNotNull,
     );
     expect(find.text('test-user'), findsOneWidget);
     expect(
       tester
-          .widgetList<TextField>(find.byType(TextField))
+          .widgetList<FluxTextField>(find.byType(FluxTextField))
           .last
           .controller!
           .text,
@@ -438,7 +440,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text(l.login_confirmingVerification), findsOneWidget);
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     send(
       'login_result',
       jsonEncode({

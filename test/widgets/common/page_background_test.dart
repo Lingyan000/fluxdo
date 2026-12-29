@@ -3,9 +3,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoPageTransitionsBuilder;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -48,23 +47,23 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: pixels,
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: nav,
-          theme: ThemeData(
-            scaffoldBackgroundColor: Colors.transparent,
-            pageTransitionsTheme: const PageTransitionsTheme(
+          theme: FluxThemeData.standard(
+            page: FluxSwatches.transparent,
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.android: InterruptiblePageTransitionsBuilder(
-                  CupertinoPageTransitionsBuilder(),
+                  AppPageTransitionsBuilder(),
                 ),
               },
-            ),
+            )],
           ),
           builder: (context, child) => PageBackgroundScope(
             backgroundBuilder: (_) => const ColoredBox(color: _wallpaper),
             child: child!,
           ),
-          home: const Scaffold(
+          home: const FluxScaffold(
             body: ColoredBox(color: _previousPage, child: SizedBox.expand()),
           ),
         ),
@@ -77,7 +76,7 @@ void main() {
   for (final kind in ['application', 'framework', 'custom']) {
     testWidgets('透明页推入和返回只透出本页壁纸，route=$kind', (tester) async {
       final (nav, pixels) = await mount(tester);
-      const detail = Scaffold(
+      const detail = FluxScaffold(
         body: Align(alignment: Alignment.topRight, child: Text('detail')),
       );
       nav.currentState!.push(
@@ -95,7 +94,7 @@ void main() {
                 ),
               )
             : kind == 'framework'
-            ? MaterialPageRoute<void>(builder: (_) => detail)
+            ? InteractionPageRoute<void>(builder: (_) => detail)
             : InteractionPageRoute<void>(builder: (_) => detail),
       );
       await tester.pump();
@@ -132,7 +131,7 @@ void main() {
     const marker = Color(0xff3344ff);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: PageBackgroundScope(
             transparentContent: false,
             backgroundBuilder: (_) => const ColoredBox(
@@ -215,17 +214,17 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: pixels,
-        child: MaterialApp(
-          theme: ThemeData(
+        child: AppWindow(
+          theme: FluxThemeData.standard(
             platform: TargetPlatform.macOS,
-            scaffoldBackgroundColor: Colors.transparent,
-            pageTransitionsTheme: const PageTransitionsTheme(
+            page: FluxSwatches.transparent,
+            extensions: [const AppRouteTransitions(
               builders: {
                 TargetPlatform.macOS: InterruptiblePageTransitionsBuilder(
-                  CupertinoPageTransitionsBuilder(),
+                  AppPageTransitionsBuilder(),
                 ),
               },
-            ),
+            )],
           ),
           builder: (_, child) => PageBackgroundScope(
             transparentContent: false,
@@ -261,7 +260,7 @@ void main() {
     await tester.pumpAndSettle();
     detail.currentState!.push(
       InteractionPageRoute<void>(
-        builder: (_) => Scaffold(
+        builder: (_) => FluxScaffold(
           key: page,
           body: const SizedBox(
             height: 48,
@@ -321,8 +320,8 @@ void main() {
     await tester.pumpAndSettle();
     showInteractionDialog<void>(
       context: nav.currentContext!,
-      barrierColor: Colors.transparent,
-      builder: (_) => const AlertDialog(content: Text('dialog')),
+      barrierColor: FluxSwatches.transparent,
+      builder: (_) => const FluxAlertDialog(content: Text('dialog')),
     );
     await tester.pumpAndSettle();
     expect(await _pixel(tester, pixels, const Offset(780, 400)), _previousPage);
@@ -348,7 +347,7 @@ void main() {
         ),
       );
       final box = tester.widget<ColoredBox>(find.byType(ColoredBox));
-      expect(box.color, transparent ? Colors.transparent : _previousPage);
+      expect(box.color, transparent ? FluxSwatches.transparent : _previousPage);
     }
   });
 
@@ -356,7 +355,7 @@ void main() {
     final enabled = ValueNotifier(true);
     addTearDown(enabled.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         builder: (_, child) => ValueListenableBuilder(
           valueListenable: enabled,
           builder: (_, value, _) => PageBackgroundScope(
@@ -366,16 +365,16 @@ void main() {
             child: child!,
           ),
         ),
-        home: const RoutePageBackground(child: Scaffold(body: TextField())),
+        home: const RoutePageBackground(child: FluxScaffold(body: FluxTextField())),
       ),
     );
-    await tester.enterText(find.byType(TextField), 'keep editing');
-    final state = tester.state(find.byType(TextField));
+    await tester.enterText(find.byType(FluxTextField), 'keep editing');
+    final state = tester.state(find.byType(FluxTextField));
     enabled.value = false;
     await tester.pump();
     enabled.value = true;
     await tester.pump();
-    expect(identical(state, tester.state(find.byType(TextField))), isTrue);
+    expect(identical(state, tester.state(find.byType(FluxTextField))), isTrue);
     expect(find.text('keep editing'), findsOneWidget);
   });
 
@@ -396,7 +395,7 @@ void main() {
       final base = brightness == Brightness.light
           ? NeutralRamp.light.surface
           : NeutralRamp.dark.surface;
-      await tester.pumpWidget(const MaterialApp(home: SizedBox.expand()));
+      await tester.pumpWidget(const AppWindow(home: SizedBox.expand()));
       await tester.runAsync(
         () => precacheImage(
           ResizeImage(FileImage(File(path)), width: 800),
@@ -405,9 +404,9 @@ void main() {
       );
       for (final file in [path, '${directory.path}/missing.png']) {
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             themeAnimationDuration: Duration.zero,
-            theme: ThemeData(brightness: brightness),
+            theme: FluxThemeData.standard(brightness: brightness),
             home: RepaintBoundary(
               key: pixels,
               child: Stack(

@@ -51,6 +51,38 @@ ScrollController _controller() {
 }
 
 void main() {
+  testWidgets('显式模糊不叠滚动分隔线，回退到实色时恢复分隔线', (tester) async {
+    final controller = _controller();
+    for (final enabled in [true, false]) {
+      await tester.pumpWidget(
+        BlurSettingsScope(
+          settings: BlurSettings(enabled: enabled),
+          child: _pane(
+            const FluxAppBar(
+              title: Text('详情'),
+              backgroundMode: FluxBarBackground.blur,
+              dividerOnScroll: true,
+            ),
+            ListView(
+              controller: controller,
+              children: const [SizedBox(height: 1200)],
+            ),
+          ),
+        ),
+      );
+      controller.jumpTo(36);
+      await tester.pump();
+      expect(_line(tester), enabled ? isNull : isNotNull);
+      expect(
+        find.byType(BackdropFilter),
+        enabled ? findsOneWidget : findsNothing,
+      );
+      controller.jumpTo(0);
+      await tester.pump();
+      expect(_line(tester), isNull);
+    }
+  });
+
   testWidgets('窄栏中长标题省略，前导和尾部操作保留位置与点击区域', (tester) async {
     var taps = 0;
     const title = '一个无法在窄栏中完整显示的很长很长的标题';
@@ -70,8 +102,10 @@ void main() {
     await tester.pumpWidget(_host(bar));
     final bounds = tester.getRect(find.byWidget(bar));
     expect(bounds.height, bar.preferredSize.height);
-    expect(tester.getRect(find.byWidget(leading)).left, bounds.left + 16);
-    expect(tester.getRect(find.byWidget(action)).right, bounds.right - 8);
+    final start = tester.getRect(find.byType(FluxBarActionGroup).first);
+    expect(start.left, bounds.left + 12);
+    expect(start.center, tester.getCenter(find.byWidget(leading)));
+    expect(tester.getRect(find.byWidget(action)).right, bounds.right - 12);
     final text = find.text(title);
     final paragraph = tester.renderObject<RenderParagraph>(text);
     expect(paragraph.didExceedMaxLines, isTrue);
@@ -102,11 +136,13 @@ void main() {
     await tester.pumpWidget(_host(bar, direction: TextDirection.rtl));
     Rect rect(Widget widget) => tester.getRect(find.byWidget(widget));
     expect(rect(bar).height, 56);
-    expect(rect(leading).right, rect(bar).right - 16);
+    final start = tester.getRect(find.byType(FluxBarActionGroup).first);
+    expect(start.right, rect(bar).right - 12);
+    expect(start.center, rect(leading).center);
     expect(rect(title).right, lessThan(rect(leading).left));
     expect(rect(title).left, greaterThan(rect(first).right));
     expect(rect(first).left, rect(last).right);
-    expect(rect(last).left, rect(bar).left + 8);
+    expect(rect(last).left, rect(bar).left + 12);
     expect(find.byType(FluxScrollDivider), findsNothing);
   });
 

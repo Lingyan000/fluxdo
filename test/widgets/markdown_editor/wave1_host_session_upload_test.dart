@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -151,16 +154,15 @@ Future<void> _pumpHost(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.macOS : TargetPlatform.android,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7)),
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             resizeToAvoidBottomInset: false,
             body: child,
           ),
@@ -434,7 +436,7 @@ void main() {
         RichComposerEditor(controller: reopened, semanticCodec: nextCodec),
       );
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(MaterialBanner), findsOneWidget);
+      expect(find.byType(FluxBanner), findsOneWidget);
       // 尚未失败时不显示复制纯文本
       expect(find.text(S.current.editor_copyPlainText), findsNothing);
 
@@ -1207,8 +1209,8 @@ void main() {
       addTearDown(status.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: buildCompressProgressDialogForTest(
               transcoder: transcoder,
               cancellation: cancellation,
@@ -1238,11 +1240,12 @@ void main() {
       addTearDown(status.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
-                showDialog<CompressResult>(
+                showInteractionDialog<CompressResult>(
                   context: context,
                   builder: (_) => buildCompressProgressDialogForTest(
                     transcoder: transcoder,

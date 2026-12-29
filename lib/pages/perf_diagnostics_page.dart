@@ -1,8 +1,8 @@
 import 'dart:io' show File;
 
 import 'package:flutter/foundation.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:cross_file/cross_file.dart';
@@ -102,36 +102,33 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: '性能诊断',
-        actions: [
-          IconButton(
-            tooltip: '复制报告',
-            icon: AppIcon(AppIcons.copy),
-            onPressed: _copy,
+    final theme = FluxTheme.of(context);
+    return SettingsScaffold(
+      title: '性能诊断',
+      actions: [
+        FluxIconButton(
+          label: '复制报告',
+          icon: AppIcon(AppIcons.copy),
+          onPressed: _copy,
+        ),
+        FluxIconButton(
+          label: '保存报告',
+          icon: AppIcon(AppIcons.download),
+          onPressed: () => _export(share: false),
+        ),
+        if (ShareUtils.canShareFiles)
+          FluxIconButton(
+            label: '分享报告',
+            icon: AppIcon(AppIcons.share),
+            onPressed: () => _export(share: true),
           ),
-          IconButton(
-            tooltip: '保存报告',
-            icon: AppIcon(AppIcons.download),
-            onPressed: () => _export(share: false),
-          ),
-          if (ShareUtils.canShareFiles)
-            IconButton(
-              tooltip: '分享报告',
-              icon: AppIcon(AppIcons.share),
-              onPressed: () => _export(share: true),
-            ),
-          IconButton(
-            tooltip: '清空记录',
-            icon: AppIcon(AppIcons.clearList),
-            onPressed: _clear,
-          ),
-        ],
-      ),
-      body: ValueListenableBuilder<int>(
+        FluxIconButton(
+          label: '清空记录',
+          icon: AppIcon(AppIcons.clearList),
+          onPressed: _clear,
+        ),
+      ],
+      scrollBody: (topInset) => ValueListenableBuilder<int>(
         valueListenable: FrameJankMonitor.revision,
         builder: (context, _, _) {
           final janks = FrameJankMonitor.jankRecords;
@@ -145,7 +142,7 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
           ]..sort((a, b) => b.$2.compareTo(a.$2));
 
           return ListView(
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
             children: [
               _summaryCard(theme),
               const SizedBox(height: 12),
@@ -172,20 +169,20 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
     );
   }
 
-  Widget _summaryCard(ThemeData theme) {
+  Widget _summaryCard(FluxThemeData theme) {
     final frames = FrameJankMonitor.sessionFrames;
     final janks = FrameJankMonitor.sessionJanks;
     final rate = frames == 0 ? 0.0 : janks / frames * 100;
     final refresh = FrameJankMonitor.displayRefreshRate();
     final semanticsNodes = FrameJankMonitor.countSemanticsNodes();
-    return Card(
+    return FluxCard(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            M3eSwitchListTile(
+            FluxSwitchRow(
               contentPadding: EdgeInsets.zero,
               title: const Text('启用监控'),
               subtitle: Text(
@@ -196,7 +193,7 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
               value: FrameJankMonitor.isRunning,
               onChanged: _toggle,
             ),
-            M3eSwitchListTile(
+            FluxSwitchRow(
               contentPadding: EdgeInsets.zero,
               title: const Text('悬浮监控面板'),
               subtitle: const Text(
@@ -209,7 +206,7 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
                 if (mounted) setState(() {});
               },
             ),
-            const Divider(height: 1),
+            const FluxDivider(height: 1),
             const SizedBox(height: 8),
             Text(
               '本次会话:$frames 帧,掉帧 $janks 次'
@@ -252,16 +249,16 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: '保存上次会话快照',
-                    visualDensity: VisualDensity.compact,
+                  FluxIconButton(
+                    label: '保存上次会话快照',
+                    density: FluxDensity.compact,
                     icon: AppIcon(AppIcons.download, size: 18),
                     onPressed: () => _deliverSnapshot(share: false),
                   ),
                   if (ShareUtils.canShareFiles)
-                    IconButton(
-                      tooltip: '分享上次会话快照',
-                      visualDensity: VisualDensity.compact,
+                    FluxIconButton(
+                      label: '分享上次会话快照',
+                      density: FluxDensity.compact,
                       icon: AppIcon(AppIcons.share, size: 18),
                       onPressed: () => _deliverSnapshot(share: true),
                     ),
@@ -283,10 +280,10 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
   String _fmtSnapshotTime(DateTime t) =>
       '${t.month}/${t.day} ${_fmtTime(t)}';
 
-  Widget _jankTile(ThemeData theme, JankRecord j) {
+  Widget _jankTile(FluxThemeData theme, JankRecord j) {
     final heavy = j.total.inMilliseconds >= 20;
     final color = heavy ? theme.colorScheme.error : theme.colorScheme.tertiary;
-    return ListTile(
+    return FluxListRow(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       leading: AppIcon(AppIcons.warning, size: 18, color: color),
@@ -330,8 +327,8 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
     );
   }
 
-  Widget _eventTile(ThemeData theme, DiagEvent e) {
-    return ListTile(
+  Widget _eventTile(FluxThemeData theme, DiagEvent e) {
+    return FluxListRow(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       leading: AppIcon(

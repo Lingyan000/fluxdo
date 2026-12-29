@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/sticker.dart';
 import 'package:fluxdo/providers/sticker_favorites_provider.dart';
@@ -12,7 +15,6 @@ import 'package:fluxdo/services/sticker_favorites_service.dart';
 import 'package:fluxdo/services/sticker_market_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/sticker_picker.dart';
 import 'package:fluxdo/widgets/markdown_editor/sticker_preview.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 StickerItem _item(String name) => StickerItem(
@@ -44,12 +46,11 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: Scaffold(body: StickerPicker(onStickerSelected: (_) {})),
+            home: FluxScaffold(body: StickerPicker(onStickerSelected: (_) {})),
           ),
         ),
       ),

@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../services/app_logger.dart';
@@ -679,14 +680,14 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
       if (session.isFullscreen) {
         // 全屏路由在场:inline 不画 Texture(单附着最稳),只留封面/黑底
         child = ColoredBox(
-          color: Colors.black,
+          color: FluxSwatches.black,
           child: _placeholder ?? const SizedBox.expand(),
         );
       } else {
         child = Stack(
           fit: StackFit.expand,
           children: [
-            const ColoredBox(color: Colors.black),
+            const ColoredBox(color: FluxSwatches.black),
             Center(
               child: AspectRatio(
                 aspectRatio: session.controller.value.aspectRatio,

@@ -3,7 +3,8 @@ import 'dart:ui';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -14,7 +15,6 @@ import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/responsive.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 import '../../theme/app_colors.dart';
 
 /// OTP 一次性登录令牌的服务端 TTL(Redis setex 10 分钟,兑换即焚)。
@@ -51,19 +51,19 @@ Future<void> showQrLoginSheet(BuildContext context, {String? username}) async {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      showDragHandle: true,
+      backgroundColor: FluxSwatches.transparent,
       useRootNavigator: true,
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
+      builder: (ctx) => FluxSheetScaffold(
+        title: ctx.l10n.login_qrDisplayTitle,
+        showDragHandle: false,
+        contentPadding: EdgeInsets.zero,
         child: _QrLoginPanel(username: username, inSheet: true),
       ),
     );
   } else {
     await showAppDialog<void>(
       context: context,
-      builder: (_) => Dialog(
+      builder: (_) => FluxDialog(
         clipBehavior: Clip.antiAlias,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(24),
@@ -150,7 +150,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
   Future<void> _confirmAndGenerate() async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(ctx.l10n.login_qrConfirmTitle),
         // 桌面宽窗口下 AlertDialog 会被长文案撑满,限宽保持可读行长
         content: ConstrainedBox(
@@ -158,11 +158,12 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
           child: Text(ctx.l10n.login_qrConfirmMessage),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(ctx.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(ctx.l10n.login_qrConfirmAction),
           ),
@@ -263,7 +264,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final showQrState = _approved || _loading;
 
@@ -277,7 +278,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildHeader(theme, scheme),
+            if (!widget.inSheet) _buildHeader(theme, scheme),
             const SizedBox(height: 4),
             Text(
               context.l10n.login_qrDisplayHint,
@@ -300,7 +301,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
     );
   }
 
-  Widget _buildHeader(ThemeData theme, ColorScheme scheme) {
+  Widget _buildHeader(FluxThemeData theme, FluxPalette scheme) {
     return Row(
       children: [
         AppIcon(AppIcons.qrCode, size: 22, color: context.emphasis.accent),
@@ -313,19 +314,18 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
             ),
           ),
         ),
-        if (!widget.inSheet)
-          IconButton(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: AppIcon(AppIcons.close, size: 20),
-          ),
+        FluxIconButton(
+          label: ControlLocalizations.of(context).closeButtonTooltip,
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: AppIcon(AppIcons.close, size: 20),
+        ),
       ],
     );
   }
 
   // ---------- 配置态 ----------
 
-  Widget _buildConfigState(ThemeData theme, ColorScheme scheme) {
+  Widget _buildConfigState(FluxThemeData theme, FluxPalette scheme) {
     return Column(
       key: const ValueKey('config'),
       mainAxisSize: MainAxisSize.min,
@@ -333,17 +333,17 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
       children: [
         _buildSecurityNote(theme, scheme),
         const SizedBox(height: 20),
-        FilledButton.icon(
+        FluxButton(
           onPressed: _confirmAndGenerate,
           icon: AppIcon(AppIcons.qrCode),
-          label: Text(context.l10n.login_qrGenerateAction),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          style: FluxButtonStyle.fixed(minimumSize: const Size.fromHeight(48)),
+          child: Text(context.l10n.login_qrGenerateAction),
         ),
       ],
     );
   }
 
-  Widget _buildSecurityNote(ThemeData theme, ColorScheme scheme) {
+  Widget _buildSecurityNote(FluxThemeData theme, FluxPalette scheme) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: ShapeDecoration(
@@ -372,7 +372,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
 
   // ---------- 二维码态 ----------
 
-  Widget _buildQrState(ThemeData theme, ColorScheme scheme) {
+  Widget _buildQrState(FluxThemeData theme, FluxPalette scheme) {
     final payload = _payload;
 
     return Column(
@@ -383,7 +383,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
         if (_loading)
           const SizedBox(
             height: 288,
-            child: Center(child: LoadingSpinner(size: 40)),
+            child: Center(child: FluxSpinner(size: 40)),
           )
         else if (_error != null)
           _buildErrorState(theme, scheme)
@@ -434,14 +434,15 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
           const SizedBox(height: 12),
           Center(
             child: _consumed
-                ? FilledButton(
+                ? FluxButton(
                     onPressed: () => Navigator.of(context).maybePop(),
                     child: Text(context.l10n.common_done),
                   )
-                : TextButton.icon(
+                : FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: _confirmAndGenerate,
                     icon: AppIcon(AppIcons.reload, size: 18),
-                    label: Text(context.l10n.login_qrRefresh),
+                    child: Text(context.l10n.login_qrRefresh),
                   ),
           ),
         ],
@@ -449,7 +450,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
     );
   }
 
-  Widget _buildErrorState(ThemeData theme, ColorScheme scheme) {
+  Widget _buildErrorState(FluxThemeData theme, FluxPalette scheme) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -457,7 +458,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
         const SizedBox(height: 12),
         Text(_error!, textAlign: TextAlign.center),
         const SizedBox(height: 16),
-        FilledButton(
+        FluxButton(
           onPressed: _confirmAndGenerate,
           child: Text(context.l10n.common_retry),
         ),
@@ -466,18 +467,22 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
   }
 
   /// 扫码成功覆盖层:对方设备已用此码完成登录。
-  Widget _buildConsumedOverlay(ThemeData theme, ColorScheme scheme) {
+  Widget _buildConsumedOverlay(FluxThemeData theme, FluxPalette scheme) {
     return ClipRSuperellipse(
       borderRadius: context.shapes.borderRadius(28),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-        child: Material(
+        child: FluxSurface(
           color: scheme.scrim.withValues(alpha: 0.45),
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AppIcon(AppIcons.checkCircle, color: Colors.white, size: 40),
+                AppIcon(
+                  AppIcons.checkCircle,
+                  color: FluxSwatches.white,
+                  size: 40,
+                ),
                 const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -485,7 +490,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
                     context.l10n.login_qrScannedSuccess,
                     textAlign: TextAlign.center,
                     style: theme.textTheme.titleSmall?.copyWith(
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -498,20 +503,20 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
     );
   }
 
-  Widget _buildExpiredOverlay(ThemeData theme, ColorScheme scheme) {
+  Widget _buildExpiredOverlay(FluxThemeData theme, FluxPalette scheme) {
     return ClipRSuperellipse(
       borderRadius: context.shapes.borderRadius(28),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-        child: Material(
+        child: FluxSurface(
           color: scheme.scrim.withValues(alpha: 0.45),
-          child: InkWell(
+          child: FluxPressable(
             onTap: _loading ? null : _confirmAndGenerate,
             child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AppIcon(AppIcons.reload, color: Colors.white, size: 40),
+                  AppIcon(AppIcons.reload, color: FluxSwatches.white, size: 40),
                   const SizedBox(height: 10),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -519,7 +524,7 @@ class _QrLoginPanelState extends State<_QrLoginPanel> {
                       context.l10n.login_qrExpiredTapRegenerate,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.titleSmall?.copyWith(
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -543,7 +548,7 @@ class _QrCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
 
     // TODO: 码中心 app logo 角标(仓库当前只有 SVG 资产,待有 raster logo 后加
@@ -562,10 +567,10 @@ class _QrCard extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: ShapeDecoration(
-            color: Colors.white,
+            color: FluxSwatches.white,
             shadows: [
               BoxShadow(
-                color: Colors.black.withValues(
+                color: FluxSwatches.black.withValues(
                   alpha: theme.brightness == Brightness.dark ? 0.35 : 0.08,
                 ),
                 blurRadius: 20,
@@ -583,14 +588,14 @@ class _QrCard extends StatelessWidget {
             data: data,
             version: QrVersions.auto,
             size: 224,
-            backgroundColor: Colors.white,
+            backgroundColor: FluxSwatches.white,
             eyeStyle: const QrEyeStyle(
               eyeShape: QrEyeShape.square,
-              color: Colors.black,
+              color: FluxSwatches.black,
             ),
             dataModuleStyle: const QrDataModuleStyle(
               dataModuleShape: QrDataModuleShape.square,
-              color: Colors.black,
+              color: FluxSwatches.black,
             ),
             errorStateBuilder: (context, error) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -619,7 +624,7 @@ class _InfoChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: ShapeDecoration(

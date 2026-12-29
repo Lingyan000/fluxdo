@@ -1,11 +1,11 @@
 import '../plugin/ui/metaverse_expansion_tile.dart';
-import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/storage/secret_store.dart';
@@ -107,22 +107,22 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
           child: Row(
             children: [
               Expanded(
-                child: InputFieldShell(
+                child: FluxInputShell(
                   radius: 24,
-                  child: TextField(
+                  child: FluxTextField(
                     controller: _searchController,
                     textAlignVertical: TextAlignVertical.center,
                     textInputAction: TextInputAction.search,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                    decoration: InputDecoration(
+                    style: FluxTheme.of(context).textTheme.bodyLarge,
+                    decoration: FluxInputDecoration(
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(vertical: 12),
                       hintText: l.metaverse_marketSearch,
                       prefixIcon: AppIcon(AppIcons.magnifier),
                       suffixIcon: _query.isEmpty
                           ? null
-                          : IconButton(
-                              tooltip: l.common_clear,
+                          : FluxIconButton(
+                              label: l.common_clear,
                               icon: AppIcon(AppIcons.close),
                               onPressed: () {
                                 _searchController.clear();
@@ -134,9 +134,9 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                   ),
                 ),
               ),
-              IconButton(
+              FluxIconButton(
                 icon: AppIcon(AppIcons.folder),
-                tooltip: l.metaverse_marketSources,
+                label: l.metaverse_marketSources,
                 onPressed: () => Navigator.of(context).push(
                   InteractionPageRoute(
                     builder: (_) => const MetaverseMarketSourcesPage(),
@@ -152,13 +152,13 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
           child: Row(
             spacing: 8,
             children: [
-              FilterChip(
+              FluxFilterChip(
                 label: Text(l.metaverse_marketUpdates),
                 selected: _updatesOnly,
                 onSelected: (value) => setState(() => _updatesOnly = value),
               ),
               for (final category in categories)
-                ChoiceChip(
+                FluxChoiceChip(
                   label: Text(category),
                   selected: _category == category,
                   onSelected: (value) =>
@@ -167,17 +167,17 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
             ],
           ),
         ),
-        if (market.refreshing && !initialLoading) const M3eLinearProgress(),
+        if (market.refreshing && !initialLoading) const FluxLinearProgress(),
         if (market.errors.isNotEmpty && market.entries.isNotEmpty)
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.cloudOff),
             title: Text(
               market.entries.isEmpty
                   ? l.metaverse_marketRefreshFailed
                   : l.metaverse_marketCached,
             ),
-            trailing: IconButton(
-              tooltip: l.common_retry,
+            trailing: FluxIconButton(
+              label: l.common_retry,
               icon: AppIcon(AppIcons.reload),
               onPressed: market.refreshing
                   ? null
@@ -187,7 +187,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
             ),
           ),
         Expanded(
-          child: M3eRefreshIndicator(
+          child: FluxRefreshIndicator(
             onRefresh: () =>
                 ref.read(metaverseMarketProvider.notifier).refresh(force: true),
             child: initialLoading
@@ -199,16 +199,17 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                     children: [
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 48),
-                        child: AppEmptyState(
+                        child: FluxEmptyState(
                           icon: AppIcon(market.entries.isEmpty && market.errors.isNotEmpty
                               ? AppIcons.cloudOff : AppIcons.plugin),
                           title: market.entries.isEmpty && market.errors.isNotEmpty
                               ? l.metaverse_marketRefreshFailed
                               : hasFilters ? l.metaverse_marketEmpty : l.metaverse_marketCatalogEmpty,
                           action: market.entries.isEmpty && market.errors.isNotEmpty
-                              ? FilledButton.tonal(onPressed: () => ref.read(metaverseMarketProvider.notifier).refresh(force: true),
+                              ? FluxButton(variant: FluxButtonVariant.tonal, onPressed: () => ref.read(metaverseMarketProvider.notifier).refresh(force: true),
                                   child: Text(l.common_retry))
-                              : hasFilters ? FilledButton.tonal(
+                              : hasFilters ? FluxButton(
+                                  variant: FluxButtonVariant.tonal,
                                   onPressed: () { _searchController.clear(); setState(() {
                                     _query = ''; _category = null; _updatesOnly = false;
                                   }); }, child: Text(l.metaverse_clearFilters)) : null,
@@ -223,13 +224,13 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                     itemCount: entries.length,
                     itemBuilder: (context, index) {
                       final entry = entries[index];
-                      return SegmentedCardItem(
+                      return FluxListItem(
                         index: index,
                         count: entries.length,
                         gap: 3,
                         color: PageBackgroundScope.contentColor(
                           context,
-                          Theme.of(context).colorScheme.surfaceContainerLow,
+                          FluxTheme.of(context).colorScheme.surfaceContainerLow,
                         ),
                         child: MetaversePluginTile(
                           name: entry.localized('name', context.l10n.localeName),
@@ -237,7 +238,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                           description: entry.localized('summary', context.l10n.localeName),
                           metadata: '${entry.author} · ${entry.version}',
                           trailing: hasUpdate(entry)
-                              ? Tooltip(
+                              ? FluxTooltip(
                                   message: l.metaverse_marketUpdates,
                                   child: AppIcon(
                                     AppIcons.update,
@@ -245,7 +246,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                                   ),
                                 )
                               : installed.containsKey(entry.id)
-                              ? Tooltip(
+                              ? FluxTooltip(
                                   message: l.metaverse_marketInstalled,
                                   child: AppIcon(
                                     AppIcons.checkCircle,
@@ -278,8 +279,8 @@ class _MarketLoadingList extends StatelessWidget {
       controller: controller, physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [for (var index = 0; index < 4; index++)
-        SegmentedCardItem(index: index, count: 4, gap: 3,
-          color: PageBackgroundScope.contentColor(context, Theme.of(context).colorScheme.surfaceContainerLow),
+        FluxListItem(index: index, count: 4, gap: 3,
+          color: PageBackgroundScope.contentColor(context, FluxTheme.of(context).colorScheme.surfaceContainerLow),
           child: const Padding(padding: EdgeInsets.all(16), child: Row(children: [
             SkeletonBox(width: 40, height: 40, borderRadius: 12), SizedBox(width: 16),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -326,7 +327,7 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
       if (previous != null && previous.source != package.source) {
         final approved = await showAppDialog<bool>(
           context: context,
-          builder: (ctx) => AlertDialog(
+          builder: (ctx) => FluxAlertDialog(
             title: Text(ctx.l10n.metaverse_pluginSource),
             content: Text(
               ctx.l10n.metaverse_marketSourceChange(
@@ -335,11 +336,12 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
               ),
             ),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.pop(ctx, false),
                 child: Text(ctx.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: () => Navigator.pop(ctx, true),
                 child: Text(ctx.l10n.common_confirm),
               ),
@@ -397,20 +399,20 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
         installed.source == entry.source.id &&
         !entry.newerThan(installed.manifest.version);
     final l = context.l10n;
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(entry.localized('name', context.l10n.localeName)), actions: [
+    final theme = FluxTheme.of(context);
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(entry.localized('name', context.l10n.localeName)), actions: [
         if (current && installed.publisherKey != null && entry.compatible && !entry.withdrawn)
-          SwipeDismissiblePopupMenuButton<String>(
+          FluxMenuButton<String>(
             enabled: !_installing,
             onSelected: (_) => _install(replace: true),
-            itemBuilder: (_) => [PopupMenuItem(value: 'replace', child: Text(
+            itemBuilder: (_) => [FluxMenuItem(value: 'replace', child: Text(
               installed.manifest.version == entry.version
                   ? l.metaverse_reinstallVersion : l.metaverse_switchVersion(entry.version)))],
           ),
       ]),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(20, 20 + topInset, 20, 20),
         children: [
           Row(
             children: [
@@ -431,7 +433,7 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
                     ),
                     if (entry.publisherPreviewAvailable && entry.publisherKeyFingerprint != null)
                       Padding(padding: const EdgeInsets.only(top: 6),
-                        child: Tooltip(message: l.metaverse_previewVerification,
+                        child: FluxTooltip(message: l.metaverse_previewVerification,
                           child: Row(children: [
                             AppIcon(AppIcons.key, size: 16, color: context.emphasis.accent),
                             const SizedBox(width: 4),
@@ -459,10 +461,10 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
           ],
           if (entry.localized('description', context.l10n.localeName).isNotEmpty) ...[
             const SizedBox(height: 20),
-            SelectableText(entry.localized('description', context.l10n.localeName)),
+            FluxSelectableText(entry.localized('description', context.l10n.localeName)),
           ],
           const SizedBox(height: 20),
-          SegmentedCardGroup(color: PageBackgroundScope.contentColor(
+          FluxListGroup(color: PageBackgroundScope.contentColor(
             context, theme.colorScheme.surfaceContainerLow), children: [
             MetaverseExpansionTile(leading: AppIcon(entry.publisherKeyFingerprint == null ? AppIcons.about : AppIcons.key),
               title: Text(!entry.publisherPreviewAvailable ? l.metaverse_publisherPending :
@@ -470,8 +472,8 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
               subtitle: entry.publisherKeyFingerprint == null ? null : Text('${entry.publisherKeyFingerprint!.substring(0,4)}…${entry.publisherKeyFingerprint!.substring(60)}', maxLines: 1, overflow: TextOverflow.ellipsis),
               children: [
                 if (entry.publisherKeyFingerprint case final fingerprint?)
-                  ListTile(subtitle: SelectableText(fingerprint)),
-                ListTile(subtitle: Text(l.metaverse_previewVerification)),
+                  FluxListRow(subtitle: FluxSelectableText(fingerprint)),
+                FluxListRow(subtitle: Text(l.metaverse_previewVerification)),
               ],
             ),
             MetaverseExpansionTile(title: Text(l.metaverse_permissionPreview),
@@ -482,29 +484,29 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
                 if (entry.permissionsSummary case final summary?) ...[
                   Padding(padding: const EdgeInsets.symmetric(horizontal:16,vertical:8), child: Align(alignment: Alignment.centerLeft,
                     child: Wrap(spacing:8,runSpacing:8,children:[for(final p in summary.permissions.where((p)=>p.manageable))
-                      Chip(label:Text(metaversePermissionLabel(context,p)))]))),
-                  if (summary.networkHosts.isNotEmpty) ListTile(title: Text(l.metaverse_permissionNetwork), subtitle: SelectableText(summary.networkHosts.join('\n'))),
-                  if (summary.linkHosts.isNotEmpty) ListTile(title: Text(l.metaverse_permissionLinks), subtitle: SelectableText(summary.linkHosts.join('\n'))),
+                      FluxChip(label:Text(metaversePermissionLabel(context,p)))]))),
+                  if (summary.networkHosts.isNotEmpty) FluxListRow(title: Text(l.metaverse_permissionNetwork), subtitle: FluxSelectableText(summary.networkHosts.join('\n'))),
+                  if (summary.linkHosts.isNotEmpty) FluxListRow(title: Text(l.metaverse_permissionLinks), subtitle: FluxSelectableText(summary.linkHosts.join('\n'))),
                 ],
-                ListTile(subtitle: Text(l.metaverse_previewVerification)),
+                FluxListRow(subtitle: Text(l.metaverse_previewVerification)),
               ]),
           ]),
           const SizedBox(height: 20),
-          SegmentedCardGroup(
+          FluxListGroup(
             color: PageBackgroundScope.contentColor(
               context,
               theme.colorScheme.surfaceContainerLow,
             ),
             children: [
-              ListTile(
+              FluxListRow(
                 title: Text(l.metaverse_marketCompatibility),
                 subtitle: Text(entry.withdrawn ? '${l.metaverse_updateWithdrawn}\n${entry.reason}' : entry.compatible ? 'API ${entry.apiVersion}${entry.channel == 'preview' ? ' · ${l.metaverse_updatePreview}' : ''}' : l.metaverse_marketRequiresUpdate),
               ),
-              ListTile(
+              FluxListRow(
                 title: Text(l.metaverse_pluginSource),
-                subtitle: SelectableText(entry.source.url),
+                subtitle: FluxSelectableText(entry.source.url),
               ),
-              ListTile(
+              FluxListRow(
                 title: Text(l.metaverse_marketRepository),
                 subtitle: Text(entry.repository),
                 trailing: AppIcon(AppIcons.openInNew),
@@ -519,14 +521,14 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
               style: theme.textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            SelectableText(entry.localized('changelog', context.l10n.localeName)),
+            FluxSelectableText(entry.localized('changelog', context.l10n.localeName)),
           ],
         ],
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: FilledButton.icon(
+          child: FluxButton(
             onPressed: _installing || !entry.compatible
                 ? null
                 : current
@@ -538,13 +540,13 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
                   )
                 : _install,
             icon: _installing
-                ? const LoadingSpinner(size: 18)
+                ? const FluxSpinner(size: 18)
                 : AppIcon(
                     current
                         ? AppIcons.settings
                         : AppIcons.download,
                   ),
-            label: Text(
+            child: Text(
               current
                   ? l.metaverse_pluginManage
                   : installed == null
@@ -649,34 +651,36 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
   Widget build(BuildContext context) {
     final market = ref.watch(metaverseMarketProvider);
     final controller = ref.read(metaverseMarketProvider.notifier);
+    final frequency = ref.watch(metaverseUpdatesProvider).value?.frequency ??
+        MetaverseUpdateFrequency.daily;
     final l = context.l10n;
-    return Scaffold(
-      appBar: AppBar(title: Text(l.metaverse_marketSources)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(l.metaverse_marketSources)),
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
         children: [
-          SegmentedCardGroup(children: [ListTile(
+          FluxListGroup(children: [FluxListRow(
             leading: AppIcon(AppIcons.update), title: Text(l.metaverse_autoUpdates),
-            subtitle: Text(metaverseUpdateFrequencyLabel(context, ref.watch(metaverseUpdatesProvider).value?.frequency ?? MetaverseUpdateFrequency.daily)),
+            subtitle: Text(metaverseUpdateFrequencyLabel(context, frequency)),
             trailing: AppIcon(AppIcons.chevronRight),
             onTap: () => Navigator.of(context).push(InteractionPageRoute(builder: (_) => const MetaverseUpdatePage())),
           )]),
           const SizedBox(height: 24),
           Text(
             l.metaverse_marketSourceHint,
-            style: Theme.of(context).textTheme.titleSmall,
+            style: FluxTheme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 12),
-          InputFieldShell(
-            child: TextField(
+          FluxInputShell(
+            child: FluxTextField(
               controller: _input,
               enabled: !_busy,
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.done,
               autocorrect: false,
               textAlignVertical: TextAlignVertical.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-              decoration: InputDecoration(
+              style: FluxTheme.of(context).textTheme.bodyMedium,
+              decoration: FluxInputDecoration(
                 isDense: true,
                 contentPadding: const EdgeInsets.all(16),
                 hintText: 'https://github.com/owner/repo',
@@ -691,38 +695,39 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 _inputError!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                style: TextStyle(color: FluxTheme.of(context).colorScheme.error),
               ),
             ),
           const SizedBox(height: 12),
-          FilledButton.tonalIcon(
+          FluxButton(
+            variant: FluxButtonVariant.tonal,
             onPressed: _busy || _input.text.trim().isEmpty
                 ? null
                 : _addSource,
             icon: AppIcon(AppIcons.add),
-            label: Text(l.metaverse_marketAddSource),
+            child: Text(l.metaverse_marketAddSource),
           ),
-          if (_busy || market.refreshing) const LinearProgressIndicator(),
+          if (_busy || market.refreshing) const FluxLinearProgress(minHeight: 4, ),
           const SizedBox(height: 24),
-          SegmentedCardGroup(
+          FluxListGroup(
             color: PageBackgroundScope.contentColor(
               context,
-              Theme.of(context).colorScheme.surfaceContainerLow,
+              FluxTheme.of(context).colorScheme.surfaceContainerLow,
             ),
             children: [
               for (final source in market.sources)
                 Column(
                   children: [
-                    M3eSwitchListTile(
+                    FluxSwitchRow(
                       title: Text(
                         source.displayName,
-                        style: Theme.of(context).textTheme.titleSmall,
+                        style: FluxTheme.of(context).textTheme.titleSmall,
                       ),
                       subtitle: Text(
                         source.url,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: FluxTheme.of(context).textTheme.bodySmall,
                       ),
                       value: source.enabled,
                       onChanged: _busy
@@ -737,30 +742,32 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
                         child: Text(
                           error,
                           style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+                            color: FluxTheme.of(context).colorScheme.error,
                           ),
                         ),
                       ),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton.icon(
+                      child: FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: _busy
                             ? null
                             : () async {
                                 final confirmed = await showAppDialog<bool>(
                                   context: context,
-                                  builder: (ctx) => AlertDialog(
+                                  builder: (ctx) => FluxAlertDialog(
                                     title: Text(
                                       ctx.l10n.metaverse_marketSourceRemove,
                                     ),
                                     content: Text(source.url),
                                     actions: [
-                                      TextButton(
+                                      FluxButton(
+                                        variant: FluxButtonVariant.plain,
                                         onPressed: () =>
                                             Navigator.pop(ctx, false),
                                         child: Text(ctx.l10n.common_cancel),
                                       ),
-                                      FilledButton(
+                                      FluxButton(
                                         onPressed: () =>
                                             Navigator.pop(ctx, true),
                                         child: Text(ctx.l10n.common_remove),
@@ -775,7 +782,7 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
                                 }
                               },
                         icon: AppIcon(AppIcons.trash),
-                        label: Text(l.common_remove),
+                        child: Text(l.common_remove),
                       ),
                     ),
                   ],

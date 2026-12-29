@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/search_result.dart';
@@ -230,7 +231,7 @@ class _StatItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     final textStyle = theme.textTheme.bodySmall ?? const TextStyle();
     final content = Padding(
@@ -281,8 +282,8 @@ class _StatItem extends StatelessWidget {
       excludeSemantics: true,
       child: onTap == null
           ? content
-          : InkWell(
-              customBorder: RoundedSuperellipseBorder(
+          : FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               onTap: onTap,

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -66,16 +67,17 @@ class _PromptPresetEditPageState extends ConsumerState<PromptPresetEditPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isImage = _type == PromptType.image;
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(_isEditing
             ? AiL10n.current.quickPromptsEditTitle
             : AiL10n.current.quickPromptsCreateTitle),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _save,
             child: Text(AiL10n.current.save),
           ),
@@ -88,31 +90,31 @@ class _PromptPresetEditPageState extends ConsumerState<PromptPresetEditPage> {
           children: [
             // 类型
             _Label(text: AiL10n.current.quickPromptsType),
-            SegmentedButton<PromptType>(
-              segments: [
-                ButtonSegment(
+            FluxButtonGroup<PromptType>.connected(
+              items: [
+                FluxButtonGroupItem(
                   value: PromptType.image,
                   label: Text(AiL10n.current.quickPromptsTypeImage),
                   icon: AppIcon(AppIcons.photo),
                 ),
-                ButtonSegment(
+                FluxButtonGroupItem(
                   value: PromptType.text,
                   label: Text(AiL10n.current.quickPromptsTypeText),
                   icon: AppIcon(AppIcons.chat),
                 ),
               ],
-              selected: {_type},
-              onSelectionChanged:
-                  _isBuiltIn ? null : (s) => setState(() => _type = s.first),
+              selected: _type,
+              onSelected:
+                  _isBuiltIn ? null : (value) => setState(() => _type = value),
             ),
             const SizedBox(height: 16),
 
             // 名称
             _Label(text: AiL10n.current.quickPromptsName),
-            TextFormField(
+            FluxTextFormField(
               controller: _nameController,
               enabled: !_isBuiltIn,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: AiL10n.current.quickPromptsNameHint,
                 isDense: true,
               ),
@@ -160,12 +162,12 @@ class _PromptPresetEditPageState extends ConsumerState<PromptPresetEditPage> {
 
             // Prompt 模板
             _Label(text: AiL10n.current.quickPromptsTemplate),
-            TextFormField(
+            FluxTextFormField(
               controller: _templateController,
               enabled: !_isBuiltIn,
               minLines: 4,
               maxLines: 12,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: AiL10n.current.quickPromptsTemplateHint,
                 isDense: true,
               ),
@@ -183,13 +185,13 @@ class _PromptPresetEditPageState extends ConsumerState<PromptPresetEditPage> {
               Wrap(
                 spacing: 8,
                 children: [
-                  ChoiceChip(
+                  FluxChoiceChip(
                     label: Text(AiL10n.current.quickPromptsAspectAuto),
                     selected: _aspect == null,
                     onSelected: (_) => setState(() => _aspect = null),
                   ),
                   for (final a in _kAspectChoices)
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: Text(a),
                       selected: _aspect == a,
                       onSelected: (_) => setState(() => _aspect = a),
@@ -201,10 +203,10 @@ class _PromptPresetEditPageState extends ConsumerState<PromptPresetEditPage> {
 
             // 标签
             _Label(text: AiL10n.current.quickPromptsTags),
-            TextFormField(
+            FluxTextFormField(
               controller: _tagsController,
               enabled: !_isBuiltIn,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: AiL10n.current.quickPromptsTagsHint,
                 isDense: true,
               ),
@@ -294,7 +296,7 @@ class _Label extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(

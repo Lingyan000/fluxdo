@@ -6,13 +6,12 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
-import 'package:pro_image_editor/pro_image_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/toast_service.dart';
@@ -410,7 +409,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
         : showImagePrivacyMaskPage(
             context,
             bytes: bytes,
-            encodePng: _editorOutputFormat == OutputFormat.png,
+            encodePng: _editorOutputFormat == PhotoOutput.png,
           ));
 
     if (result != null && mounted) {
@@ -504,15 +503,15 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
     }
   }
 
-  OutputFormat get _editorOutputFormat {
+  PhotoOutput get _editorOutputFormat {
     if (p.extension(_currentImagePath).toLowerCase() == '.png') {
-      return OutputFormat.png;
+      return PhotoOutput.png;
     }
-    return OutputFormat.jpg;
+    return PhotoOutput.jpg;
   }
 
   String get _editorExtension =>
-      _editorOutputFormat == OutputFormat.png ? 'png' : 'jpg';
+      _editorOutputFormat == PhotoOutput.png ? 'png' : 'jpg';
 
   Future<String> _compressImage() async {
     if (widget.debugCompress != null) {
@@ -571,14 +570,16 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return _enterToSubmit(
       onSubmit: _isProcessing ? null : _submit,
-      child: AlertDialog(
+      child: FluxAlertDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         title: Text(S.current.imageUpload_confirmTitle),
-        content: SizedBox(
+        content: Center(
+          heightFactor: 1,
+          child: SizedBox(
           width: 400,
           child: SingleChildScrollView(
             child: Column(
@@ -640,7 +641,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                 const SizedBox(height: 16),
 
                 if (_canUploadLive)
-                  M3eSwitchListTile(
+                  FluxSwitchRow(
                     value: _uploadAsLive,
                     onChanged: _isProcessing
                         ? null
@@ -681,12 +682,12 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                       style: theme.textTheme.bodyMedium,
                     ),
                     Expanded(
-                      child: Slider(
+                      child: FluxSlider(
                         value: _quality.toDouble(),
                         min: 10,
                         max: 100,
                         divisions: 18,
-                        label: '$_quality%',
+                        formatValue: (v) => '${v.round()}%',
                         onChangeEnd:
                             _isProcessing ||
                                 !_compressionStrategy.supportsCompression
@@ -774,50 +775,55 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                   Row(
                     children: [
                       Expanded(
-                        child: FilledButton.tonalIcon(
+                        child: FluxButton(
+                          variant: FluxButtonVariant.tonal,
                           onPressed: _isProcessing ? null : _maskPrivacy,
-                          style: FilledButton.styleFrom(
+                          style: FluxButtonStyle.fixed(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
                           icon: AppIcon(AppIcons.privacy, size: 18),
-                          label: Text(S.current.imageMask_entryButton),
+                          child: Text(S.current.imageMask_entryButton),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: OutlinedButton.icon(
+                        child: FluxButton(
+                          variant: FluxButtonVariant.outlined,
                           onPressed: _isProcessing ? null : _editImage,
-                          style: OutlinedButton.styleFrom(
+                          style: FluxButtonStyle.fixed(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
                           icon: AppIcon(AppIcons.compose, size: 18),
-                          label: Text(S.current.imageUpload_editImage),
+                          child: Text(S.current.imageUpload_editImage),
                         ),
                       ),
                     ],
                   )
                 else
-                  OutlinedButton.icon(
+                  FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     onPressed: null,
                     icon: AppIcon(AppIcons.compose),
-                    label: Text(S.current.imageUpload_editNotSupportedLabel),
+                    child: Text(S.current.imageUpload_editNotSupportedLabel),
                   ),
               ],
             ),
           ),
         ),
+        ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _isProcessing ? null : () => Navigator.of(context).pop(),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: _isProcessing ? null : _submit,
             child: _isProcessing
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: FluxCircularProgress(size: 36, strokeWidth: 2),
                   )
                 : Text(S.current.common_upload),
           ),
@@ -1043,12 +1049,12 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
       builder: (ctx) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.privacy),
             title: Text(S.current.imageMask_entryButton),
             onTap: () => Navigator.pop(ctx, 'mask'),
           ),
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.compose),
             title: Text(S.current.imageUpload_editImage),
             onTap: () => Navigator.pop(ctx, 'edit'),
@@ -1078,7 +1084,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
         : await showAppImageEditor(
             context,
             bytes: bytes,
-            outputFormat: isPng ? OutputFormat.png : OutputFormat.jpg,
+            outputFormat: isPng ? PhotoOutput.png : PhotoOutput.jpg,
           );
     if (result == null || !mounted) return;
 
@@ -1181,7 +1187,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final screenHeight = MediaQuery.sizeOf(context).height;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -1189,7 +1195,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
 
     return _enterToSubmit(
       onSubmit: _isProcessing ? null : _submit,
-      child: AlertDialog(
+      child: FluxAlertDialog(
         title: Text(S.current.imageUpload_multiTitle(_items.length)),
         content: SizedBox(
           width: double.maxFinite,
@@ -1325,7 +1331,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                 child: Container(
                                   padding: const EdgeInsets.all(2),
                                   decoration: ShapeDecoration(
-                                    color: Colors.black54,
+                                    color: FluxSwatches.black54,
                                     shape: RoundedSuperellipseBorder(
                                       borderRadius: context.shapes.borderRadius(
                                         12,
@@ -1335,7 +1341,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                   child: AppIcon(
                                     AppIcons.close,
                                     size: 16,
-                                    color: Colors.white,
+                                    color: FluxSwatches.white,
                                   ),
                                 ),
                               ),
@@ -1351,7 +1357,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                     vertical: 1,
                                   ),
                                   decoration: ShapeDecoration(
-                                    color: Colors.black54,
+                                    color: FluxSwatches.black54,
                                     shape: RoundedSuperellipseBorder(
                                       borderRadius: context.shapes.borderRadius(
                                         4,
@@ -1361,7 +1367,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                   child: Text(
                                     _formatFileSize(item.size!),
                                     style: const TextStyle(
-                                      color: Colors.white,
+                                      color: FluxSwatches.white,
                                       fontSize: 10,
                                     ),
                                   ),
@@ -1400,12 +1406,12 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                   ),
                                 ),
                                 Expanded(
-                                  child: Slider(
+                                  child: FluxSlider(
                                     value: _quality.toDouble(),
                                     min: 10,
                                     max: 100,
                                     divisions: 18,
-                                    label: '$_quality%',
+                                    formatValue: (v) => '${v.round()}%',
                                     onChangeEnd: _isProcessing
                                         ? null
                                         : (value) => _saveQualityPreference(
@@ -1518,17 +1524,18 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _isProcessing ? null : () => Navigator.of(context).pop(),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: _isProcessing ? null : _submit,
             child: _isProcessing
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: FluxCircularProgress(size: 36, strokeWidth: 2),
                   )
                 : Text(S.current.imageUpload_uploadCount(_items.length)),
           ),

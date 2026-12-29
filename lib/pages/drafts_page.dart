@@ -1,10 +1,12 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/draft.dart';
 import '../navigation/nav_action_bus.dart';
+import '../navigation/navigation_activity_scope.dart';
 import '../providers/discourse_providers.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import '../services/discourse/discourse_service.dart';
@@ -183,28 +185,35 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       }
     });
 
-    final list = Scaffold(
-      appBar: AppBar(title: Text(context.l10n.drafts_title)),
-      body: DesktopRefreshIndicator(
+    final list = FluxScaffold(
+      appBar: FluxPageBar(
+        title: Text(context.l10n.drafts_title),
+        centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
+      ),
+      scrollBody: (topInset) => DesktopRefreshIndicator(
+        edgeOffset: topInset,
         onRefresh: _onRefresh,
         child: draftsAsync.when(
           data: (drafts) {
             if (drafts.isEmpty) {
-              return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppEmptyIcon(
-                      AppIcons.draft,
-                      size: 64,
-                      color: context.appColors.grey,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.drafts_empty,
-                      style: TextStyle(color: context.appColors.grey),
-                    ),
-                  ],
+              return Padding(
+                padding: EdgeInsets.only(top: topInset),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AppEmptyIcon(
+                        AppIcons.draft,
+                        size: 64,
+                        color: context.appColors.grey,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        context.l10n.drafts_empty,
+                        style: TextStyle(color: context.appColors.grey),
+                      ),
+                    ],
+                  ),
                 ),
               );
             }
@@ -214,7 +223,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
               // 底部让出 extendBody 注入的底栏高度
               padding: EdgeInsets.fromLTRB(
                 12,
-                12,
+                12 + topInset,
                 12,
                 12 + MediaQuery.paddingOf(context).bottom,
               ),
@@ -230,11 +239,14 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
               },
             );
           },
-          loading: () => const _DraftsListSkeleton(),
-          error: (error, stack) => ErrorView(
-            error: error,
-            stackTrace: stack,
-            onRetry: () => ref.invalidate(draftsProvider),
+          loading: () => _DraftsListSkeleton(topInset: topInset),
+          error: (error, stack) => Padding(
+            padding: EdgeInsets.only(top: topInset),
+            child: ErrorView(
+              error: error,
+              stackTrace: stack,
+              onRetry: () => ref.invalidate(draftsProvider),
+            ),
           ),
         ),
       ),
@@ -340,17 +352,18 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       builder: (dialogContext) {
         bool isDeleting = false;
         return StatefulBuilder(
-          builder: (dialogContext, setState) => AlertDialog(
+          builder: (dialogContext, setState) => FluxAlertDialog(
             title: Text(dialogContext.l10n.drafts_deleteTitle),
             content: Text(dialogContext.l10n.drafts_deleteContent),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: isDeleting
                     ? null
                     : () => Navigator.pop(dialogContext, false),
                 child: Text(dialogContext.l10n.common_cancel),
               ),
-              FilledButton(
+              FluxButton(
                 onPressed: isDeleting
                     ? null
                     : () async {
@@ -383,7 +396,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: FluxCircularProgress(size: 36, strokeWidth: 2),
                       )
                     : Text(dialogContext.l10n.common_delete),
               ),
@@ -416,7 +429,7 @@ class _DraftCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final data = draft.data;
 
     // 确定草稿类型
@@ -446,12 +459,12 @@ class _DraftCard extends StatelessWidget {
     final title = draft.displayTitle;
     final content = data.reply;
 
-    return Card(
+    return FluxCard(
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
       // 双栏下标记"正在右栏处理的这条"。只有选中/未选中两档。
       color: selected ? theme.colorScheme.surfaceContainerHighest : null,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -501,15 +514,15 @@ class _DraftCard extends StatelessWidget {
                       ),
                     ),
                   const Spacer(),
-                  IconButton(
+                  FluxIconButton(
                     icon: AppIcon(
                       AppIcons.trash,
                       size: 20,
                       color: theme.colorScheme.error,
                     ),
                     onPressed: onDelete,
-                    visualDensity: VisualDensity.compact,
-                    tooltip: context.l10n.drafts_deleteDraft,
+                    density: FluxDensity.compact,
+                    label: context.l10n.drafts_deleteDraft,
                   ),
                 ],
               ),
@@ -547,13 +560,15 @@ class _DraftCard extends StatelessWidget {
 
 /// 草稿列表骨架屏
 class _DraftsListSkeleton extends StatelessWidget {
-  const _DraftsListSkeleton();
+  const _DraftsListSkeleton({required this.topInset});
+
+  final double topInset;
 
   @override
   Widget build(BuildContext context) {
     return Skeleton(
       child: ListView.builder(
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
         itemCount: 5,
         itemBuilder: (context, index) => const _DraftCardSkeleton(),
       ),
@@ -567,7 +582,7 @@ class _DraftCardSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return FluxCard(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
         padding: const EdgeInsets.all(16),

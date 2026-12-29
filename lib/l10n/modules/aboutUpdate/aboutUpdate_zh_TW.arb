@@ -1,7 +1,12 @@
 {
   "@@locale": "zh_TW",
+  "about_diagnostics": "效能診斷",
+  "about_madeWithFlutter": "使用 Flutter 建置",
+  "about_contributors": "貢獻者",
+  "about_changeLogoShape": "切換 FluxDO 標誌形狀",
   "about_appLogs": "應用日誌",
   "about_checkUpdate": "檢查更新",
+  "about_checkingUpdate": "檢查中",
   "about_checkBetaUpdates": "檢查 Beta 更新",
   "about_checkUpdateError": "無法檢查更新，請稍後重試。\n錯誤資訊: {error}",
   "@about_checkUpdateError": {
@@ -19,7 +24,7 @@
   "about_developerModeEnabled": "已啟用開發者模式",
   "about_feedback": "反饋問題",
   "about_info": "資訊",
-  "about_latestVersion": "已是最新版本",
+  "about_latestVersion": "已是最新",
   "about_legalese": "非官方 Linux.do 客戶端\n基於 Flutter & Material 3",
   "about_noUpdateContent": "當前版本: {version}\n您正在使用最新版本的 FluxDO，無需更新。",
   "@about_noUpdateContent": {
@@ -30,6 +35,8 @@
     }
   },
   "about_openSourceLicense": "開源許可",
+  "about_oneLicense": "1 份授權",
+  "about_licenseCount": "{count} 份授權",
   "about_sourceCode": "專案原始碼",
   "about_tapToDisableDeveloperMode": "點選關閉開發者模式",
   "about_title": "關於",

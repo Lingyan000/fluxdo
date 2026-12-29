@@ -7,11 +7,11 @@
 library;
 
 import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
@@ -25,7 +25,7 @@ import '../../../utils/emoji_shortcodes.dart';
 import '../../../utils/platform_utils.dart';
 import '../../common/emoji_text.dart';
 import '../../markdown_editor/composer_panel_height.dart';
-import '../../markdown_editor/emoji_picker.dart';
+import '../inline_emoji_panel.dart';
 
 /// 弹出评论输入弹层。成功创建返回新评论;取消返回 null。
 Future<PostVotingComment?> showPostVotingCommentSheet(
@@ -40,6 +40,7 @@ Future<PostVotingComment?> showPostVotingCommentSheet(
   return showAppBottomSheet<PostVotingComment>(
     context: context,
     isScrollControlled: true,
+    backgroundColor: FluxSwatches.transparent,
     builder: (ctx) => sheet,
   );
 }
@@ -254,30 +255,24 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final panelHeight = _emojiPanelHeight(safeBottom);
     final length = _controller.text.length;
 
-    return _CommentKeyboardPadding(
-      showEmojiPanel: _showEmojiPanel,
+    return FluxInputSheet(
+      panel: _showEmojiPanel
+          ? InlineEmojiPanel(
+              height: panelHeight,
+              onEmojiSelected: _insertEmoji,
+              onDelete: _controller.text.isEmpty ? null : _deleteBackward,
+            )
+          : null,
       heldHeight: _returningToKeyboard ? panelHeight : null,
       onHandoffComplete: _returningToKeyboard ? _finishKeyboardReturn : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(height: 8),
-          Container(
-            width: 36,
-            height: 4,
-            decoration: ShapeDecoration(
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
           // 上下文提示:评论给谁的帖子(键盘顶起后仍知道在评论什么)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -321,23 +316,21 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                IconButton(
+                FluxIconButton(
                   onPressed: _toggleEmojiPanel,
                   icon: AppIcon(
-                    _showEmojiPanel
-                        ? AppIcons.keyboard
-                        : AppIcons.smile,
+                    _showEmojiPanel ? AppIcons.keyboard : AppIcons.smile,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  visualDensity: VisualDensity.compact,
+                  density: FluxDensity.compact,
                 ),
                 Expanded(
-                  child: InputFieldShell(
+                  child: FluxInputShell(
                     radius: 20,
                     color: theme.colorScheme.surfaceContainerHighest.withValues(
                       alpha: 0.4,
                     ),
-                    child: TextField(
+                    child: FluxTextField(
                       controller: _controller,
                       focusNode: _focusNode,
                       autofocus: true,
@@ -350,7 +343,7 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                       textInputAction: PlatformUtils.isMobile
                           ? TextInputAction.newline
                           : TextInputAction.send,
-                      decoration: InputDecoration(
+                      decoration: FluxInputDecoration(
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
                           vertical: 10,
@@ -376,14 +369,14 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton(
+                FluxIconButton(
                   onPressed: _canSubmit ? _handleSubmit : null,
-                  tooltip: S.current.postVoting_commentSubmit,
+                  label: S.current.postVoting_commentSubmit,
                   icon: _isSubmitting
                       ? const SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: FluxCircularProgress(size: 36, strokeWidth: 2),
                         )
                       : AppIcon(
                           AppIcons.paperPlane,
@@ -393,106 +386,13 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                                   alpha: 0.3,
                                 ),
                         ),
-                  visualDensity: VisualDensity.compact,
+                  density: FluxDensity.compact,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          // Emoji 面板(boost 输入同款:悬浮退格仅移动端)
-          if (_showEmojiPanel)
-            SizedBox(
-              height: panelHeight,
-              child: Stack(
-                children: [
-                  EmojiPicker(
-                    onEmojiSelected: _insertEmoji,
-                    bottomPadding:
-                        safeBottom + (PlatformUtils.isMobile ? 48 : 0),
-                  ),
-                  if (PlatformUtils.isMobile)
-                    Positioned(
-                      right: 12,
-                      bottom: safeBottom + 8,
-                      child: Material(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: context.shapes.borderRadius(9999),
-                        ),
-                        elevation: 1,
-                        child: InkWell(
-                          customBorder: RoundedSuperellipseBorder(
-                            borderRadius: context.shapes.borderRadius(9999),
-                          ),
-                          onTap: _controller.text.isEmpty
-                              ? null
-                              : _deleteBackward,
-                          child: SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Center(
-                              child: Transform.translate(
-                                offset: const Offset(-1, 0),
-                                child: AppIcon(
-                                  AppIcons.backspace,
-                                  size: 20,
-                                  color: _controller.text.isEmpty
-                                      ? theme.colorScheme.onSurfaceVariant
-                                            .withValues(alpha: 0.3)
-                                      : theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
         ],
       ),
-    );
-  }
-}
-
-/// 键盘高度只驱动弹层外侧留白，收键盘时不触发内部表情网格重建；
-/// 表情切回键盘期间按 [heldHeight] 托住弹层高度，直到系统软键盘到达或超时释放。
-class _CommentKeyboardPadding extends StatelessWidget {
-  const _CommentKeyboardPadding({
-    required this.showEmojiPanel,
-    required this.child,
-    this.heldHeight,
-    this.onHandoffComplete,
-  });
-
-  final bool showEmojiPanel;
-  final double? heldHeight;
-  final VoidCallback? onHandoffComplete;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (showEmojiPanel) {
-      // 保持 Padding 树结构恒定，避免切回键盘时 reparent 销毁 EditableTextState 丢失输入连接。
-      return Padding(padding: EdgeInsets.zero, child: child);
-    }
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
-    final actualBottom = inset + MediaQuery.paddingOf(context).bottom;
-    if (heldHeight != null &&
-        inset >= heldHeight! - 1 &&
-        onHandoffComplete != null) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => onHandoffComplete?.call(),
-      );
-    }
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: heldHeight != null
-            ? math.max(heldHeight!, actualBottom)
-            : actualBottom,
-      ),
-      child: child,
     );
   }
 }

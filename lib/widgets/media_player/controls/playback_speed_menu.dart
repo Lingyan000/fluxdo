@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import 'media_overlay_style.dart';
@@ -16,14 +17,14 @@ String formatPlaybackSpeed(double speed) {
   return '${text}x';
 }
 
-/// 构造倍速选择菜单项列表，供 [SwipeDismissiblePopupMenuButton] 与
+/// 构造倍速选择菜单项列表，供 [FluxMenuButton] 与
 /// [showPlaybackSpeedMenu] 复用。
-List<PopupMenuEntry<double>> buildPlaybackSpeedMenuItems(
+List<FluxMenuEntry<double>> buildPlaybackSpeedMenuItems(
   BuildContext context, {
   required double current,
   bool darkOverlay = false,
 }) {
-  final theme = Theme.of(context);
+  final theme = FluxTheme.of(context);
   final Color itemColor = darkOverlay
       ? MediaOverlayStyle.foreground
       : theme.colorScheme.onSurface;
@@ -33,7 +34,7 @@ List<PopupMenuEntry<double>> buildPlaybackSpeedMenuItems(
 
   return [
     for (final speed in kPlaybackSpeedOptions)
-      PopupMenuItem<double>(
+      FluxMenuItem<double>(
         value: speed,
         height: 40,
         child: Row(
@@ -66,7 +67,7 @@ List<PopupMenuEntry<double>> buildPlaybackSpeedMenuItems(
   ];
 }
 
-/// 弹出倍速选择菜单（复用公共 [showSwipeDismissibleMenu] 外壳，锚定在
+/// 弹出倍速选择菜单（复用公共 [showFluxMenu] 外壳，锚定在
 /// [context] 对应的控件上），返回用户选择的倍速；取消返回 null。
 /// 回调式设计，不绑任何播放器类型 —— 视频与音频拿到返回值后各自应用。
 Future<double?> showPlaybackSpeedMenu(
@@ -86,11 +87,11 @@ Future<double?> showPlaybackSpeedMenu(
     position = RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size);
   }
 
-  // 媒体覆盖层（视频控制条）上弹菜单用深色玻璃质感（与 HUD/胶囊同一
+  // 媒体覆盖层（视频控制条）上弹菜单用深色半透明背景（与 HUD/胶囊同一
   // 令牌），选中项琥珀强调；普通页面内跟随应用主题。
   final Color? menuColor = darkOverlay ? const Color(0xF21A1A1A) : null;
 
-  return showSwipeDismissibleMenu<double>(
+  return showFluxMenu<double>(
     context: context,
     position: position,
     animationAnchorRect: anchorRect,

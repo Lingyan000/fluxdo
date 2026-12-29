@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,7 +18,6 @@ import '../widgets/auth/two_factor_dialog.dart';
 import '../widgets/common/ambient_background.dart';
 import '../widgets/common/floating_logo.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import 'qr_login_scan_page.dart';
 import 'webview_login_page.dart';
@@ -285,10 +285,10 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
 
-    return Scaffold(
+    return FluxScaffold(
       body: Stack(
         children: [
           const AmbientBackground(),
@@ -402,13 +402,13 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 磨砂玻璃表单卡片
-  Widget _buildFormCard(ThemeData theme, ColorScheme scheme) {
+  /// 带背景模糊的表单卡片
+  Widget _buildFormCard(FluxThemeData theme, FluxPalette scheme) {
     return DecoratedBox(
       decoration: ShapeDecoration(
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(
+            color: FluxSwatches.black.withValues(
               alpha: theme.brightness == Brightness.dark ? 0.4 : 0.1,
             ),
             blurRadius: 24,
@@ -437,7 +437,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             child: !_credentialsLoaded
                 ? const Padding(
                     padding: EdgeInsets.symmetric(vertical: 48),
-                    child: Center(child: LoadingSpinner(size: 40)),
+                    child: Center(child: FluxSpinner(size: 40)),
                   )
                 : LoginForm(
                     onSubmit: _handleSubmit,
@@ -460,18 +460,18 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   /// 分割线 + 其他方式登录 (扫码 / 浏览器授权 / OAuth 等)
-  Widget _buildAltLogin(BuildContext context, ColorScheme scheme) {
-    final theme = Theme.of(context);
+  Widget _buildAltLogin(BuildContext context, FluxPalette scheme) {
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _DividerWithLabel(label: context.l10n.login_or),
         const SizedBox(height: 16),
-        OutlinedButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.outlined,
           onPressed: _passwordSubmitting ? null : _loginWithQrScan,
           icon: AppIcon(AppIcons.scan, size: 20),
-          label: Text(context.l10n.login_scanToLogin),
-          style: OutlinedButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             minimumSize: const Size(double.infinity, 52),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(28),
@@ -480,9 +480,11 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               color: scheme.outlineVariant.withValues(alpha: 0.6),
             ),
           ),
+          child: Text(context.l10n.login_scanToLogin),
         ),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.outlined,
           onPressed: _browserAuthLaunching || _passwordSubmitting
               ? null
               : _loginWithBrowserAuth,
@@ -490,11 +492,10 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               ? const SizedBox(
                   width: 20,
                   height: 20,
-                  child: LoadingSpinner(size: 20),
+                  child: FluxSpinner(size: 20),
                 )
               : AppIcon(AppIcons.verifiedUser, size: 20),
-          label: Text(context.l10n.login_browserAuth),
-          style: OutlinedButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             minimumSize: const Size(double.infinity, 52),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(28),
@@ -503,13 +504,14 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               color: scheme.outlineVariant.withValues(alpha: 0.6),
             ),
           ),
+          child: Text(context.l10n.login_browserAuth),
         ),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.outlined,
           onPressed: _passwordSubmitting ? null : () => _loginWithWebView(),
           icon: AppIcon(AppIcons.openInNew, size: 20),
-          label: Text(context.l10n.login_otherMethods),
-          style: OutlinedButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             minimumSize: const Size(double.infinity, 52),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(28),
@@ -518,6 +520,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               color: scheme.outlineVariant.withValues(alpha: 0.6),
             ),
           ),
+          child: Text(context.l10n.login_otherMethods),
         ),
         const SizedBox(height: 10),
         Text(
@@ -550,17 +553,17 @@ class _DividerWithLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        const Expanded(child: Divider()),
+        const Expanded(child: FluxDivider()),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
             label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            style: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
+              color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
         ),
-        const Expanded(child: Divider()),
+        const Expanded(child: FluxDivider()),
       ],
     );
   }

@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/topic_list/filter_provider.dart';
@@ -13,16 +16,16 @@ void main() {
         var taps = 0;
         Future<void> pump(bool loading) => tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(
-                colorScheme: ColorScheme.fromSeed(
-                  seedColor: Colors.blue,
+            child: AppWindow(
+              theme: FluxThemeData.standard(
+                colorScheme: buildSeedPalette(
+                  seedColor: FluxSwatches.blue,
                   brightness: brightness,
                 ),
               ),
               home: MediaQuery(
                 data: MediaQueryData(size: size, disableAnimations: true),
-                child: Scaffold(
+                child: FluxScaffold(
                   body: Padding(
                     padding: const EdgeInsets.all(12),
                     child: ListView(
@@ -49,7 +52,7 @@ void main() {
         await tester.tap(find.byType(TopicListUpdateBanner));
         expect(taps, 1);
         await pump(true);
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(FluxCircularProgress), findsOneWidget);
         expect(
           find.descendant(
             of: find.byType(TopicListUpdateBanner),

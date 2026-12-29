@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../utils/link_launcher.dart';
@@ -8,7 +9,7 @@ import 'onebox_base.dart';
 /// 构建默认链接预览卡片
 Widget buildDefaultOnebox({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   List<LinkCount>? linkCounts,
 }) {
@@ -82,7 +83,7 @@ Widget buildDefaultOnebox({
 }
 
 Widget _buildWithThumbnail({
-  required ThemeData theme,
+  required FluxThemeData theme,
   required String title,
   required String description,
   required String thumbnailUrl,
@@ -132,7 +133,7 @@ Widget _buildWithThumbnail({
 }
 
 Widget _buildWithoutThumbnail({
-  required ThemeData theme,
+  required FluxThemeData theme,
   required String title,
   required String description,
 }) {

@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -233,7 +233,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
+          child: AppWindow(
             home: Consumer(
               builder: (context, ref, child) => ThemeDecor(
                 scene: ref.watch(themeProvider).pageScene,
@@ -242,7 +242,7 @@ void main() {
               child: const Column(
                 children: [
                   AppEmptyIcon(Symbols.notifications_rounded),
-                  LoadingSpinner(size: 24),
+                  FluxSpinner(size: 24),
                 ],
               ),
             ),
@@ -299,11 +299,10 @@ void main() {
         UncontrolledProviderScope(
           container: c,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: Consumer(
                   builder: (context, ref, _) => ListView(
                     children: [
@@ -319,7 +318,8 @@ void main() {
                               )
                               .where((i) => i.isVisible(ref)))
                         SettingsRenderer(model: item),
-                      TextButton(
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () =>
                             FestivalGreeting.maybeShow(context, ref),
                         child: const Text('greet'),

@@ -1,7 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../l10n/s.dart';
@@ -104,8 +105,8 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
     if (message.templateName == 'get-a-room' &&
         username != null &&
         username.isNotEmpty) {
-      return IconButton(
-        tooltip: context.l10n.post_sendPmTitle(username),
+      return FluxIconButton(
+        label: context.l10n.post_sendPmTitle(username),
         icon: AppIcon(AppIcons.mail),
         onPressed: () => composeMessageToUser(
           context: context,
@@ -118,8 +119,8 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
         widget.topicId != null &&
         PreloadedDataService().currentUserSync?['can_invite_to_forum'] ==
             true) {
-      return IconButton(
-        tooltip: context.l10n.common_share,
+      return FluxIconButton(
+        label: context.l10n.common_share,
         icon: AppIcon(AppIcons.share),
         onPressed: _shareTopic,
       );
@@ -143,7 +144,7 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final flagged = widget.message.id == 'dont_feed_the_trolls';
@@ -180,20 +181,18 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
 
     return Semantics(
       liveRegion: true,
-      child: Material(
+      child: FluxSurface(
         color: tint.withValues(alpha: dark ? 0.115 : 0.105),
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
         clipBehavior: Clip.antiAlias,
-        child: IconButtonTheme(
-          data: IconButtonThemeData(
-            style: IconButton.styleFrom(
+        child: FluxButtonTheme(
+          icon: FluxButtonStyle.fixed(
               foregroundColor: colors.onSurfaceVariant.withValues(alpha: 0.72),
               iconSize: 18,
-              visualDensity: VisualDensity.compact,
+              density: FluxDensity.compact,
             ),
-          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -202,8 +201,8 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
                 children: [
                   Expanded(child: _headline(icon, title)),
                   ?_action(),
-                  IconButton(
-                    tooltip: context.l10n.common_close,
+                  FluxIconButton(
+                    label: context.l10n.common_close,
                     icon: AppIcon(AppIcons.close),
                     onPressed: widget.onClose,
                   ),
@@ -253,9 +252,9 @@ class _MessageContentState extends ConsumerState<_MessageContent> {
       if (!expandable) return label;
       return Semantics(
         expanded: _expanded,
-        child: Tooltip(
+        child: FluxTooltip(
           message: _toggleLabel,
-          child: InkWell(onTap: _toggle, child: label),
+          child: FluxPressable(onTap: _toggle, child: label),
         ),
       );
     }

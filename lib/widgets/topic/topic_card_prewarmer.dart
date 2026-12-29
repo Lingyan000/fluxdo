@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show GlyphPrebaker;
-import 'package:material_ui/material_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -288,7 +289,7 @@ class TopicCardPrewarmScope extends StatelessWidget {
       items: topics,
       signature: (
         identityHashCode(topics),
-        TopicCardLayout.themeSignature(Theme.of(context)),
+        TopicCardLayout.themeSignature(FluxTheme.of(context)),
         topicCardWidthFor(context),
         statsAvailableWidth,
         messageStyle,

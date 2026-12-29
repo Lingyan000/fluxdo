@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter/services.dart';
 import 'package:fluxdo_render/editor.dart';
@@ -624,11 +625,11 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     if (before?.image == null || state == null) return;
     final size = await showInteractionDialog<int>(
       context: context(),
-      builder: (context) => SimpleDialog(
+      builder: (context) => FluxChoiceDialog(
         title: const Text('图片尺寸'),
         children: [
           for (final size in [25, 50, 75, 100])
-            SimpleDialogOption(
+            FluxDialogOption(
               onPressed: () => Navigator.pop(context, size),
               child: SizedBox(
                 height: 40,

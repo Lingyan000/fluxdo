@@ -1,5 +1,6 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -43,12 +44,12 @@ class AiQuickPromptsBar extends ConsumerWidget {
     final pinned = ref.watch(pinnedPromptPresetsProvider(type));
     final chips = <Widget>[
       for (final p in pinned)
-        ActionChip(
+        FluxActionChip(
           avatar: PresetIcon(iconRaw: p.iconRaw, size: 16),
           label: Text(p.name),
           onPressed: () => _handlePick(context, p),
         ),
-      ActionChip(
+      FluxActionChip(
         avatar: AppIcon(AppIcons.moreHoriz, size: 16),
         label: Text(S.current.ai_quickPromptsMore),
         onPressed: () => _openSheet(context),

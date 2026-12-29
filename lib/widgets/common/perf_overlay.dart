@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -112,13 +113,13 @@ class _PerfPanelState extends State<_PerfPanel> {
   }
 
   Color get _dotColor {
-    if (!FrameJankMonitor.isRunning) return Colors.grey;
+    if (!FrameJankMonitor.isRunning) return FluxSwatches.grey;
     final frames = FrameJankMonitor.sessionFrames;
-    if (frames == 0) return Colors.grey;
+    if (frames == 0) return FluxSwatches.grey;
     final rate = FrameJankMonitor.sessionJanks / frames * 100;
-    if (rate < 1) return Colors.lightGreenAccent.shade700;
-    if (rate < 3) return Colors.orange;
-    return Colors.redAccent;
+    if (rate < 1) return FluxSwatches.lightGreenAccent.shade700;
+    if (rate < 3) return FluxSwatches.orange;
+    return FluxSwatches.redAccent;
   }
 
   /// 诊断监控启停(与诊断页开关同源:prefs + start/stop),局部监控的
@@ -154,9 +155,9 @@ class _PerfPanelState extends State<_PerfPanel> {
           _posBeforeExpand = null; // 手动挪过,收起后不回弹
           _pos = _clamp(_pos + d.delta);
         }),
-        child: Material(
+        child: FluxSurface(
           key: _panelKey,
-          color: Colors.black.withValues(alpha: 0.78),
+          color: FluxSwatches.black.withValues(alpha: 0.78),
           shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(10),
           ),
@@ -172,13 +173,13 @@ class _PerfPanelState extends State<_PerfPanel> {
   }
 
   Widget _buildCollapsed(BuildContext context) {
-    return InkWell(
+    return FluxPressable(
       onTap: () {
         _posBeforeExpand = _pos;
         setState(() => _expanded = true);
         _reclampAfterLayout();
       },
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(10),
       ),
       child: Padding(
@@ -191,7 +192,7 @@ class _PerfPanelState extends State<_PerfPanel> {
             Text(
               FrameJankMonitor.isRunning ? _rateText : '暂停',
               style: const TextStyle(
-                color: Colors.white,
+                color: FluxSwatches.white,
                 fontSize: 12,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
@@ -209,9 +210,9 @@ class _PerfPanelState extends State<_PerfPanel> {
         ? null
         : FrameJankMonitor.jankRecords.last;
     String ms(Duration d) => (d.inMicroseconds / 1000).toStringAsFixed(1);
-    const labelStyle = TextStyle(color: Colors.white70, fontSize: 11);
+    const labelStyle = TextStyle(color: FluxSwatches.white70, fontSize: 11);
     const valueStyle = TextStyle(
-      color: Colors.white,
+      color: FluxSwatches.white,
       fontSize: 11,
       fontFeatures: [FontFeature.tabularFigures()],
     );
@@ -234,7 +235,7 @@ class _PerfPanelState extends State<_PerfPanel> {
                 style: valueStyle,
               ),
               const SizedBox(width: 6),
-              InkWell(
+              FluxPressable(
                 onTap: () {
                   final restore = _posBeforeExpand;
                   _posBeforeExpand = null;
@@ -247,7 +248,7 @@ class _PerfPanelState extends State<_PerfPanel> {
                 child: AppIcon(
                   AppIcons.fold,
                   size: 14,
-                  color: Colors.white54,
+                  color: FluxSwatches.white54,
                 ),
               ),
             ],
@@ -281,22 +282,22 @@ class _PerfPanelState extends State<_PerfPanel> {
   Widget _btn(String label, VoidCallback onTap) {
     return Padding(
       padding: const EdgeInsets.only(right: 6),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(6),
         ),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: ShapeDecoration(
-            color: Colors.white.withValues(alpha: 0.12),
+            color: FluxSwatches.white.withValues(alpha: 0.12),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(6),
             ),
           ),
           child: Text(
             label,
-            style: const TextStyle(color: Colors.white, fontSize: 11),
+            style: const TextStyle(color: FluxSwatches.white, fontSize: 11),
           ),
         ),
       ),

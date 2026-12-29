@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:common_ui/common_ui.dart' show PageBackgroundScope;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../theme/scene/theme_scene.dart';
 import '../../utils/platform_utils.dart';
@@ -58,7 +58,7 @@ class ThemeSceneBackground extends StatelessWidget {
   });
 
   final ThemeScene scene;
-  final ColorScheme scheme;
+  final FluxPalette scheme;
   final bool thumbnail;
 
   @override

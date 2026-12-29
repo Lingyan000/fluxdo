@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 
@@ -15,8 +17,8 @@ void main() {
 
   /// [itemCount] 个 AutoScrollTag 项的列表，视口固定 600 高
   Widget buildList(AutoScrollController controller, int itemCount) {
-    return MaterialApp(
-      home: Scaffold(
+    return AppWindow(
+      home: FluxScaffold(
         body: Center(
           child: SizedBox(
             height: viewportHeight,
@@ -114,8 +116,8 @@ void main() {
   /// 聊天页要贴视觉顶就必须传 1，传 0（默认）会把目标压到屏幕最底下。
   group('reverse 列表', () {
     Widget buildReverseList(AutoScrollController controller, int itemCount) {
-      return MaterialApp(
-        home: Scaffold(
+      return AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: SizedBox(
               height: viewportHeight,

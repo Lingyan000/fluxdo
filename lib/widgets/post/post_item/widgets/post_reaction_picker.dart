@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../models/topic.dart';
@@ -152,7 +153,7 @@ class ReactionPickerController {
 
   List<String> _reactions = const [];
   PostReaction? _currentUserReaction;
-  ThemeData? _theme;
+  FluxThemeData? _theme;
   ReactionPickerMode _mode = ReactionPickerMode.touch;
 
   Rect get pickerRect => _pickerRect;
@@ -164,7 +165,7 @@ class ReactionPickerController {
   List<int> get popRank => _popRank;
   List<String> get reactions => _reactions;
   PostReaction? get currentUserReaction => _currentUserReaction;
-  ThemeData? get theme => _theme;
+  FluxThemeData? get theme => _theme;
   ReactionPickerMode get mode => _mode;
 
   int? _highlightIndex;
@@ -193,7 +194,7 @@ class ReactionPickerController {
     required Rect buttonRect,
     required List<String> reactions,
     required PostReaction? currentUserReaction,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required ReactionPickerMode mode,
   }) {
     if (_disposed) return;
@@ -656,7 +657,7 @@ class _ReactionPickerOverlayState extends State<_ReactionPickerOverlay> {
     return body;
   }
 
-  Widget _buildAnimated(BuildContext context, ThemeData theme) {
+  Widget _buildAnimated(BuildContext context, FluxThemeData theme) {
     final t = ctrl.enter.value;
     final m = ctrl.morph.value;
     final closing = ctrl.isClosing;
@@ -783,7 +784,7 @@ class _ReactionPickerOverlayState extends State<_ReactionPickerOverlay> {
   }
 
   /// 高亮项的名称气泡:反色胶囊,位于面板外侧(上方或下方),跟随高亮项横移
-  Widget _buildTooltip(ThemeData theme, int? highlight, bool closing) {
+  Widget _buildTooltip(FluxThemeData theme, int? highlight, bool closing) {
     final visible = highlight != null && !closing;
     if (highlight != null) {
       _tooltipLabel = ctrl.reactions[highlight].replaceAll('_', ' ');
@@ -876,7 +877,7 @@ class _ReactionPickerOverlayState extends State<_ReactionPickerOverlay> {
 class _PanelSurface extends StatelessWidget {
   const _PanelSurface({required this.theme, required this.radius});
 
-  final ThemeData theme;
+  final FluxThemeData theme;
   final double radius;
 
   @override
@@ -887,12 +888,12 @@ class _PanelSurface extends StatelessWidget {
         color: theme.colorScheme.surfaceContainerHigh,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.28 : 0.09),
+            color: FluxSwatches.black.withValues(alpha: dark ? 0.28 : 0.09),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.16 : 0.04),
+            color: FluxSwatches.black.withValues(alpha: dark ? 0.16 : 0.04),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
@@ -990,7 +991,7 @@ class _ReactionItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final primary = theme.colorScheme.primary;
     final borderRadius = context.shapes.borderRadius(14);
     final highlightScale = isHighlighted
@@ -1027,13 +1028,13 @@ class _ReactionItem extends StatelessWidget {
     // 按压反馈与选中底色保持相同圆角，整个槽位均可点击。
     // InkWell 恒在、不可点时 onTap 为 null:拖选 → 停驻点选 → 收回切换
     // 交互态时树结构不变,否则底下的表情被重新挂载,动画从头再播。
-    final tappable = Material(
-      type: MaterialType.transparency,
-      child: InkWell(
+    final tappable = FluxSurface(
+      kind: FluxSurfaceKind.clear,
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(borderRadius: borderRadius),
-        splashFactory: NoSplash.splashFactory,
-        highlightColor: primary.withValues(alpha: 0.08),
+        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
+        quiet: true,
+        pressedColor: primary.withValues(alpha: 0.08),
         child: content,
       ),
     );

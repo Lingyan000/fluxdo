@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 
@@ -23,7 +24,7 @@ void main() {
   const target = Key('fade-target');
 
   /// 当前帧真实生效的不透明度:定位到 [target] 的最近 FadeTransition
-  /// 祖先,避开 MaterialApp 自带的那些。
+  /// 祖先,避开 AppWindow 自带的那些。
   double renderedOpacity(WidgetTester tester) {
     final FadeTransition fade = tester.widget<FadeTransition>(
       find
@@ -64,7 +65,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: _EveryFrameRebuild(
           animation: controller,
           builder: builder,
@@ -130,7 +131,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: _EveryFrameRebuild(
           animation: controller,
           builder: heldFade,
@@ -165,7 +166,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: _EveryFrameRebuild(
           animation: controller,
           builder: heldFade,
@@ -195,7 +196,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: _EveryFrameRebuild(
           animation: controller,
           builder: heldFade,
@@ -284,7 +285,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: _EveryFrameRebuild(
           animation: controller,
           builder: heldFade,

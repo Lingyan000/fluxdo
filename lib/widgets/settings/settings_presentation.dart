@@ -1,14 +1,18 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart' show TextInputAction;
+import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/platform_utils.dart';
 import '../common/app_bottom_sheet.dart';
+import '../common/compact_title_transition.dart';
+import '../search/inline_search_bar.dart';
 import 'settings_detail_guard.dart';
+
+part 'settings_scaffold.dart';
 
 /// 由统一入口决定容器。调用方只提供内容和语义，页面无需判断平台。
 abstract final class SettingsPresentation {
@@ -16,10 +20,50 @@ abstract final class SettingsPresentation {
   static const barHeight = 60.0;
   static const closeExtent = barHeight;
 
-  static FluxPresentation of(BuildContext context) => FluxPresentation(
-    available: MediaQuery.sizeOf(context),
-    preciseInput: PlatformUtils.isDesktop,
-  );
+  /// 只定位所在列表。内层滚动会联动折叠标题，重复定位外层会取消这次滚动。
+  static void revealItem(BuildContext? item) {
+    final target = item?.findRenderObject();
+    if (item == null || target == null) return;
+    Scrollable.of(item, axis: Axis.vertical).position.ensureVisible(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+      alignment: .3,
+    );
+  }
+
+  /// 独立桌面窗口限制正文行长，接入指针不改变平板的内容宽度。
+  static double? defaultContentWidthOf(BuildContext context) {
+    final desktop =
+        FluxAdaptiveScope.maybeOf(context)?.platform.isDesktopPlatform ??
+        PlatformUtils.isDesktop;
+    return desktop ? maxContentWidth : null;
+  }
+
+  /// 设置卡片的外边距。内侧再留一份行边距，让标题和列表对齐。
+  static double pageInsetOf(BuildContext context) =>
+      defaultContentWidthOf(context) == null ? 12 : 16;
+
+  static double groupGapOf(BuildContext context) =>
+      defaultContentWidthOf(context) == null ? 12 : 18;
+
+  // 独立挂载的设置页可能没有窗口级输入作用域。
+  static FluxInput get _fallbackInput =>
+      PlatformUtils.isDesktop ? FluxInput.desktop : FluxInput.touchOnly;
+
+  static FluxPresentation of(BuildContext context) =>
+      FluxAdaptive.presentationOf(context, fallbackInput: _fallbackInput);
+
+  /// 窗口主题已经解析过密度。保持子树层级稳定，切换输入时保留焦点和滚动位置。
+  static Widget withDensity(BuildContext context, Widget child) {
+    if (FluxAdaptiveScope.maybeOf(context) == null && PlatformUtils.isDesktop) {
+      return FluxTheme(
+        data: FluxTheme.of(context).copyWith(density: FluxDensity.compact),
+        child: child,
+      );
+    }
+    return child;
+  }
 
   /// 分类和详情共用同一行。每页自行声明操作，整窗的关闭入口由宿主固定在末端。
   static PreferredSizeWidget appBar(
@@ -32,7 +76,7 @@ abstract final class SettingsPresentation {
   }) {
     final category = SettingsDetailScope.maybeOf(context)?.dialogCategory;
     if (category == null) {
-      return AppBar(
+      return FluxPageBar(
         title: Text(title),
         centerTitle: centerTitle,
         bottom: bottom,
@@ -41,7 +85,7 @@ abstract final class SettingsPresentation {
     }
     final first = ModalRoute.isFirstOf(context) == true;
     final nested = isSubpage || !first;
-    final colors = FluxThemeBridge.of(context).colors;
+    final colors = FluxTheme.of(context).colors;
     return FluxAppBar(
       height: barHeight,
       dividerOnScroll: true,
@@ -50,7 +94,7 @@ abstract final class SettingsPresentation {
         end: closeExtent,
       ),
       leading: nested
-          ? BackButton(onPressed: first ? category.open : null)
+          ? AppBackButton(onPressed: first ? category.open : null)
           : null,
       title: LayoutBuilder(
         builder: (context, constraints) {
@@ -109,20 +153,31 @@ abstract final class SettingsPresentation {
   }) {
     final inDialog =
         SettingsDetailScope.maybeOf(context)?.dialogCategory != null;
+    if (!inDialog && FluxAdaptive.isPortraitPhone(context)) {
+      // 日志和连接列表前有固定的筛选区，正文不会滚进搜索栏。
+      return InlineSearchBar.pageBar(
+        context,
+        controller: controller,
+        hintText: hint,
+        onChanged: (_) => onChanged(),
+        onClose: onBack,
+        bottom: bottom,
+      );
+    }
     final clear = controller.text.isEmpty
         ? null
-        : IconButton(
-            tooltip: context.l10n.common_clear,
+        : FluxIconButton(
+            label: context.l10n.common_clear,
             icon: AppIcon(AppIcons.close, size: inDialog ? 17 : null),
             onPressed: () {
               controller.clear();
               onChanged();
             },
           );
-    final field = TextField(
+    final field = FluxTextField(
       controller: controller,
       autofocus: true,
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         hintText: hint,
         isDense: inDialog ? true : null,
         suffixIcon: inDialog ? clear : null,
@@ -131,8 +186,11 @@ abstract final class SettingsPresentation {
       onChanged: (_) => onChanged(),
     );
     if (!inDialog) {
-      return AppBar(
-        leading: IconButton(icon: AppIcon(AppIcons.back), onPressed: onBack),
+      return FluxPageBar(
+        leading: FluxIconButton(
+          icon: AppIcon(AppIcons.back),
+          onPressed: onBack,
+        ),
         title: field,
         actions: [?clear],
         bottom: bottom,
@@ -142,8 +200,8 @@ abstract final class SettingsPresentation {
       height: barHeight,
       dividerOnScroll: true,
       padding: const EdgeInsetsDirectional.only(start: 4, end: closeExtent + 4),
-      leading: BackButton(onPressed: onBack),
-      title: InputFieldShell(height: 38, child: field),
+      leading: AppBackButton(onPressed: onBack),
+      title: FluxInputShell(height: 38, child: field),
       titleIsHeader: false,
       bottom: bottom,
     );
@@ -157,12 +215,16 @@ abstract final class SettingsPresentation {
   }) {
     if (SettingsDetailScope.maybeOf(context)?.dialogCategory == null) {
       return standaloneIcon
-          ? IconButton(
+          ? FluxIconButton(
               icon: AppIcon(AppIcons.history),
-              tooltip: label,
+              label: label,
               onPressed: onPressed,
             )
-          : TextButton(onPressed: onPressed, child: Text(label));
+          : FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: onPressed,
+              child: Text(label),
+            );
     }
     return FluxButton(
       variant: FluxButtonVariant.plain,
@@ -178,22 +240,25 @@ abstract final class SettingsPresentation {
     );
   }
 
-  /// 搜索、预览等需要独立操作空间的任务。内容自己管理滚动。
+  /// 滚动列表用 [scrollBuilder] 在视口内预留标题高度，固定工具区用 [builder]。
   static Future<T?> showPanel<T>({
     required BuildContext context,
     required String title,
-    required WidgetBuilder builder,
+    WidgetBuilder? builder,
+    Widget Function(BuildContext context, double topInset)? scrollBuilder,
   }) {
+    assert((builder == null) != (scrollBuilder == null));
     if (!of(context).useDialog) {
       return AppBottomSheet.show<T>(
         context: context,
         title: title,
+        scrollBuilder: scrollBuilder,
         builder: builder,
       );
     }
     return showAppDialog<T>(
       context: context,
-      builder: (dialog) => Dialog(
+      builder: (dialog) => FluxDialog(
         shape: RoundedSuperellipseBorder(
           borderRadius: dialog.shapes.borderRadius(24),
         ),
@@ -207,82 +272,16 @@ abstract final class SettingsPresentation {
               children: [
                 SettingsPanelHeader(title: title),
                 const SizedBox(height: 8),
-                Flexible(child: Builder(builder: builder)),
+                Flexible(
+                  child: Builder(
+                    builder: builder ?? (ctx) => scrollBuilder!(ctx, 0),
+                  ),
+                ),
               ],
             ),
           ),
         ),
       ),
-    );
-  }
-
-  static Future<T?> choose<T extends Object>({
-    required BuildContext context,
-    required String title,
-    required T value,
-    required Map<T, String> options,
-  }) {
-    final anchored = of(context).useAnchoredPanel;
-    Widget choices(BuildContext menu) => FluxThemeBridge.ensure(
-      menu,
-      CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-              FocusScope.of(menu).previousFocus(),
-          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-              FocusScope.of(menu).nextFocus(),
-        },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in options.entries)
-              Semantics(
-                selected: value == entry.key,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: entry.key == value && anchored
-                        ? menu.emphasis.selected.withValues(alpha: .09)
-                        : Colors.transparent,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: menu.shapes.borderRadius(12),
-                    ),
-                  ),
-                  child: FluxListRow(
-                    autofocus: anchored && entry.key == value,
-                    title: Text(
-                      entry.value,
-                      style: entry.key == value
-                          ? TextStyle(color: menu.emphasis.selected)
-                          : null,
-                    ),
-                    trailing: entry.key == value
-                        ? AppIcon(
-                            AppIcons.check,
-                            color: menu.emphasis.selected,
-                            size: 18,
-                          )
-                        : null,
-                    onTap: () => Navigator.of(menu).pop(entry.key),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (anchored) {
-      return showAnchoredPanel<T>(
-        context: context,
-        semanticLabel: title,
-        width: 264,
-        builder: (menu) =>
-            Padding(padding: const EdgeInsets.all(6), child: choices(menu)),
-      );
-    }
-    return showPanel<T>(
-      context: context,
-      title: title,
-      builder: (menu) => SingleChildScrollView(child: choices(menu)),
     );
   }
 }
@@ -295,7 +294,7 @@ class SettingsPanelHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       children: [
         Expanded(
@@ -322,11 +321,11 @@ class SettingsPanelCloseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return IconButton(
-      tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+    final colors = FluxTheme.of(context).colorScheme;
+    return FluxIconButton(
+      label: ControlLocalizations.of(context).closeButtonTooltip,
       onPressed: () => Navigator.of(context).maybePop(),
-      icon: Material(
+      icon: FluxSurface(
         color: colors.surfaceContainerHighest,
         shape: context.shapes.circle(),
         child: SizedBox.square(

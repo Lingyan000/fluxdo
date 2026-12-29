@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import '../../l10n/s.dart';
 import '../../utils/nav_chrome_metrics.dart';
@@ -285,7 +286,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
         // master 背景形成色差断层;有自定义背景时铺对齐的背景副本,
         // 叠放的格子之间不会互相透出。格子身份 key 派生自内容 key(不
         // 直接复用——同 key 双挂载会让 find.byKey/语义查找命中两个)。
-        final theme = Theme.of(context);
+        final theme = FluxTheme.of(context);
         final wrappedPanes = <Widget>[
           for (var i = 0; i < panes.length; i++)
             KeyedSubtree(
@@ -404,7 +405,7 @@ class MasterDetailEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,

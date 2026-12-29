@@ -1,10 +1,10 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../../l10n/s.dart';
 import '../../models/sticker.dart';
@@ -29,20 +29,24 @@ class StickerFavoriteCategorySheet extends ConsumerStatefulWidget {
     super.key,
     required this.categoryId,
     required this.scrollController,
+    this.topInset = 0,
   });
 
   final String categoryId;
   final ScrollController scrollController;
+  final double topInset;
 
   static Future<void> show(BuildContext context, String categoryId) {
     return AppBottomSheet.showDraggable(
       context: context,
       titleWidget: _Title(categoryId: categoryId),
       initialSize: 0.75,
-      bodyBuilder: (context, scrollController) => StickerFavoriteCategorySheet(
-        categoryId: categoryId,
-        scrollController: scrollController,
-      ),
+      scrollBody: (_, scrollController, topInset) =>
+          StickerFavoriteCategorySheet(
+            topInset: topInset,
+            categoryId: categoryId,
+            scrollController: scrollController,
+          ),
     );
   }
 
@@ -64,7 +68,7 @@ class _Title extends ConsumerWidget {
         .firstOrNull;
     return Text(
       category == null ? '' : stickerFavoriteCategoryLabel(category),
-      style: Theme.of(context).textTheme.titleMedium,
+      style: FluxTheme.of(context).textTheme.titleMedium,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -114,7 +118,7 @@ class _StickerFavoriteCategorySheetState
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final c in targets)
-            ListTile(
+            FluxListRow(
               leading: AppIcon(
                 c.isDefault ? AppIcons.star : AppIcons.folder,
                 fill: c.isDefault ? 1 : 0,
@@ -145,14 +149,15 @@ class _StickerFavoriteCategorySheetState
     final count = _selected.length;
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         content: Text(S.current.sticker_deleteSelectedConfirm(count)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(S.current.common_delete),
           ),
@@ -230,17 +235,19 @@ class _StickerFavoriteCategorySheetState
       children: [
         Expanded(
           child: items.isEmpty
-              ? Center(
+              ? FluxSheetPlaceholder(
+                  controller: widget.scrollController,
+                  topInset: widget.topInset,
                   child: Text(
                     S.current.sticker_favoriteEmpty,
                     style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                 )
               : GridView.builder(
                   controller: widget.scrollController,
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  padding: EdgeInsets.fromLTRB(12, widget.topInset + 4, 12, 12),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 88,
                     mainAxisSpacing: 8,
@@ -256,7 +263,7 @@ class _StickerFavoriteCategorySheetState
   }
 
   Widget _buildCell(List<StickerItem> items, int index) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final item = items[index];
     final selected = _selected.contains(item.url);
     final cell = DecoratedBox(
@@ -304,8 +311,8 @@ class _StickerFavoriteCategorySheetState
         hapticFeedbackOnStart: true,
         feedback: SizedBox.square(
           dimension: 80,
-          child: Material(
-            type: MaterialType.transparency,
+          child: FluxSurface(
+            kind: FluxSurfaceKind.clear,
             child: Transform.scale(scale: 1.1, child: cell),
           ),
         ),
@@ -332,16 +339,16 @@ class _StickerFavoriteCategorySheetState
   Widget _buildFooter(List<StickerFavoriteCategory> categories) {
     final Widget child;
     if (_uploading) {
-      child = FilledButton.icon(
+      child = FluxButton(
         onPressed: null,
-        icon: const LoadingSpinner(size: 18),
-        label: Text(S.current.sticker_uploading(_uploadDone, _uploadTotal)),
+        icon: const FluxSpinner(size: 18),
+        child: Text(S.current.sticker_uploading(_uploadDone, _uploadTotal)),
       );
     } else if (_selected.isEmpty) {
-      child = FilledButton.icon(
+      child = FluxButton(
         onPressed: _addImages,
         icon: AppIcon(AppIcons.addPhoto, size: 18),
-        label: Text(S.current.sticker_addImages),
+        child: Text(S.current.sticker_addImages),
       );
     } else {
       child = Row(
@@ -349,19 +356,21 @@ class _StickerFavoriteCategorySheetState
           Expanded(
             child: Text(
               S.current.sticker_selectedCount(_selected.length),
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: FluxTheme.of(context).textTheme.bodyMedium,
             ),
           ),
-          OutlinedButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.outlined,
             onPressed: () => _moveSelected(categories),
             icon: AppIcon(AppIcons.moveFile, size: 18),
-            label: Text(S.current.sticker_moveTo),
+            child: Text(S.current.sticker_moveTo),
           ),
           const SizedBox(width: 8),
-          FilledButton.tonalIcon(
+          FluxButton(
+            variant: FluxButtonVariant.tonal,
             onPressed: _deleteSelected,
             icon: AppIcon(AppIcons.trash, size: 18),
-            label: Text(S.current.common_delete),
+            child: Text(S.current.common_delete),
           ),
         ],
       );

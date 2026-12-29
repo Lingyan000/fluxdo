@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/home_mini_apps_layer.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
   for (final bouncing in [true, false]) {
@@ -20,7 +21,7 @@ void main() {
         addTearDown(tester.view.resetPadding);
         addTearDown(tester.view.resetViewPadding);
         final layer = GlobalKey<HomeMiniAppsLayerState>();
-        final refresh = GlobalKey<M3eRefreshIndicatorState>();
+        final refresh = GlobalKey<FluxRefreshIndicatorState>();
         final home = GlobalKey();
         final scroll = ScrollController();
         addTearDown(scroll.dispose);
@@ -29,12 +30,12 @@ void main() {
         var refreshes = 0;
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               home: HomeMiniAppsLayer(
                 key: layer,
-                gallery: ColoredBox(key: gallery, color: Colors.blue),
-                child: Scaffold(
-                  body: M3eRefreshIndicator(
+                gallery: ColoredBox(key: gallery, color: FluxSwatches.blue),
+                child: FluxScaffold(
+                  body: FluxRefreshIndicator(
                     key: refresh,
                     externalReveal: true,
                     revealOffset: () => layer.currentState!.offset,

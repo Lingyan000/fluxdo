@@ -1,10 +1,12 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/table_slice_keep_alive.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/post/post_item/segmented_long_post.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 String _table(int rows, int columns, {bool images = false}) {
@@ -153,8 +155,8 @@ void main() {
       'after',
     ];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             width: 400,
             height: 600,

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_icons/app_icons.dart';
 import '../l10n/s.dart';
@@ -256,7 +257,7 @@ class _NotificationPagerDialogState extends State<_NotificationPagerDialog>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final notification = widget.playlist[_index];
     final hasMultiple = widget.playlist.length > 1;
     // 常驻侧栏需要 880(内容) + 332(列表) + 页边距的空间
@@ -330,7 +331,7 @@ class _NotificationPagerDialogState extends State<_NotificationPagerDialog>
   }
 
   /// 窄弹窗模式:列表抽屉从左滑入盖在内容上,点遮罩/选中条目收回
-  Widget _buildDrawer(ThemeData theme, Widget list) {
+  Widget _buildDrawer(FluxThemeData theme, Widget list) {
     return AnimatedBuilder(
       animation: _drawerController,
       builder: (context, child) {
@@ -343,7 +344,7 @@ class _NotificationPagerDialogState extends State<_NotificationPagerDialog>
                 child: GestureDetector(
                   onTap: () => _drawerController.reverse(),
                   child: ColoredBox(
-                    color: Colors.black26.withValues(alpha: 0.26 * t),
+                    color: FluxSwatches.black26.withValues(alpha: 0.26 * t),
                   ),
                 ),
               ),
@@ -352,7 +353,7 @@ class _NotificationPagerDialogState extends State<_NotificationPagerDialog>
                 top: 0,
                 bottom: 0,
                 width: 340,
-                child: Material(
+                child: FluxSurface(
                   color: theme.colorScheme.surface,
                   elevation: 4,
                   child: child,

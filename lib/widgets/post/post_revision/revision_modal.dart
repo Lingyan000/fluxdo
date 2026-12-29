@@ -1,6 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../utils/dialog_utils.dart';
@@ -48,19 +48,22 @@ Future<void> _showAsBottomSheet({
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    backgroundColor: FluxSwatches.transparent,
     useRootNavigator: useRootNavigator,
-    builder: (sheetContext) {
-      // 固定高度,避免内容加载/切换 revision 时 sheet 高度跳变
-      final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
-      return SizedBox(
-        height: maxHeight,
-        child: _RevisionSheetFrame(
+    builder: (ctx) => FluxSheetScaffold(
+      title: ctx.l10n.postRevision_modalTitle,
+      showDragHandle: false,
+      showTitleDivider: true,
+      contentPadding: EdgeInsets.zero,
+      maxHeightFactor: .85,
+      // 换版本或加载时保持视口稳定。
+      child: SizedBox.expand(
+        child: PostRevisionView(
           postId: postId,
           initialRevision: initialRevision,
         ),
-      );
-    },
+      ),
+    ),
   );
 }
 
@@ -78,7 +81,7 @@ Future<void> _showAsDialog({
       final width = size.width.clamp(480.0, 880.0);
       // 限制弹窗高度,内部用 ScrollView 滚动,不让 dialog 跟随内容长度跳变
       final height = (size.height * 0.78).clamp(360.0, 720.0);
-      return Dialog(
+      return FluxDialog(
         clipBehavior: Clip.antiAlias,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
@@ -86,66 +89,20 @@ Future<void> _showAsDialog({
         child: SizedBox(
           width: width,
           height: height,
-          child: _RevisionSheetFrame(
-            postId: postId,
-            initialRevision: initialRevision,
+          child: FluxSheetScaffold(
+            title: dialogContext.l10n.postRevision_modalTitle,
+            showDragHandle: false,
+            expandToFill: true,
+            borderRadius: dialogContext.shapes.borderRadius(12),
+            showTitleDivider: true,
+            contentPadding: EdgeInsets.zero,
+            child: PostRevisionView(
+              postId: postId,
+              initialRevision: initialRevision,
+            ),
           ),
         ),
       );
     },
   );
-}
-
-class _RevisionSheetFrame extends StatelessWidget {
-  final int postId;
-  final int? initialRevision;
-
-  const _RevisionSheetFrame({
-    required this.postId,
-    required this.initialRevision,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
-          child: Row(
-            children: [
-              AppIcon(
-                AppIcons.history,
-                size: 18,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.postRevision_modalTitle,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: MaterialLocalizations.of(context).closeButtonLabel,
-                icon: AppIcon(AppIcons.close, size: 20),
-                onPressed: () => Navigator.of(context).maybePop(),
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: PostRevisionView(
-            postId: postId,
-            initialRevision: initialRevision,
-          ),
-        ),
-      ],
-    );
-  }
 }

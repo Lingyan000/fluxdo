@@ -1,8 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -42,14 +42,14 @@ class PrivateMessageMemberSummary extends StatelessWidget {
     ];
     final remaining =
         detail.allowedUsers.length + detail.allowedGroups.length - names.length;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
     final l10n = context.l10n;
-    return Tooltip(
+    return FluxTooltip(
       message: l10n.pm_conversationMembers,
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
         borderRadius: context.shapes.borderRadius(8),
         child: ConstrainedBox(
@@ -124,7 +124,7 @@ class _PrivateMessageMembersSheetState
     final confirmed = await showAppDialog<bool>(
       context: context,
       useRootNavigator: false,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(action),
         content: Text(
           self
@@ -136,14 +136,15 @@ class _PrivateMessageMembersSheetState
               : l10n.topicDetail_removePrivateMessageGroupConfirm(group!.name),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(l10n.common_cancel),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
+          FluxButton(
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
+              foregroundColor: FluxTheme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(action),
@@ -182,13 +183,13 @@ class _PrivateMessageMembersSheetState
   }
 
   Widget _menu(Object id, VoidCallback remove) {
-    if (_removing == id) return const LoadingSpinner(size: 20);
-    return SwipeDismissiblePopupMenuButton<bool>(
+    if (_removing == id) return const FluxSpinner(size: 20);
+    return FluxMenuButton<bool>(
       enabled: _removing == null,
       tooltip: context.l10n.common_more,
       icon: AppIcon(AppIcons.moreHoriz),
       itemBuilder: (ctx) => [
-        PopupMenuItem(value: true, child: Text(ctx.l10n.common_remove)),
+        FluxMenuItem(value: true, child: Text(ctx.l10n.common_remove)),
       ],
       onSelected: (_) => remove(),
     );
@@ -202,14 +203,14 @@ class _PrivateMessageMembersSheetState
     final current = ref.watch(currentUserProvider).value;
     final l10n = context.l10n;
     if (detail == null) {
-      return AppSheetScaffold(
+      return FluxSheetScaffold(
         title: l10n.pm_conversationMembers,
         child: state.hasError
             ? ErrorView(
                 error: state.error!,
                 onRetry: () => ref.invalidate(provider),
               )
-            : const Center(child: LoadingSpinner()),
+            : const Center(child: FluxSpinner()),
       );
     }
     final canInvite = current != null && detail.canInviteTo;
@@ -241,28 +242,29 @@ class _PrivateMessageMembersSheetState
     final canLeave = self != null && detail.canRemoveSelfId == self.id;
     return PopScope(
       canPop: _removing == null,
-      child: AppSheetScaffold(
+      child: FluxSheetScaffold(
         title: l10n.pm_conversationMembers,
         contentPadding: EdgeInsets.zero,
         actions: [
           if (canInvite)
-            TextButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: _removing != null
                   ? null
                   : () => setState(() => _inviting = true),
               icon: AppIcon(AppIcons.addUser, size: 18),
-              label: Text(l10n.pm_inviteParticipants),
+              child: Text(l10n.pm_inviteParticipants),
             ),
         ],
-        child: ListView.builder(
+        scrollBuilder: (_, topInset) => ListView.builder(
           shrinkWrap: true,
-          padding: const EdgeInsets.only(bottom: 12),
+          padding: EdgeInsets.only(top: topInset, bottom: 12),
           itemCount: groups.length + users.length + (canLeave ? 1 : 0),
           itemBuilder: (context, index) {
             if (index < groups.length) {
               final group = groups[index];
-              return ListTile(
-                leading: CircleAvatar(child: AppIcon(AppIcons.people)),
+              return FluxListRow(
+                leading: FluxAvatar(child: AppIcon(AppIcons.people)),
                 title: Text(group.displayName),
                 subtitle: Text(
                   group.displayName == group.name
@@ -275,18 +277,18 @@ class _PrivateMessageMembersSheetState
               );
             }
             if (index == groups.length + users.length) {
-              return ListTile(
+              return FluxListRow(
                 leading: AppIcon(AppIcons.logout),
                 title: Text(l10n.pm_leaveConversation),
                 trailing: _removing == self!.id
-                    ? const LoadingSpinner(size: 20)
+                    ? const FluxSpinner(size: 20)
                     : null,
                 onTap: _removing == null ? () => _remove(user: self) : null,
               );
             }
             final user = users[index - groups.length];
             return Builder(
-              builder: (tileContext) => ListTile(
+              builder: (tileContext) => FluxListRow(
                 leading: SmartAvatar(
                   imageUrl: user.getAvatarUrl(size: 80),
                   radius: 20,

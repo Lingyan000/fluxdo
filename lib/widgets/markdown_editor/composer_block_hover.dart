@@ -4,7 +4,8 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerHoverEvent;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 
@@ -29,8 +30,7 @@ class ComposerBlockHover extends StatefulWidget {
   });
   static const expandedControlWidth = 840.0;
 
-  /// 桌面端正文左侧的把手栏。编辑页顶栏的返回键也放在这一栏里（见
-  /// ComposerPageGrid），所以最窄也要放得下 48 的返回键胶囊加两侧留白
+  /// 桌面端正文左侧的把手栏，随窗口加宽为块操作留出更多空间。
   static double gutterFor(double width, {required bool desktop}) => desktop
       ? 64 + 20 * ((width - 640) / (expandedControlWidth - 640)).clamp(0.0, 1.0)
       : 64;
@@ -269,7 +269,14 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
   }
 
   static const List<double> _headingScale = [2.0, 1.5, 1.17, 1.0, 0.83, 0.67];
-  static const List<double> _headingMargin = [0.67, 0.83, 1.0, 1.33, 1.67, 2.33];
+  static const List<double> _headingMargin = [
+    0.67,
+    0.83,
+    1.0,
+    1.33,
+    1.67,
+    2.33,
+  ];
 
   /// 计算左侧块操作胶囊相对于块顶缘的纵坐标偏移：
   /// 普通段落保持 4px 贴齐；标题块按字号倍率与上边距居中对齐首行文字视觉中线。
@@ -280,7 +287,8 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
   ) {
     if (block is! TextBlock || !block.isHeading) return 4.0;
     final level = block.headingLevel.clamp(1, 6);
-    final baseFontSize = Theme.of(context).textTheme.bodyLarge?.fontSize ?? 16.0;
+    final baseFontSize =
+        FluxTheme.of(context).textTheme.bodyLarge?.fontSize ?? 16.0;
     final scaledEm = MediaQuery.textScalerOf(context).scale(baseFontSize);
     final topMargin = baseFontSize * _headingMargin[level - 1] / 2;
     final firstLineHeight = scaledEm * _headingScale[level - 1] * 1.2;
@@ -347,21 +355,21 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
       final label = object == null
           ? ''
           : ComposerObjectAdapter.forObject(object).label;
-      final colors = Theme.of(context).colorScheme;
+      final colors = FluxTheme.of(context).colorScheme;
       Widget button({
         required Key key,
         required String tooltip,
         required Widget icon,
         required bool picker,
       }) => Builder(
-        builder: (buttonContext) => IconButton(
+        builder: (buttonContext) => FluxIconButton(
           key: key,
-          tooltip: tooltip,
-          style: IconButton.styleFrom(
+          label: tooltip,
+          style: FluxButtonStyle.fixed(
             minimumSize: Size.square(size),
             maximumSize: Size.square(size),
             padding: const EdgeInsets.all(5),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            target: FluxDensity.compact,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(6),
             ),
@@ -382,16 +390,17 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
         ),
       );
       Widget unifiedMenuButton() => Builder(
-        builder: (buttonContext) => Tooltip(
+        builder: (buttonContext) => FluxTooltip(
           message: '$label操作',
-          child: TextButton(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
             key: const ValueKey('composer-block-hover-select'),
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.standard,
+            style: FluxButtonStyle.fixed(
+              density: FluxDensity.touch,
               minimumSize: Size(width, size),
               maximumSize: Size(width, size),
               padding: EdgeInsets.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              target: FluxDensity.compact,
               foregroundColor: colors.onSurfaceVariant,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(7),
@@ -479,10 +488,10 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
                           key: const ValueKey('composer-block-control-surface'),
                           compact: true,
                           radius: 8,
-                          child: Material(
+                          child: FluxSurface(
                             color: _menuTarget != null
                                 ? colors.primary.withValues(alpha: .12)
-                                : Colors.transparent,
+                                : FluxSwatches.transparent,
                             child: Row(
                               children: [
                                 if (empty)

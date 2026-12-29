@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/web_bookmark.dart';
@@ -40,7 +41,7 @@ class BrowserStartPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final header = Row(
       mainAxisSize: desktop ? MainAxisSize.min : MainAxisSize.max,
       children: [
@@ -99,7 +100,7 @@ class BrowserStartPage extends StatelessWidget {
           )
         else if (desktop)
           for (final bookmark in bookmarks.take(6))
-            ListTile(
+            FluxListRow(
               contentPadding: EdgeInsets.zero,
               leading: _SiteMark(url: bookmark.url),
               title: Text(
@@ -134,7 +135,8 @@ class BrowserStartPage extends StatelessWidget {
                     SizedBox(
                       width:
                           (constraints.maxWidth - (columns - 1) * 8) / columns,
-                      child: TextButton(
+                      child: FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () => onNavigate(bookmark.url),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -168,7 +170,7 @@ class BrowserStartPage extends StatelessWidget {
           if (!desktop) const SizedBox(height: 20),
           _heading(context, l10n.webview_continueBrowsing, null),
           for (final page in pages.reversed.take(2))
-            ListTile(
+            FluxListRow(
               contentPadding: EdgeInsets.zero,
               leading: AppIcon(AppIcons.tab),
               title: Text(
@@ -198,7 +200,7 @@ class BrowserStartPage extends StatelessWidget {
             ),
           ),
         for (final item in history.take(4))
-          ListTile(
+          FluxListRow(
             contentPadding: EdgeInsets.zero,
             leading: AppIcon(AppIcons.history),
             title: Text(
@@ -215,7 +217,7 @@ class BrowserStartPage extends StatelessWidget {
           ),
       ],
     );
-    Widget section(Widget child) => Material(
+    Widget section(Widget child) => FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       borderRadius: context.shapes.borderRadius(16),
       clipBehavior: Clip.antiAlias,
@@ -224,7 +226,7 @@ class BrowserStartPage extends StatelessWidget {
         child: child,
       ),
     );
-    return Material(
+    return FluxSurface(
       color: PageBackgroundScope.contentColor(
         context,
         theme.colorScheme.surface,
@@ -299,10 +301,11 @@ class BrowserStartPage extends StatelessWidget {
       Row(
         children: [
           Expanded(
-            child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+            child: Text(text, style: FluxTheme.of(context).textTheme.titleSmall),
           ),
           if (action != null)
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: action,
               child: Text(context.l10n.webview_viewAll),
             ),
@@ -343,8 +346,8 @@ class _SiteMark extends StatelessWidget {
       width: 44,
       height: 44,
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
+        border: Border.all(color: FluxTheme.of(context).colorScheme.outlineVariant),
         borderRadius: context.shapes.borderRadius(14),
       ),
       child: ExcludeSemantics(
@@ -352,7 +355,7 @@ class _SiteMark extends StatelessWidget {
             ? AppIcon(AppIcons.network, color: context.emphasis.accent)
             : Text(
                 host.characters.first.toUpperCase(),
-                style: Theme.of(context).textTheme.titleMedium
+                style: FluxTheme.of(context).textTheme.titleMedium
                     ?.copyWith(color: context.emphasis.accent),
               ),
       ),
@@ -366,13 +369,13 @@ class BrowserStartSearch extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => InputFieldShell(
+  Widget build(BuildContext context) => FluxInputShell(
     radius: 24,
-    color: Theme.of(context).colorScheme.surfaceContainerHigh,
+    color: FluxTheme.of(context).colorScheme.surfaceContainerHigh,
     child: Semantics(
       button: true,
       label: context.l10n.webview_addressHint,
-      child: InkWell(
+      child: FluxPressable(
         key: onTap == null ? null : const ValueKey('browser-start-search'),
         onTap: onTap,
         borderRadius: context.shapes.borderRadius(24),
@@ -383,7 +386,7 @@ class BrowserStartSearch extends StatelessWidget {
               AppIcon(
                 AppIcons.magnifier,
                 size: 22,
-                color: Theme.of(context).colorScheme.onSurface,
+                color: FluxTheme.of(context).colorScheme.onSurface,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -391,8 +394,8 @@ class BrowserStartSearch extends StatelessWidget {
                   context.l10n.webview_addressHint,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurface,
+                  style: FluxTheme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: FluxTheme.of(context).colorScheme.onSurface,
                   ),
                 ),
               ),

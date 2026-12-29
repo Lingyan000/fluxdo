@@ -1,6 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart' show SegmentedCardItem;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -14,6 +13,7 @@ import '../../utils/responsive.dart';
 import '../common/morphing_dialog_anchor.dart';
 import 'painted_topic_card.dart';
 import 'topic_card.dart';
+import 'topic_card_appearance.dart';
 import 'topic_card_layout.dart';
 import 'topic_expandable_excerpt.dart';
 import 'topic_preview_dialog.dart';
@@ -56,7 +56,7 @@ TopicCardLayout obtainTopicItemLayout({
     identity: 'topic:${topic.id}',
     topic: topic,
     width: cardWidth,
-    theme: Theme.of(context),
+    theme: FluxTheme.of(context),
     category: categoryMap?[categoryId],
     emojiUrlOf: topicCardEmojiUrlResolver,
     statsAvailableWidth: statsAvailableWidth ?? (cardWidth - 64),
@@ -85,6 +85,7 @@ Widget buildTopicItem({
   Widget? topWidget,
   Widget? middleWidget,
   bool messageStyle = false,
+  bool allowExcerptFetch = true,
   Map<int, Category>? categoryMap,
   double? availableWidth,
   double? statsAvailableWidth,
@@ -95,32 +96,6 @@ Widget buildTopicItem({
   final grouped = group != null;
   final compact = style != TopicItemStyle.standard || grouped;
   final lastInGroup = grouped && group.index == group.count - 1;
-
-  // 一镜到底锚点底色与卡片外壳一致，包含页面背景与落地高亮状态。
-  final theme = Theme.of(context);
-  final anchorColor =
-      highlightColor ??
-      PageBackgroundScope.contentColor(
-        context,
-        grouped
-            ? theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow
-            : compact
-            ? theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.5)
-            : theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
-      );
-
-  // 从实际卡身接管画面；桌面的居中约束留在来源外层。
-  VoidCallback? longPressFor(BuildContext cardContext) => enableLongPress
-      ? () => TopicPreviewDialog.show(
-          context,
-          topic: topic,
-          onOpen: onTap,
-          actions: previewActions,
-          customActionPanelBuilder: previewCustomActionPanelBuilder,
-          sourceContext: cardContext,
-          anchorColor: anchorColor,
-        )
-      : null;
 
   // 长按意图预加载(正文):移动端按住不动 250ms / 桌面右键按下即触发,
   // 弹窗打开时正文多已在路上。chat 类场景没有话题 id 的不适用(调用
@@ -150,7 +125,7 @@ Widget buildTopicItem({
               showImages: currentStyle.showImages,
               maxCollapsedLines: currentStyle.maxCollapsedLines,
               isFullyRead: isFullyRead,
-              allowFetch: currentStyle.allowExcerptFetch,
+              allowFetch: allowExcerptFetch && currentStyle.allowExcerptFetch,
             )
           : null);
 
@@ -171,6 +146,36 @@ Widget buildTopicItem({
         )
       : null;
 
+  // 一镜到底锚点底色与卡片外壳一致，包含页面背景与落地高亮状态。
+  final theme = FluxTheme.of(context);
+  final appearance =
+      paintedLayout?.appearance ??
+      TopicCardAppearance.of(theme, messageStyle: messageStyle);
+  final anchorColor =
+      highlightColor ??
+      PageBackgroundScope.contentColor(
+        context,
+        grouped
+            ? theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow
+            : compact
+            ? theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.5)
+            : appearance.color,
+      );
+
+  // 从实际卡身接管画面；桌面的居中约束留在来源外层。
+  VoidCallback? longPressFor(BuildContext cardContext) => enableLongPress
+      ? () => TopicPreviewDialog.show(
+          context,
+          topic: topic,
+          onOpen: onTap,
+          actions: previewActions,
+          customActionPanelBuilder: previewCustomActionPanelBuilder,
+          sourceContext: cardContext,
+          anchorColor: anchorColor,
+          anchorRadius: compact ? 10 : appearance.radius,
+        )
+      : null;
+
   // 自绘路径:排版全局缓存 + 单渲染对象。宽度口径见
   // [topicCardWidthFor];分类表由调用方传入(未传时不查,分类行缺分
   // 类名 —— 各列表页均已传)
@@ -179,8 +184,8 @@ Widget buildTopicItem({
     bottomGap: grouped
         ? (lastInGroup
               ? PinnedTopicsGroup.trailingGap
-              : SegmentedCardItem.gapOf(context, PinnedTopicsGroup.gap))
-        : (compact ? 6 : 8),
+              : FluxListItem.gapOf(context, PinnedTopicsGroup.gap))
+        : (compact ? 6 : appearance.gap),
     builder: (cardContext) {
       if (compact) {
         return CompactTopicCard(

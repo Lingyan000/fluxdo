@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../utils/dialog_utils.dart';
@@ -14,53 +15,45 @@ class PostDeviceSource extends StatelessWidget {
     final device = deviceName?.trim();
     if (device == null || device.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final label = context.l10n.post_deviceSource(device);
 
     return Align(
       alignment: AlignmentDirectional.centerStart,
-      child: Tooltip(
+      child: FluxTooltip(
         message: label,
-        child: TextButton(
+        child: FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => showAppDialog<void>(
             context: context,
-            builder: (context) => AlertDialog(
+            builder: (context) => FluxAlertDialog(
               title: Text(context.l10n.post_deviceSourceTitle),
-              content: SingleChildScrollView(child: SelectableText(label)),
+              content: SingleChildScrollView(child: FluxSelectableText(label)),
               actions: [
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => Navigator.of(context).pop(),
                   child: Text(context.l10n.common_close),
                 ),
               ],
             ),
           ),
-          style:
-              TextButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                overlayColor: Colors.transparent,
-                splashFactory: NoSplash.splashFactory,
-                foregroundColor: theme.colorScheme.onSurfaceVariant,
-                textStyle: theme.textTheme.bodySmall?.copyWith(
-                  fontSize: 11,
-                  height: 1.4,
-                ),
-                alignment: AlignmentDirectional.centerStart,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                minimumSize: const Size(44, 32),
-                visualDensity: VisualDensity.standard,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ).copyWith(
-                foregroundBuilder: (context, states, child) => AnimatedOpacity(
-                  opacity: states.contains(WidgetState.pressed) ? 0.55 : 1,
-                  duration:
-                      (MediaQuery.disableAnimationsOf(context) ||
-                          MediaQuery.reduceMotionOf(context))
-                      ? Duration.zero
-                      : const Duration(milliseconds: 100),
-                  child: child,
-                ),
-              ),
+          style: FluxButtonStyle.fixed(
+            backgroundColor: FluxSwatches.transparent,
+            overlayColor: FluxSwatches.transparent,
+            foregroundColor: theme.colorScheme.onSurfaceVariant,
+            textStyle: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 11,
+              height: 1.4,
+            ),
+            alignment: AlignmentDirectional.centerStart,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            minimumSize: const Size(44, 32),
+            density: FluxDensity.touch,
+            target: FluxDensity.compact,
+            pressedOpacity: .55,
+            animationDuration: const Duration(milliseconds: 100),
+          ),
           child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       ),

@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -113,9 +115,8 @@ void main() {
           currentUserProvider.overrideWith(_Me.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             // 关掉动态表情:本用例只看回应状态,不碰 AVIF 解码
             builder: (context, child) => MediaQuery(
@@ -123,7 +124,7 @@ void main() {
                   .copyWith(disableAnimations: !animate),
               child: child!,
             ),
-            home: Scaffold(
+            home: FluxScaffold(
               body: PostFooterSection(
                 post: post,
                 topicId: 1,

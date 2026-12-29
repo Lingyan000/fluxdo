@@ -1,11 +1,11 @@
 import 'package:flutter/foundation.dart' hide Category;
 import '../drafts_signal.dart';
-import 'package:material_ui/material_ui.dart' hide Badge;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import '../../models/topic.dart';
 import '../../models/topic_post_excerpt.dart';
 import '../../models/composer_message.dart';

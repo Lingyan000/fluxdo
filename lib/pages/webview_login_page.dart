@@ -3,12 +3,12 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import '../constants.dart';
 import '../providers/preferences_provider.dart';
 import '../services/credential_store_service.dart';
@@ -26,7 +26,6 @@ import '../services/webview_session_cookie_refresh_service.dart';
 import '../services/windows_webview_environment_service.dart';
 import '../services/log/log_writer.dart';
 import '../services/login_ready_coordinator.dart';
-import 'package:common_ui/common_ui.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
 
@@ -286,17 +285,17 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.webviewLogin_title),
         actions: [
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.clipboard),
-            tooltip: context.l10n.webviewLogin_emailLoginPaste,
+            label: context.l10n.webviewLogin_emailLoginPaste,
             onPressed: _pasteEmailLoginLink,
           ),
           if (_savedUsername != null)
-            SwipeDismissiblePopupMenuButton<String>(
+            FluxMenuButton<String>(
               icon: AppIcon(AppIcons.key),
               tooltip: context.l10n.webviewLogin_savedPassword,
               onSelected: (value) {
@@ -305,14 +304,14 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 }
               },
               itemBuilder: (context) => [
-                PopupMenuItem(
+                FluxMenuItem(
                   enabled: false,
                   child: Text(
                     context.l10n.webviewLogin_lastLogin(_savedUsername!),
                   ),
                 ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
+                const FluxMenuDivider(),
+                FluxMenuItem(
                   value: 'clear',
                   child: Row(
                     children: [
@@ -324,22 +323,22 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 ),
               ],
             ),
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.reload),
             onPressed: () => _controller?.reload(),
-            tooltip: context.l10n.common_refresh,
+            label: context.l10n.common_refresh,
           ),
         ],
       ),
       body: Column(
         children: [
           if (_isLoading || _isCompletingLogin)
-            M3eLinearProgress(
+            FluxLinearProgress(
               value: _isCompletingLogin ? null : _progress,
             ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            color: FluxTheme.of(context).colorScheme.surfaceContainerHighest,
             child: Row(
               children: [
                 AppIcon(
@@ -351,7 +350,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 Expanded(
                   child: Text(
                     _url,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: FluxTheme.of(context).textTheme.bodySmall,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -368,7 +367,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                       children: [
                         Text(context.l10n.common_loadFailed),
                         const SizedBox(height: 12),
-                        FilledButton(
+                        FluxButton(
                           onPressed: _retryWebViewInit,
                           child: Text(context.l10n.common_retry),
                         ),
@@ -376,7 +375,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                     ),
                   )
                 else if (!_webViewReady)
-                  const Center(child: CircularProgressIndicator())
+                  const Center(child: FluxCircularProgress(size: 36, ))
                 else
                   Offstage(
                     offstage: _webViewSnapshot != null,
@@ -502,20 +501,20 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                 if (_isCompletingLogin)
                   Positioned.fill(
                     child: ColoredBox(
-                      color: Theme.of(
+                      color: FluxTheme.of(
                         context,
                       ).colorScheme.surface.withValues(alpha: 0.88),
                       child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const CircularProgressIndicator(),
+                            const FluxCircularProgress(size: 36, ),
                             const SizedBox(height: 16),
                             Text(context.l10n.webviewLogin_loginSuccess),
                             const SizedBox(height: 8),
                             Text(
                               '正在同步登录状态...',
-                              style: Theme.of(context).textTheme.bodySmall,
+                              style: FluxTheme.of(context).textTheme.bodySmall,
                             ),
                           ],
                         ),
@@ -540,15 +539,16 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     try {
       confirmed = await showAppDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => FluxAlertDialog(
           title: Text(context.l10n.webviewLogin_clearSavedTitle),
           content: Text(context.l10n.webviewLogin_clearSavedContent),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(context).pop(false),
               child: Text(context.l10n.common_cancel),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () => Navigator.of(context).pop(true),
               child: Text(context.l10n.common_delete),
             ),

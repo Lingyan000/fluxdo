@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../l10n/ai_l10n.dart';
 import 'preset_icon.dart';
@@ -24,7 +25,7 @@ class IconEmojiPicker extends StatefulWidget {
 
 class _IconEmojiPickerState extends State<IconEmojiPicker>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+  late final FluxTabController _tabController;
   late final TextEditingController _emojiController;
 
   static const List<String> _suggestedEmoji = [
@@ -63,7 +64,7 @@ class _IconEmojiPickerState extends State<IconEmojiPicker>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = FluxTabController(length: 2, vsync: this);
     // 初始 tab：当前值是 emoji 就停在 Emoji tab
     if (_isEmoji(widget.value)) _tabController.index = 1;
     _emojiController = TextEditingController(
@@ -85,7 +86,7 @@ class _IconEmojiPickerState extends State<IconEmojiPicker>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -120,12 +121,12 @@ class _IconEmojiPickerState extends State<IconEmojiPicker>
           ],
         ),
         const SizedBox(height: 8),
-        TabBar(
+        FluxTabBar(
           controller: _tabController,
           isScrollable: false,
           tabs: [
-            Tab(text: AiL10n.current.quickPromptsIconTab),
-            Tab(text: AiL10n.current.quickPromptsEmojiTab),
+            FluxTab(text: AiL10n.current.quickPromptsIconTab),
+            FluxTab(text: AiL10n.current.quickPromptsEmojiTab),
           ],
         ),
         SizedBox(
@@ -154,11 +155,11 @@ class _IconEmojiPickerState extends State<IconEmojiPicker>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TextField(
+                    FluxTextField(
                       controller: _emojiController,
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 22),
-                      decoration: InputDecoration(
+                      decoration: FluxInputDecoration(
                         hintText: AiL10n.current.quickPromptsEmojiInputHint,
                         isDense: true,
                       ),
@@ -211,16 +212,16 @@ class _IconCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
+    final theme = FluxTheme.of(context);
+    return FluxSurface(
       color: selected
           ? theme.colorScheme.primaryContainer
           : theme.colorScheme.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(6)),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(6)),
         child: Center(
           child: PresetIcon(
@@ -249,10 +250,10 @@ class _EmojiCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
+    final theme = FluxTheme.of(context);
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(6)),
       child: Container(
         width: 36,

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -171,16 +172,34 @@ class NavEntryRegistry {
 Widget _chatIcon(WidgetRef ref, bool _, Widget icon) {
   final unread = ref.watch(chatTotalUnreadProvider);
   if (unread <= 0) return icon;
-  return Badge(label: Text(unread > 99 ? '99+' : '$unread'), child: icon);
+  return FluxBadge.count(count: unread, maxCount: 99, child: icon);
 }
 
-Widget _profileIcon(WidgetRef ref, bool _, Widget icon) {
+Widget _profileIcon(WidgetRef ref, bool selected, Widget icon) {
   final user = ref.watch(currentUserProvider).value;
   final avatarUrl = user?.getAvatarUrl();
   if (avatarUrl == null || avatarUrl.isEmpty) return icon;
-  return SmartAvatar(
+  final avatar = SmartAvatar(
     imageUrl: avatarUrl,
     radius: 12,
     fallbackText: user?.username,
+  );
+  // 头像没有填充态。底栏只在选中时沿头像外圈描边，保持原始尺寸。
+  final context = ref.context;
+  if (!selected ||
+      context.findAncestorWidgetOfExactType<FluxNavigationBar>() == null) {
+    return avatar;
+  }
+  return DecoratedBox(
+    decoration: ShapeDecoration(
+      shape: CircleBorder(
+        side: BorderSide(
+          color: context.emphasis.selected,
+          width: 1.5,
+          strokeAlign: BorderSide.strokeAlignOutside,
+        ),
+      ),
+    ),
+    child: avatar,
   );
 }

@@ -220,10 +220,10 @@ class _GalleryCounterState extends State<_GalleryCounter>
 
   Widget _buildCounter() {
     final pill = SizedBox(
-      height: kMinInteractiveDimension,
+      height: FluxSpacing.touchTarget,
       child: Center(
         widthFactor: 1,
-        child: _ViewerGlassPill(
+        child: ImageViewerPill(
           radius: 20,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -231,7 +231,7 @@ class _GalleryCounterState extends State<_GalleryCounter>
               '${_index + 1} / ${widget.count}',
               maxLines: 1,
               style: const TextStyle(
-                color: Colors.white,
+                color: FluxSwatches.white,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
@@ -349,7 +349,7 @@ class _GalleryCounterState extends State<_GalleryCounter>
         : math.max(4, (width / 96).round());
     // 矮横屏也给顶部页码、底部操作栏和文件名留出空间。
     final height =
-        (screen.height - padding.vertical - 3 * kMinInteractiveDimension - 12)
+        (screen.height - padding.vertical - 3 * FluxSpacing.touchTarget - 12)
             .clamp(0.0, screen.height * 0.6);
     return _GalleryGrid(
       key: ValueKey((width, height, columns, widget.count)),

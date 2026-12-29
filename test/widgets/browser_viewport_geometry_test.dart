@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/browser_safe_area.dart';
 import 'package:fluxdo/widgets/browser/browser_web_viewport.dart';
@@ -16,7 +18,7 @@ void main() {
     final reports = <BrowserViewportGeometry>[];
     late StateSetter update;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: StatefulBuilder(
           builder: (context, setState) {
             update = setState;
@@ -31,8 +33,8 @@ void main() {
                     observeGeometry: true,
                     unsafe: unsafe,
                     edgeToEdge: cover,
-                    top: Colors.white,
-                    bottom: Colors.white,
+                    top: FluxSwatches.white,
+                    bottom: FluxSwatches.white,
                     onGeometryChanged: (geometry) {
                       reports.add(geometry);
                       if (unsafe != geometry.unsafe) {

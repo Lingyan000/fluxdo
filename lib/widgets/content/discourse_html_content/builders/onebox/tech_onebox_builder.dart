@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../utils/link_launcher.dart';
@@ -10,7 +11,7 @@ class TechOneboxBuilder {
   /// 构建 Stack Exchange 问答卡片
   static Widget buildStackExchange({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -117,7 +118,7 @@ class TechOneboxBuilder {
                       child: Text(
                         isStackOverflow ? 'Stack Overflow' : 'Stack Exchange',
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: FluxSwatches.white,
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
                         ),
@@ -202,7 +203,7 @@ class TechOneboxBuilder {
   /// 构建 Hacker News 卡片
   static Widget buildHackernews({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -265,7 +266,7 @@ class TechOneboxBuilder {
                   child: Text(
                     'Y',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
@@ -342,7 +343,7 @@ class TechOneboxBuilder {
   /// 构建 Pastebin 代码卡片
   static Widget buildPastebin({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -384,9 +385,9 @@ class TechOneboxBuilder {
           side: BorderSide(color: borderColor),
         ),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: () => _launchUrl(context, url),
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Column(
@@ -408,14 +409,14 @@ class TechOneboxBuilder {
                   AppIcon(
                     AppIcons.clipboard,
                     size: 16,
-                    color: Colors.white,
+                    color: FluxSwatches.white,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       title,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                         fontWeight: FontWeight.w500,
                       ),
                       overflow: TextOverflow.ellipsis,
@@ -428,7 +429,7 @@ class TechOneboxBuilder {
                         vertical: 2,
                       ),
                       decoration: ShapeDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
+                        color: FluxSwatches.white.withValues(alpha: 0.2),
                         shape: RoundedSuperellipseBorder(
                           borderRadius: context.shapes.borderRadius(4),
                         ),
@@ -439,13 +440,13 @@ class TechOneboxBuilder {
                           AppIcon(
                             AppIcons.preview,
                             size: 10,
-                            color: Colors.white,
+                            color: FluxSwatches.white,
                           ),
                           const SizedBox(width: 4),
                           Text(
                             clickCount,
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                               fontSize: 10,
                               fontWeight: FontWeight.w500,
                             ),
@@ -462,7 +463,7 @@ class TechOneboxBuilder {
                         vertical: 2,
                       ),
                       decoration: ShapeDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
+                        color: FluxSwatches.white.withValues(alpha: 0.2),
                         shape: RoundedSuperellipseBorder(
                           borderRadius: context.shapes.borderRadius(4),
                         ),
@@ -470,7 +471,7 @@ class TechOneboxBuilder {
                       child: Text(
                         language.toUpperCase(),
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: FluxSwatches.white,
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
                         ),
@@ -493,7 +494,7 @@ class TechOneboxBuilder {
                         style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 12,
-                          color: isDark ? Colors.white70 : Colors.black87,
+                          color: isDark ? FluxSwatches.white70 : FluxSwatches.black87,
                         ),
                       ),
                     ),
@@ -511,7 +512,7 @@ class TechOneboxBuilder {
 class _StatBox extends StatelessWidget {
   final String value;
   final String label;
-  final ThemeData theme;
+  final FluxThemeData theme;
   final bool isHighlighted;
   final Color? highlightColor;
 
@@ -529,7 +530,7 @@ class _StatBox extends StatelessWidget {
         ? (highlightColor ?? theme.colorScheme.primary)
         : theme.colorScheme.surfaceContainerHigh;
     final textColor = isHighlighted
-        ? Colors.white
+        ? FluxSwatches.white
         : theme.colorScheme.onSurface;
 
     return Container(

@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -40,7 +41,7 @@ class TopicNotificationButton extends StatelessWidget {
 
   /// AI 摘要卡片内的胶囊样式订阅入口。
   Widget _buildChip(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isWatching =
         level == TopicNotificationLevel.watching ||
         level == TopicNotificationLevel.tracking;
@@ -52,11 +53,11 @@ class TopicNotificationButton extends StatelessWidget {
 
     final fgColor = theme.colorScheme.primary;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: onChanged != null ? () => _showSheet(context) : null,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ), // 统一圆角为 8
         child: AnimatedContainer(
@@ -72,7 +73,7 @@ class TopicNotificationButton extends StatelessWidget {
               side: BorderSide(
                 color: isWatching
                     ? theme.colorScheme.primary
-                    : Colors.transparent,
+                    : FluxSwatches.transparent,
                 width: 1,
               ),
             ),

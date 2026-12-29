@@ -1,13 +1,12 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../services/discourse/discourse_service.dart';
 import '../../models/template.dart';
 import '../../utils/dialog_utils.dart';
-import '../common/app_bottom_sheet.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../../l10n/s.dart';
 
@@ -74,60 +73,51 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.6,
-      minChildSize: 0.3,
-      maxChildSize: 0.9,
-      expand: false,
-      builder: (context, scrollController) {
-        return AppSheetScaffold(
-          expandToFill: true,
-          showCloseButton: false,
-          contentPadding: EdgeInsets.zero,
-          title: S.current.template_insertTitle,
-          child: Column(
-            children: [
-              // 搜索框
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
+    return FluxResizableSheet.scrollable(
+      initialSize: 0.6,
+      title: Text(S.current.template_insertTitle),
+      builder: (context, scrollController) => Column(
+        children: [
+          // 搜索框
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: FluxTextField(
+              controller: _searchController,
+              decoration: FluxInputDecoration(
+                hintText: S.current.template_searchHint,
+                prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
+                border: FluxOutlineBorder(
+                  borderRadius: context.shapes.borderRadius(8),
                 ),
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: S.current.template_searchHint,
-                    prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
-                    border: OutlineInputBorder(
-                      borderRadius: context.shapes.borderRadius(8),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                    isDense: true,
-                  ),
-                  onChanged: (value) => setState(() => _searchQuery = value),
-                ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                isDense: true,
               ),
-              const SizedBox(height: 4),
-              // 内容
-              Expanded(child: _buildContent(scrollController, theme)),
-            ],
+              onChanged: (value) => setState(() => _searchQuery = value),
+            ),
           ),
-        );
-      },
+          const SizedBox(height: 4),
+          // 内容
+          Expanded(child: _buildContent(scrollController, theme)),
+        ],
+      ),
     );
   }
 
-  Widget _buildContent(ScrollController scrollController, ThemeData theme) {
+  Widget _buildContent(ScrollController scrollController, FluxThemeData theme) {
     // 加载中
     if (_templates == null && _error == null) {
-      return const Center(child: LoadingSpinner(size: 36));
+      return FluxSheetPlaceholder(
+        controller: scrollController,
+        child: const FluxSpinner(size: 36),
+      );
     }
 
     // 错误
     if (_error != null) {
-      return Center(
+      return FluxSheetPlaceholder(
+        controller: scrollController,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -136,7 +126,8 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
               style: TextStyle(color: theme.colorScheme.error),
             ),
             const SizedBox(height: 8),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
                 setState(() {
                   _error = null;
@@ -155,7 +146,8 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
 
     // 空状态
     if (filtered.isEmpty) {
-      return Center(
+      return FluxSheetPlaceholder(
+        controller: scrollController,
         child: Text(
           S.current.template_empty,
           style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -168,7 +160,7 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       itemCount: filtered.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const FluxDivider(height: 1),
       itemBuilder: (context, index) {
         final template = filtered[index];
         final isExpanded = _expandedId == template.id;
@@ -176,7 +168,7 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ListTile(
+            FluxListRow(
               contentPadding: EdgeInsets.zero,
               title: Text(template.title),
               trailing: Row(
@@ -188,9 +180,10 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 8),
-                  FilledButton.tonal(
+                  FluxButton(
+                    variant: FluxButtonVariant.tonal,
                     onPressed: () => _selectTemplate(template),
-                    style: FilledButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       minimumSize: const Size(0, 32),
                     ),
@@ -247,7 +240,9 @@ Future<Template?> showTemplateInsertDialog(BuildContext context) {
   return showAppBottomSheet<Template>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    enableDrag: false,
+    backgroundColor: FluxSwatches.transparent,
     builder: (context) => const TemplateInsertDialog(),
   );
 }

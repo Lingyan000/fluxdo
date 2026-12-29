@@ -1,6 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -19,18 +19,12 @@ enum ExternalLinkOpenChoice { systemBrowser, inAppBrowser }
 Future<ExternalLinkOpenChoice?> showExternalLinkConfirmDialog(
   BuildContext context,
   String url,
-  LinkRiskLevel riskLevel, {
-  bool filterBackdrop = true,
-  ValueListenable<bool>? blurReady,
-  ValueChanged<double>? onBlurSigmaChanged,
-}) {
+  LinkRiskLevel riskLevel,
+) {
   return showAppBottomSheet<ExternalLinkOpenChoice>(
     context: context,
-    filterBackdrop: filterBackdrop,
-    blurReady: blurReady,
-    onBlurSigmaChanged: onBlurSigmaChanged,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     enableDrag: false, // 确认弹框:禁止下滑误关
     builder: (context) =>
         _ExternalLinkConfirmSheet(url: url, riskLevel: riskLevel),
@@ -38,20 +32,11 @@ Future<ExternalLinkOpenChoice?> showExternalLinkConfirmDialog(
 }
 
 /// 显示链接被阻止的提示
-Future<void> showLinkBlockedDialog(
-  BuildContext context,
-  String url, {
-  bool filterBackdrop = true,
-  ValueListenable<bool>? blurReady,
-  ValueChanged<double>? onBlurSigmaChanged,
-}) {
+Future<void> showLinkBlockedDialog(BuildContext context, String url) {
   return showAppBottomSheet(
     context: context,
-    filterBackdrop: filterBackdrop,
-    blurReady: blurReady,
-    onBlurSigmaChanged: onBlurSigmaChanged,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     enableDrag: false, // 提示弹框:禁止下滑误关
     builder: (context) => _LinkBlockedSheet(url: url),
   );
@@ -65,14 +50,14 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final config = _getConfigForLevel(context, riskLevel, theme);
     final urlInfo = _parseUrl(url);
     final uri = Uri.tryParse(url);
     final canOpenInApp = uri?.scheme == 'http' || uri?.scheme == 'https';
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       contentPadding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
       child: SingleChildScrollView(
         child: Column(
@@ -213,9 +198,10 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     onPressed: () => Navigator.pop(context),
-                    style: OutlinedButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(12),
@@ -226,12 +212,12 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FilledButton(
+                  child: FluxButton(
                     onPressed: () => Navigator.pop(
                       context,
                       ExternalLinkOpenChoice.systemBrowser,
                     ),
-                    style: FilledButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       backgroundColor: config.buttonColor,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedSuperellipseBorder(
@@ -247,19 +233,20 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: OutlinedButton.icon(
+                child: FluxButton(
+                  variant: FluxButtonVariant.outlined,
                   onPressed: () => Navigator.pop(
                     context,
                     ExternalLinkOpenChoice.inAppBrowser,
                   ),
-                  style: OutlinedButton.styleFrom(
+                  style: FluxButtonStyle.fixed(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(12),
                     ),
                   ),
                   icon: AppIcon(AppIcons.compass, size: 18),
-                  label: Text(context.l10n.externalLink_openInAppBrowser),
+                  child: Text(context.l10n.externalLink_openInAppBrowser),
                 ),
               ),
             ],
@@ -284,7 +271,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
   _DialogConfig _getConfigForLevel(
     BuildContext context,
     LinkRiskLevel level,
-    ThemeData theme,
+    FluxThemeData theme,
   ) {
     final l10n = context.l10n;
     switch (level) {
@@ -358,12 +345,12 @@ class _LinkBlockedSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final uri = Uri.tryParse(url);
     final host = uri?.host ?? url;
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       contentPadding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -474,9 +461,9 @@ class _LinkBlockedSheet extends StatelessWidget {
           // 确认按钮
           SizedBox(
             width: double.infinity,
-            child: FilledButton(
+            child: FluxButton(
               onPressed: () => Navigator.pop(context),
-              style: FilledButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12),

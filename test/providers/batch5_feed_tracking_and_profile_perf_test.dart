@@ -3,9 +3,12 @@ import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -32,9 +35,14 @@ import 'package:fluxdo/widgets/topic/topic_filter_menu.dart';
 import 'package:fluxdo/widgets/user/user_card.dart';
 import 'package:fluxdo/widgets/user/user_profile_cover.dart';
 import 'package:fluxdo/widgets/user/user_profile_header.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:visibility_detector/visibility_detector.dart';
+
+// 布局测试使用固定话题，避免订阅实时消息后启动网络轮询。
+class _NoMessageBus extends MessageBusInitNotifier {
+  @override
+  void build() {}
+}
 
 class _FixedCurrentUserNotifier extends CurrentUserNotifier {
   _FixedCurrentUserNotifier(this._user);
@@ -1670,9 +1678,9 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: Column(
                     children: [
                       FilterDropdown(
@@ -1775,8 +1783,8 @@ void main() {
         ];
 
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: ValueListenableBuilder<bool>(
                 valueListenable: tickerEnabled,
                 builder: (context, enabled, _) => TickerMode(
@@ -1896,8 +1904,8 @@ void main() {
 
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
-              home: Scaffold(
+            child: AppWindow(
+              home: FluxScaffold(
                 body: ListenableBuilder(
                   listenable: Listenable.merge([
                     userNotifier,
@@ -2101,6 +2109,7 @@ void main() {
               (ref) => AsyncData({for (final c in categories) c.id: c}),
             ),
             visibleCategoryIdsProvider.overrideWithValue({2, 3}),
+            messageBusInitProvider.overrideWith(_NoMessageBus.new),
           ],
         );
         addTearDown(container.dispose);
@@ -2113,9 +2122,9 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: const Scaffold(body: TopicsPage()),
+                home: const FluxScaffold(body: TopicsPage()),
               ),
             ),
           ),
@@ -2131,7 +2140,7 @@ void main() {
         final bandFinder = find.byKey(const ValueKey('home-collapsible-band'));
         expect(bandFinder, findsOneWidget);
         final tagScrollViewFinder = find.descendant(
-          of: bandFinder,
+          of: find.byKey(const ValueKey('home-tags-row')),
           matching: find.byType(SingleChildScrollView),
         );
         final tagScrollableFinder = find.descendant(
@@ -2140,7 +2149,7 @@ void main() {
         );
         expect(tagScrollableFinder, findsOneWidget);
 
-        // 1. 展开态：折叠段高度应为 chips(40) + tags(36) = 76
+        // 1. 展开态：折叠段高度应为 分类(40) + 标签(36) = 76
         final bandBox = tester.renderObject<RenderBox>(bandFinder);
         expect(bandBox.size.height, closeTo(76.0, 0.5));
 
@@ -2358,9 +2367,9 @@ void main() {
 
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: Align(
                   alignment: Alignment.topLeft,
                   child: ListenableBuilder(
@@ -2551,9 +2560,9 @@ void main() {
             child: TranslationProvider(
               child: RepaintBoundary(
                 key: rootBoundaryKey,
-                child: MaterialApp(
+                child: AppWindow(
                   navigatorKey: navigatorKey,
-                  home: Scaffold(
+                  home: FluxScaffold(
                     body: Builder(
                       builder: (context) {
                         hostContext = context;

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 纸张与胶片纹理共用平铺和缓存。胶片只含中性颗粒，不带纸张的纤维和斑驳。
 ///
@@ -59,8 +60,8 @@ class PaperTexture {
     // 固定采样点，滚动和切换明暗时颗粒不闪烁。仅在背景层叠加明暗。
     final random = math.Random(1871);
     for (final shade in [
-      Colors.black.withValues(alpha: dark ? .13 : .044),
-      Colors.white.withValues(alpha: dark ? .038 : .13),
+      FluxSwatches.black.withValues(alpha: dark ? .13 : .044),
+      FluxSwatches.white.withValues(alpha: dark ? .038 : .13),
     ]) {
       canvas.drawPoints(
         ui.PointMode.points,
@@ -189,7 +190,7 @@ class _PaperBackgroundState extends State<PaperBackground> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final brightness = Theme.of(context).brightness;
+    final brightness = FluxTheme.of(context).brightness;
     if (brightness == _brightness) return;
     _brightness = brightness;
     _load(brightness);

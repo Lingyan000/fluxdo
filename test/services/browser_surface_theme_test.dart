@@ -3,7 +3,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/browser_surface_theme.dart';
 
@@ -11,7 +12,7 @@ void main() {
   testWidgets('纹理取样按全局坐标裁切，忽略上层菜单，销毁后不再取图', (tester) async {
     final key = GlobalKey();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Stack(
           children: [
             Positioned(
@@ -44,7 +45,7 @@ void main() {
               top: 56,
               width: 400,
               height: 160,
-              child: ColoredBox(color: Colors.red),
+              child: ColoredBox(color: FluxSwatches.red),
             ),
           ],
         ),
@@ -163,11 +164,11 @@ void main() {
     expect(sample.confidence, greaterThan(.8));
     expect(AdaptiveSurfaceColors.fromRgba(Uint8List(512), 16, 8), isNull);
     for (final background in [
-      Colors.white,
-      Colors.black,
+      FluxSwatches.white,
+      FluxSwatches.black,
       const Color(0xfff44336),
-      Colors.blue,
-      Colors.grey,
+      FluxSwatches.blue,
+      FluxSwatches.grey,
     ]) {
       expect(
         AdaptiveSurfaceColors.contrast(
@@ -177,15 +178,15 @@ void main() {
         greaterThanOrEqualTo(4.5),
       );
     }
-    final style = AdaptiveSurfaceColors.overlay(Colors.white, Colors.black);
+    final style = AdaptiveSurfaceColors.overlay(FluxSwatches.white, FluxSwatches.black);
     expect(style.statusBarIconBrightness, Brightness.dark);
     expect(style.statusBarBrightness, Brightness.light);
     expect(style.systemNavigationBarIconBrightness, Brightness.light);
     expect(
       AdaptiveSurfaceColors.resolve(
-        themeColor: Colors.red,
-        sampled: Colors.green,
-        fallback: Colors.white,
+        themeColor: FluxSwatches.red,
+        sampled: FluxSwatches.green,
+        fallback: FluxSwatches.white,
       ),
       const Color(0xfff44336),
     );
@@ -212,7 +213,7 @@ void main() {
     final theme = BrowserSurfaceTheme();
     addTearDown(theme.dispose);
     final recorder = ui.PictureRecorder();
-    Canvas(recorder).drawColor(Colors.black, BlendMode.src);
+    Canvas(recorder).drawColor(FluxSwatches.black, BlendMode.src);
     final picture = recorder.endRecording();
     final image = picture.toImageSync(48, 1);
     picture.dispose();
@@ -231,15 +232,15 @@ void main() {
           image.clone(),
           rect,
           colorSample: version == 1
-              ? const SurfaceColorSample(Colors.white, 1)
-              : const SurfaceColorSample(Colors.black, 0),
+              ? const SurfaceColorSample(FluxSwatches.white, 1)
+              : const SurfaceColorSample(FluxSwatches.black, 0),
         );
       },
     );
 
     show(null);
     await tester.pump(const Duration(milliseconds: 180));
-    expect(theme.top, Colors.white);
+    expect(theme.top, FluxSwatches.white);
     expect(requests.first.height, 24);
     show(8);
     await tester.pump(const Duration(milliseconds: 180));
@@ -249,10 +250,10 @@ void main() {
     ]);
     version++;
     await tester.pump(const Duration(seconds: 2));
-    expect(theme.top, Colors.white);
+    expect(theme.top, FluxSwatches.white);
     await tester.pump(const Duration(seconds: 2));
-    expect(theme.top, Colors.black);
-    expect(theme.bottom, Colors.black);
+    expect(theme.top, FluxSwatches.black);
+    expect(theme.bottom, FluxSwatches.black);
     expect(requests, hasLength(8));
     await tester.pump(const Duration(seconds: 2));
     expect(requests, hasLength(8));
@@ -328,20 +329,20 @@ void main() {
     expect(regions, hasLength(1));
     final oldGate = gate;
     gate = Completer<SurfaceFrame?>();
-    final top = await image(Colors.white);
+    final top = await image(FluxSwatches.white);
     await tester.runAsync(() async {
       oldGate.complete(SurfaceFrame(top, regions.first));
       await Future<void>.delayed(const Duration(milliseconds: 15));
     });
-    expect(theme.top, Colors.white);
+    expect(theme.top, FluxSwatches.white);
     expect(top.debugDisposed, isTrue);
     expect(regions.last, const Rect.fromLTWH(0, 820, 390, 24));
-    final bottom = await image(Colors.black);
+    final bottom = await image(FluxSwatches.black);
     await tester.runAsync(() async {
       gate.complete(SurfaceFrame(bottom, regions.last));
       await Future<void>.delayed(const Duration(milliseconds: 15));
     });
-    expect(theme.bottom, Colors.black);
+    expect(theme.bottom, FluxSwatches.black);
     await tester.pump(const Duration(seconds: 3));
     expect(regions, hasLength(2), reason: '相同版本的静止页面无需重新读回两条边缘');
     bounds = const Rect.fromLTWH(30, 48, 784, 320);
@@ -351,13 +352,13 @@ void main() {
     expect(regions.last, const Rect.fromLTWH(30, 48, 784, 24));
     enabled = false;
     configure();
-    final late = await image(Colors.green);
+    final late = await image(FluxSwatches.green);
     gate.complete(SurfaceFrame(late, regions.last));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 15)),
     );
     expect(late.debugDisposed, isTrue);
-    expect(theme.top, Colors.white);
+    expect(theme.top, FluxSwatches.white);
     final count = regions.length;
     await tester.pump(const Duration(seconds: 12));
     expect(regions, hasLength(count));

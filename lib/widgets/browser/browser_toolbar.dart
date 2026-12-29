@@ -1,7 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/browser_navigation.dart';
@@ -33,7 +34,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final host = browserDisplayHost(url);
     final twoLines =
@@ -45,7 +46,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
         theme.colorScheme.surface,
         theme.colorScheme.surface,
       ),
-      child: Material(
+      child: FluxSurface(
         color: theme.colorScheme.surface,
         child: AnimatedBuilder(
           animation: searchReveal,
@@ -57,7 +58,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
               child: Opacity(opacity: opacity, child: child),
             );
           },
-          child: TopBarIconScope(
+          child: FluxBarActions(
             child: SafeArea(
               bottom: false,
               child: Column(
@@ -66,9 +67,9 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                     height: 64,
                     child: Row(
                       children: [
-                        IconButton(
+                        FluxIconButton(
                           key: const ValueKey('browser-leading'),
-                          tooltip: l10n.webview_minimize,
+                          label: l10n.webview_minimize,
                           onPressed: onMinimize,
                           icon: AppIcon(AppIcons.chevronDown),
                         ),
@@ -92,7 +93,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                                           style: theme.textTheme.titleMedium,
                                         ),
                                       )
-                                    : InputFieldShell(
+                                    : FluxInputShell(
                                         key: const ValueKey(
                                           'browser-address-capsule',
                                         ),
@@ -106,7 +107,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                                           ),
                                           button: true,
                                           label: l10n.webview_editAddress,
-                                          child: InkWell(
+                                          child: FluxPressable(
                                             onTap: onAddressTap,
                                             borderRadius: context.shapes
                                                 .borderRadius(16),
@@ -177,8 +178,8 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                             ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: startPage
+                        FluxIconButton(
+                          label: startPage
                               ? l10n.myBrowser_history
                               : loading
                               ? l10n.webview_stopLoading
@@ -198,7 +199,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                   SizedBox(
                     height: 2,
                     child: loading && !startPage
-                        ? LinearProgressIndicator(
+                        ? FluxLinearProgress(
                             value: progress.clamp(0.0, 1.0),
                             minHeight: 2,
                           )
@@ -248,8 +249,8 @@ class BrowserAddressInput extends StatelessWidget {
     final multiline =
         mobile && (expansion! > .35 || controller.text.contains('\n'));
     final textStyle = compact
-        ? Theme.of(context).textTheme.bodyMedium!
-        : Theme.of(context).textTheme.bodyLarge!;
+        ? FluxTheme.of(context).textTheme.bodyMedium!
+        : FluxTheme.of(context).textTheme.bodyLarge!;
     final lineHeight =
         MediaQuery.textScalerOf(context).scale(textStyle.fontSize!) *
         (textStyle.height ?? 1.0);
@@ -272,8 +273,8 @@ class BrowserAddressInput extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (controller.text.isNotEmpty)
-          IconButton(
-            tooltip: context.l10n.common_clear,
+          FluxIconButton(
+            label: context.l10n.common_clear,
             constraints: BoxConstraints.tightFor(width: height, height: height),
             padding: EdgeInsets.zero,
             icon: AppIcon(AppIcons.close, size: 18),
@@ -285,7 +286,7 @@ class BrowserAddressInput extends StatelessWidget {
       ],
     );
     final visible = toolbarVisibility > 0;
-    return TextField(
+    return FluxTextField(
       key: const ValueKey('browser-address-input'),
       controller: controller,
       focusNode: focus,
@@ -302,13 +303,13 @@ class BrowserAddressInput extends StatelessWidget {
           ? TextAlignVertical.top
           : TextAlignVertical.center,
       style: textStyle,
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         hintText: context.l10n.webview_addressHint,
         hintMaxLines: mobile ? 1 : null,
         isDense: compact,
         contentPadding: padding,
         hintStyle: TextStyle(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
         ),
         prefixIcon: searchIcon
             ? Padding(
@@ -430,7 +431,7 @@ class BrowserBottomToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showLabels = MediaQuery.textScalerOf(context).scale(11) <= 15;
     Widget item(
       String label,
@@ -440,9 +441,9 @@ class BrowserBottomToolbar extends StatelessWidget {
       String? tooltip,
       bool selected = false,
     }) => Expanded(
-      child: IconButton(
+      child: FluxIconButton(
         key: key,
-        tooltip: tooltip ?? label,
+        label: tooltip ?? label,
         onPressed: action,
         color: selected ? context.emphasis.selected : null,
         padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -458,7 +459,7 @@ class BrowserBottomToolbar extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: action == null
-                        ? theme.disabledColor
+                        ? theme.colors.disabled
                         : selected
                         ? context.emphasis.selected
                         : theme.colorScheme.onSurfaceVariant,
@@ -470,7 +471,7 @@ class BrowserBottomToolbar extends StatelessWidget {
       ),
     );
 
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surface,
       child: SafeArea(
         top: false,

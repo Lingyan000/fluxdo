@@ -1,6 +1,8 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
@@ -40,12 +42,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: TopicPreviewDialog(
                 topic: _topic(),
                 firstPostLoader: () async => '<p>Loaded content</p>',
@@ -78,12 +79,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: TopicPreviewDialog(
                 topic: _topic(title: longTitle),
                 firstPostLoader: () async => '<p>Loaded content</p>',
@@ -116,12 +116,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: TopicPreviewDialog(
                 topic: _topic(),
                 firstPostLoader: () => loader.future,
@@ -152,12 +151,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: TopicPreviewDialog(
                 topic: _topic(),
                 firstPostLoader: () => loader.future,
@@ -197,12 +195,13 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: const Scaffold(body: _OpenPreviewHarness(anchorRect: anchor)),
+            home: const FluxScaffold(
+              body: _OpenPreviewHarness(anchorRect: anchor),
+            ),
           ),
         ),
       ),
@@ -222,6 +221,18 @@ void main() {
 
     // 中途:壳离开锚点向屏幕中心飞行(中心距离显著收窄)
     await tester.pump(const Duration(milliseconds: 150));
+    final backdrop = find.byType(FluxPreviewBackdrop);
+    final filter = find.descendant(
+      of: backdrop,
+      matching: find.byType(BackdropFilter),
+    );
+    expect(filter, findsOneWidget);
+    expect(tester.getSize(filter), const Size(800, 600));
+    expect(
+      tester.widget<FluxPreviewBackdrop>(backdrop).progress,
+      inExclusiveRange(0, 1),
+    );
+    expect(find.descendant(of: filter, matching: shell), findsNothing);
     final midRect = tester.getRect(shell);
     const screenCenter = Offset(400, 300);
     final initialDist = (initialRect.center - screenCenter).distance;
@@ -234,6 +245,8 @@ void main() {
     final contentFinder = find.byKey(const ValueKey('topic-preview-root'));
     expect(contentFinder, findsOneWidget);
     expect(find.text('Preview Topic'), findsOneWidget);
+    expect(tester.widget<FluxPreviewBackdrop>(backdrop).progress, 1);
+    expect(filter, findsOneWidget);
     final settledShell = tester.getRect(shell);
     final contentRect = tester.getRect(contentFinder);
     expect(settledShell.left, closeTo(contentRect.left, 1));
@@ -249,13 +262,21 @@ void main() {
     var guard = 0;
     while (tester.widgetList(shell).isNotEmpty && guard++ < 40) {
       lastShellRect = tester.getRect(shell);
+      // 遮罩按卡片实际剩余路程退场，落位时不能仍然糊着原来的列表。
+      final distance = (lastShellRect.center - anchor.center).distance;
+      final travel = (settledShell.center - anchor.center).distance;
+      expect(
+        tester.widget<FluxPreviewBackdrop>(backdrop).progress,
+        closeTo(distance / travel, .01),
+      );
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(lastShellRect.top, closeTo(anchor.top, 80));
-    expect(lastShellRect.left, closeTo(anchor.left, 80));
+    expect(lastShellRect.top, closeTo(anchor.top, 3));
+    expect(lastShellRect.left, closeTo(anchor.left, 3));
 
-    // 收回完成:预览彻底退出
+    // 预览和模糊遮罩一起退场。
     await tester.pumpAndSettle();
+    expect(backdrop, findsNothing);
     expect(find.byKey(const ValueKey('topic-preview-root')), findsNothing);
   });
 
@@ -276,15 +297,14 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Center(
                 child: Builder(
-                  builder: (context) => FilledButton(
+                  builder: (context) => FluxButton(
                     onPressed: () => TopicPreviewDialog.show(
                       context,
                       topic: _topic(),
@@ -330,7 +350,7 @@ class _OpenPreviewHarness extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: FilledButton(
+      child: FluxButton(
         onPressed: () => TopicPreviewDialog.show(
           context,
           topic: _topic(),

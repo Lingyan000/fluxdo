@@ -9,11 +9,15 @@ final class FluxPresentation {
   final Size available;
   final bool preciseInput;
 
+  static const wideWidth = 600.0;
+
   /// 浮层至少能容纳一个可读的短说明和退出操作。
   bool get useAnchoredPanel =>
       preciseInput && available.width >= 320 && available.height >= 240;
 
   /// 窄桌面也保留键盘和页面返回行为，由就近的导航器决定是单栏还是分栏。
-  bool get useDetailPage => preciseInput || available.width >= 600;
-  bool get useDialog => preciseInput || available.width >= 600;
+  bool get useDetailPage => preciseInput || available.width >= wideWidth;
+  bool get useDialog =>
+      useDetailPage ||
+      (available.width > available.height && available.height < 400);
 }

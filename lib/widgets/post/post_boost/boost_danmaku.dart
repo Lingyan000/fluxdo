@@ -11,8 +11,9 @@ import 'package:flutter/rendering.dart'
         RenderProxyBox,
         TransformLayer;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../../models/topic.dart';
@@ -697,16 +698,16 @@ class _DanmakuItemState extends State<_DanmakuItem> {
       BoostDanmaku.debugOnItemBuild?.call();
       return true;
     }());
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final group = widget.item.group;
     final fallbackText = widget.item.displayText;
 
     // 视频弹幕风格：白字 + 深色描边 / 暗色模式 = 浅描边
-    final textColor = isDark ? Colors.white : Colors.white;
+    final textColor = isDark ? FluxSwatches.white : FluxSwatches.white;
     final strokeColor = isDark
-        ? Colors.black.withValues(alpha: 0.85)
-        : Colors.black.withValues(alpha: 0.7);
+        ? FluxSwatches.black.withValues(alpha: 0.85)
+        : FluxSwatches.black.withValues(alpha: 0.7);
     final highlightColor = theme.colorScheme.primary;
 
     final baseStyle = TextStyle(
@@ -748,7 +749,7 @@ class _DanmakuItemState extends State<_DanmakuItem> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: ShapeDecoration(
-                color: Colors.black.withValues(alpha: 0.42),
+                color: FluxSwatches.black.withValues(alpha: 0.42),
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(999),
                 ),
@@ -804,7 +805,7 @@ class _AvatarStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visible = users.take(3).toList(growable: false);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     const size = 18.0;
     const overlap = 10.0;
     final totalWidth = visible.isEmpty
@@ -813,7 +814,7 @@ class _AvatarStrip extends StatelessWidget {
 
     final borderColor = isHighlighted
         ? theme.colorScheme.primary
-        : Colors.white.withValues(alpha: 0.9);
+        : FluxSwatches.white.withValues(alpha: 0.9);
 
     return SizedBox(
       width: totalWidth,
@@ -846,7 +847,7 @@ class _AvatarStrip extends StatelessWidget {
                   radius: size / 2,
                   fallbackText: visible[i].username,
                   backgroundColor: const Color(0x33FFFFFF),
-                  foregroundColor: Colors.white,
+                  foregroundColor: FluxSwatches.white,
                 ),
               ),
             ),

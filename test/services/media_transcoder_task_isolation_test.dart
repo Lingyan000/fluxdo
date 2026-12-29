@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/media_transcoder/ffmpeg_process_transcoder.dart';
 import 'package:fluxdo/services/media_transcoder/media_compressor.dart';
 import 'package:fluxdo/services/media_transcoder/media_transcoder.dart';
 import 'package:fluxdo/widgets/markdown_editor/media_upload_helper.dart';
-import 'package:material_ui/material_ui.dart';
 
 /// 可控的假进程实现，用于精确验证 FFmpeg 迟到 stdout、取消、非零退出与排队行为。
 class _FakeProcess implements Process {
@@ -1158,8 +1160,8 @@ void main() {
       addTearDown(showB.dispose);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Stack(
               children: [
                 buildCompressProgressDialogForTest(

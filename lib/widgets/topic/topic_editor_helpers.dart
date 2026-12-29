@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:pangutext/pangutext.dart';
@@ -270,7 +271,8 @@ class CategoryTrigger extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      enableDrag: false,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => CategorySelectionSheet(
         categories: categories,
         selectedCategory: category,
@@ -284,17 +286,17 @@ class CategoryTrigger extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     if (category == null) {
-      return Material(
+      return FluxSurface(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: () => _showPicker(context),
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -323,7 +325,7 @@ class CategoryTrigger extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 AppIcon(
-                  AppIcons.chevronDown,
+                  AppIcons.unfold,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -338,14 +340,14 @@ class CategoryTrigger extends StatelessWidget {
     FaIconData? faIcon = FontAwesomeHelper.getIcon(category!.icon);
     String? logoUrl = category!.uploadedLogo;
 
-    return Material(
+    return FluxSurface(
       color: color.withValues(alpha: 0.1),
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(8),
       ),
-      child: InkWell(
+      child: FluxPressable(
         onTap: () => _showPicker(context),
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
         child: Container(
@@ -386,7 +388,7 @@ class CategoryTrigger extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              AppIcon(AppIcons.chevronDown, size: 18, color: color),
+              AppIcon(AppIcons.unfold, size: 18, color: color),
             ],
           ),
         ),
@@ -423,7 +425,8 @@ class TagsArea extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      enableDrag: false,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => TagSelectionSheet(
         categoryId: selectedCategory?.id,
         availableTags: availableTags,
@@ -441,7 +444,7 @@ class TagsArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final minTags = selectedCategory?.minimumRequiredTags ?? 0;
     final currentCount = selectedTags.length;
 
@@ -520,11 +523,11 @@ class TagsArea extends StatelessWidget {
         ),
 
         // 添加/编辑标签按钮
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
+        FluxSurface(
+          color: FluxSwatches.transparent,
+          child: FluxPressable(
             onTap: () => _showPicker(context, availableTags),
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(6),
             ),
             child: Container(
@@ -617,6 +620,9 @@ class ComposerMetaBar extends StatelessWidget {
   /// 元数据可编辑权限(编辑页 _canEditMetadata):false 时禁用态展示
   final bool enabled;
 
+  /// 提交未通过后，在对应的选择入口持续显示尚未满足的条件。
+  final bool showValidation;
+
   /// post-voting(问答)开关:站点未装插件时不传(不显示)。
   /// [postVotingLocked] = 分类强制问答(only_post_voting_in_this_category),
   /// 锁定为开、不可点。
@@ -641,6 +647,7 @@ class ComposerMetaBar extends StatelessWidget {
     required this.allTags,
     required this.onTagsChanged,
     this.enabled = true,
+    this.showValidation = false,
     this.showPostVotingToggle = false,
     this.postVotingEnabled = false,
     this.postVotingLocked = false,
@@ -653,7 +660,8 @@ class ComposerMetaBar extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      enableDrag: false,
+      backgroundColor: FluxSwatches.transparent,
       builder: (_) => CategorySelectionSheet(
         categories: categories,
         selectedCategory: category,
@@ -667,7 +675,8 @@ class ComposerMetaBar extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      enableDrag: false,
+      backgroundColor: FluxSwatches.transparent,
       builder: (_) => TagSelectionSheet(
         categoryId: category?.id,
         availableTags: filterAvailableTagsForCategory(category, allTags),
@@ -681,18 +690,19 @@ class ComposerMetaBar extends StatelessWidget {
   }
 
   Widget _pill(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required List<Widget> children,
     required VoidCallback onTap,
     Color? borderColor,
     String? tooltip,
+    bool liveRegion = false,
     Key? key,
   }) {
     final desktop = PlatformUtils.isDesktop;
     if (desktop && floating) {
       // 顶栏里的分类 / 标签共用一块胶囊（见 build），这里只是其中一段；
       // 状态（未选分类、标签不足）由文字与图标颜色表达，不再单独描边
-      final segment = InkWell(
+      final segment = FluxPressable(
         key: key,
         onTap: enabled ? onTap : null,
         child: ConstrainedBox(
@@ -703,9 +713,10 @@ class ComposerMetaBar extends StatelessWidget {
           ),
         ),
       );
-      return tooltip == null
+      final button = tooltip == null
           ? segment
-          : Tooltip(message: tooltip, child: segment);
+          : FluxTooltip(message: tooltip, child: segment);
+      return liveRegion ? Semantics(liveRegion: true, child: button) : button;
     }
     if (!desktop) {
       final pillRadius = (theme.extension<UiShapes>() ?? UiShapes.standard)
@@ -719,7 +730,7 @@ class ComposerMetaBar extends StatelessWidget {
           child: Center(
             widthFactor: 1,
             heightFactor: 1,
-            child: Material(
+            child: FluxSurface(
               color: theme.colorScheme.surfaceContainerHighest.withValues(
                 alpha: .46,
               ),
@@ -730,9 +741,9 @@ class ComposerMetaBar extends StatelessWidget {
                     ? BorderSide.none
                     : BorderSide(color: borderColor, width: .8),
               ),
-              child: InkWell(
+              child: FluxPressable(
                 onTap: enabled ? onTap : null,
-                customBorder: RoundedSuperellipseBorder(
+                shape: RoundedSuperellipseBorder(
                   borderRadius: pillRadius,
                 ),
                 child: SizedBox(
@@ -751,11 +762,12 @@ class ComposerMetaBar extends StatelessWidget {
         ),
       );
       if (tooltip == null) return pill;
-      return Tooltip(
+      return FluxTooltip(
         message: tooltip,
         excludeFromSemantics: true,
         child: Semantics(
           button: true,
+          liveRegion: liveRegion,
           enabled: enabled,
           label: tooltip,
           onTap: enabled ? onTap : null,
@@ -765,10 +777,10 @@ class ComposerMetaBar extends StatelessWidget {
     }
     return Padding(
       padding: EdgeInsets.symmetric(vertical: desktop ? 4 : 0),
-      child: Material(
+      child: FluxSurface(
         color: desktop
             ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: .22)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: (theme.extension<UiShapes>() ?? UiShapes.standard)
               .borderRadius(desktop ? 8 : 10),
@@ -781,9 +793,9 @@ class ComposerMetaBar extends StatelessWidget {
                 )
               : BorderSide.none,
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: (theme.extension<UiShapes>() ?? UiShapes.standard)
                 .borderRadius(desktop ? 8 : 10),
           ),
@@ -799,32 +811,78 @@ class ComposerMetaBar extends StatelessWidget {
     );
   }
 
-  Widget _categoryPill(BuildContext context, ThemeData theme) {
-    if (category == null) {
-      // 未选:primary 引导色
+  int get _missingTags =>
+      (category?.minimumRequiredTags ?? 0) - selectedTags.length;
+
+  String? get _categoryError {
+    if (!showValidation) return null;
+    if (category == null) return S.current.createTopic_selectCategory;
+    if (!showTags && _missingTags > 0) {
+      return S.current.createTopic_tagsUnavailable;
+    }
+    return null;
+  }
+
+  String? get _tagError => showValidation && _missingTags > 0
+      ? S.current.topic_remainingTags(_missingTags)
+      : null;
+
+  // 标签组的预提示与 TagsArea 一致，不改变提交时的最低数量判定。
+  bool get _tagsSatisfied =>
+      _missingTags <= 0 &&
+      (selectedTags.isNotEmpty ||
+          (category?.requiredTagGroups.isEmpty ?? true));
+
+  // 量宽与绘制走同一份文案，避免已选部分标签时仍按首个标签计算宽度。
+  String _tagLabel({bool compact = false}) {
+    final error = _tagError;
+    if (error != null) {
+      return compact
+          ? '${selectedTags.length}/${category!.minimumRequiredTags}'
+          : error;
+    }
+    if (selectedTags.isEmpty) {
+      if (!_tagsSatisfied) {
+        return S.current.topic_minTagsRequired(math.max(1, _missingTags));
+      }
+      return compact ? S.current.tag_tabTags : S.current.topic_addTags;
+    }
+    if (!PlatformUtils.isDesktop) {
+      return compact ? '${selectedTags.length}' : selectedTags.first;
+    }
+    final shown = selectedTags.take(2).map((t) => '#$t').join(' ');
+    final more = selectedTags.length - 2;
+    return more > 0 ? '$shown +$more' : shown;
+  }
+
+  Widget _categoryPill(BuildContext context, FluxThemeData theme) {
+    final error = _categoryError;
+    if (category == null || error != null) {
+      final label = error ?? S.current.topic_selectCategory;
+      final color = error == null
+          ? context.emphasis.accent
+          : theme.colorScheme.error;
       return _pill(
         theme,
         key: const ValueKey('composer-category-chip'),
-        tooltip: S.current.topic_selectCategory,
+        tooltip: category == null ? label : '${category!.name} · $label',
+        liveRegion: error != null,
         onTap: () => _pickCategory(context),
-        borderColor: theme.colorScheme.primary.withValues(alpha: 0.5),
+        borderColor: (error == null ? theme.colorScheme.primary : color)
+            .withValues(alpha: 0.5),
         children: [
           Flexible(
             child: Text(
-              S.current.topic_selectCategory,
+              label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelMedium?.copyWith(
-                color: context.emphasis.accent,
+                color: color,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          AppIcon(
-            AppIcons.chevronDown,
-            size: 16,
-            color: context.emphasis.accent,
-          ),
+          AppIcon(AppIcons.unfold, size: 16, color: color),
         ],
       );
     }
@@ -850,7 +908,7 @@ class ComposerMetaBar extends StatelessWidget {
         ),
         const SizedBox(width: 2),
         AppIcon(
-          AppIcons.chevronDown,
+          AppIcons.unfold,
           size: 16,
           color: theme.colorScheme.onSurfaceVariant,
         ),
@@ -860,45 +918,28 @@ class ComposerMetaBar extends StatelessWidget {
 
   Widget _tagsPill(
     BuildContext context,
-    ThemeData theme, {
+    FluxThemeData theme, {
     bool compact = false,
   }) {
     final desktop = PlatformUtils.isDesktop;
-    final minTags = category?.minimumRequiredTags ?? 0;
-    // 分类要求标签组且一个没选 → 不满足(与 TagsArea 同判据)
-    final groupsSatisfied =
-        !(category != null &&
-            category!.requiredTagGroups.isNotEmpty &&
-            selectedTags.isEmpty);
-    final satisfied = selectedTags.length >= minTags && groupsSatisfied;
+    final satisfied = _tagsSatisfied;
+    final error = _tagError;
 
-    final String fullLabel;
-    if (selectedTags.isEmpty) {
-      fullLabel = satisfied
-          ? S.current.topic_addTags
-          : S.current.topic_minTagsRequired(minTags > 0 ? minTags : 1);
-    } else {
-      final shown = selectedTags.take(2).map((t) => '#$t').join(' ');
-      final more = selectedTags.length - 2;
-      fullLabel = more > 0 ? '$shown +$more' : shown;
-    }
-    final label = desktop
-        ? fullLabel
-        : selectedTags.isEmpty
-        ? (compact && satisfied ? S.current.tag_tabTags : fullLabel)
-        : compact
-        ? '${selectedTags.length}'
-        : selectedTags.first;
+    final label = _tagLabel(compact: compact);
     final color = satisfied
         ? theme.colorScheme.onSurfaceVariant
         : theme.colorScheme.error;
 
+    final tooltip = selectedTags.isEmpty
+        ? _tagLabel()
+        : '${S.current.tag_tabTags}: ${selectedTags.map((tag) => '#$tag').join(' ')}';
     return _pill(
       theme,
       key: const ValueKey('composer-tags-chip'),
-      tooltip: selectedTags.isEmpty
-          ? fullLabel
-          : '${S.current.tag_tabTags}: ${selectedTags.map((tag) => '#$tag').join(' ')}',
+      tooltip: error != null && selectedTags.isNotEmpty
+          ? '$error · $tooltip'
+          : tooltip,
+      liveRegion: error != null,
       onTap: () => _pickTags(context),
       borderColor: satisfied
           ? null
@@ -909,7 +950,7 @@ class ComposerMetaBar extends StatelessWidget {
           const SizedBox(width: 6),
         ] else ...[
           AppIcon(
-            selectedTags.isEmpty ? AppIcons.add : AppIcons.tag,
+            selectedTags.isEmpty || error != null ? AppIcons.add : AppIcons.tag,
             size: 14,
             color: color,
           ),
@@ -923,7 +964,10 @@ class ComposerMetaBar extends StatelessWidget {
             style: theme.textTheme.labelMedium?.copyWith(color: color),
           ),
         ),
-        if (!desktop && !compact && selectedTags.length > 1) ...[
+        if (!desktop &&
+            !compact &&
+            error == null &&
+            selectedTags.length > 1) ...[
           const SizedBox(width: 4),
           Text(
             '+${selectedTags.length - 1}',
@@ -932,13 +976,13 @@ class ComposerMetaBar extends StatelessWidget {
         ],
         if (desktop) ...[
           const SizedBox(width: 6),
-          AppIcon(AppIcons.chevronDown, size: 16, color: color),
+          AppIcon(AppIcons.unfold, size: 16, color: color),
         ],
       ],
     );
   }
 
-  Widget _mobileBar(BuildContext context, ThemeData theme) => LayoutBuilder(
+  Widget _mobileBar(BuildContext context, FluxThemeData theme) => LayoutBuilder(
     builder: (context, bounds) {
       double textWidth(String text, {FontWeight? fontWeight}) {
         final style = fontWeight == null
@@ -958,7 +1002,7 @@ class ComposerMetaBar extends StatelessWidget {
       // 与 _pill 真实水平内边距（9*2）、描边与图标宽度对齐，避免误判宽度导致提前截断。
       final categoryWidth =
           textWidth(
-            category?.name ?? S.current.topic_selectCategory,
+            category?.name ?? _categoryError ?? S.current.topic_selectCategory,
             fontWeight: category == null ? FontWeight.w600 : FontWeight.w500,
           ) +
           (category == null ? 40.0 : 53.0);
@@ -972,21 +1016,11 @@ class ComposerMetaBar extends StatelessWidget {
         );
       }
       const gap = 6.0;
-      final minTags = category?.minimumRequiredTags ?? 0;
-      final groupsSatisfied =
-          !(category != null &&
-              category!.requiredTagGroups.isNotEmpty &&
-              selectedTags.isEmpty);
-      final satisfied = selectedTags.length >= minTags && groupsSatisfied;
-      final emptyTagLabel = satisfied
-          ? S.current.topic_addTags
-          : S.current.topic_minTagsRequired(minTags > 0 ? minTags : 1);
+      final error = _tagError;
       final tagWidth =
-          textWidth(
-            selectedTags.isEmpty ? emptyTagLabel : selectedTags.first,
-          ) +
+          textWidth(_tagLabel()) +
           42.0 +
-          (selectedTags.length > 1
+          (error == null && selectedTags.length > 1
               ? textWidth('+${selectedTags.length - 1}') + 4.0
               : 0.0);
       final available = math.max(0.0, bounds.maxWidth - gap);
@@ -1005,28 +1039,29 @@ class ComposerMetaBar extends StatelessWidget {
           ],
         );
       }
-      // 空间不足时优先满足较短一侧，再把剩余宽度全部分配给较长一侧。
+      // 出错时优先显示可操作的提示，为另一侧保留最小点击区域。
       final double tagBudget;
-      if (categoryWidth <= available * 0.52) {
+      if (error != null) {
+        tagBudget = math.min(tagWidth, math.max(48.0, available - 54));
+      } else if (_categoryError != null || categoryWidth <= available * 0.52) {
         tagBudget = math.max(0.0, available - categoryWidth);
       } else if (tagWidth <= available * 0.48) {
         tagBudget = tagWidth;
       } else {
         tagBudget = available * 0.48;
       }
-      final compact =
-          tagBudget < 100 * MediaQuery.textScalerOf(context).scale(12) / 12;
+      final compact = error != null
+          ? tagBudget < tagWidth
+          : tagBudget < 100 * MediaQuery.textScalerOf(context).scale(12) / 12;
       final compactTagWidth = math.max(
         48.0,
-        textWidth(
-              selectedTags.isEmpty
-                  ? (satisfied ? S.current.tag_tabTags : emptyTagLabel)
-                  : '${selectedTags.length}',
-            ) +
-            42.0,
+        textWidth(_tagLabel(compact: true)) + 42.0,
       );
       final tagMax = compact
-          ? math.min(available, math.max(48.0, math.min(tagBudget, compactTagWidth)))
+          ? math.min(
+              available,
+              math.max(48.0, math.min(tagBudget, compactTagWidth)),
+            )
           : tagBudget;
       final categoryMax = math.max(0.0, available - tagMax);
       return Row(
@@ -1044,7 +1079,7 @@ class ComposerMetaBar extends StatelessWidget {
 
   /// 问答模式 pill:选中态 primary 描边+文字(同分类未选引导色语汇);
   /// 分类强制问答时锁定不可点。
-  Widget _postVotingPill(ThemeData theme) {
+  Widget _postVotingPill(FluxThemeData theme) {
     final active = postVotingEnabled;
     final color = active
         ? theme.colorScheme.primary
@@ -1082,7 +1117,7 @@ class ComposerMetaBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final desktop = PlatformUtils.isDesktop;
-    final base = Theme.of(context);
+    final base = FluxTheme.of(context);
     final theme = desktop
         ? base.copyWith(
             textTheme: base.textTheme.copyWith(
@@ -1108,7 +1143,7 @@ class ComposerMetaBar extends StatelessWidget {
     if (desktop && floating) {
       final divider = SizedBox(
         height: 16,
-        child: VerticalDivider(
+        child: FluxDivider.vertical(
           width: 1,
           thickness: 1,
           color: theme.colorScheme.outlineVariant,
@@ -1175,7 +1210,7 @@ class PreviewTagsList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Wrap(
       spacing: 8,
       runSpacing: 8,

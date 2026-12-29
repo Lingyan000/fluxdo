@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 
 import '../utils/seed_color_scheme.dart';
 import 'color_contrast.dart';
@@ -78,8 +80,8 @@ class AccentColors {
 
   // surfaceTint 恒等于 primary（M3 惯例），不单独存储。
 
-  /// 从完整 [ColorScheme] 抽取彩色 role，中性 role 全部丢弃。
-  factory AccentColors.fromScheme(ColorScheme s) => AccentColors(
+  /// 从完整 [FluxPalette] 抽取彩色 role，中性 role 全部丢弃。
+  factory AccentColors.fromScheme(FluxPalette s) => AccentColors(
     primary: s.primary,
     onPrimary: s.onPrimary,
     primaryContainer: s.primaryContainer,
@@ -115,7 +117,7 @@ class AccentColors {
   factory AccentColors.fromSeed({
     required Color seedColor,
     required Brightness brightness,
-    DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+    SeedVariant variant = SeedVariant.tonalSpot,
   }) => AccentColors.fromScheme(
     SeedColorScheme.from(
       seedColor: seedColor,
@@ -223,5 +225,5 @@ class AccentColors {
   /// 内置默认色：默认调色板的种子色。
   ///
   /// 沿用应用一直以来的蓝色种子，保证老用户升级后强调色不变。
-  static const defaultSeed = Colors.blue;
+  static const defaultSeed = FluxSwatches.blue;
 }

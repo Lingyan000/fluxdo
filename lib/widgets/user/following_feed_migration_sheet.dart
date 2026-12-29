@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/s.dart';
@@ -23,13 +24,14 @@ Future<bool?> showFollowingFeedMigrationSheet(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(context).pop(false),
             child: Text(context.l10n.followingFeed_migrationContinue),
           ),
           if (hasLegacyUsers) ...[
             const SizedBox(height: 4),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(context).pop(true),
               child: Text(context.l10n.followingFeed_viewLegacyUsers),
             ),
@@ -40,7 +42,7 @@ Future<bool?> showFollowingFeedMigrationSheet(
   ),
   contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
   builder: (context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,15 +79,15 @@ Future<void> showFollowingFeedLegacyUsers(
     title: context.l10n.followingFeed_legacyUsers,
     footer: Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-      child: FilledButton.icon(
+      child: FluxButton(
         icon: AppIcon(AppIcons.copy),
-        label: Text(context.l10n.followingFeed_copyLegacyUsers),
         onPressed: users.isEmpty ? null : () async {
           await Clipboard.setData(ClipboardData(text: users.join('\n')));
           if (context.mounted) {
             ToastService.showSuccess(context.l10n.common_copiedToClipboard);
           }
         },
+        child: Text(context.l10n.followingFeed_copyLegacyUsers),
       ),
     ),
     builder: (context) => ListView.builder(
@@ -97,14 +99,14 @@ Future<void> showFollowingFeedLegacyUsers(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
             child: Text(
               context.l10n.followingFeed_legacyHint,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              style: FluxTheme.of(context).textTheme.bodyMedium?.copyWith(
+                color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           );
         }
         final username = users[index - 1];
-        return ListTile(
+        return FluxListRow(
           leading: SmartAvatar(radius: 20, fallbackText: username),
           title: Text(username),
           trailing: AppIcon(AppIcons.chevronRight),

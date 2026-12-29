@@ -1,9 +1,11 @@
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -154,7 +156,7 @@ void main() {
   Widget app({
     VoidCallback? onShowMembers,
     Widget? body,
-    ThemeData? theme,
+    FluxThemeData? theme,
     int? highlightPostNumber,
   }) => ProviderScope(
     overrides: [
@@ -166,7 +168,7 @@ void main() {
       messageBusInitProvider.overrideWith(_MessageBusInit.new),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         scrollBehavior: appScrollBehavior,
         theme: theme,
         navigatorKey: navigatorKey,
@@ -177,8 +179,7 @@ void main() {
               .copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(
+        home: FluxScaffold(
           body: body ?? ValueListenableBuilder<TopicDetail>(
             valueListenable: details,
             builder: (context, detail, _) => TopicPostList(
@@ -258,7 +259,7 @@ void main() {
     final scroll = controller.scrollController;
     final start = scroll.offset;
     final initial = tester.getRect(floor(60));
-    double expected(Rect rect) => 59 + (kToolbarHeight - rect.top) / rect.height;
+    double expected(Rect rect) => 59 + (FluxPageBar.standardHeight - rect.top) / rect.height;
     expect(progress.value, closeTo(expected(initial), .001));
     final reports = reported.length;
     for (final dy in [4.0, 8.0, 12.0, 8.0, 4.0]) {
@@ -267,7 +268,7 @@ void main() {
       expect(progress.value, closeTo(expected(tester.getRect(floor(60))), .001));
       expect(reported.length, reports, reason: '楼内移动不重复上报楼号');
     }
-    final boundary = start + initial.bottom - kToolbarHeight;
+    final boundary = start + initial.bottom - FluxPageBar.standardHeight;
     scroll.jumpTo(boundary - 1);
     await tester.pump();
     final before = progress.value;
@@ -287,7 +288,7 @@ void main() {
       final originalShadows = debugDisableShadows;
       debugDisableShadows = false;
       final pixels = GlobalKey();
-      final theme = ThemeData.dark();
+      final theme = FluxThemeData.standard(brightness: Brightness.dark, );
       final longPost = post(
         60,
         cooked: '<p>1</p><hr>${'<p>后续正文</p>' * 220}',
@@ -299,7 +300,7 @@ void main() {
             key: pixels,
             child: app(
               theme: theme.copyWith(
-                scaffoldBackgroundColor: theme.colorScheme.secondaryContainer,
+                page: theme.colorScheme.secondaryContainer,
               ),
               highlightPostNumber: highlight ? longPost.postNumber : null,
             ),
@@ -639,7 +640,7 @@ void main() {
     ]);
     await tester.pumpWidget(
       app(
-        theme: ThemeData(extensions: const [ThemeStyle(bodyLineHeight: 1.9)]),
+        theme: FluxThemeData.standard(extensions: const [ThemeStyle(bodyLineHeight: 1.9)]),
       ),
     );
     await tester.pumpAndSettle();
@@ -664,7 +665,7 @@ void main() {
     expect(render.baseTextStyle!.height, 1.9);
     expect(render.baseTextStyle!.letterSpacing, 0.0);
     controller.markPositioned();
-    final boundary = controller.scrollController.offset - kToolbarHeight;
+    final boundary = controller.scrollController.offset - FluxPageBar.standardHeight;
     final readings = <double>[];
     for (final dy in [-4.0, -1.0, 1.0, 4.0]) {
       controller.scrollController.jumpTo(boundary + dy);
@@ -889,7 +890,7 @@ void main() {
     // 下一篇可见帖子是 80 楼，这一段覆盖完整帖子流中的五格。
     expect(
       progress.value,
-      closeTo(74 + 5 * kToolbarHeight / tester.getSize(floor(75)).height, .001),
+      closeTo(74 + 5 * FluxPageBar.standardHeight / tester.getSize(floor(75)).height, .001),
     );
     details.value = topic([for (var i = 1; i < 100; i++) post(i)]);
     await tester.pump();
@@ -898,7 +899,7 @@ void main() {
     expect(tester.getTopLeft(floor(45)).dy, closeTo(0, 0.5));
     expect(
       progress.value,
-      closeTo(44 + kToolbarHeight / tester.getSize(floor(45)).height, .001),
+      closeTo(44 + FluxPageBar.standardHeight / tester.getSize(floor(45)).height, .001),
     );
     await disposeList(tester);
   });
@@ -1182,7 +1183,7 @@ void main() {
     await jumpToFloor(tester, 75);
     final before = tester.getTopLeft(floor(75)).dy;
     final route = navigatorKey.currentState!.push<void>(
-      MaterialPageRoute(builder: (_) => const Scaffold(body: Text('覆盖页面'))),
+      InteractionPageRoute(builder: (_) => const FluxScaffold(body: Text('覆盖页面'))),
     );
     await tester.pumpAndSettle();
     details.value = topic([for (var i = 20; i <= 100; i++) post(i)]);
@@ -1458,6 +1459,35 @@ void main() {
     details.value = pm;
     await tester.pumpAndSettle();
     expect(find.text('相关消息'), findsNothing);
+    await disposeList(tester);
+  });
+
+  testWidgets('两组推荐共用分段栏，切换后只剩一组时直接显示组名', (tester) async {
+    final detail = topic([]).copyWith(
+      relatedTopics: [
+        Topic.fromJson({'id': 60, 'title': '按内容推荐'}),
+      ],
+      suggestedTopics: [
+        Topic.fromJson({'id': 61, 'title': '按浏览推荐'}),
+      ],
+    );
+    await tester.pumpWidget(app(body: MoreTopicsSection(detail: detail)));
+    await tester.pumpAndSettle();
+    final labels = tester.element(find.byType(MoreTopicsSection)).l10n;
+    expect(find.byType(FluxTabBar), findsOneWidget);
+    expect(find.text('按内容推荐'), findsOneWidget);
+    await tester.tap(find.text(labels.topicDetail_suggestedTopics));
+    await tester.pumpAndSettle();
+    expect(find.text('按内容推荐'), findsNothing);
+    expect(find.text('按浏览推荐'), findsOneWidget);
+    await tester.pumpWidget(
+      app(
+        body: MoreTopicsSection(detail: detail.copyWith(suggestedTopics: [])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxTabBar), findsNothing);
+    expect(find.text('按内容推荐'), findsOneWidget);
     await disposeList(tester);
   });
 

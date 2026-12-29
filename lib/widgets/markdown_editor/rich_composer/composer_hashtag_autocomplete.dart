@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
-    show UiEmphasisContext, UiShapesContext;
+    show UiShapesContext;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/semantic_editor.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../services/discourse/discourse_service.dart'
     show HashtagSearchItem;
@@ -445,13 +446,13 @@ class HashtagCandidatePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return Container(
       decoration: ShapeDecoration(
         color: scheme.surfaceContainerLow,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.18),
+            color: FluxSwatches.black.withValues(alpha: 0.18),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
@@ -462,8 +463,8 @@ class HashtagCandidatePanel extends StatelessWidget {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Material(
-        type: MaterialType.transparency,
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: MentionCandidateList(
@@ -499,7 +500,7 @@ class HashtagCandidateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final showRefSubtitle = item.ref.isNotEmpty && item.ref != item.text;
     final compactDesc = item.description
@@ -511,16 +512,16 @@ class HashtagCandidateRow extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
+      child: FluxSurface(
         color: selected
             ? context.emphasis.selected.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           child: Padding(
@@ -582,7 +583,7 @@ class _HashtagLeadingBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
 
     if (item.isCategory) {

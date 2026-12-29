@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_connect_capability.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_host.dart';
@@ -95,7 +96,7 @@ Future<void> main() async {
       );
       late BuildContext context;
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           home: Builder(
             builder: (value) {
               context = value;

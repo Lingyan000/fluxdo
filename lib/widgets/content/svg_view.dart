@@ -5,9 +5,9 @@ import 'dart:ui' as ui;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../services/android_avif_decoder.dart';
 import '../../services/auth_session.dart';
@@ -327,7 +327,7 @@ class _InlineSvgViewState extends State<InlineSvgView> {
   Widget build(BuildContext context) {
     final source = widget.svgSource;
     if (source.trim().isEmpty) return const SizedBox.shrink();
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final dark = FluxTheme.of(context).brightness == Brightness.dark;
     if (_document == null || _dark != dark) {
       _dark = dark;
       _document = PreparedSvg.fromSource(
@@ -732,7 +732,7 @@ class _StaticSvgViewState extends State<StaticSvgView> {
           return AppIcon(
             AppIcons.imageBroken,
             size: 24,
-            color: Theme.of(context).colorScheme.outline,
+            color: FluxTheme.of(context).colorScheme.outline,
           );
         }
 
@@ -760,12 +760,12 @@ class _StaticSvgViewState extends State<StaticSvgView> {
           return SizedBox(
             width: widget.width,
             height: widget.height ?? 100,
-            child: const Center(child: LoadingSpinner(size: 20)),
+            child: const Center(child: FluxSpinner(size: 20)),
           );
         }
         if (natW != null && natH != null && natW > 0 && natH > 0) {
           return _wrapKnownGeometryBox(
-            const Center(child: LoadingSpinner(size: 20)),
+            const Center(child: FluxSpinner(size: 20)),
             naturalW: natW,
             naturalH: natH,
             alignment: widget.alignment,
@@ -776,7 +776,7 @@ class _StaticSvgViewState extends State<StaticSvgView> {
           heightFactor: 1.0,
           child: AspectRatio(
             aspectRatio: _geo.aspect,
-            child: const Center(child: LoadingSpinner(size: 20)),
+            child: const Center(child: FluxSpinner(size: 20)),
           ),
         );
       },
@@ -1235,7 +1235,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
     final revision = SvgPresentationScope.revisionOf(context);
     final refresh = _refreshRevision != null && revision != _refreshRevision;
     _refreshRevision = revision;
-    final b = Theme.of(context).brightness;
+    final b = FluxTheme.of(context).brightness;
     if (b != _brightness || sessionChanged) {
       _brightness = b;
       _needsReloadOnVisible = false;
@@ -2482,7 +2482,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
       return AppIcon(
         AppIcons.imageBroken,
         size: 24,
-        color: Theme.of(context).colorScheme.outline,
+        color: FluxTheme.of(context).colorScheme.outline,
       );
     }
 
@@ -2512,7 +2512,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
     return SizedBox(
       width: widget.width,
       height: widget.height ?? 100,
-      child: const Center(child: LoadingSpinner(size: 20)),
+      child: const Center(child: FluxSpinner(size: 20)),
     );
   }
 }
@@ -2696,7 +2696,7 @@ class _SvgSniffFallbackState extends State<SvgSniffFallback> {
                 width: widget.width,
                 height: widget.height,
                 decoration: ShapeDecoration(
-                  color: Theme.of(
+                  color: FluxTheme.of(
                     context,
                   ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.2),
                   shape: RoundedSuperellipseBorder(

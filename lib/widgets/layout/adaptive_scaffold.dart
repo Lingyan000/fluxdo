@@ -1,8 +1,9 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +19,7 @@ import '../../utils/responsive.dart';
 import '../../l10n/s.dart';
 import '../notification/notification_quick_panel.dart';
 import 'adaptive_navigation.dart';
+import 'bottom_nav_clearance.dart';
 import 'category_shortcuts.dart';
 import '../topic/category_tab_manager_sheet.dart';
 import '../topic/category_drawer.dart';
@@ -95,13 +97,13 @@ class AdaptiveScaffold extends ConsumerWidget {
               (useAcrylicRail ? 0.0 : 1.0)
         : 0.0;
 
-    return BrowserDockContentLayout(
+    final layout = BrowserDockContentLayout(
       leftInset: overlayLeftInset,
       builder: (context, dockInset) {
         final content = Stack(
           children: [
-            Scaffold(
-              backgroundColor: useAcrylicRail ? Colors.transparent : null,
+            FluxScaffold(
+              backgroundColor: useAcrylicRail ? FluxSwatches.transparent : null,
               // 底栏隐藏改为整条平移出屏（paint-only），内容延伸到底栏后面;
               // body 高度不再随底栏显隐变化，收放过程零 relayout
               extendBody: true,
@@ -176,7 +178,7 @@ class AdaptiveScaffold extends ConsumerWidget {
                       bottomLeading: railBottomLeading,
                     ),
                     if (!useAcrylicRail)
-                      const VerticalDivider(thickness: 1, width: 1),
+                      const FluxDivider.vertical(thickness: 1, width: 1),
                   ],
                   Expanded(
                     key: const ValueKey('adaptive-body'),
@@ -238,12 +240,12 @@ class AdaptiveScaffold extends ConsumerWidget {
                                     ? EdgeInsets.only(bottom: visibleExtent)
                                     : EdgeInsets.zero;
                               },
-                              child: Material(
-                                type: useAcrylicRail
-                                    ? MaterialType.canvas
-                                    : MaterialType.transparency,
+                              child: FluxSurface(
+                                kind: useAcrylicRail
+                                    ? FluxSurfaceKind.solid
+                                    : FluxSurfaceKind.clear,
                                 color: useAcrylicRail
-                                    ? Theme.of(context).colorScheme.surface
+                                    ? FluxTheme.of(context).colorScheme.surface
                                     : null,
                                 child: body,
                               ),
@@ -306,6 +308,21 @@ class AdaptiveScaffold extends ConsumerWidget {
         );
       },
     );
+    final (floating, labels) = ref.watch(
+      preferencesProvider.select(
+        (p) => (p.bottomNavFloating, p.bottomNavLabelMode),
+      ),
+    );
+    return BottomNavFabScope(
+      diameter: showRail || hideNavigationRail
+          ? 56
+          : FluxNavigationBar.extentOf(
+              context,
+              floating: floating,
+              labelMode: labels,
+            ),
+      child: layout,
+    );
   }
 }
 
@@ -323,13 +340,13 @@ class _SidebarCategoryAddButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: Material(
-        color: Colors.transparent,
+      child: FluxSurface(
+        color: FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16),
           ),
           onTap: onOpenCategoryManager,
@@ -341,7 +358,7 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                       const SizedBox(width: 16),
                       AppIcon(
                         AppIcons.add,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                         size: 22,
                       ),
                       const SizedBox(width: 12),
@@ -351,7 +368,7 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -362,7 +379,7 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                 : Center(
                     child: AppIcon(
                       AppIcons.add,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                       size: 22,
                     ),
                   ),
@@ -382,7 +399,7 @@ class _SidebarCategoryAddButton extends StatelessWidget {
 /// 是 paint 期平移：不改布局，Scaffold body 尺寸恒定，hit-test 跟随
 /// 平移，滑出后不挡列表触摸。导航栏本体走 Consumer.child 稳定实例，
 /// 每帧只更新平移量，子树零 diff。
-class _AnimatedBottomNav extends StatelessWidget {
+class _AnimatedBottomNav extends ConsumerWidget {
   const _AnimatedBottomNav({
     required this.selectedIndex,
     required this.onDestinationSelected,
@@ -398,7 +415,14 @@ class _AnimatedBottomNav extends StatelessWidget {
   final bool forceHidden;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final floating = ref.watch(
+      preferencesProvider.select((p) => p.bottomNavFloating),
+    );
+    // 悬浮胶囊的阴影也需一起滑出屏幕。
+    final travel = floating
+        ? 1 + FluxShadow.floating.outset / FluxNavigationBar.compactHeight
+        : 1.0;
     return Consumer(
       builder: (context, ref, child) {
         final hideBarOnScroll = ref.watch(
@@ -411,18 +435,22 @@ class _AnimatedBottomNav extends StatelessWidget {
             (selectedIndex == 0 && hideBarOnScroll) || barVisibility == 0.0
             ? barVisibility
             : 1.0;
-        return FractionalTranslation(
-          translation: Offset(0, 1.0 - visibility),
-          child: child,
+        return ExcludeSemantics(
+          excluding: forceHidden || visibility <= 0,
+          child: FractionalTranslation(
+            translation: Offset(0, (1.0 - visibility) * travel),
+            child: child,
+          ),
         );
       },
       // 外层只承担投影态的离散开合动画,滚动隐藏路径(内层逐帧平移)
       // 手感不变。
       child: AnimatedSlide(
-        offset: Offset(0, forceHidden ? 1.0 : 0.0),
+        offset: Offset(0, forceHidden ? travel : 0.0),
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
         child: _StyledBarEdge(
+          floating: floating,
           child: AdaptiveBottomNavigation(
             selectedIndex: selectedIndex,
             onDestinationSelected: onDestinationSelected,
@@ -434,20 +462,16 @@ class _AnimatedBottomNav extends StatelessWidget {
   }
 }
 
-/// 底栏的底与分界：有页面背景时垫背景副本；色块风格靠底栏底色区分，
-/// 描边 / 平铺风格底栏与页面同色，在顶边补一道细线。悬浮胶囊浮在内容
-/// 之上，自带玻璃材质与轮廓，整条槽位既不垫底也不画线。
-class _StyledBarEdge extends ConsumerWidget {
-  const _StyledBarEdge({required this.child});
+/// 仅在实色贴底时补齐页面背景和主题分界。模糊直接采样滚动内容。
+class _StyledBarEdge extends StatelessWidget {
+  const _StyledBarEdge({required this.floating, required this.child});
 
+  final bool floating;
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final floating = ref.watch(
-      preferencesProvider.select((p) => p.bottomNavFloating),
-    );
-    if (floating) return child;
+  Widget build(BuildContext context) {
+    if (floating || FluxBarBackground.blur.usesBlur(context)) return child;
     // 有页面背景时底栏透明（见主题），垫一层对齐的背景副本挡住下方内容
     final bar = PageBackgroundScope.isActive(context)
         ? PageBackdrop(child: child)
@@ -458,7 +482,7 @@ class _StyledBarEdge extends ConsumerWidget {
       decoration: BoxDecoration(
         border: Border(
           top: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
+            color: FluxTheme.of(context).colorScheme.outlineVariant,
             width: 0.6,
           ),
         ),

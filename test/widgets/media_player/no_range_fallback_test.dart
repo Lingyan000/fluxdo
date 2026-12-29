@@ -5,9 +5,11 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // 测试替换视频播放器平台后端，验证失败后自动切到本机 Range 代理。
 // ignore: depend_on_referenced_packages
@@ -224,23 +226,22 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
 }
 
 Widget _wrapApp(Widget child) {
-  final scheme = ColorScheme.fromSeed(
+  final scheme = buildSeedPalette(
     seedColor: const Color(0xFF4C8DFF),
     brightness: Brightness.dark,
   );
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
-      theme: ThemeData(
-        useMaterial3: true,
+      theme: FluxThemeData.standard(
         colorScheme: scheme,
         extensions: [
           UiShapes.standard,
-          UiEmphasis(accent: scheme.primary, selected: scheme.primary),
+          FluxEmphasis(accent: scheme.primary, selected: scheme.primary),
           ThemeStyle.material,
         ],
       ),
-      home: Scaffold(body: Center(child: SizedBox(width: 360, child: child))),
+      home: FluxScaffold(body: Center(child: SizedBox(width: 360, child: child))),
     ),
   );
 }

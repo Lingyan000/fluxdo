@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:fluxdo/modules/mini_apps/mini_app.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_engine.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_events.dart';
+import 'package:fluxdo/modules/mini_apps/mini_app_launch_report.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runtime_cache.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runner_page.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_tab_session.dart';
@@ -202,8 +204,140 @@ class _RefreshController extends _Controller {
   }
 }
 
+Future<void> _pumpRunner(
+  WidgetTester tester,
+  SharedPreferences prefs,
+  MiniAppTabSession session, {
+  Uri? launchUri,
+  bool independentWindow = false,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        currentUserProvider.overrideWith(_Guest.new),
+      ],
+      child: TranslationProvider(
+        child: AppWindow(
+          builder: (_, child) => child!,
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          home: MiniAppRunnerPage(
+            details: session.details,
+            tabSession: session,
+            initialEngine: session.engine,
+            launchUri: launchUri,
+            independentWindow: independentWindow,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
 void main() {
   setUp(prepareTestWebViewResources);
+
+  testWidgets('只将当前隔离宿主的 HTTP 错误关联到缺少标记的启动报告', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final previous = WebViewPlatform.instance;
+    final previousWindow = MiniAppWindowSession.current;
+    final platform = _Platform();
+    WebViewPlatform.instance = platform;
+    final reports = <Map<String, dynamic>>[];
+    MiniAppWindowSession.current = MiniAppWindowSession((method, args) async {
+      if (method == 'launchReport') {
+        reports.add(MiniAppLaunchReport.fromWindow(args, _id)!);
+      }
+      return null;
+    });
+    addTearDown(() {
+      MiniAppWindowSession.current = previousWindow;
+      WebViewPlatform.instance = previous;
+    });
+    const path = '/mini-app-api/frame-host';
+    final details = MiniAppDetails(
+      _details.app,
+      _entry.toString(),
+      configuration: const {'frameHostUrl': path},
+    );
+    final session =
+        MiniAppTabSession(
+            details: details,
+            entry: _entry,
+            engine: MiniAppEngine.lightweight,
+          )
+          ..initialLoadRequested = true
+          ..lightweightHtml = '<html></html>'
+          ..recorded = true;
+    await _pumpRunner(tester, prefs, session);
+    final controller = platform.controller..eventsEnabled = true;
+    final params = platform.webView!.params;
+    params.onWebViewCreated!(controller);
+    await tester.pump();
+    void httpError(
+      Uri uri,
+      int status, {
+      bool challenge = false,
+      bool main = false,
+      String method = 'GET',
+    }) {
+      params.onReceivedHttpError!(
+        controller,
+        WebResourceRequest(url: uri, isForMainFrame: main, method: method),
+        WebResourceResponse(
+          statusCode: status,
+          headers: {
+            if (challenge) 'CF-Mitigated': ' Challenge ',
+            'Set-Cookie': 'secret',
+          },
+        ),
+      );
+    }
+
+    Future<void> fail() async {
+      expect(
+        controller.sendState({
+          ..._ready,
+          'bootFailure': {
+            'appId': _id,
+            'phase': 'runtime',
+            'code': 'SANDBOX_UNAVAILABLE',
+            'frameHost': 'invalid_marker',
+            'runtime': 'not_started',
+            'httpStatus': 599,
+            'cfChallenge': true,
+          },
+        }),
+        isTrue,
+      );
+      await tester.pump();
+    }
+
+    httpError(_entry.resolve(path), 403, challenge: true);
+    httpError(_entry.resolve('/favicon.ico'), 404);
+    await fail();
+    expect(reports.single['httpStatus'], 403);
+    expect(reports.single['cfChallenge'], isTrue);
+    expect(jsonEncode(reports), isNot(contains('secret')));
+    params.onLoadStart!(controller, _entry);
+    await tester.pump();
+    httpError(Uri.https('example.org', path), 403, challenge: true);
+    httpError(_entry.resolve(path), 403, main: true);
+    httpError(_entry.resolve(path), 403, method: 'POST');
+    await fail();
+    expect(reports, hasLength(2));
+    expect(reports.last.containsKey('httpStatus'), isFalse);
+    expect(reports.last.containsKey('cfChallenge'), isFalse);
+    params.onLoadStart!(controller, _entry);
+    await tester.pump();
+    httpError(_entry.resolve(path), 403);
+    await fail();
+    expect(reports.last['cfChallenge'], isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 
   testWidgets('小程序创建回调到达前退出也释放原保活编号', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -220,26 +354,7 @@ void main() {
       engine: MiniAppEngine.web,
     );
     final token = session.keepAlive;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          currentUserProvider.overrideWith(_Guest.new),
-        ],
-        child: TranslationProvider(
-          child: MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            supportedLocales: AppLocaleUtils.supportedLocales,
-            home: MiniAppRunnerPage(
-              details: _details,
-              tabSession: session,
-              initialEngine: session.engine,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
+    await _pumpRunner(tester, prefs, session);
     final view = platform.views.single;
     final controller = platform.controller;
     expect(view.params.keepAlive, same(token));
@@ -304,28 +419,13 @@ void main() {
             MiniAppTabSession(details: details, entry: entry, engine: engine)
               ..initialLoadRequested = true
               ..recorded = true;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              sharedPreferencesProvider.overrideWithValue(prefs),
-              currentUserProvider.overrideWith(_Guest.new),
-            ],
-            child: TranslationProvider(
-              child: MaterialApp(
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                supportedLocales: AppLocaleUtils.supportedLocales,
-                home: MiniAppRunnerPage(
-                  details: details,
-                  launchUri: entry,
-                  tabSession: session,
-                  initialEngine: engine,
-                  independentWindow: desktop,
-                ),
-              ),
-            ),
-          ),
+        await _pumpRunner(
+          tester,
+          prefs,
+          session,
+          launchUri: entry,
+          independentWindow: desktop,
         );
-        await tester.pump();
         final previous = platform.controller;
         final firstView = platform.views.single;
         firstView.params.onWebViewCreated!(previous);
@@ -396,26 +496,7 @@ void main() {
           MiniAppTabSession(details: _details, entry: _entry, engine: engine)
             ..initialLoadRequested = true
             ..recorded = true;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPreferencesProvider.overrideWithValue(prefs),
-            currentUserProvider.overrideWith(_Guest.new),
-          ],
-          child: TranslationProvider(
-            child: MaterialApp(
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              supportedLocales: AppLocaleUtils.supportedLocales,
-              home: MiniAppRunnerPage(
-                details: _details,
-                tabSession: session,
-                initialEngine: session.engine,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
+      await _pumpRunner(tester, prefs, session);
       final controller = platform.controller;
       platform.webView!.params.onWebViewCreated!(controller);
       await tester.pump();
@@ -523,26 +604,7 @@ void main() {
               )
               ..initialLoadRequested = true
               ..recorded = true;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              sharedPreferencesProvider.overrideWithValue(prefs),
-              currentUserProvider.overrideWith(_Guest.new),
-            ],
-            child: TranslationProvider(
-              child: MaterialApp(
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
-                supportedLocales: AppLocaleUtils.supportedLocales,
-                home: MiniAppRunnerPage(
-                  details: _details,
-                  tabSession: session,
-                  initialEngine: session.engine,
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pump();
+        await _pumpRunner(tester, prefs, session);
         platform.webView!.params.onWebViewCreated!(platform.controller);
         await tester.pump();
         expect(platform.controller.reads, 1);

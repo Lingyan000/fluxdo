@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:paper_shaders/paper_shaders.dart';
 
 /// 基于主题色的 GrainGradient 背景组件
 ///
 /// 包含 corners 形状的 shader 动画 + 3 层径向渐变辉光。
-/// 颜色从 [Theme.of(context).colorScheme] 动态获取。
+/// 颜色从 `FluxTheme.of(context).colorScheme` 动态获取。
 class GrainGradientBackground extends StatelessWidget {
   const GrainGradientBackground({super.key, this.animated = true});
 
@@ -13,7 +14,7 @@ class GrainGradientBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
 
     return Stack(
       fit: StackFit.expand,

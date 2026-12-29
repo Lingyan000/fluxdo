@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -122,7 +123,7 @@ class _TopicExpandableExcerptState
         : const <String>[];
     if (text.isEmpty && images.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scale = ref.watch(
       preferencesProvider.select((p) => p.contentFontScale),
     );
@@ -180,12 +181,13 @@ class _TopicExpandableExcerptState
                 ),
               ),
               if (exceeds)
-                TextButton(
-                  style: TextButton.styleFrom(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
+                  style: FluxButtonStyle.fixed(
                     padding: EdgeInsets.zero,
                     minimumSize: const Size(48, 44),
                     alignment: Alignment.centerLeft,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    target: FluxDensity.compact,
                     textStyle: theme.textTheme.labelMedium,
                   ),
                   onPressed: () => setState(() => _isExpanded = !_isExpanded),
@@ -243,13 +245,13 @@ class _TopicExpandableExcerptState
           SizedBox(
             width: width,
             height: height,
-            child: Material(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: FluxSurface(
+              color: FluxTheme.of(context).colorScheme.surfaceContainerHighest,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(
+              child: FluxPressable(
                 onTap: () => ImageViewerPage.open(
                   context,
                   images[index],
@@ -271,12 +273,12 @@ class _TopicExpandableExcerptState
                     ),
                     if (index == count - 1 && images.length > count)
                       ColoredBox(
-                        color: Colors.black45,
+                        color: FluxSwatches.black45,
                         child: Center(
                           child: Text(
                             '+${images.length - count}',
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                               fontWeight: FontWeight.w600,
                             ),
                           ),

@@ -1,18 +1,20 @@
 import 'dart:ui' show GestureSettings;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  Widget host(Widget child, {bool reduced = false}) => MaterialApp(
+  Widget host(Widget child, {bool reduced = false}) => AppWindow(
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
       child: child!,
     ),
-    home: Scaffold(
+    home: FluxScaffold(
       body: Align(
         alignment: Alignment.topCenter,
         child: Padding(padding: const EdgeInsets.only(top: 60), child: child),
@@ -24,24 +26,277 @@ void main() {
     ValueChanged<int>? onSelected,
     VoidCallback? onTap,
     bool feedback = true,
-    List<PopupMenuEntry<int>>? items,
-  }) => SwipeDismissiblePopupMenuButton<int>(
+    List<FluxMenuEntry<int>>? items,
+  }) => FluxMenuButton<int>(
     enableFeedback: feedback,
-    position: PopupMenuPosition.under,
+    position: FluxMenuPosition.under,
     itemBuilder: (_) =>
         items ??
         [
-          PopupMenuItem(value: 1, onTap: onTap, child: const Text('One')),
-          const PopupMenuItem(
-            value: 2,
-            enabled: false,
-            child: Text('Disabled'),
-          ),
-          PopupMenuItem(value: 3, onTap: onTap, child: const Text('Three')),
+          FluxMenuItem(value: 1, onTap: onTap, child: const Text('One')),
+          const FluxMenuItem(value: 2, enabled: false, child: Text('Disabled')),
+          FluxMenuItem(value: 3, onTap: onTap, child: const Text('Three')),
         ],
     onSelected: onSelected,
     child: const Padding(padding: EdgeInsets.all(12), child: Text('Open')),
   );
+
+  testWidgets('图标入口与菜单联动，选中或取消均等退场结束再复位', (tester) async {
+    await tester.pumpWidget(
+      host(
+        FluxMenuButton<int>(
+          icon: AppIcon(AppIcons.moreVert),
+          position: FluxMenuPosition.under,
+          itemBuilder: (_) => const [
+            FluxMenuItem(value: 1, child: Text('One')),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final icon = find.byType(FluxIconButton);
+    final bounds = tester.getRect(icon);
+    void expectOpen(bool expanded) {
+      expect(tester.getRect(icon), bounds);
+      expect(tester.widget<FluxIconButton>(icon).selected == true, expanded);
+      expect(
+        find.ancestor(
+          of: icon,
+          matching: find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.expanded == expanded,
+          ),
+        ),
+        findsOneWidget,
+      );
+    }
+
+    for (final select in [true, false]) {
+      expectOpen(false);
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expectOpen(true);
+      if (select) {
+        await tester.tap(find.text('One'));
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expectOpen(true);
+      await tester.pumpAndSettle();
+      expectOpen(false);
+    }
+  });
+
+  Widget toolbarMenu(List<int> values) => Padding(
+    padding: const EdgeInsetsDirectional.only(end: 12),
+    child: Align(
+      alignment: AlignmentDirectional.topEnd,
+      child: FluxBarActionGroup.actions([
+        FluxIconButton(
+          icon: AppIcon(AppIcons.search, key: const ValueKey('tool-search')),
+          onPressed: () {},
+        ),
+        FluxMenuButton<int>(
+          icon: AppIcon(AppIcons.moreVert, key: const ValueKey('tool-more')),
+          headerActions: [
+            for (final i in [1, 2, 3])
+              FluxMenuAction(
+                icon: AppIcon(AppIcons.bookmark, key: ValueKey(i)),
+                onTap: () => values.add(i),
+              ),
+          ],
+          itemBuilder: (_) => const [
+            FluxMenuItem(value: 4, child: Text('Read')),
+          ],
+          onSelected: values.add,
+        ),
+      ]),
+    ),
+  );
+
+  testWidgets('同一工具栏按实际输入展开，触摸从按钮原位展开，鼠标保留原入口', (tester) async {
+    final calls = <int>[];
+    final button = find.byType(FluxMenuButton<int>);
+    final group = find.byType(FluxBarActionGroup);
+    await tester.pumpWidget(host(toolbarMenu(calls)));
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(group);
+    final origin = tester.getCenter(button);
+    final first = find.byKey(const ValueKey(1));
+    final last = find.byKey(const ValueKey(3));
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      final gesture = await tester.startGesture(origin, kind: kind);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(group), rect);
+      expect(tester.getCenter(first).dx, lessThan(rect.left));
+      if (kind == PointerDeviceKind.touch) {
+        expect(tester.getCenter(last).dy, lessThan(rect.bottom));
+        expect(tester.getRect(last).inflate(10).contains(origin), isTrue);
+      } else {
+        expect(tester.getCenter(last).dy, greaterThan(rect.bottom));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(calls, [3]);
+      calls.clear();
+      expect(tester.getRect(group), rect);
+      expect(button.hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('第二次按下跨过退场结束，抬手仍从整组展开且只打开一次', (tester) async {
+    final calls = <int>[];
+    await tester.pumpWidget(host(toolbarMenu(calls)));
+    await tester.pumpAndSettle();
+    final button = find.byType(FluxMenuButton<int>);
+    final origin = tester.getCenter(button);
+    final group = tester.getRect(find.byType(FluxBarActionGroup));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Read'), findsOneWidget);
+    final next = await tester.startGesture(origin);
+    await tester.pumpAndSettle();
+    await next.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Read'), findsOneWidget);
+    final last = find.byKey(const ValueKey(3));
+    expect(tester.getCenter(last).dy, lessThan(group.bottom));
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(calls, [3]);
+    expect(find.text('Read'), findsNothing);
+  });
+
+  testWidgets('菜单接管整颗胶囊绘制，原按钮布局保持稳定，收回后恢复命中', (tester) async {
+    await tester.pumpWidget(host(toolbarMenu([])));
+    await tester.pumpAndSettle();
+    final group = find.byType(FluxBarActionGroup);
+    final search = find.byKey(const ValueKey('tool-search'));
+    final more = find.byKey(const ValueKey('tool-more'));
+    final button = find.byType(FluxMenuButton<int>);
+    final hitBounds = tester.getRect(group);
+    // 触控格是 48，菜单首帧从实际绘制的 44 高胶囊展开。
+    expect(hitBounds.height, 48);
+    final origin = hitBounds.deflate(2);
+    final left = tester.getRect(search);
+    final right = tester.getRect(more);
+    final items = find.byType(SingleChildScrollView);
+
+    void expectInFlight() {
+      expect(tester.getRect(group), hitBounds);
+      expect(tester.getRect(search), left);
+      expect(tester.getRect(more), right);
+      final frame = tester.getRect(items);
+      expect(frame.width, greaterThan(origin.width));
+      expect(frame.top, inInclusiveRange(origin.top, origin.center.dy));
+      final first = tester.getRect(find.byKey(const ValueKey(1)));
+      expect(first.top, greaterThanOrEqualTo(origin.top));
+    }
+
+    await tester.tap(button);
+    await tester.pump();
+    final trigger = find.descendant(
+      of: button,
+      matching: find.byType(FluxIconButton),
+    );
+    expect(tester.widget<FluxIconButton>(trigger).selected, isNull);
+    expect(tester.getRect(items).top, closeTo(origin.top, .01));
+    expect(tester.getRect(items).width, closeTo(origin.width, .01));
+    expect(tester.getCenter(items).dx, closeTo(origin.center.dx, .01));
+    await tester.pump(const Duration(milliseconds: 36));
+    expectInFlight();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    expectInFlight();
+    // 路由值到达零后，下一帧释放浮层。
+    await tester.pump(const Duration(milliseconds: 96));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump();
+    expect(find.text('Read'), findsNothing, reason: '退场结束时应立即把命中还给原按钮');
+    await tester.pumpAndSettle();
+    expect(tester.getRect(search), left);
+    expect(tester.getRect(more), right);
+    expect(button.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('首次拖选滑回入口不误触，二次点击和跨格拖选仍然有效', (tester) async {
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 6 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
+    for (final reduced in [false, true]) {
+      final calls = <int>[];
+      await tester.pumpWidget(host(toolbarMenu(calls), reduced: reduced));
+      await tester.pumpAndSettle();
+      final origin = tester.getCenter(find.byType(FluxMenuButton<int>));
+      final first = find.byKey(const ValueKey(1));
+      final press = await tester.startGesture(origin);
+      await tester.pumpAndSettle();
+      await press.moveBy(const Offset(-10, 8));
+      await tester.pumpAndSettle();
+      await press.moveTo(tester.getCenter(first));
+      await tester.pumpAndSettle();
+      await press.moveTo(origin + const Offset(-8, 10));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 450));
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(find.text('Read'), findsOneWidget);
+      await tester.tapAt(origin + const Offset(-8, 10));
+      await tester.pumpAndSettle();
+      expect(calls, [3]);
+      final drag = await tester.startGesture(origin);
+      await tester.pumpAndSettle();
+      await drag.moveTo(tester.getCenter(first));
+      await tester.pumpAndSettle();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(calls, [3, 1]);
+      expect(find.text('Read'), findsNothing);
+    }
+  });
+
+  testWidgets('工具栏展开中返回不跳到终态，移除入口也可安全完成退场', (tester) async {
+    final calls = <int>[];
+    final show = ValueNotifier(true);
+    addTearDown(show.dispose);
+    await tester.pumpWidget(
+      host(
+        ValueListenableBuilder<bool>(
+          valueListenable: show,
+          builder: (_, shown, _) =>
+              shown ? toolbarMenu(calls) : const SizedBox(),
+        ),
+      ),
+    );
+    final button = find.byType(FluxMenuButton<int>);
+    final first = find.byKey(const ValueKey(1));
+    for (final remove in [false, true]) {
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 110));
+      final before = tester.getRect(first);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(tester.getRect(first), before);
+      if (remove) show.value = false;
+      await tester.pumpAndSettle();
+      expect(first, findsNothing);
+      expect(calls, isEmpty);
+      expect(tester.takeException(), isNull);
+      if (!remove) expect(button.hitTestable(), findsOneWidget);
+    }
+  });
 
   testWidgets('触摸与鼠标从入口连续划选，回调只执行一次，触觉反馈可关闭', (tester) async {
     var haptics = 0;
@@ -134,19 +389,19 @@ void main() {
         menu(
           onSelected: values.add,
           items: const [
-            PopupMenuItem(value: 1, child: Text('One')),
-            ExpandablePopupMenuEntry<int>(
-              icon: Icons.settings,
+            FluxMenuItem(value: 1, child: Text('One')),
+            FluxSubmenuEntry<int>(
+              icon: AppIcon(Symbols.settings),
               label: 'More',
               children: [
-                ExpandableMenuChild(
+                FluxSubmenuItem(
                   value: 8,
-                  icon: Icons.check,
+                  icon: AppIcon(Symbols.check),
                   label: 'Child A',
                 ),
-                ExpandableMenuChild(
+                FluxSubmenuItem(
                   value: 9,
-                  icon: Icons.star,
+                  icon: AppIcon(Symbols.star),
                   label: 'Child B',
                 ),
               ],
@@ -217,7 +472,7 @@ void main() {
           onSelected: (_) => calls++,
           items: [
             for (var i = 0; i < 30; i++)
-              PopupMenuItem(value: i, child: Text('Item $i')),
+              FluxMenuItem(value: i, child: Text('Item $i')),
           ],
         ),
       ),
@@ -287,10 +542,10 @@ void main() {
     expect(find.text('One'), findsOneWidget);
     Navigator.of(tester.element(find.text('One'))).pop();
     await tester.pump();
-    final sourceInk = tester.widget<InkWell>(
+    final sourceInk = tester.widget<FluxPressable>(
       find.descendant(
-        of: find.byType(SwipeDismissiblePopupMenuButton<int>),
-        matching: find.byType(InkWell),
+        of: find.byType(FluxMenuButton<int>),
+        matching: find.byType(FluxPressable),
       ),
     );
     sourceInk.onTap!();
@@ -310,13 +565,13 @@ void main() {
         menu(
           onSelected: (_) => calls++,
           items: const [
-            ExpandablePopupMenuEntry<int>(
-              icon: Icons.settings,
+            FluxSubmenuEntry<int>(
+              icon: AppIcon(Symbols.settings),
               label: 'More',
               children: [
-                ExpandableMenuChild(
+                FluxSubmenuItem(
                   value: 7,
-                  icon: Icons.check,
+                  icon: AppIcon(Symbols.check),
                   label: 'Child',
                 ),
               ],

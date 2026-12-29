@@ -5,8 +5,8 @@
 library;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -32,7 +32,7 @@ Future<void> showCryptoDecryptSheet({
 }) {
   return AppBottomSheet.show<void>(
     context: context,
-    style: AppSheetStyle.card,
+    style: FluxSheetVariant.card,
     title: context.l10n.crypto_decryptTitle,
     builder: (sheetContext) => CryptoDecryptSheet(
       initialCiphertext: initialCiphertext,
@@ -160,7 +160,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final s = context.l10n;
     final algo = _algorithm;
 
@@ -187,15 +187,15 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
           _buildRememberRow(theme, s, algo),
           const SizedBox(height: 12),
           Center(
-            child: FilledButton.icon(
+            child: FluxButton(
               key: const ValueKey('crypto-decrypt-action'),
               onPressed: _decrypt,
               icon: AppIcon(AppIcons.lockOpen, size: 18),
-              label: Text(s.crypto_decrypt),
-              style: FilledButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 padding: const EdgeInsets.symmetric(
                     horizontal: 28, vertical: 12),
               ),
+              child: Text(s.crypto_decrypt),
             ),
           ),
           if (_error != null) ...[
@@ -217,8 +217,8 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
     );
   }
 
-  Widget _buildCipherField(ThemeData theme, AppLocalizations s) {
-    return TextField(
+  Widget _buildCipherField(FluxThemeData theme, AppLocalizations s) {
+    return FluxTextField(
       key: const ValueKey('crypto-decrypt-cipher-input'),
       controller: _cipherController,
       minLines: 2,
@@ -247,7 +247,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
   }
 
   /// 按算法类型渲染密钥/参数输入区
-  Widget _buildKeyFields(ThemeData theme, AppLocalizations s, CryptoAlgorithm algo) {
+  Widget _buildKeyFields(FluxThemeData theme, AppLocalizations s, CryptoAlgorithm algo) {
     switch (algo.category) {
       case CryptoAlgorithmCategory.symmetric:
         return Column(
@@ -260,7 +260,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
                   spacing: 8,
                   children: [
                     for (final pw in _rememberedPasswords.take(3))
-                      ActionChip(
+                      FluxActionChip(
                         key: ValueKey('crypto-remembered-pw-${pw.hashCode}'),
                         label: Text(
                           pw.length > 10 ? '${pw.substring(0, 8)}…' : pw,
@@ -273,7 +273,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
                   ],
                 ),
               ),
-            TextField(
+            FluxTextField(
               key: const ValueKey('crypto-decrypt-password-input'),
               controller: _passwordController,
               obscureText: _obscurePassword,
@@ -282,7 +282,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
                 theme,
                 labelText: s.crypto_password,
                 prefixIcon: AppIcon(AppIcons.key, size: 18),
-                suffixIcon: IconButton(
+                suffixIcon: FluxIconButton(
                   icon: AppIcon(
                     _obscurePassword
                         ? AppIcons.preview
@@ -300,7 +300,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
       case CryptoAlgorithmCategory.asymmetric:
         return Column(
           children: [
-            TextField(
+            FluxTextField(
               key: const ValueKey('crypto-decrypt-pem-input'),
               controller: _pemController,
               minLines: 3,
@@ -319,7 +319,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
         return Column(
           children: [
             if (algo.id == 'caesar')
-              TextField(
+              FluxTextField(
                 key: const ValueKey('crypto-decrypt-caesar-input'),
                 controller: _caesarController,
                 keyboardType: TextInputType.number,
@@ -329,7 +329,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
                 ),
               )
             else if (algo.id == 'vigenere')
-              TextField(
+              FluxTextField(
                 key: const ValueKey('crypto-decrypt-vigenere-input'),
                 controller: _vigenereController,
                 decoration: cryptoSheetInputDecoration(
@@ -338,7 +338,7 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
                 ),
               )
             else if (algo.id == 'railfence')
-              TextField(
+              FluxTextField(
                 key: const ValueKey('crypto-decrypt-rail-input'),
                 controller: _railCountController,
                 keyboardType: TextInputType.number,
@@ -368,14 +368,14 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
   }
 
   Widget _buildRememberRow(
-      ThemeData theme, AppLocalizations s, CryptoAlgorithm? algo) {
+      FluxThemeData theme, AppLocalizations s, CryptoAlgorithm? algo) {
     if (algo?.category != CryptoAlgorithmCategory.symmetric ||
         !_rememberEnabled) {
       return const SizedBox.shrink();
     }
     return Row(
       children: [
-        M3eSwitch(
+        FluxSwitch(
           value: _rememberPassword,
           onChanged: (v) => setState(() => _rememberPassword = v),
         ),
@@ -391,38 +391,40 @@ class _CryptoDecryptSheetState extends ConsumerState<CryptoDecryptSheet> {
     );
   }
 
-  Widget _buildResultCard(ThemeData theme, AppLocalizations s) {
+  Widget _buildResultCard(FluxThemeData theme, AppLocalizations s) {
     final result = _result ?? '';
     return CryptoSheetResultCard(
       key: const ValueKey('crypto-decrypt-result'),
       title: s.crypto_result,
       content: result,
       actions: [
-        FilledButton.tonalIcon(
+        FluxButton(
+          variant: FluxButtonVariant.tonal,
           key: const ValueKey('crypto-decrypt-copy'),
           onPressed: () {
             Clipboard.setData(ClipboardData(text: result));
             ToastService.showSuccess(s.common_copiedToClipboard);
           },
           icon: AppIcon(AppIcons.copy, size: 18),
-          label: Text(s.common_copy),
+          child: Text(s.common_copy),
         ),
         if (widget.onQuoteReply != null)
-          FilledButton.tonalIcon(
+          FluxButton(
+            variant: FluxButtonVariant.tonal,
             key: const ValueKey('crypto-decrypt-quote'),
             onPressed: () {
               widget.onQuoteReply!.call(result);
               Navigator.of(context).pop();
             },
             icon: AppIcon(AppIcons.quote, size: 18),
-            label: Text(s.crypto_quoteReply),
+            child: Text(s.crypto_quoteReply),
           ),
       ],
     );
   }
 
   Widget _buildMessageCard(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required AppIconSpec icon,
     required Color color,
     required String text,

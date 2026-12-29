@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/s.dart';
@@ -198,10 +199,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
           toolsAnchor: anchor,
           child: child!,
         ),
-        child: IconButtonTheme(
-          data: IconButtonThemeData(
-            style: composerToolButtonStyle(context, compact: true),
-          ),
+        child: FluxButtonTheme(
+          icon: composerToolButtonStyle(context, compact: true),
           child: Padding(padding: const EdgeInsets.all(4), child: child),
         ),
       ),
@@ -209,7 +208,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
   );
 
   Widget _divider(Axis axis) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.outlineVariant.withValues(
       alpha: theme.brightness == Brightness.dark ? 0.55 : 0.45,
     );
@@ -218,8 +217,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
           ? const EdgeInsets.symmetric(vertical: 4, horizontal: 9)
           : const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
       child: axis == Axis.vertical
-          ? Divider(height: 1, color: color)
-          : VerticalDivider(width: 1, color: color),
+          ? FluxDivider(height: 1, color: color)
+          : FluxDivider.vertical(width: 1, color: color),
     );
   }
 
@@ -229,7 +228,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
       child: AbsorbPointer(child: Opacity(opacity: 0.45, child: child)),
     );
     final tip = widget.formattingDisabledTooltip;
-    return tip == null ? disabled : Tooltip(message: tip, child: disabled);
+    return tip == null ? disabled : FluxTooltip(message: tip, child: disabled);
   }
 
   Widget get _expand => ComposerToolsToggle(
@@ -268,7 +267,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     );
     final safeTop = math.max(
       MediaQuery.viewPaddingOf(context).top + 8,
-      kToolbarHeight,
+      FluxPageBar.standardHeight,
     );
     final panelWidth = math.min(
       rail ? 440.0 : 540.0,
@@ -305,7 +304,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
       );
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final quickHint = composerQuickPanelActivator();
     final shortcutText = '${quickHint.meta ? '⌘' : 'Ctrl+'}⇧P';
@@ -351,12 +350,12 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                     ),
                                   ),
                                 ),
-                                child: TextField(
+                                child: FluxTextField(
                                   key: const ValueKey('composer-tools-filter'),
                                   controller: _filterController,
                                   textAlignVertical: TextAlignVertical.center,
                                   style: theme.textTheme.bodySmall,
-                                  decoration: InputDecoration(
+                                  decoration: FluxInputDecoration(
                                     hintText: S.current.composer_searchTools,
                                     hintStyle: theme.textTheme.bodySmall
                                         ?.copyWith(
@@ -378,8 +377,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                     ),
                                     suffixIcon:
                                         _filterController.text.isNotEmpty
-                                        ? IconButton(
-                                            tooltip: S.current.common_clear,
+                                        ? FluxIconButton(
+                                            label: S.current.common_clear,
                                             onPressed: () {
                                               _filterController.clear();
                                               setState(() {});
@@ -423,9 +422,10 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                           const SizedBox(width: 4),
                           if (widget.anchor!.customizing &&
                               widget.onResetPinned != null)
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: widget.onResetPinned,
-                              style: TextButton.styleFrom(
+                              style: FluxButtonStyle.fixed(
                                 minimumSize: const Size(0, 34),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
@@ -433,9 +433,10 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                               ),
                               child: Text(S.current.common_reset),
                             ),
-                          TextButton.icon(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: widget.anchor!.toggleCustomizing,
-                            style: TextButton.styleFrom(
+                            style: FluxButtonStyle.fixed(
                               minimumSize: const Size(0, 34),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -447,7 +448,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                   : AppIcons.compose,
                               size: 16,
                             ),
-                            label: Text(
+                            child: Text(
                               widget.anchor!.customizing
                                   ? S.current.common_done
                                   : S.current.toolPanel_customize,
@@ -456,7 +457,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                         ],
                       ),
                     ),
-                    Divider(
+                    FluxDivider(
                       height: 1,
                       indent: 8,
                       endIndent: 8,
@@ -488,7 +489,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
       if (showHistory) ...widget.history,
       if (widget.contentActions != null) widget.contentActions!,
     ];
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final fadeSurface = PageBackgroundScope.isActive(context)
         ? null
         : theme.colorScheme.surface;

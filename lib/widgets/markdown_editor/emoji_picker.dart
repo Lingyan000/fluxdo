@@ -1,7 +1,9 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,11 +13,18 @@ import '../../services/emoji_handler.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../utils/dialog_utils.dart';
 import '../common/scroll_image_loader.dart';
+import 'emoji_grid_cache.dart';
+import 'emoji_keycap.dart';
+import 'picker_interaction.dart';
 import 'picker_search_header.dart';
+import 'picker_tab_indicator.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
+import '../../l10n/s.dart';
 
-import '../../../../../l10n/s.dart';
+const _emojiGrid = SliverGridDelegateWithMaxCrossAxisExtent(
+  maxCrossAxisExtent: 46,
+  mainAxisExtent: 38,
+);
 
 /// 常用表情的 Key
 const String _recentEmojisKey = 'recent_emojis';
@@ -46,8 +55,9 @@ Future<void> recordRecentEmoji(String name) async {
 
 class EmojiPicker extends ConsumerStatefulWidget {
   final Function(Emoji) onEmojiSelected;
+  final ScrollController? scrollController;
 
-  /// 底部额外 padding（用于给悬浮 Tab 留空间）
+  /// 列表末尾的留白，方便将最后一排滚到悬浮工具栏上方。
   final double bottomPadding;
 
   /// 搜索用内联视图(桌面悬浮弹层场景:bottomSheet 会被压在
@@ -57,6 +67,9 @@ class EmojiPicker extends ConsumerStatefulWidget {
   /// 紧凑模式(桌面悬浮弹层):顶部圆角交给弹层壳,分类栏收紧
   final bool compact;
 
+  /// 组合面板统一从底栏搜索，独立选择器保留顶部入口。
+  final bool showSearchButton;
+
   /// 非空则挂载后自动弹出搜索面板并预填该词(编辑器 `:` 浮层的
   /// 「更多」入口)。
   final String? initialSearch;
@@ -64,24 +77,25 @@ class EmojiPicker extends ConsumerStatefulWidget {
   const EmojiPicker({
     super.key,
     required this.onEmojiSelected,
+    this.scrollController,
     this.bottomPadding = 0,
     this.inlineSearch = false,
     this.compact = false,
+    this.showSearchButton = true,
     this.initialSearch,
   });
 
   @override
-  ConsumerState<EmojiPicker> createState() => _EmojiPickerState();
+  ConsumerState<EmojiPicker> createState() => EmojiPickerState();
 }
 
-class _EmojiPickerState extends ConsumerState<EmojiPicker>
+class EmojiPickerState extends ConsumerState<EmojiPicker>
     with AutomaticKeepAliveClientMixin {
   List<String> _recentEmojiNames = [];
 
   /// 面板打开时快照，避免实时刷新影响体验
-  List<String>? _recentEmojiSnapshot;
+  List<String> _recentEmojiSnapshot = const [];
 
-  final ScrollController _scrollController = ScrollController();
   final ScrollController _tabScrollController = ScrollController();
   final GlobalKey _contentAreaKey = GlobalKey();
   List<GlobalKey> _groupKeys = [];
@@ -91,7 +105,8 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
   /// 几十张 emoji widget 全 build 一遍,卡。改 notifier 后只 TabBar 监听。
   final ValueNotifier<int> _activeGroupIndex = ValueNotifier<int>(0);
 
-  bool _isProgrammaticScroll = false;
+  final _cache = EmojiGridCache();
+  late final _navigation = PickerGroupNavigation(gridCache: _cache);
   bool _scrollThrottled = false;
 
   /// 内联搜索态(仅 widget.inlineSearch 时进入):内容区切换为搜索视图
@@ -108,13 +123,13 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
   void initState() {
     super.initState();
     _loadRecentEmojis();
-    _scrollController.addListener(_onScroll);
   }
 
   @override
   void dispose() {
+    _navigation.interrupt();
+    _cache.dispose();
     _activeGroupIndex.dispose();
-    _scrollController.dispose();
     _tabScrollController.dispose();
     super.dispose();
   }
@@ -124,7 +139,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
   Future<void> _loadRecentEmojis() async {
     final prefs = await SharedPreferences.getInstance();
     final names = prefs.getStringList(_recentEmojisKey) ?? [];
-    if (mounted) {
+    if (mounted && names.isNotEmpty) {
       setState(() {
         _recentEmojiNames = names;
         _recentEmojiSnapshot = names.toList();
@@ -150,32 +165,25 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
 
   // ==================== 滚动锚点 ====================
 
+  void _interruptNavigation(PointerEvent _) {
+    if (!_navigation.isAnimating) return;
+    _navigation.interrupt();
+    _onScroll();
+  }
+
   void _onScroll() {
-    if (_isProgrammaticScroll || _scrollThrottled) return;
+    if (_navigation.isAnimating || _scrollThrottled) return;
     _scrollThrottled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _scrollThrottled = false;
-      if (mounted) _updateActiveGroup();
+      if (mounted && !_navigation.isAnimating) _updateActiveGroup();
     });
   }
 
   void _updateActiveGroup() {
-    if (_groupKeys.isEmpty) return;
-    final contentBox =
-        _contentAreaKey.currentContext?.findRenderObject() as RenderBox?;
-    if (contentBox == null || !contentBox.attached) return;
-    final contentTop = contentBox.localToGlobal(Offset.zero).dy;
-
-    int activeIndex = 0;
-    for (int i = 0; i < _groupKeys.length; i++) {
-      final ctx = _groupKeys[i].currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject();
-      if (box == null || box is! RenderBox || !box.attached) continue;
-      if (box.localToGlobal(Offset.zero).dy <= contentTop + 20) {
-        activeIndex = i;
-      }
-    }
+    final area = _contentAreaKey.currentContext;
+    if (area == null || _groupKeys.isEmpty) return;
+    final activeIndex = pickerVisibleGroup(_groupKeys, area);
     if (_activeGroupIndex.value != activeIndex) {
       _activeGroupIndex.value = activeIndex;
       _ensureTabVisible(activeIndex);
@@ -186,38 +194,24 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     if (index < 0 || index >= _groupKeys.length) return;
     final ctx = _groupKeys[index].currentContext;
     if (ctx == null) return;
-    _isProgrammaticScroll = true;
     _activeGroupIndex.value = index;
     _ensureTabVisible(index);
-    await Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.0,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-    );
-    _isProgrammaticScroll = false;
+    await _navigation.reveal(ctx);
   }
 
   void _ensureTabVisible(int index) {
-    if (!_tabScrollController.hasClients) return;
-    final tabWidth = widget.compact ? 34.0 : 40.0;
-    final target =
-        index * tabWidth -
-        _tabScrollController.position.viewportDimension / 2 +
-        tabWidth / 2;
-    _tabScrollController.animateTo(
-      target.clamp(0.0, _tabScrollController.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOut,
+    centerPickerTab(
+      _tabScrollController,
+      index,
+      _minTabWidth,
+      reduced: isReducedMotionEnabled(context),
     );
   }
 
   // ==================== 搜索 ====================
 
-  void _onSearchPressed(
-    BuildContext context,
-    Map<String, List<Emoji>>? emojiGroups,
-  ) {
+  void openSearch() {
+    final emojiGroups = ref.read(emojiGroupsProvider).value;
     if (emojiGroups == null || emojiGroups.isEmpty) return;
     if (widget.inlineSearch) {
       setState(() => _searching = true);
@@ -239,7 +233,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) =>
           _EmojiSearchSheet(allEmojis: allEmojis, initialQuery: initialQuery),
     );
@@ -274,7 +268,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     return ClipRect(
       child: Container(
         decoration: ShapeDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: FluxTheme.of(context).colorScheme.surface,
           shape: RoundedSuperellipseBorder(
             borderRadius: widget.compact
                 ? null
@@ -286,7 +280,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
           if (emojis != null) return _buildContent(emojis);
           return emojisAsync.when(
             data: _buildContent,
-            loading: () => const Center(child: LoadingSpinner()),
+            loading: () => const Center(child: FluxSpinner()),
             error: (err, stack) => Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -294,17 +288,18 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
                   AppIcon(
                     AppIcons.error,
                     size: 48,
-                    color: Theme.of(context).colorScheme.outline,
+                    color: FluxTheme.of(context).colorScheme.outline,
                   ),
                   const SizedBox(height: 12),
                   Text(
                     S.current.emoji_loadFailed,
                     style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                      color: FluxTheme.of(context).colorScheme.error,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => ref.invalidate(emojiGroupsProvider),
                     child: Text(S.current.common_retry),
                   ),
@@ -318,7 +313,11 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
   }
 
   Widget _buildContent(Map<String, List<Emoji>> emojiGroups) {
-    if (emojiGroups.isEmpty) {
+    final groupKeys = [
+      for (final entry in emojiGroups.entries)
+        if (entry.value.isNotEmpty) entry.key,
+    ];
+    if (groupKeys.isEmpty) {
       return Center(child: Text(S.current.emoji_notFound));
     }
 
@@ -334,7 +333,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
 
     // 构建最近使用的表情（使用快照）
     final recentEmojis = <Emoji>[];
-    final recentNames = _recentEmojiSnapshot ?? _recentEmojiNames;
+    final recentNames = _recentEmojiSnapshot;
     if (recentNames.isNotEmpty) {
       final allEmojisMap = <String, Emoji>{};
       for (final group in emojiGroups.values) {
@@ -349,7 +348,6 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     }
 
     final hasRecent = recentEmojis.isNotEmpty;
-    final groupKeys = emojiGroups.keys.toList();
     final totalGroups = (hasRecent ? 1 : 0) + groupKeys.length;
 
     // 确保 keys 数量正确
@@ -365,19 +363,27 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
         _buildTabBar(emojiGroups, groupKeys, hasRecent),
         Expanded(
           key: _contentAreaKey,
-          child: CustomScrollView(
-            controller: _scrollController,
-            // 预 build 屏外内容,滚动到时 widget 已 ready、图已在加载。
-            // 注意别贪大:cell 行高 ~48px、~10 列,这个值每 +500px 就是
-            // 面板挂载那一帧多 build ~100 个 cell(InkWell+Tooltip+Image),
-            // 直接加重"打开面板顿一下"。emoji 是小 PNG + 磁盘索引 O(1),
-            // 加载本身很快,800px(~2 屏)足够掩护滚动。
-            scrollCacheExtent: ScrollCacheExtent.pixels(800),
-            slivers: _buildSlivers(
-              emojiGroups,
-              groupKeys,
-              hasRecent,
-              recentEmojis,
+          child: NotificationListener<ScrollUpdateNotification>(
+            onNotification: (event) {
+              if (event.depth == 0) _onScroll();
+              return false;
+            },
+            child: Listener(
+              onPointerDown: _interruptNavigation,
+              onPointerSignal: _interruptNavigation,
+              child: CustomScrollView(
+                primary: false,
+                controller: widget.scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(
+                  EmojiGridCache.margin,
+                ),
+                slivers: _buildSlivers(
+                  emojiGroups,
+                  groupKeys,
+                  hasRecent,
+                  recentEmojis,
+                ),
+              ),
             ),
           ),
         ),
@@ -385,123 +391,133 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     );
   }
 
+  double get _minTabWidth => widget.compact ? 34 : 36;
+
   Widget _buildTabBar(
     Map<String, List<Emoji>> emojiGroups,
     List<String> groupKeys,
     bool hasRecent,
   ) {
-    final theme = Theme.of(context);
+    final colors = FluxTheme.of(context).colorScheme;
     final compact = widget.compact;
-    final totalTabs = (hasRecent ? 1 : 0) + groupKeys.length;
-    final tabSlotWidth = compact ? 34.0 : 40.0;
-    final tabWidth = compact ? 30.0 : 36.0;
-    const tabMargin = 2.0;
-    final barHeight = compact ? 36.0 : 40.0;
+    final count = (hasRecent ? 1 : 0) + groupKeys.length;
+    final indicatorWidth = compact ? 30.0 : 34.0;
 
-    // 整个 TabBar 用 RepaintBoundary 隔离,内部 ValueListenableBuilder 监听
-    // activeIndex 局部更新,滚动时只 TabBar 重绘,不影响下方 emoji grid。
     return RepaintBoundary(
-      child: Row(
-        children: [
-          IconButton(
-            icon: AppIcon(AppIcons.magnifier, size: 20),
-            visualDensity: compact ? VisualDensity.compact : null,
-            onPressed: () => _onSearchPressed(context, emojiGroups),
-            tooltip: S.current.emoji_searchTooltip,
-          ),
-          Container(
-            height: 20,
-            width: 1,
-            color: theme.colorScheme.outlineVariant,
-          ),
-          Expanded(
-            child: SizedBox(
-              height: barHeight,
-              child: SingleChildScrollView(
-                controller: _tabScrollController,
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: SizedBox(
-                  width: totalTabs * tabSlotWidth,
-                  height: barHeight,
-                  child: Stack(
-                    children: [
-                      // 滑动指示器
-                      ValueListenableBuilder<int>(
-                        valueListenable: _activeGroupIndex,
-                        builder: (_, raw, _) {
-                          final activeIndex = raw.clamp(0, totalTabs - 1);
-                          return AnimatedPositioned(
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOut,
-                            left: activeIndex * tabSlotWidth + tabMargin,
-                            top: 4,
-                            bottom: 4,
-                            width: tabWidth,
-                            child: DecoratedBox(
-                              decoration: ShapeDecoration(
-                                color: theme.colorScheme.primaryContainer
-                                    .withValues(alpha: 0.5),
-                                shape: RoundedSuperellipseBorder(
-                                  borderRadius: context.shapes.borderRadius(8),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+      child: Padding(
+        padding: compact
+            ? EdgeInsets.zero
+            : const EdgeInsets.fromLTRB(4, 5, 4, 3),
+        child: Row(
+          children: [
+            if (widget.showSearchButton) ...[
+              FluxIconButton(
+                icon: AppIcon(AppIcons.magnifier, size: 20),
+                density: compact ? FluxDensity.compact : null,
+                onPressed: openSearch,
+                label: S.current.emoji_searchTooltip,
+              ),
+              Container(height: 20, width: 1, color: colors.outlineVariant),
+            ],
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // 一屏放得下就均分，溢出后按最小槽宽滚动，和居中定位共用尺寸。
+                  final slot =
+                      ((constraints.maxWidth - 2 * pickerTabPadding) / count)
+                          .clamp(_minTabWidth, compact ? 38.0 : 46.0);
+                  return SizedBox(
+                    height: compact ? 36 : 42,
+                    child: SingleChildScrollView(
+                      controller: _tabScrollController,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: pickerTabPadding,
                       ),
-                      // Tab 图标
-                      Row(
-                        children: List.generate(totalTabs, (index) {
-                          Widget icon;
-                          if (hasRecent && index == 0) {
-                            icon = ValueListenableBuilder<int>(
-                              valueListenable: _activeGroupIndex,
-                              builder: (_, raw, _) {
-                                final activeIndex = raw.clamp(0, totalTabs - 1);
-                                return AppIcon(
-                                  AppIcons.clock,
-                                  size: 20,
-                                  color: activeIndex == index
-                                      ? theme.colorScheme.primary
-                                      : theme.colorScheme.onSurfaceVariant,
+                      child: SizedBox(
+                        width: count * slot,
+                        child: Stack(
+                          children: [
+                            PickerTabIndicator(
+                              activeIndex: _activeGroupIndex,
+                              count: count,
+                              slotWidth: slot,
+                              width: indicatorWidth,
+                              margin: (slot - indicatorWidth) / 2,
+                            ),
+                            Row(
+                              children: List.generate(count, (index) {
+                                return _category(
+                                  index,
+                                  slot,
+                                  emojiGroups,
+                                  groupKeys,
+                                  hasRecent,
                                 );
-                              },
-                            );
-                          } else {
-                            final groupIndex = hasRecent ? index - 1 : index;
-                            final firstEmoji =
-                                emojiGroups[groupKeys[groupIndex]]!.first;
-                            icon = _EmojiCell(
-                              name: firstEmoji.name,
-                              width: 24,
-                              height: 24,
-                              decodeSize: 48,
-                            );
-                          }
-                          return GestureDetector(
-                            onTap: () => _scrollToGroup(index),
-                            child: SizedBox(
-                              width: tabSlotWidth,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: tabMargin,
-                                  vertical: 4,
-                                ),
-                                child: Center(child: icon),
-                              ),
+                              }),
                             ),
-                          );
-                        }),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _category(
+    int index,
+    double slot,
+    Map<String, List<Emoji>> groups,
+    List<String> groupKeys,
+    bool hasRecent,
+  ) {
+    final colors = FluxTheme.of(context).colorScheme;
+    final count = groupKeys.length + (hasRecent ? 1 : 0);
+    final key = hasRecent && index == 0
+        ? null
+        : groupKeys[hasRecent ? index - 1 : index];
+    final label = key == null
+        ? S.current.common_recentlyUsed
+        : _formatGroupName(key);
+    return ValueListenableBuilder<int>(
+      valueListenable: _activeGroupIndex,
+      child: key == null
+          ? null
+          : _EmojiCell(
+              name: groups[key]!.first.name,
+              width: 22,
+              height: 22,
+              decodeSize: 48,
+            ),
+      builder: (_, raw, icon) {
+        final selected = raw.clamp(0, count - 1) == index;
+        return PickerTabButton(
+          label: label,
+          radius: 13,
+          selected: selected,
+          onTap: () => _scrollToGroup(index),
+          child: SizedBox(
+            width: slot,
+            child: Center(
+              child: icon == null
+                  ? AppIcon(
+                      AppIcons.clock,
+                      size: 20,
+                      color: selected
+                          ? colors.onPrimaryContainer
+                          : colors.onSurfaceVariant,
+                    )
+                  : Transform.scale(scale: selected ? 1.12 : 1, child: icon),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -517,9 +533,9 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     if (hasRecent) {
       slivers.add(
         SliverToBoxAdapter(
-          child: _buildSectionHeader(
+          child: PickerSectionHeader(
             S.current.common_recentlyUsed,
-            _groupKeys[keyIndex],
+            key: _groupKeys[keyIndex],
           ),
         ),
       );
@@ -530,9 +546,9 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     for (final groupKey in groupKeys) {
       slivers.add(
         SliverToBoxAdapter(
-          child: _buildSectionHeader(
+          child: PickerSectionHeader(
             _formatGroupName(groupKey),
-            _groupKeys[keyIndex],
+            key: _groupKeys[keyIndex],
           ),
         ),
       );
@@ -550,59 +566,26 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     return slivers;
   }
 
-  Widget _buildSectionHeader(String title, GlobalKey key) {
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-
   Widget _buildEmojiSliverGrid(List<Emoji> emojis) {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      sliver: SliverGrid(
-        delegate: SliverChildBuilderDelegate(
-          (_, index) => _buildEmojiItem(emojis[index]),
-          childCount: emojis.length,
-        ),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 40,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmojiItem(Emoji emoji) {
-    // RepaintBoundary 隔离单 cell 重绘 — 一个 emoji 解码完 setImage 时
-    // 只这一格重绘,不连累整个 grid。
-    return RepaintBoundary(
-      child: InkWell(
-        onTap: () => _onEmojiTap(emoji),
-        customBorder: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(4),
-        ),
-        child: Tooltip(
-          message: ':${emoji.name}:',
-          child: Padding(
-            padding: const EdgeInsets.all(4.0),
-            child: _EmojiCell(name: emoji.name, decodeSize: 64),
+      sliver: CachedEmojiGrid(
+        cache: _cache,
+        child: SliverGrid(
+          delegate: SliverChildBuilderDelegate(
+            (_, index) =>
+                _EmojiButton(emoji: emojis[index], onSelected: _onEmojiTap),
+            addAutomaticKeepAlives: false,
+            childCount: emojis.length,
           ),
+          gridDelegate: _emojiGrid,
         ),
       ),
     );
   }
 
   String _formatGroupName(String name) {
+    if (name.isEmpty) return S.current.emoji_tab;
     if (name == 'smileys_&_emotion') return S.current.emoji_smileys;
     if (name == 'people_&_body') return S.current.emoji_people;
     if (name == 'animals_&_nature') return S.current.emoji_animals;
@@ -613,6 +596,50 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     if (name == 'symbols') return S.current.emoji_symbols;
     if (name == 'flags') return S.current.emoji_flags;
     return name.replaceAll('_&_', ' & ').replaceAll('_', ' ').capitalize();
+  }
+}
+
+/// 网格委托已隔离每格重绘，分类和两种搜索共用同一套触摸反馈。
+class _EmojiButton extends StatelessWidget {
+  const _EmojiButton({
+    required this.emoji,
+    required this.onSelected,
+    this.decodeSize = 64,
+  });
+  final Emoji emoji;
+  final ValueChanged<Emoji> onSelected;
+  final int decodeSize;
+
+  @override
+  Widget build(BuildContext context) {
+    void select() {
+      HapticFeedback.selectionClick();
+      onSelected(emoji);
+    }
+
+    return FluxPressable(
+      onTap: select,
+      quiet: true,
+      borderRadius: context.shapes.borderRadius(8),
+      child: PickerCellFeedback(
+        onPreviewSelected: select,
+        previewBuilder: (anchor, size) => EmojiKeycap(
+          anchor: anchor,
+          overlaySize: size,
+          name: emoji.name,
+          // 直接复用格子已解码的图片，长按不发起第二次网络请求。
+          image: _EmojiCell(name: emoji.name, decodeSize: decodeSize),
+        ),
+        child: FluxTooltip(
+          triggerMode: TooltipTriggerMode.manual,
+          message: ':${emoji.name}:',
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: _EmojiCell(name: emoji.name, decodeSize: decodeSize),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -663,7 +690,7 @@ class _EmojiCell extends StatelessWidget {
         ScrollImageLoader.pending(context);
         return DecoratedBox(
           decoration: ShapeDecoration(
-            color: Theme.of(context).colorScheme.onSurfaceVariant
+            color: FluxTheme.of(context).colorScheme.onSurfaceVariant
                 .withValues(alpha: 0.06),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(8),
@@ -687,7 +714,7 @@ class _EmojiSearchView extends StatefulWidget {
   final ValueChanged<Emoji> onSelected;
   final VoidCallback onClose;
 
-  /// 底部额外 padding(悬浮切换 Tab 占位,同 EmojiPicker.bottomPadding)
+  /// 沿用独立选择器的底部留白。
   final double bottomPadding;
 
   const _EmojiSearchView({
@@ -723,7 +750,7 @@ class _EmojiSearchViewState extends State<_EmojiSearchView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     final results = _query.isEmpty
         ? <Emoji>[]
@@ -765,28 +792,13 @@ class _EmojiSearchViewState extends State<_EmojiSearchView> {
                     12,
                     12 + widget.bottomPadding,
                   ),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 40,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                  ),
+                  gridDelegate: _emojiGrid,
                   itemCount: results.length,
-                  itemBuilder: (context, index) {
-                    final emoji = results[index];
-                    return InkWell(
-                      onTap: () => widget.onSelected(emoji),
-                      customBorder: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(4),
-                      ),
-                      child: Tooltip(
-                        message: ':${emoji.name}:',
-                        child: Padding(
-                          padding: const EdgeInsets.all(4.0),
-                          child: _EmojiCell(name: emoji.name, decodeSize: 64),
-                        ),
-                      ),
-                    );
-                  },
+                  addAutomaticKeepAlives: false,
+                  itemBuilder: (context, index) => _EmojiButton(
+                    emoji: results[index],
+                    onSelected: widget.onSelected,
+                  ),
                 ),
         ),
       ],
@@ -837,7 +849,7 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final mediaQuery = MediaQuery.of(context);
 
     final results = _query.isEmpty
@@ -849,7 +861,7 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
                 );
           }).toList();
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       contentPadding: EdgeInsets.zero,
       maxHeightFactor: 0.8,
@@ -909,25 +921,15 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
                           crossAxisSpacing: 8,
                         ),
                     itemCount: results.length,
-                    itemBuilder: (context, index) {
-                      final emoji = results[index];
-                      return InkWell(
-                        onTap: () {
-                          FocusScope.of(context).unfocus();
-                          Navigator.pop(context, emoji);
-                        },
-                        customBorder: RoundedSuperellipseBorder(
-                          borderRadius: context.shapes.borderRadius(8),
-                        ),
-                        child: Tooltip(
-                          message: ':${emoji.name}:',
-                          child: Padding(
-                            padding: const EdgeInsets.all(4.0),
-                            child: _EmojiCell(name: emoji.name, decodeSize: 80),
-                          ),
-                        ),
-                      );
-                    },
+                    addAutomaticKeepAlives: false,
+                    itemBuilder: (context, index) => _EmojiButton(
+                      emoji: results[index],
+                      decodeSize: 80,
+                      onSelected: (emoji) {
+                        FocusScope.of(context).unfocus();
+                        Navigator.pop(context, emoji);
+                      },
+                    ),
                   ),
           ),
         ],

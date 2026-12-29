@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/settings/search/settings_search_index.dart';
 import 'package:fluxdo/settings/settings_model.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:yaml/yaml.dart';
 
 /// 从工作区声明找出使用界面组件的包，不维护页面或图标名清单。
@@ -105,7 +107,7 @@ final text = 'Icons.send';
 
   testWidgets('设置搜索与话题、编辑器共用操作图标，阅读与偏好分类可区分', (tester) async {
     await tester.pumpWidget(
-      TranslationProvider(child: const MaterialApp(home: SizedBox.shrink())),
+      TranslationProvider(child: const AppWindow(home: SizedBox.shrink())),
     );
     final index = buildSearchIndex(tester.element(find.byType(Navigator)));
     final nested = index.singleWhere((e) => e.model.id == 'defaultNestedView');
@@ -169,14 +171,14 @@ final text = 'Icons.send';
     const color = Color(0x80426282);
     for (final brightness in Brightness.values) {
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           key: ValueKey(brightness),
-          theme: ThemeData(brightness: brightness),
-          home: Scaffold(
-            body: PopupMenuButton<bool>(
+          theme: FluxThemeData.standard(brightness: brightness),
+          home: FluxScaffold(
+            body: FluxMenuButton<bool>(
               itemBuilder: (_) => [
                 for (final enabled in [true, false])
-                  PopupMenuItem(
+                  FluxMenuItem(
                     value: enabled,
                     enabled: enabled,
                     child: AppIcon(AppIcons.smileyOutline, color: color),

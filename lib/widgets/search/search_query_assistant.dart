@@ -1,7 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../constants.dart';
 import '../../l10n/s.dart';
@@ -15,6 +16,7 @@ import '../../utils/blocked_user_filter.dart';
 import '../../utils/search_query.dart';
 import '../common/app_bottom_sheet.dart';
 import 'search_list_row.dart';
+import 'search_operator_selection_view.dart';
 import 'search_suggestions.dart';
 
 extension _SearchOperatorHint on SearchOperator {
@@ -87,7 +89,7 @@ class SearchQueryAssistant extends StatelessWidget {
   final Widget? leading;
   final Widget child;
   final ValueChanged<String> onSearch;
-  final Future<bool> Function() onFilter;
+  final Future<SearchOperator?> Function() onFilter;
   final int filterCount;
   final bool titleOnly;
   final Widget? filters;
@@ -129,26 +131,14 @@ class SearchQueryAssistant extends StatelessWidget {
 
         void insert(SearchOperator op) => edit(SearchToken.insert(value, op));
 
-        Future<void> showTips({bool? restoreFocus}) async {
-          final resume = restoreFocus ?? focusNode.hasFocus;
+        Future<void> showTips() async {
+          final resume = focusNode.hasFocus;
           focusNode.unfocus();
           final picked = await AppBottomSheet.show<SearchOperator>(
             context: context,
             title: l10n.search_tips,
-            builder: (sheet) => _SearchOptions(
-              options: {
-                if (authorsEnabled)
-                  SearchOperator.author.prefix: l10n.search_byAuthor,
-                SearchOperator.category.prefix: l10n.search_byCategory,
-                if (tagsEnabled) SearchOperator.tag.prefix: l10n.search_byTag,
-                SearchOperator.scope.prefix: l10n.search_byScope,
-                SearchOperator.status.prefix: l10n.search_chooseStatus,
-                SearchOperator.order.prefix: l10n.search_chooseOrder,
-              },
-              shrinkWrap: true,
-              onPick: (prefix) =>
-                  Navigator.pop(sheet, SearchOperator.of(prefix)),
-            ),
+            builder: (sheet) =>
+                SearchTipsList(onPick: (op) => Navigator.pop(sheet, op)),
           );
           if (!context.mounted) return;
           if (picked != null) {
@@ -159,33 +149,35 @@ class SearchQueryAssistant extends StatelessWidget {
         }
 
         Future<void> openFilter() async {
-          final resume = focusNode.hasFocus;
-          final tips = await onFilter();
-          if (context.mounted && tips) await showTips(restoreFocus: resume);
+          final picked = await onFilter();
+          if (context.mounted && picked != null) insert(picked);
         }
 
         final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-        return Padding(
-          // 结果页原有列表已预留键盘空间。编辑时仅在操作区下方避让一次。
-          padding: EdgeInsets.only(bottom: editing ? keyboard : 0),
-          child: Column(
-            children: [
-              if (!editing)
-                TextFieldTapRegion(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
-                      children: [
-                        Expanded(child: leading!),
-                        _FilterButton(
-                          onPressed: openFilter,
-                          count: filterCount,
-                        ),
-                      ],
-                    ),
+        final bottomTools = FluxAdaptive.isPortraitPhone(context);
+        final resultBar = !editing
+            ? TextFieldTapRegion(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
+                    children: [
+                      Expanded(child: leading!),
+                      _FilterButton(onPressed: openFilter, count: filterCount),
+                    ],
                   ),
                 ),
-              ?filters,
+              )
+            : null;
+        return Padding(
+          // 手机的结果操作区和输入工具区在同一位置交接，列表无需重复避让键盘。
+          padding: EdgeInsets.only(
+            top: editing && bottomTools ? MediaQuery.paddingOf(context).top : 0,
+            bottom: editing || bottomTools ? keyboard : 0,
+          ),
+          child: Column(
+            children: [
+              if (!bottomTools) ?resultBar,
+              if (!bottomTools || editing) ?filters,
               Expanded(
                 // 搜索操作在列表上下切换时保留原有结果的滚动位置。
                 key: const ValueKey('search_content'),
@@ -228,6 +220,14 @@ class SearchQueryAssistant extends StatelessWidget {
                   ],
                 ),
               ),
+              if (bottomTools && resultBar != null)
+                SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [?filters, resultBar],
+                  ),
+                ),
               if (editing)
                 _SearchActions(
                   active: token?.op,
@@ -278,7 +278,7 @@ class _SearchActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final colors = theme.colorScheme;
     final actions = [
@@ -319,6 +319,93 @@ class _SearchActions extends StatelessWidget {
       textScaler: MediaQuery.textScalerOf(context),
     );
     final actionWidth = 2 * inset + iconSize + gap + labelWidth.ceil();
+    const groupInset = 6.0;
+    Widget shortcuts(BuildContext context, BoxConstraints constraints) {
+      final compact =
+          constraints.maxWidth < actions.length * actionWidth + 2 * groupInset;
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        heightFactor: 1,
+        child: FluxBarActionGroup(
+          extent: FluxDensity.compact.minTarget,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: groupInset),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final action in actions)
+                  Flexible(
+                    child: FluxTooltip(
+                      message: action.tooltip,
+                      child: FluxButton(
+                        variant: FluxButtonVariant.plain,
+                        style: FluxButtonStyle.fixed(
+                          textStyle: style,
+                          minimumSize: const Size(48, 48),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: inset,
+                          ),
+                          foregroundColor: action.selected
+                              ? context.emphasis.selected
+                              : colors.onSurfaceVariant,
+                        ),
+                        onPressed: action.tap,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppIcon(action.icon, size: compact ? 20 : iconSize),
+                            if (!compact) ...[
+                              const SizedBox(width: gap),
+                              Text(action.label, maxLines: 1),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final trailing = hasQuery || hasFilters
+        ? FluxTooltip(
+            message: isLink ? l10n.search_openLink : l10n.search_searchTopics,
+            child: FluxButton(
+              onPressed: canSubmit ? onSearch : null,
+              style: FluxButtonStyle.fixed(
+                minimumSize: const Size(68, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 17),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(24),
+                ),
+              ),
+              child: Text(
+                isLink ? l10n.search_openLink : l10n.common_search,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+        : FluxBarActionGroup(
+            extent: FluxDensity.compact.minTarget,
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
+              style: FluxButtonStyle.fixed(
+                foregroundColor: colors.onSurfaceVariant,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                textStyle: theme.textTheme.labelMedium?.copyWith(fontSize: 13),
+              ),
+              onPressed: onTips,
+              child: Text(
+                l10n.search_tips,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          );
     return TextFieldTapRegion(
       child: SafeArea(
         top: false,
@@ -327,89 +414,34 @@ class _SearchActions extends StatelessWidget {
           decoration: BoxDecoration(
             border: Border(
               top: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: 0.65),
+                color: colors.outlineVariant.withValues(alpha: 0.35),
               ),
             ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Row(
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final compact =
-                        constraints.maxWidth < actions.length * actionWidth;
-                    return Row(
-                      children: [
-                        for (final action in actions)
-                          Flexible(
-                            child: Tooltip(
-                              message: action.tooltip,
-                              child: TextButton(
-                                style: TextButton.styleFrom(
-                                  textStyle: style,
-                                  minimumSize: const Size(48, 48),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: inset,
-                                  ),
-                                  foregroundColor: action.selected
-                                      ? context.emphasis.selected
-                                      : colors.onSurfaceVariant,
-                                ),
-                                onPressed: action.tap,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    AppIcon(
-                                      action.icon,
-                                      size: compact ? 20 : iconSize,
-                                    ),
-                                    if (!compact) ...[
-                                      const SizedBox(width: gap),
-                                      Text(action.label, maxLines: 1),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-              if (hasQuery || hasFilters)
-                Tooltip(
-                  message: isLink
-                      ? l10n.search_openLink
-                      : l10n.search_searchTopics,
-                  child: FilledButton(
-                    onPressed: canSubmit ? onSearch : null,
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(68, 38),
-                      padding: const EdgeInsets.symmetric(horizontal: 17),
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(24),
-                      ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: LayoutBuilder(
+            builder: (context, bounds) => Row(
+              children: [
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: FluxSpacing.touchTarget,
                     ),
-                    child: Text(
-                      isLink ? l10n.search_openLink : l10n.common_search,
-                    ),
+                    child: LayoutBuilder(builder: shortcuts),
                   ),
-                )
-              else
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: colors.onSurfaceVariant,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    textStyle: theme.textTheme.labelMedium?.copyWith(
-                      fontSize: 13,
-                    ),
-                  ),
-                  onPressed: onTips,
-                  child: Text(l10n.search_tips),
                 ),
-            ],
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth:
+                        (bounds.maxWidth -
+                                actions.length * FluxSpacing.touchTarget -
+                                2 * groupInset)
+                            .clamp(FluxSpacing.touchTarget, double.infinity),
+                  ),
+                  child: trailing,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -425,15 +457,16 @@ class _FilterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final compact =
         MediaQuery.textScalerOf(context).scale(350) >
         MediaQuery.sizeOf(context).width;
-    return Tooltip(
+    return FluxTooltip(
       message: context.l10n.search_advancedSearch,
-      child: TextButton(
+      child: FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: onPressed,
-        style: TextButton.styleFrom(
+        style: FluxButtonStyle.fixed(
           minimumSize: const Size(44, 48),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
@@ -447,7 +480,7 @@ class _FilterButton extends StatelessWidget {
             ],
             if (count > 1 || (compact && count > 0)) ...[
               const SizedBox(width: 6),
-              Badge.count(
+              FluxBadge.count(
                 count: count,
                 backgroundColor: colors.primary,
                 textColor: colors.onPrimary,
@@ -582,7 +615,9 @@ class _Suggestions extends ConsumerWidget {
         }
       case SearchOperator.order:
         for (final order in SearchSortOrder.values) {
-          if (order.value != null) add('order:${order.value}', order.label);
+          if (order.value != null) {
+            add('order:${order.value}', order.label(l10n));
+          }
         }
     }
 
@@ -609,100 +644,13 @@ class _Suggestions extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
                   children: authors.values.toList(growable: false),
                 )
-              : _SearchOptions(
+              : SearchOptions(
                   options: options,
                   message: message,
                   onPick: onPick,
                 ),
         ),
       ],
-    );
-  }
-}
-
-/// 一行只保留可读名称和即将填入的条件；分类和标签使用类型区分同名项。
-class _SearchOptions extends StatelessWidget {
-  const _SearchOptions({
-    required this.options,
-    required this.onPick,
-    this.shrinkWrap = false,
-    this.message,
-  });
-
-  final Map<String, String> options;
-  final bool shrinkWrap;
-  final ValueChanged<String> onPick;
-  final String? message;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final secondary = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final entries = options.entries.toList(growable: false);
-    return ListView.builder(
-      primary: false,
-      shrinkWrap: shrinkWrap,
-      padding: shrinkWrap
-          ? EdgeInsets.zero
-          : const EdgeInsets.fromLTRB(20, 0, 20, 16),
-      itemCount: message == null ? entries.length : 1,
-      itemBuilder: (context, index) {
-        if (message != null) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(message!, style: secondary),
-          );
-        }
-        final entry = entries[index];
-        final key = entry.key;
-        final icon = switch (shrinkWrap ? null : SearchOperator.of(key)) {
-          SearchOperator.category => AppIcons.folder,
-          SearchOperator.tag => AppIcons.hash,
-          _ => null,
-        };
-        return InkWell(
-          onTap: () => onPick(key),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Row(
-              children: [
-                if (icon != null) ...[
-                  AppIcon(
-                    icon,
-                    size: 19,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    entry.value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Flexible(
-                  flex: 2,
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Text(
-                      key,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: secondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }

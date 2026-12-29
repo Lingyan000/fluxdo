@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ImageRun;
 import 'package:markdown/markdown.dart' as md;
 import '../../services/discourse_cook_service.dart';
@@ -192,7 +193,7 @@ class _MarkdownBodyState extends State<MarkdownBody> {
       onImageScaleChanged: widget.onImageScaleChanged,
     ).render(
       cookedHtml: html,
-      baseTextStyle: Theme.of(
+      baseTextStyle: FluxTheme.of(
         context,
       ).textTheme.bodyMedium?.copyWith(height: 1.5),
       selectionEnabled: false,

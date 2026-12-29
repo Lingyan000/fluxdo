@@ -1,7 +1,8 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 class _ProbeProvider extends ImageProvider<_ProbeProvider> {
   int resolves = 0;
@@ -25,7 +26,7 @@ void main() {
     final placeholder = _ProbeProvider();
     final controller = ImageGestureController();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: GestureImageView(
           image: main,
           placeholder: placeholder,
@@ -47,7 +48,7 @@ void main() {
     final controller = ImageGestureController();
     Object? seen;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: GestureImageView(
           image: provider,
           controller: controller,

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../utils/time_utils.dart';
@@ -15,7 +16,7 @@ import '../../../../l10n/s.dart';
 /// - div.chat-transcript-reactions 反应（可选）
 Widget buildChatTranscript({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   required Widget Function(String html, TextStyle? textStyle) htmlBuilder,
 }) {
@@ -186,7 +187,7 @@ Widget buildChatTranscript({
 }
 
 /// 构建反应小标签
-Widget _buildReactionChip(ThemeData theme, _ChatReaction reaction) {
+Widget _buildReactionChip(FluxThemeData theme, _ChatReaction reaction) {
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
     decoration: ShapeDecoration(
@@ -223,7 +224,7 @@ Widget _buildReactionChip(ThemeData theme, _ChatReaction reaction) {
 }
 
 /// 构建线程头部
-Widget _buildThreadHeader(ThemeData theme, dynamic detailsElement) {
+Widget _buildThreadHeader(FluxThemeData theme, dynamic detailsElement) {
   final summaryElement = detailsElement?.querySelector('summary');
   final threadHeaderElement = summaryElement?.querySelector(
     '.chat-transcript-thread-header',

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/nested/nested_reading_scope.dart';
 
@@ -13,7 +14,7 @@ void main() {
       anchor = position?.postNumber;
     };
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Center(
           child: SizedBox(
             width: 300,
@@ -73,7 +74,7 @@ void main() {
     double? offset;
     viewport.onSample = (_, position) => offset = position?.offset;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Center(
           child: SizedBox(
             width: 300,

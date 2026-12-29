@@ -2,10 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../widgets/settings/settings_presentation.dart';
@@ -19,11 +18,18 @@ import 'widgets/network_surface_widgets.dart';
 
 enum _RequestFilter { all, active, failed }
 
+enum NetworkConnectionsTab { requests, dns }
+
 /// 独立全屏连接与请求监控页：
 /// 顶部 Tab 切换「请求与连接」与「DNS 缓存」，支持 AppBar 原生搜索、暂停捕获、
 /// 实时连接池统计与单条请求耗时/连接详情检视。
 class NetworkConnectionsPage extends StatefulWidget {
-  const NetworkConnectionsPage({super.key});
+  const NetworkConnectionsPage({
+    super.key,
+    this.initialTab = NetworkConnectionsTab.requests,
+  });
+
+  final NetworkConnectionsTab initialTab;
 
   @override
   State<NetworkConnectionsPage> createState() => _NetworkConnectionsPageState();
@@ -33,11 +39,14 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     with SingleTickerProviderStateMixin {
   static const double _maxContentWidth = 880;
 
-  late final TabController _tabController =
-      TabController(length: 2, vsync: this)..addListener(_onTabChanged);
+  late final FluxTabController _tabController = FluxTabController(
+    length: NetworkConnectionsTab.values.length,
+    initialIndex: widget.initialTab.index,
+    vsync: this,
+  )..addListener(_onTabChanged);
   final TextEditingController _searchController = TextEditingController();
 
-  int _tabIndex = 0;
+  late int _tabIndex = widget.initialTab.index;
   bool _searching = false;
   _RequestFilter _filter = _RequestFilter.all;
   bool _paused = false;
@@ -138,7 +147,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
-  Color _methodColor(ColorScheme colors, String method, bool isErr) {
+  Color _methodColor(FluxPalette colors, String method, bool isErr) {
     if (isErr) return colors.error;
     return switch (method.toUpperCase()) {
       'GET' || 'HEAD' => colors.primary,
@@ -150,7 +159,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
 
   Future<void> _showRequestDetail(NetworkRequestRecord record) async {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final reuseText = switch (record.reused) {
       true => '复用连接',
@@ -191,7 +200,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
 
     await showAppDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Row(
           children: [
             Expanded(
@@ -202,8 +211,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                 style: theme.textTheme.titleMedium,
               ),
             ),
-            IconButton(
-              tooltip: l10n.common_copy,
+            FluxIconButton(
+              label: l10n.common_copy,
               onPressed: copyDetail,
               icon: AppIcon(AppIcons.copy, size: 18),
             ),
@@ -230,7 +239,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                           ),
                         ),
                         const SizedBox(height: 2),
-                        SelectableText(
+                        FluxSelectableText(
                           v,
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontFamily: 'monospace',
@@ -244,7 +253,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.common_close),
           ),
@@ -253,39 +263,45 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context, bool coreRunning) {
+  Widget _buildPage(BuildContext context, bool coreRunning, Widget body) {
     final l10n = context.l10n;
-    final tabBar = TabBar(
+    final tabBar = FluxTabBar.segmented(
       controller: _tabController,
       tabs: [
-        const Tab(text: '请求与连接'),
-        Tab(text: '${l10n.networkService_dnsCache} (${_dnsRecords.length})'),
+        const FluxTab(text: '请求与连接'),
+        FluxTab(
+          key: const ValueKey(NetworkConnectionsTab.dns),
+          text: '${l10n.networkService_dnsCache} (${_dnsRecords.length})',
+        ),
       ],
     );
 
     if (_searching) {
-      return SettingsPresentation.searchBar(
-        context,
-        controller: _searchController,
-        hint: l10n.networkCenter_connSearchHint,
-        onBack: _stopSearch,
-        onChanged: () => setState(() {}),
-        bottom: tabBar,
+      return FluxScaffold(
+        appBar: SettingsPresentation.searchBar(
+          context,
+          controller: _searchController,
+          hint: l10n.networkCenter_connSearchHint,
+          onBack: _stopSearch,
+          onChanged: () => setState(() {}),
+          bottom: tabBar,
+        ),
+        body: body,
       );
     }
 
-    return SettingsPresentation.appBar(
-      context,
+    return SettingsScaffold(
+      body: body,
       title: l10n.networkCenter_tabConnections,
       actions: [
-        IconButton(
-          tooltip: l10n.networkCenter_connSearchHint,
+        FluxIconButton(
+          label: l10n.networkCenter_connSearchHint,
           onPressed: _startSearch,
           icon: AppIcon(AppIcons.magnifier),
         ),
-        if (_tabIndex == 0)
-          IconButton(
-            tooltip: _paused ? '继续刷新' : '暂停刷新',
+        if (_tabIndex == NetworkConnectionsTab.requests.index)
+          FluxIconButton(
+            label: _paused ? '继续刷新' : '暂停刷新',
             onPressed: _togglePause,
             icon: AppIcon(
               _paused ? AppIcons.play : AppIcons.pause,
@@ -293,12 +309,12 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             ),
           )
         else
-          IconButton(
-            tooltip: l10n.common_refresh,
+          FluxIconButton(
+            label: l10n.common_refresh,
             onPressed: _refreshAll,
             icon: AppIcon(AppIcons.reload),
           ),
-        SwipeDismissiblePopupMenuButton<String>(
+        FluxMenuButton<String>(
           onSelected: (value) {
             switch (value) {
               case 'refresh':
@@ -312,37 +328,37 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             }
           },
           itemBuilder: (context) => [
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'refresh',
-              child: ListTile(
+              child: FluxListRow(
                 leading: AppIcon(AppIcons.reload),
                 title: Text(l10n.common_refresh),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'clearHistory',
-              child: ListTile(
+              child: FluxListRow(
                 leading: AppIcon(AppIcons.clearList),
                 title: Text('清空请求记录'),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'resetPool',
               enabled: coreRunning,
-              child: ListTile(
+              child: FluxListRow(
                 leading: AppIcon(AppIcons.linkOff),
                 title: Text(l10n.networkHub_quickResetConnections),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'clearDns',
-              child: ListTile(
+              child: FluxListRow(
                 leading: AppIcon(AppIcons.clean),
                 title: Text(l10n.networkService_clearDnsCache),
                 dense: true,
@@ -374,26 +390,27 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
         final recent = _paused ? _pausedRecent : monitor.recentRequests;
         final query = _searchController.text.trim().toLowerCase();
 
-        final combined = <NetworkRequestRecord>[
-          if (_filter == _RequestFilter.all ||
-              _filter == _RequestFilter.active)
-            ...active,
-          if (_filter != _RequestFilter.active) ...recent,
-        ].where((r) {
-          if (_filter == _RequestFilter.failed) {
-            final isErr = r.failed || (r.statusCode ?? 200) >= 400;
-            if (!isErr) return false;
-          }
-          if (query.isEmpty) return true;
-          final searchable = [
-            '${r.method} ${r.host}${r.path}',
-            ?r.remoteAddr,
-            ?r.proxyAddr,
-            ?r.addressFamilyLabel,
-            if (r.viaProxy) 'proxy',
-          ].join(' ').toLowerCase();
-          return searchable.contains(query);
-        }).toList();
+        final combined =
+            <NetworkRequestRecord>[
+              if (_filter == _RequestFilter.all ||
+                  _filter == _RequestFilter.active)
+                ...active,
+              if (_filter != _RequestFilter.active) ...recent,
+            ].where((r) {
+              if (_filter == _RequestFilter.failed) {
+                final isErr = r.failed || (r.statusCode ?? 200) >= 400;
+                if (!isErr) return false;
+              }
+              if (query.isEmpty) return true;
+              final searchable = [
+                '${r.method} ${r.host}${r.path}',
+                ?r.remoteAddr,
+                ?r.proxyAddr,
+                ?r.addressFamilyLabel,
+                if (r.viaProxy) 'proxy',
+              ].join(' ').toLowerCase();
+              return searchable.contains(query);
+            }).toList();
 
         final filteredDns = _dnsRecords.where((r) {
           if (query.isEmpty) return true;
@@ -402,9 +419,10 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
               .contains(query);
         }).toList();
 
-        return Scaffold(
-          appBar: _buildAppBar(context, status.running),
-          body: SafeArea(
+        return _buildPage(
+          context,
+          status.running,
+          SafeArea(
             top: false,
             child: DirectionalTabBarView(
               controller: _tabController,
@@ -439,7 +457,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     required bool hasQuery,
   }) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
 
     final metrics = <({String label, String value, bool highlight})>[
@@ -459,11 +477,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
         value: '${status.activeWebViewTunnels}',
         highlight: false,
       ),
-      (
-        label: '已接收',
-        value: _formatBytes(totalReceivedBytes),
-        highlight: false,
-      ),
+      (label: '已接收', value: _formatBytes(totalReceivedBytes), highlight: false),
     ];
 
     return Column(
@@ -596,13 +610,13 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             ),
           ),
         ),
-        Divider(
+        FluxDivider(
           height: 1,
           color: colors.outlineVariant.withValues(alpha: 0.24),
         ),
         // 全出血列表区
         Expanded(
-          child: M3eRefreshIndicator(
+          child: FluxRefreshIndicator(
             onRefresh: _refreshAll,
             child: records.isEmpty
                 ? CustomScrollView(
@@ -610,7 +624,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                     slivers: [
                       SliverFillRemaining(
                         hasScrollBody: false,
-                        child: AppEmptyState(
+                        child: FluxEmptyState(
                           icon: AppIcon(
                             AppIcons.nodes,
                             size: 48,
@@ -634,7 +648,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(hInset, 4, hInset, 16),
                         itemCount: records.length,
-                        separatorBuilder: (_, _) => Divider(
+                        separatorBuilder: (_, _) => FluxDivider(
                           height: 1,
                           indent: 16,
                           endIndent: 16,
@@ -652,14 +666,14 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
   }
 
   Widget _buildRequestRow(BuildContext context, NetworkRequestRecord r) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final isErr = r.failed || (r.statusCode ?? 200) >= 400;
     final barColor = r.inFlight
         ? colors.primary
         : isErr
         ? colors.error
-        : Colors.transparent;
+        : FluxSwatches.transparent;
     final statusText = r.inFlight
         ? '进行中'
         : (r.statusCode?.toString() ?? r.errorKind ?? 'ERR');
@@ -678,7 +692,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     final rightMeta =
         '${r.durationMs}ms · ${TimeUtils.formatClockTime(r.recordedAt)}';
 
-    return InkWell(
+    return FluxPressable(
       onTap: () => _showRequestDetail(r),
       child: IntrinsicHeight(
         child: Row(
@@ -762,11 +776,11 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     required bool hasQuery,
   }) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
 
     if (_loadingDns && _dnsRecords.isEmpty) {
-      return const Center(child: LoadingSpinner());
+      return const Center(child: FluxSpinner());
     }
 
     return Column(
@@ -792,33 +806,31 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                       ),
                     ),
                     const Spacer(),
-                    TextButton.icon(
+                    FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: _clearDns,
-                      icon: AppIcon(
-                        AppIcons.clean,
-                        size: 16,
-                      ),
-                      label: Text(l10n.networkService_clearDnsCache),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      icon: AppIcon(AppIcons.clean, size: 16),
+                      style: FluxButtonStyle.fixed(
+                        density: FluxDensity.compact,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 4,
                         ),
                       ),
+                      child: Text(l10n.networkService_clearDnsCache),
                     ),
                   ],
                 ),
               ),
             ),
           ),
-          Divider(
+          FluxDivider(
             height: 1,
             color: colors.outlineVariant.withValues(alpha: 0.24),
           ),
         ],
         Expanded(
-          child: M3eRefreshIndicator(
+          child: FluxRefreshIndicator(
             onRefresh: _refreshAll,
             child: records.isEmpty
                 ? CustomScrollView(
@@ -826,7 +838,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                     slivers: [
                       SliverFillRemaining(
                         hasScrollBody: false,
-                        child: AppEmptyState(
+                        child: FluxEmptyState(
                           icon: AppIcon(
                             AppIcons.storage,
                             size: 48,
@@ -850,7 +862,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(hInset, 4, hInset, 16),
                         itemCount: records.length,
-                        separatorBuilder: (_, _) => Divider(
+                        separatorBuilder: (_, _) => FluxDivider(
                           height: 1,
                           indent: 16,
                           endIndent: 16,
@@ -858,7 +870,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                         ),
                         itemBuilder: (context, index) {
                           final r = records[index];
-                          return InkWell(
+                          return FluxPressable(
                             onTap: () {
                               Clipboard.setData(
                                 ClipboardData(
@@ -939,7 +951,7 @@ class _MetricCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     return Column(
       crossAxisAlignment: compact

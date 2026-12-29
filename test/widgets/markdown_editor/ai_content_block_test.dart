@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo/widgets/markdown_editor/editor_tools.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_toolbar.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +18,7 @@ void main() {
     final controller = TextEditingController(text: 'before first\nsecond after')
       ..selection = const TextSelection(baseOffset: 7, extentOffset: 19);
     addTearDown(controller.dispose);
-    await pumpApp(tester, Scaffold(body: MarkdownToolbar(
+    await pumpApp(tester, FluxScaffold(body: MarkdownToolbar(
       key: key, controller: controller, visibleToolIds: const ['aiContent'],
     )));
     final tool = editorTools.singleWhere((tool) => tool.id == 'aiContent');

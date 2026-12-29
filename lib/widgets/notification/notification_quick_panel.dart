@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,7 +12,6 @@ import '../../providers/shortcut_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../pages/notifications_page.dart';
 import '../../services/dynamic_content_suspension_service.dart';
-import '../../utils/blur_config.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/responsive.dart';
 import '../../utils/notification_navigation.dart';
@@ -24,7 +24,7 @@ import 'notification_list_skeleton.dart';
 
 /// 通知快捷面板控制器
 /// 侧栏模式：在 widget 树中渲染（低于路由层，新页面自然覆盖）
-/// 手机模式：ModalBottomSheetRoute
+/// 手机通过底部弹层路由展示，直接展开。
 class NotificationQuickPanel {
   NotificationQuickPanel._();
 
@@ -43,21 +43,21 @@ class NotificationQuickPanel {
 
   /// 弹出或关闭快捷面板(重复触发 = 收起,两种模式同语义)
   static Future<void> show(BuildContext context) {
+    // 打开后窗口可能跨过分栏断点，重复触发始终先关闭当前宿主。
+    final existing = _mobileFuture;
+    if (existing != null || isVisible) {
+      dismiss();
+      return existing ?? Future.value();
+    }
     if (!Responsive.showNavigationRail(context)) {
-      final existing = _mobileFuture;
-      if (existing != null) {
-        dismiss();
-        return existing;
-      }
-
       _mobileDismissPending = false;
       final future = showAppBottomSheet<void>(
         context: context,
         useRootNavigator: true,
         isScrollControlled: true,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.vertical(top: context.shapes.radius(20)),
-        ),
+        enableDrag: false,
+        useSafeArea: true,
+        backgroundColor: FluxSwatches.transparent,
         shortcutSurface: const ShortcutSurfaceConfig(
           id: ShortcutSurfaceIds.notifications,
           triggerAction: ShortcutAction.toggleNotifications,
@@ -76,7 +76,7 @@ class NotificationQuickPanel {
       return future;
     }
 
-    _visible.value = !_visible.value;
+    _visible.value = true;
     return Future.value();
   }
 
@@ -181,7 +181,6 @@ class _SidebarNotificationPanelState
 
   void _onPredictiveBackStart() {
     _animController.stop();
-    if (_dragOffset != 0) setState(() => _dragOffset = 0);
   }
 
   void _onPredictiveBackUpdate(double progress) {
@@ -201,12 +200,8 @@ class _SidebarNotificationPanelState
   void _onAnimationStatusChanged(AnimationStatus status) {
     if (status != AnimationStatus.dismissed) return;
 
-    // 反向动画完全结束后再恢复底层动态内容，避免面板仍半透明可见时，
-    // SVG/WebView 等重新启动并让背景模糊层再次持续重算。
+    // 退场结束后再恢复底层的动画和网页。
     _releaseDynamicContentSuspension();
-    if (_dragOffset != 0) {
-      setState(() => _dragOffset = 0);
-    }
   }
 
   void _acquireDynamicContentSuspension() {
@@ -223,8 +218,7 @@ class _SidebarNotificationPanelState
   void _onVisibilityChanged() {
     final isVisible = NotificationQuickPanel._visible.value;
     if (isVisible && !_wasVisible) {
-      // 在入场动画开始前先暂停底层动态内容，避免首个模糊帧就与帖子动画、
-      // WebView 纹理提交争抢 UI/raster 线程。
+      // 提前暂停底层动态内容，减少入场时的绘制开销。
       _acquireDynamicContentSuspension();
       _animController.forward();
       _shortcutSurfaceBinding.register(
@@ -238,284 +232,108 @@ class _SidebarNotificationPanelState
     _wasVisible = isVisible;
   }
 
-  double _dragOffset = 0;
   final _contentKey = GlobalKey();
-
-  void _handleMobileDragUpdate(DragUpdateDetails details) {
-    final nextOffset = (_dragOffset + details.delta.dy).clamp(
-      0.0,
-      double.infinity,
-    );
-    if (nextOffset == _dragOffset) return;
-    setState(() => _dragOffset = nextOffset);
-  }
-
-  void _handleMobileDragEnd(DragEndDetails details, double panelHeight) {
-    final shouldDismiss =
-        _dragOffset > panelHeight * 0.2 || (details.primaryVelocity ?? 0) > 500;
-    if (shouldDismiss) {
-      NotificationQuickPanel.dismiss();
-      return;
-    }
-    if (_dragOffset != 0) {
-      setState(() => _dragOffset = 0);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final showRail = Responsive.showNavigationRail(context);
+    final theme = FluxTheme.of(context);
+    final screen = MediaQuery.sizeOf(context);
 
-    // 用 GlobalKey 保持内容子树不重建，滚动位置自然保留
-    final content = KeyedSubtree(
-      key: _contentKey,
-      child: Column(
-        children: [
-          _NotificationHeader(
-            padding: EdgeInsets.fromLTRB(16, showRail ? 12 : 0, 8, 4),
-            onViewAll: () {
-              NotificationQuickPanel.dismiss();
-              Navigator.of(context, rootNavigator: true).push(
-                InteractionPageRoute(builder: (_) => const NotificationsPage()),
-              );
-            },
-          ),
-          const _NotificationBody(),
-        ],
-      ),
-    );
+    // 窗口缩窄时复用手机面板，保留原来的分类与各列表滚动位置。
+    final panel = showRail
+        ? FluxSurface(
+            color: theme.colorScheme.surface,
+            clipBehavior: Clip.antiAlias,
+            elevation: 8,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.only(
+                topRight: context.shapes.radius(20),
+              ),
+            ),
+            child: Column(
+              children: [
+                _NotificationHeader(
+                  builder: (title, actions) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: FluxBarActionGroup.inset,
+                    ),
+                    child: FluxSheetHeader(
+                      title: title,
+                      actions: actions,
+                      showCloseButton: true,
+                      showDragHandle: false,
+                      onClose: NotificationQuickPanel.dismiss,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _NotificationBody(key: _contentKey, sidebar: true),
+                ),
+              ],
+            ),
+          )
+        : SafeArea(
+            bottom: false,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: _NotificationBody(
+                key: _contentKey,
+                onClose: NotificationQuickPanel.dismiss,
+              ),
+            ),
+          );
 
     return AnimatedBuilder(
       animation: _animation,
-      builder: (context, _) {
+      child: panel,
+      builder: (context, child) {
         if (_animation.value == 0 && !_animController.isAnimating) {
           return const SizedBox.shrink();
         }
-
-        final dialogBlur = ProviderScope.containerOf(
-          context,
-          listen: false,
-        ).read(preferencesProvider).dialogBlur;
-        final barrierColor = dialogBlur
-            ? blurBarrierColor(Theme.of(context).brightness)
-            : Colors.black26;
-
-        final panel = Material(
-          color: Theme.of(context).colorScheme.surface,
-          clipBehavior: Clip.antiAlias,
-          elevation: 8,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: showRail
-                ? BorderRadius.only(topRight: context.shapes.radius(20))
-                : BorderRadius.vertical(top: context.shapes.radius(20)),
-          ),
-          child: Column(
-            children: [
-              if (!showRail)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: _handleMobileDragUpdate,
-                  onVerticalDragEnd: (details) => _handleMobileDragEnd(
-                    details,
-                    MediaQuery.sizeOf(context).height * 0.8,
-                  ),
-                  child: const SizedBox(
-                    width: double.infinity,
-                    child: _DragHandle(),
-                  ),
-                ),
-              Expanded(child: content),
-            ],
-          ),
-        );
-
+        final scrim = theme.modalScrim;
+        final progress = _animation.value;
         return InteractionGate(
           enabled: NotificationQuickPanel.visible,
-          child: showRail
-              ? _buildSidebarLayout(panel, dialogBlur, barrierColor)
-              : _buildMobileLayout(panel, dialogBlur, barrierColor),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: NotificationQuickPanel.dismiss,
+                  child: ColoredBox(
+                    color: scrim.withValues(alpha: scrim.a * progress),
+                  ),
+                ),
+              ),
+              if (showRail)
+                Positioned(
+                  left: 0,
+                  bottom: 0,
+                  width: screen.width.clamp(0.0, 420.0),
+                  height: (screen.height * .9).clamp(0.0, 900.0),
+                  child: ClipRect(
+                    child: FractionalTranslation(
+                      translation: Offset(progress - 1, 0),
+                      child: child,
+                    ),
+                  ),
+                )
+              else
+                Positioned.fill(
+                  child: FractionalTranslation(
+                    translation: Offset(0, 1 - progress),
+                    child: child,
+                  ),
+                ),
+            ],
+          ),
         );
       },
     );
   }
-
-  /// 侧栏模式：从左边缘滑出
-  Widget _buildSidebarLayout(Widget child, bool blur, Color barrierColor) {
-    final screenSize = MediaQuery.sizeOf(context);
-    const panelWidth = 420.0;
-    final panelHeight = (screenSize.height * 0.9).clamp(0.0, 900.0);
-    final actualPanelWidth = panelWidth.clamp(0.0, screenSize.width);
-
-    // 面板可见区域的圆角矩形（排除此区域避免模糊影响面板内容）
-    final visiblePanelWidth = actualPanelWidth * _animation.value;
-    final panelRRect = RSuperellipse.fromRectAndCorners(
-      Rect.fromLTWH(
-        0,
-        screenSize.height - panelHeight,
-        visiblePanelWidth,
-        panelHeight,
-      ),
-      topRight: context.shapes.radius(20),
-    );
-
-    return Stack(
-      children: [
-        // 模糊层：排除面板圆角矩形，圆角外侧仍可透出模糊
-        if (blur)
-          Positioned.fill(
-            child: ClipPath(
-              clipper: _ExcludeRRectClipper(panelRRect),
-              child: BackdropFilter(
-                filter: createBlurFilter(
-                  (blurSigma * _animation.value).clamp(0.01, blurSigma),
-                ),
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
-        // 暗色遮罩 + 点击关闭（全屏，面板自身遮盖其下方区域）
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: NotificationQuickPanel.dismiss,
-            child: ColoredBox(
-              color: barrierColor.withValues(
-                alpha: barrierColor.a * _animation.value,
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          left: 0,
-          bottom: 0,
-          width: actualPanelWidth,
-          height: panelHeight,
-          child: ClipRect(
-            child: FractionalTranslation(
-              translation: Offset(_animation.value - 1, 0),
-              child: child,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 手机模式：从底部滑出 + 下滑关闭
-  Widget _buildMobileLayout(Widget child, bool blur, Color barrierColor) {
-    final screenSize = MediaQuery.sizeOf(context);
-    final panelHeight = screenSize.height * 0.8;
-    final slideOffset = (1 - _animation.value) * panelHeight;
-    final dragOffset = _dragOffset.clamp(0.0, panelHeight);
-
-    // 面板可见高度（随动画和拖拽变化）
-    final visibleHeight = (panelHeight * _animation.value - dragOffset).clamp(
-      0.0,
-      panelHeight,
-    );
-    final panelRRect = RSuperellipse.fromRectAndCorners(
-      Rect.fromLTWH(
-        0,
-        screenSize.height - visibleHeight,
-        screenSize.width,
-        visibleHeight,
-      ),
-      topLeft: context.shapes.radius(20),
-      topRight: context.shapes.radius(20),
-    );
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        // 模糊层：排除面板圆角矩形
-        if (blur)
-          Positioned.fill(
-            child: ClipPath(
-              clipper: _ExcludeRRectClipper(panelRRect),
-              child: BackdropFilter(
-                filter: createBlurFilter(
-                  (blurSigma * _animation.value).clamp(0.01, blurSigma),
-                ),
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
-        // 暗色遮罩 + 点击关闭
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: NotificationQuickPanel.dismiss,
-            child: ColoredBox(
-              color: barrierColor.withValues(
-                alpha: barrierColor.a * _animation.value,
-              ),
-            ),
-          ),
-        ),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: Transform.translate(
-            offset: Offset(0, slideOffset + dragOffset),
-            child: SizedBox(
-              width: double.infinity,
-              height: panelHeight,
-              child: child,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
-/// 裁剪路径：全屏减去指定圆角矩形（EvenOdd 填充规则）
-///
-/// 模糊层使用此 clipper，使模糊覆盖除面板内容区域外的整个屏幕。
-/// 面板圆角外侧（弧线与包围盒之间的三角区）仍在模糊范围内，
-/// 因此圆角处可自然透出模糊背景。
-class _ExcludeRRectClipper extends CustomClipper<Path> {
-  final RSuperellipse excludeRRect;
-  const _ExcludeRRectClipper(this.excludeRRect);
-
-  @override
-  Path getClip(Size size) {
-    return Path()
-      ..addRect(Rect.fromLTWH(0, 0, size.width, size.height))
-      ..addRSuperellipse(excludeRRect)
-      ..fillType = PathFillType.evenOdd;
-  }
-
-  @override
-  bool shouldReclip(_ExcludeRRectClipper old) =>
-      excludeRRect != old.excludeRRect;
-}
-
-/// 手机模式 BottomSheet 面板
-/// 拖拽手柄（与 AppSheetScaffold 保持同一尺度）
-class _DragHandle extends StatelessWidget {
-  const _DragHandle();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Center(
-        child: Container(
-          width: 32,
-          height: 4,
-          decoration: ShapeDecoration(
-            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(2),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 手机端通知面板作为真正的 ModalBottomSheetRoute 渲染，
-/// 让系统返回手势可以驱动路由动画并在取消时恢复。
+/// 记录手机面板的实际路由，确保切换页面或重复触发时能准确关闭。
 class _MobileNotificationPanel extends StatefulWidget {
   const _MobileNotificationPanel();
 
@@ -525,7 +343,6 @@ class _MobileNotificationPanel extends StatefulWidget {
 }
 
 class _MobileNotificationPanelState extends State<_MobileNotificationPanel> {
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -543,56 +360,18 @@ class _MobileNotificationPanelState extends State<_MobileNotificationPanel> {
   }
 
   @override
-  void dispose() {
-    super.dispose();
-  }
-
-  void _openAllNotifications() {
-    final navigator = Navigator.of(context, rootNavigator: true);
-    navigator.pop();
-    navigator.push(
-      InteractionPageRoute(builder: (_) => const NotificationsPage()),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final height = MediaQuery.sizeOf(context).height * 0.8;
-    return SafeArea(
-      bottom: false,
-      child: SizedBox(
-        height: height,
-        child: Column(
-          children: [
-            const _DragHandle(),
-            _NotificationHeader(
-              padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
-              onViewAll: _openAllNotifications,
-            ),
-            const _NotificationBody(),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const _NotificationBody();
 }
 
-/// 共用标题栏
+/// 窄窗和侧栏共享同一套未读统计和操作，布局由各自的宿主提供。
 class _NotificationHeader extends ConsumerWidget {
-  const _NotificationHeader({
-    required this.padding,
-    required this.onViewAll,
-  });
+  const _NotificationHeader({required this.builder});
 
-  final EdgeInsets padding;
-
-  /// 打开完整通知页
-  final VoidCallback onViewAll;
+  final Widget Function(Widget title, List<Widget> actions) builder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final theme = FluxTheme.of(context);
     final tab = ref.watch(notificationPanelTabProvider);
     final countState = ref.watch(notificationCountStateProvider);
     final siteTypes =
@@ -610,80 +389,80 @@ class _NotificationHeader extends ConsumerWidget {
     final canMarkRead = unreadCount > 0;
     final selectedColor = context.emphasis.selected;
 
-    return Padding(
-      padding: padding,
-      child: Row(
-        children: [
-          Text(
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
             context.l10n.common_notification,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          if (unreadCount > 0) ...[
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: ShapeDecoration(
-                color: selectedColor.withValues(alpha: 0.12),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(9999),
-                ),
-              ),
-              child: Text(
-                unreadCount > 99 ? '99+' : '$unreadCount',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: selectedColor,
-                  fontWeight: FontWeight.w600,
-                ),
+        ),
+        if (unreadCount > 0) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: ShapeDecoration(
+              color: selectedColor.withValues(alpha: 0.12),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(9999),
               ),
             ),
-          ],
-          const Spacer(),
-          IconButton(
-            onPressed: canMarkRead
-                ? () async {
-                    // 分类下只标记本分类，与网页通知面板一致
-                    final currentTab = ref.read(notificationPanelTabProvider);
-                    if (currentTab == NotificationPanelTab.all) {
-                      await ref
-                          .read(notificationCountStateProvider.notifier)
-                          .markAllNotificationsRead();
-                    } else {
-                      await ref
-                          .read(
-                            categorizedNotificationsProvider(
-                              currentTab,
-                            ).notifier,
-                          )
-                          .markAllAsRead();
-                    }
-                  }
-                : null,
-            icon: AppIcon(AppIcons.checkAll, size: 20),
-            tooltip: context.l10n.notification_markAllRead,
-            style: IconButton.styleFrom(
-              foregroundColor: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          IconButton(
-            onPressed: onViewAll,
-            icon: AppIcon(AppIcons.expand, size: 20),
-            tooltip: context.l10n.notification_viewAll,
-            style: IconButton.styleFrom(
-              foregroundColor: colorScheme.onSurfaceVariant,
+            child: Text(
+              unreadCount > 99 ? '99+' : '$unreadCount',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: selectedColor,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
-      ),
+      ],
     );
+    final actions = [
+      FluxIconButton(
+        onPressed: canMarkRead
+            ? () async {
+                // 分类下只标记本分类，与网页通知面板一致
+                final currentTab = ref.read(notificationPanelTabProvider);
+                if (currentTab == NotificationPanelTab.all) {
+                  await ref
+                      .read(notificationCountStateProvider.notifier)
+                      .markAllNotificationsRead();
+                } else {
+                  await ref
+                      .read(
+                        categorizedNotificationsProvider(currentTab).notifier,
+                      )
+                      .markAllAsRead();
+                }
+              }
+            : null,
+        icon: AppIcon(AppIcons.checkAll, size: 20),
+        label: context.l10n.notification_markAllRead,
+      ),
+      FluxIconButton(
+        onPressed: () {
+          final navigator = Navigator.of(context, rootNavigator: true);
+          NotificationQuickPanel.dismiss();
+          navigator.push(
+            InteractionPageRoute(builder: (_) => const NotificationsPage()),
+          );
+        },
+        icon: AppIcon(AppIcons.expand, size: 20),
+        label: context.l10n.notification_viewAll,
+      ),
+    ];
+    return builder(title, actions);
   }
 }
 
 /// 共用通知列表：顶部文字分类带未读数，左右滑动或点按切换
 class _NotificationBody extends ConsumerStatefulWidget {
-  const _NotificationBody();
+  const _NotificationBody({super.key, this.sidebar = false, this.onClose});
+  final bool sidebar;
+  final VoidCallback? onClose;
 
   @override
   ConsumerState<_NotificationBody> createState() => _NotificationBodyState();
@@ -691,7 +470,9 @@ class _NotificationBody extends ConsumerStatefulWidget {
 
 class _NotificationBodyState extends ConsumerState<_NotificationBody>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController = TabController(
+  // 侧栏与面板之间切换时，保留分页视口和各分类的滚动位置。
+  final _pagesKey = GlobalKey();
+  late final FluxTabController _tabController = FluxTabController(
     length: NotificationPanelTab.values.length,
     vsync: this,
   );
@@ -734,15 +515,6 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
     NotificationPanelTab.other => context.l10n.notification_tabOther,
   };
 
-  static AppIconSpec _icon(NotificationPanelTab tab) => switch (tab) {
-    NotificationPanelTab.all => AppIcons.notification,
-    NotificationPanelTab.replies => AppIcons.reply,
-    NotificationPanelTab.likes => AppIcons.heart,
-    NotificationPanelTab.messages => AppIcons.mail,
-    NotificationPanelTab.bookmarks => AppIcons.bookmark,
-    NotificationPanelTab.other => AppIcons.moreHoriz,
-  };
-
   @override
   Widget build(BuildContext context) {
     final siteTypes =
@@ -751,32 +523,50 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
       notificationCountStateProvider.select((state) => state.grouped),
     );
 
-    return Expanded(
-      child: Column(
+    final tabs = FluxMenuTabBar<Never>(
+      controller: _tabController,
+      items: [
+        for (final tab in NotificationPanelTab.values)
+          FluxMenuTabItem(
+            label: _label(tab),
+            badgeCount: tab.unreadCount(siteTypes, grouped),
+          ),
+      ],
+    );
+    final active = widget.sidebar
+        ? null
+        : ref.watch(notificationPanelTabProvider);
+    Widget pages(ScrollController? scroll, double topInset) =>
+        DirectionalTabBarView(
+          key: _pagesKey,
+          controller: _tabController,
+          children: [
+            for (final tab in NotificationPanelTab.values)
+              _PanelNotificationList(
+                tab: tab,
+                topInset: topInset,
+                // 只让当前分类接管面板。保活的其它视口独立保存滚动位置。
+                scroll: active == tab ? scroll : null,
+              ),
+          ],
+        );
+    if (widget.sidebar) {
+      return Column(
         children: [
-          // 常驻文字、选中显现图标，与资料页共用同一套栏目组件与动画
-          MenuTabBar<Never>(
-            controller: _tabController,
-            mode: MenuTabMode.label,
-            items: [
-              for (final tab in NotificationPanelTab.values)
-                MenuTabItem(
-                  label: _label(tab),
-                  icon: _icon(tab),
-                  badgeCount: tab.unreadCount(siteTypes, grouped),
-                ),
-            ],
-          ),
-          Expanded(
-            child: DirectionalTabBarView(
-              controller: _tabController,
-              children: [
-                for (final tab in NotificationPanelTab.values)
-                  _PanelNotificationList(tab: tab),
-              ],
-            ),
-          ),
+          tabs,
+          Expanded(child: pages(null, 0)),
         ],
+      );
+    }
+    // 通知只有展开档。活动列表回到顶部后继续下拉，整张面板跟手退出。
+    return _NotificationHeader(
+      builder: (title, actions) => FluxResizableSheet.scrollable(
+        title: title,
+        actions: actions,
+        initialSize: 1,
+        onClose: widget.onClose,
+        headerBottom: tabs,
+        scrollBody: (_, scroll, topInset) => pages(scroll, topInset),
       ),
     );
   }
@@ -784,7 +574,13 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
 
 /// 单个分类的通知列表，滑走后保留滚动位置
 class _PanelNotificationList extends ConsumerStatefulWidget {
-  const _PanelNotificationList({required this.tab});
+  const _PanelNotificationList({
+    required this.tab,
+    required this.topInset,
+    this.scroll,
+  });
+  final ScrollController? scroll;
+  final double topInset;
 
   final NotificationPanelTab tab;
 
@@ -807,64 +603,87 @@ class _PanelNotificationListState extends ConsumerState<_PanelNotificationList>
     final systemAvatarTemplate = ref
         .watch(systemUserAvatarTemplateProvider)
         .value;
-    return ref.watch(provider).when(
-      data: (notifications) {
-        final blockedUsernames = ref.watch(
-          preferencesProvider.select((p) => p.normalizedBlockedUsernames),
-        );
-        final visibleNotifications = notifications
-            .where(
-              (notification) => !BlockedUserFilter.isBlockedNotification(
-                notification,
-                blockedUsernames,
-              ),
-            )
-            .toList(growable: false);
-        if (visibleNotifications.isEmpty) {
-          return AppEmptyState(
-            icon: AppEmptyIcon(AppIcons.notification),
-            title: context.l10n.notification_empty,
+    final scroll = widget.scroll;
+    final topInset = widget.topInset;
+    Widget placeholder(Widget child) => scroll == null
+        ? Padding(
+            padding: EdgeInsets.only(top: topInset),
+            child: child,
+          )
+        : FluxSheetPlaceholder(
+            controller: scroll,
+            topInset: topInset,
+            child: child,
           );
-        }
-        return ListView.builder(
-          padding: EdgeInsets.only(
-            top: 4,
-            bottom: MediaQuery.viewPaddingOf(context).bottom + 8,
-          ),
-          itemCount: visibleNotifications.length,
-          itemBuilder: (context, index) {
-            final notification = visibleNotifications[index];
-            return NotificationItem(
-              notification: notification,
-              systemAvatarTemplate: systemAvatarTemplate,
-              showTopDivider: index > 0,
-              onTap: () {
-                // 先派发跳转再处理面板:跳转在本帧同步读取
-                // context/provider。siblings = 当前可见列表,大屏弹窗
-                // 内可上一条/下一条快速切换。
-                handleNotificationTap(
-                  context,
-                  ref,
-                  notification,
-                  siblings: visibleNotifications,
+    return ref
+        .watch(provider)
+        .when(
+          data: (notifications) {
+            final blockedUsernames = ref.watch(
+              preferencesProvider.select((p) => p.normalizedBlockedUsernames),
+            );
+            final visibleNotifications = notifications
+                .where(
+                  (notification) => !BlockedUserFilter.isBlockedNotification(
+                    notification,
+                    blockedUsernames,
+                  ),
+                )
+                .toList(growable: false);
+            if (visibleNotifications.isEmpty) {
+              return placeholder(
+                FluxEmptyState(
+                  icon: AppEmptyIcon(AppIcons.notification),
+                  title: context.l10n.notification_empty,
+                ),
+              );
+            }
+            return ListView.builder(
+              controller: scroll,
+              primary: false,
+              padding: EdgeInsets.only(
+                top: topInset + 4,
+                bottom: topInset == 0
+                    ? MediaQuery.viewPaddingOf(context).bottom + 8
+                    : 8,
+              ),
+              itemCount: visibleNotifications.length,
+              itemBuilder: (context, index) {
+                final notification = visibleNotifications[index];
+                return NotificationItem(
+                  notification: notification,
+                  systemAvatarTemplate: systemAvatarTemplate,
+                  showTopDivider: index > 0,
+                  onTap: () {
+                    // 先派发跳转再处理面板:跳转在本帧同步读取
+                    // context/provider。siblings = 当前可见列表,大屏弹窗
+                    // 内可上一条/下一条快速切换。
+                    handleNotificationTap(
+                      context,
+                      ref,
+                      notification,
+                      siblings: visibleNotifications,
+                    );
+                    // 大屏(弹窗落点,自带通知列表侧栏)关面板;窄屏推的
+                    // 是全屏详情路由,sheet 留在栈里垫底——返回即回到
+                    // 面板继续看下一条,不用重新拉开。
+                    if (MasterDetailLayout.canShowBothPanesFor(context)) {
+                      NotificationQuickPanel.dismiss();
+                    }
+                  },
                 );
-                // 大屏(弹窗落点,自带通知列表侧栏)关面板;窄屏推的
-                // 是全屏详情路由,sheet 留在栈里垫底——返回即回到
-                // 面板继续看下一条,不用重新拉开。
-                if (MasterDetailLayout.canShowBothPanesFor(context)) {
-                  NotificationQuickPanel.dismiss();
-                }
               },
             );
           },
+          loading: () =>
+              NotificationListSkeleton(controller: scroll, topInset: topInset),
+          error: (error, stack) => placeholder(
+            ErrorView(
+              error: error,
+              stackTrace: stack,
+              onRetry: () => ref.invalidate(provider),
+            ),
+          ),
         );
-      },
-      loading: () => const NotificationListSkeleton(),
-      error: (error, stack) => ErrorView(
-        error: error,
-        stackTrace: stack,
-        onRetry: () => ref.invalidate(provider),
-      ),
-    );
   }
 }

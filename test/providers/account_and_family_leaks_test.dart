@@ -4,9 +4,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/cdk_user_info.dart';
@@ -66,7 +69,6 @@ import 'package:fluxdo/widgets/layout/master_detail_pane_host.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/post_footer_section/post_footer_section.dart';
 import 'package:fluxdo/widgets/share/export_sheet.dart';
 import 'package:hive_ce/hive.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -1365,12 +1367,12 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
+          child: AppWindow(
             home: MasterDetailPaneHost(
               stackProvider: selectedHistoryPaneProvider,
               clearOnInit: false,
               emptyDetail: const SizedBox.shrink(),
-              master: const Scaffold(body: Text('历史列表')),
+              master: const FluxScaffold(body: Text('历史列表')),
             ),
           ),
         ),
@@ -3248,8 +3250,8 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
-                home: Scaffold(
+              child: AppWindow(
+                home: FluxScaffold(
                   body: PostFooterSection(
                     post: alicePost,
                     topicId: topicId,

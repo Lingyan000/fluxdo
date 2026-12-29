@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/task_controller.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
@@ -15,7 +15,7 @@ import '../../helpers/app_icon_finder.dart';
 
 void main() {
   for (final width in [320.0, 1000.0]) {
-    testWidgets('源码任务面板单层玻璃且无清扫图标 width=$width', (tester) async {
+    testWidgets('源码任务面板单层背景模糊且无清扫图标 width=$width', (tester) async {
       final controller = UploadTaskController();
       addTearDown(controller.dispose);
       final completer = Completer<UploadResult>();
@@ -28,7 +28,7 @@ void main() {
       );
       await pumpApp(
         tester,
-        Scaffold(
+        FluxScaffold(
           body: Align(
             alignment: Alignment.topCenter,
             child: SizedBox(
@@ -39,10 +39,10 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(GlassSurfaceFrame), findsOneWidget);
-      expect(find.byType(Card), findsNothing);
+      expect(find.byType(FluxBlurSurface), findsOneWidget);
+      expect(find.byType(FluxCard), findsNothing);
       expect(findAppIcon(AppIcons.clean), findsNothing);
-      final surface = find.byKey(const ValueKey('source-upload-glass'));
+      final surface = find.byKey(const ValueKey('source-upload-surface'));
       expect(tester.getSize(surface).width, lessThanOrEqualTo(520));
       expect(tester.takeException(), isNull);
       await tester.tap(findAppIcon(AppIcons.chevronUp));
@@ -66,7 +66,7 @@ void main() {
       final controller = TextEditingController();
       await pumpApp(
         tester,
-        Scaffold(
+        FluxScaffold(
           body: ComposerDesktopViewport(
             size: Size(width, 800),
             topInset: 0,

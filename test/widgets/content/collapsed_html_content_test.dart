@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
@@ -13,8 +15,8 @@ void main() {
     const intro = '国庆节的时候，我们上架了 iOS App 的首个可用版本，并发布了公告。';
     const continuation = '从可用到好用，收到了大家的反馈和建议后，我们逐步完善了手机、平板和桌面上的阅读体验。';
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      const AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             width: 740,
             child: CollapsedHtmlContent(
@@ -61,8 +63,8 @@ void main() {
   ]) {
     testWidgets(description, (tester) async {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: CollapsedHtmlContent(html: source)),
+        AppWindow(
+          home: FluxScaffold(body: CollapsedHtmlContent(html: source)),
         ),
       );
       final paragraph = tester.renderObject<RenderParagraph>(
@@ -74,7 +76,7 @@ void main() {
   }
 
   testWidgets('解析多 class、单引号、无 alt 的表情图片与 shortcode', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpWidget(const AppWindow(home: SizedBox()));
     final context = tester.element(find.byType(SizedBox).first);
     const source =
         '支持 '

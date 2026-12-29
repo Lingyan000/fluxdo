@@ -1,6 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,27 +19,28 @@ void main() {
         final key = GlobalKey<NavigatorState>();
         var taps = 0;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             navigatorKey: key,
-            theme: ThemeData(
-              pageTransitionsTheme: PageTransitionsTheme(
+            theme: FluxThemeData.standard(
+              extensions: [AppRouteTransitions(
                 builders: {
                   TargetPlatform.android: predictive
                       ? const PredictiveBackCupertinoPageTransitionsBuilder()
-                      : const CupertinoPageTransitionsBuilder(),
+                      : const AppPageTransitionsBuilder(),
                 },
-              ),
+              )],
             ),
-            home: Scaffold(
-              body: TextButton(
+            home: FluxScaffold(
+              body: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => taps++,
                 child: const Text('tap home'),
               ),
             ),
           ),
         );
-        final route = MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('detail')),
+        final route = InteractionPageRoute<void>(
+          builder: (_) => const FluxScaffold(body: Text('detail')),
         );
         key.currentState!.push(route);
         await tester.pumpAndSettle();
@@ -101,8 +102,8 @@ void main() {
 
         // 再次返回须正常认领，检测重复释放导致的计数下溢。
         key.currentState!.push(
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Text('next detail')),
+          InteractionPageRoute<void>(
+            builder: (_) => const FluxScaffold(body: Text('next detail')),
           ),
         );
         await tester.pumpAndSettle();
@@ -130,27 +131,29 @@ void main() {
         var homeTaps = 0;
         var detailTaps = 0;
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             navigatorKey: key,
-            theme: ThemeData(
-              pageTransitionsTheme: const PageTransitionsTheme(
+            theme: FluxThemeData.standard(
+              extensions: [const AppRouteTransitions(
                 builders: {
                   TargetPlatform.android:
                       PredictiveBackCupertinoPageTransitionsBuilder(),
                 },
-              ),
+              )],
             ),
-            home: Scaffold(
-              body: TextButton(
+            home: FluxScaffold(
+              body: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => homeTaps++,
                 child: const Text('tap home'),
               ),
             ),
           ),
         );
-        final route = MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-            body: TextButton(
+        final route = InteractionPageRoute<void>(
+          builder: (_) => FluxScaffold(
+            body: FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => detailTaps++,
               child: const Text('tap detail'),
             ),

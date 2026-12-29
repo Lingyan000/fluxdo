@@ -9,7 +9,6 @@
     "texture": "grain",
     "navIndicator": "bar",
     "dataColors": "muted",
-    "glass": "frosted",
     "shadows": false
   },
   "supportsPureBlack": false,

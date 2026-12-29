@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/svg_image_cache.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 const _small = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">

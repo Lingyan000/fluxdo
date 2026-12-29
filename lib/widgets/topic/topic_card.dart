@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart' show SegmentedCardItem;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -39,18 +39,62 @@ Widget _withDesktopTertiaryTap(Widget child, VoidCallback? onMiddleClick) {
   return GestureDetector(onTertiaryTapUp: (_) => onMiddleClick(), child: child);
 }
 
-Widget _clipCardIfNeeded({
+/// 自绘正文与带摘要、图片的组件正文共享背景、裁切与交互，保持切换时边界一致。
+Widget buildTopicCardFrame(
+  BuildContext context, {
+  required TopicCardAppearance appearance,
+  required bool selected,
+  required bool hasBand,
   required Widget child,
-  required BorderRadius borderRadius,
-  required bool shouldClip,
+  Color? highlightColor,
+  VoidCallback? onTap,
+  VoidCallback? onLongPress,
+  VoidCallback? onMiddleClick,
+  VoidCallback? onPreviewIntent,
 }) {
-  if (!shouldClip) return child;
-  return ClipRSuperellipse(borderRadius: borderRadius, child: child);
+  final theme = FluxTheme.of(context);
+  final surfaces = context.themeStyle.surfaces;
+  final radius = context.shapes.borderRadius(appearance.radius);
+  Widget card = DecoratedBox(
+    decoration: ShapeDecoration(
+      color: selected
+          ? theme.colorScheme.primaryContainer.withValues(alpha: .4)
+          : highlightColor ?? appearance.background(context),
+      shape: topicCardBorder(
+        theme,
+        radius,
+        selected: selected,
+        outlined: surfaces.hasOutline,
+      ),
+    ),
+    child: TopicCardInteractiveSurface(
+      borderRadius: radius,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      onMiddleClick: onMiddleClick,
+      onPreviewIntent: onPreviewIntent,
+      child: child,
+    ),
+  );
+  if (hasBand) {
+    card = ClipRSuperellipse(borderRadius: radius, child: card);
+  }
+  card = Padding(
+    padding: EdgeInsets.only(bottom: appearance.gap),
+    child: card,
+  );
+  if (surfaces == SurfaceStyle.flat) {
+    card = CustomPaint(
+      foregroundPainter: TopicDividerPainter(theme.colorScheme.outlineVariant),
+      child: card,
+    );
+  }
+  return card;
 }
 
 /// 普通和自绘卡片共用选中描边。釉面和套印沿用主题边缘，圆角由列表决定。
 RoundedSuperellipseBorder topicCardBorder(
-  ThemeData theme,
+  FluxThemeData theme,
   BorderRadius radius, {
   required bool selected,
   bool outlined = false,
@@ -107,12 +151,11 @@ class TopicCardInteractiveSurface extends StatelessWidget {
       );
     }
 
-    return Material(
-      type: MaterialType.transparency,
+    return FluxSurface(
+      kind: FluxSurfaceKind.clear,
       child: _withDesktopTertiaryTap(
-        InkWell(
-          customBorder: RoundedSuperellipseBorder(borderRadius: borderRadius),
-          splashFactory: InkSplash.splashFactory,
+        FluxPressable(
+          shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
           onTap: onTap,
           onLongPress: onLongPress,
           onSecondaryTap: onLongPress,
@@ -198,7 +241,7 @@ class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface> {
 
   @override
   Widget build(BuildContext context) {
-    final overlayColor = Theme.of(context).colorScheme.onSurface
+    final overlayColor = FluxTheme.of(context).colorScheme.onSurface
         .withValues(alpha: 0.06);
     return Semantics(
       onTap: widget.onTap == null ? null : _handleTap,
@@ -234,7 +277,7 @@ class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface> {
               : (_) => _setPressed(false),
           child: DecoratedBox(
             decoration: ShapeDecoration(
-              color: _pressed ? overlayColor : Colors.transparent,
+              color: _pressed ? overlayColor : FluxSwatches.transparent,
               shape: RoundedSuperellipseBorder(
                 borderRadius: widget.borderRadius,
               ),
@@ -310,7 +353,7 @@ class TopicCard extends ConsumerWidget {
     // 帧内构建归因:pop 回列表页 / 列表滚动的 build 大帧此前全是
     // "无构建记录"盲区,补上话题卡片(监控关闭零开销)
     FrameJankMonitor.noteBuild('card#${topic.id}');
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 新内容信号(蓝点/未读数/时间高亮):新话题或有未读回复
     final isUnread = topic.unseen || topic.unread > 0;
     // 全部读完：进入过话题且没有未读帖子
@@ -354,84 +397,56 @@ class TopicCard extends ConsumerWidget {
       color: titleColor,
     );
 
-    // Card 壳换轻装(视觉逐项等价):cardTheme elevation=0 无阴影无 tint,
-    // 而 Card→Material 每卡挂一套 AnimatedPhysicalModel 隐式动画基建
-    // (AnimationController/Ticker/PhysicalShape),对列表滚动物化是纯税
-    // (生产 PROF 点名)。DecoratedBox 复刻色/圆角/选中描边,ClipRSuperellipse
-    // 复刻 antiAlias 裁剪,Material(transparency) 只做 InkWell 的 ink 载体。
-    final cardRadius = context.shapes.borderRadius(10);
-    // PerfSpanBox:整卡子树的 layout/paint 账单(lay:card#N / pnt:card#N),
-    // 与 noteBuild 在场名单互补(监控关闭零开销,纯代理盒无视觉影响)
-    final card = PerfSpanBox(
+    final appearance = TopicCardAppearance.of(
+      theme,
+      messageStyle: messageStyle,
+    );
+    return PerfSpanBox(
       label: 'card#${topic.id}',
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: _clipCardIfNeeded(
-          borderRadius: cardRadius,
-          shouldClip: topWidget != null,
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: isSelected
-                  ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
-                  : (highlightColor ??
-                        PageBackgroundScope.contentColor(
-                          context,
-                          theme.cardTheme.color ?? Colors.transparent,
-                        )),
-              shape: topicCardBorder(theme, cardRadius, selected: isSelected),
-            ),
-            child: TopicCardInteractiveSurface(
-              borderRadius: cardRadius,
-              onTap: onTap,
-              onLongPress: onLongPress,
-              onPreviewIntent: onPreviewIntent,
-              onMiddleClick: onMiddleClick,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // 顶部附属区域（如书签元信息色带）
-                  if (topWidget != null) ...[topWidget!],
-                  Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: topicVerticalPadding(editorial),
-                    ),
-                    child: messageStyle
-                        ? _buildMessageBody(
-                            context,
-                            isUnread: isUnread,
-                            isFullyRead: isFullyRead,
-                            metaColor: metaColor,
-                            unreadIndicator: unreadIndicator,
-                          )
-                        : _buildNormalBody(
-                            context,
-                            style: style,
-                            titleStyle: titleStyle,
-                            titleColor: titleColor,
-                            metaColor: metaColor,
-                            isUnread: isUnread,
-                            isFullyRead: isFullyRead,
-                            unreadIndicator: unreadIndicator,
-                            category: category,
-                          ),
-                  ),
-                ],
+      child: buildTopicCardFrame(
+        context,
+        appearance: appearance,
+        selected: isSelected,
+        hasBand: topWidget != null,
+        highlightColor: highlightColor,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        onPreviewIntent: onPreviewIntent,
+        onMiddleClick: onMiddleClick,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 顶部附属区域（如书签元信息色带）
+            if (topWidget != null) ...[topWidget!],
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: appearance.verticalPadding,
               ),
+              child: messageStyle
+                  ? _buildMessageBody(
+                      context,
+                      isUnread: isUnread,
+                      isFullyRead: isFullyRead,
+                      metaColor: metaColor,
+                      unreadIndicator: unreadIndicator,
+                    )
+                  : _buildNormalBody(
+                      context,
+                      style: style,
+                      titleStyle: titleStyle,
+                      titleColor: titleColor,
+                      metaColor: metaColor,
+                      isUnread: isUnread,
+                      isFullyRead: isFullyRead,
+                      unreadIndicator: unreadIndicator,
+                      category: category,
+                    ),
             ),
-          ),
+          ],
         ),
       ),
     );
-    if (editorial && context.themeStyle.surfaces == SurfaceStyle.flat) {
-      return CustomPaint(
-        foregroundPainter: TopicDividerPainter(
-          theme.colorScheme.outlineVariant,
-        ),
-        child: card,
-      );
-    }
-    return card;
   }
 
   Widget _fadeWhenRead(
@@ -568,7 +583,7 @@ class TopicCard extends ConsumerWidget {
     required bool isFullyRead,
     required double availableWidth,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // stats 的已读退灰走色值预乘(见 _buildStat.dim),不再外包 Opacity 层
     final stats = _buildStatsCluster(
       context,
@@ -675,13 +690,13 @@ class TopicCard extends ConsumerWidget {
   }
 
   Widget _buildAvatarFallback(BuildContext context, double radius) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final fallbackName = topic.posters.isNotEmpty
         ? topic.posters.first.user?.username
         : topic.lastPosterUsername;
     // fallback：用用户名首字母
     if (fallbackName != null && fallbackName.isNotEmpty) {
-      return CircleAvatar(
+      return FluxAvatar(
         radius: radius,
         backgroundColor: theme.colorScheme.secondaryContainer,
         child: Text(
@@ -742,7 +757,7 @@ class TopicCard extends ConsumerWidget {
     Color titleColor, {
     required bool isFullyRead,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return [
       if (topic.closed)
         iconGlyphSpan(
@@ -781,7 +796,7 @@ class TopicCard extends ConsumerWidget {
     required Color metaColor,
     required Widget? unreadIndicator,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 发件人:卡片里最大最粗的元素(Gmail 发件人行定位)
     final senderStyle = theme.textTheme.bodyMedium?.copyWith(
       fontSize: 15,
@@ -866,7 +881,7 @@ class TopicCard extends ConsumerWidget {
     Color metaColor, {
     required bool isFullyRead,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 优先昵称(linux.do 用户多设中文昵称,辨识度更高),空则回退 username
     final name = topic.posters.isNotEmpty
         ? topic.posters.first.user?.displayName
@@ -906,7 +921,7 @@ class TopicCard extends ConsumerWidget {
 
   /// 右上角未读槽位：数字徽章（unread）→ 蓝点（unseen）→ null（不占位）
   Widget? _buildUnreadIndicator(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final detail = context.themeStyle.detail;
     if (topic.unread > 0) {
       return TopicUnreadCount(topic.unread);
@@ -954,7 +969,7 @@ class TopicCard extends ConsumerWidget {
     required TopicCardStyle style,
     bool dim = false,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showLikes =
         style.showLikes && availableWidth >= 300 && topic.likeCount > 0;
     final showViews =
@@ -998,7 +1013,7 @@ class TopicCard extends ConsumerWidget {
   }
 
   /// 回复数热度颜色
-  Color? _replyHeatColor(Topic topic, ThemeData theme) {
+  Color? _replyHeatColor(Topic topic, FluxThemeData theme) {
     final ratio = _heatRatio(topic);
     if (ratio > 2.0) return const Color(0xFFFE7A15); // 高热度-橙色
     if (ratio > 1.0) return const Color(0xFFCF7721); // 中热度-暗橙色
@@ -1014,7 +1029,7 @@ class TopicCard extends ConsumerWidget {
     bool bold = false,
     bool dim = false,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 默认灰度调柔,让热度色计数在对比中突出
     var effectiveColor =
         color ?? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.75);
@@ -1057,7 +1072,7 @@ class TopicUnreadCount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final dial = context.themeStyle.detail == DetailStyle.dial;
     final overprint = context.themeStyle.detail == DetailStyle.overprint;
     final tonal = compact && !overprint;
@@ -1130,7 +1145,7 @@ class CompactTopicCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     FrameJankMonitor.noteBuild('card#${topic.id}');
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isUnread = topic.unseen || topic.unread > 0;
 
     // 获取分类信息
@@ -1156,7 +1171,7 @@ class CompactTopicCard extends ConsumerWidget {
     final group = this.group;
     final grouped = group != null;
     final cardRadius = group != null
-        ? SegmentedCardItem.borderRadiusOf(
+        ? FluxListItem.borderRadiusOf(
             context,
             index: group.index,
             count: group.count,
@@ -1330,7 +1345,7 @@ class CompactTopicCard extends ConsumerWidget {
               ? PinnedTopicsGroup.trailingGap
               : 0,
         ),
-        child: SegmentedCardItem(
+        child: FluxListItem(
           index: group.index,
           count: group.count,
           outerRadius: PinnedTopicsGroup.outerRadius,
@@ -1340,7 +1355,7 @@ class CompactTopicCard extends ConsumerWidget {
               ? selectedColor
               : highlightColor ??
                     (PageBackgroundScope.isContentTransparent(context)
-                        ? Colors.transparent
+                        ? FluxSwatches.transparent
                         : null),
           side: isSelected ? selectedSide : BorderSide.none,
           child: surface,
@@ -1377,7 +1392,7 @@ class CompactTopicCard extends ConsumerWidget {
       return FaIcon(
         icon,
         size: 12,
-        color: ColorUtils.category(category.color, Theme.of(context)),
+        color: ColorUtils.category(category.color, FluxTheme.of(context)),
       );
     }
     if (logoUrl != null && logoUrl.isNotEmpty) {
@@ -1398,7 +1413,7 @@ class CompactTopicCard extends ConsumerWidget {
       width: 6,
       height: 6,
       decoration: BoxDecoration(
-        color: ColorUtils.category(category.color, Theme.of(context)),
+        color: ColorUtils.category(category.color, FluxTheme.of(context)),
         shape: BoxShape.circle,
       ),
     );

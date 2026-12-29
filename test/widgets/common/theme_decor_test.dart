@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,8 +13,6 @@ import 'package:fluxdo/theme/scene/theme_scene.dart';
 import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:fluxdo/widgets/desktop_refresh_indicator.dart';
 import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 const _frame = ValueKey('frame');
 
@@ -24,9 +24,9 @@ Widget _host(
   bool disable = false,
   bool visible = true,
   Brightness brightness = Brightness.light,
-}) => MaterialApp(
+}) => AppWindow(
   themeAnimationDuration: Duration.zero,
-  theme: ThemeData(brightness: brightness),
+  theme: FluxThemeData.standard(brightness: brightness),
   home: MediaQuery(
     data: MediaQueryData(reduceMotion: reduce, disableAnimations: disable),
     child: TickerMode(
@@ -62,8 +62,8 @@ void main() {
     const group = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        LoadingSpinner(size: 16),
-        M3eRefreshProgress(progress: .6, refreshing: false, size: 38),
+        FluxSpinner(size: 16),
+        AppRefreshProgress(progress: .6, refreshing: false, size: 38),
         AppEmptyIcon(Symbols.notifications_rounded),
       ],
     );
@@ -140,22 +140,23 @@ void main() {
                 message: '详情',
               ),
             ),
-            const AppEmptyState(
+            const FluxEmptyState(
               icon: AppEmptyIcon(Symbols.bookmarks_rounded),
               title: '暂无书签',
               animate: false,
             ),
-            AppEmptyState(
+            FluxEmptyState(
               icon: const Icon(Symbols.lock_rounded),
               title: '受限',
               message: '需要权限',
-              action: TextButton(
+              action: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => retried = true,
                 child: const Text('重试'),
               ),
               animate: false,
             ),
-            const AppEmptyState(
+            const FluxEmptyState(
               icon: SizedBox.square(dimension: 24),
               title: '自定义',
               animate: false,
@@ -180,9 +181,9 @@ void main() {
   });
 
   testWidgets('加载圆弧实际换帧，减少动态效果、禁用动画和隐藏时停止计时', (tester) async {
-    const spinner = LoadingSpinner();
+    const spinner = FluxSpinner();
     await tester.pumpWidget(_host(spinner));
-    expect(tester.getSize(find.byType(LoadingSpinner)), const Size.square(48));
+    expect(tester.getSize(find.byType(FluxSpinner)), const Size.square(48));
     expect(tester.binding.transientCallbackCount, 1);
     final before = await _pixels(tester);
     await tester.pump(const Duration(milliseconds: 255));
@@ -209,7 +210,7 @@ void main() {
     var calls = 0;
     await tester.pumpWidget(
       _host(
-        Scaffold(
+        FluxScaffold(
           body: DesktopRefreshIndicator(
             edgeOffset: 64,
             onRefresh: () {
@@ -238,7 +239,7 @@ void main() {
     final state = tester.state(ring);
     void check(Matcher progress) {
       expect(tester.state(ring), same(state));
-      expect(find.byType(LoadingSpinner), findsNothing);
+      expect(find.byType(FluxSpinner), findsNothing);
       final indicator = tester.widget<ThemeLoadingIndicator>(ring);
       expect(indicator.scene, ThemeScene.dragonboat);
       expect(indicator.pullProgress, progress);
@@ -270,7 +271,7 @@ void main() {
     Future<Uint8List> draw(double? progress) async {
       await tester.pumpWidget(
         _host(
-          M3eRefreshProgress(
+          AppRefreshProgress(
             progress: progress ?? 1,
             refreshing: progress == null,
             size: 38,
@@ -302,7 +303,7 @@ void main() {
       Future<Uint8List> draw(double? progress) async {
         await tester.pumpWidget(
           _host(
-            M3eRefreshProgress(
+            AppRefreshProgress(
               size: 38,
               progress: progress ?? 1,
               refreshing: progress == null,
@@ -331,14 +332,14 @@ void main() {
 
       // 即使场景、尺寸和不定进度都相同，行内加载也不使用刷新图案。
       await tester.pumpWidget(
-        _host(const LoadingSpinner(size: 38), scene: scene),
+        _host(const FluxSpinner(size: 38), scene: scene),
       );
       expect(listEquals(full, await _pixels(tester)), isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('${scene.name} 刷新在减少动态、停用动画或隐藏时静止', (tester) async {
-      const refresh = M3eRefreshProgress(progress: 1, refreshing: true);
+      const refresh = AppRefreshProgress(progress: 1, refreshing: true);
       for (final host in [
         _host(refresh, scene: scene, reduce: true),
         _host(refresh, scene: scene, disable: true),
@@ -361,7 +362,7 @@ void main() {
       }
       await tester.pumpWidget(_host(refresh, scene: null));
       expect(find.byType(ThemeLoadingIndicator), findsNothing);
-      expect(find.byType(LoadingSpinner), findsOneWidget);
+      expect(find.byType(FluxSpinner), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -371,10 +372,10 @@ void main() {
     Widget group(bool refreshing) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const LoadingSpinner.standard(),
-        const LoadingSpinner(size: 16, color: color),
-        const LoadingSpinner(size: 18, progress: .7),
-        M3eRefreshProgress(
+        const FluxSpinner.standard(),
+        const FluxSpinner(size: 16, color: color),
+        const FluxSpinner(size: 18, progress: .7),
+        AppRefreshProgress(
           progress: .5,
           refreshing: refreshing,
           size: 38,
@@ -408,22 +409,22 @@ void main() {
     await tester.pumpWidget(_host(group(false), scene: null));
     expect(find.byType(ThemeLoadingIndicator), findsNothing);
     expect(find.byKey(const ValueKey('refresh-pull-progress')), findsOneWidget);
-    final pull = tester.widget<LoadingSpinner>(
+    final pull = tester.widget<FluxSpinner>(
       find.byKey(const ValueKey('refresh-pull-progress')),
     );
     expect(pull.progress, .5);
     expect(pull.size, 38);
     expect(pull.color, color);
-    await tester.pumpWidget(_host(const LoadingSpinner(progress: .8)));
+    await tester.pumpWidget(_host(const FluxSpinner(progress: .8)));
     await tester.pumpAndSettle();
     expect(find.byType(ThemeLoadingIndicator), findsNothing);
     expect(
-      tester.widget<LoadingSpinner>(find.byType(LoadingSpinner)).progress,
+      tester.widget<FluxSpinner>(find.byType(FluxSpinner)).progress,
       .8,
     );
-    await tester.pumpWidget(_host(const LoadingSpinner(), scene: null));
+    await tester.pumpWidget(_host(const FluxSpinner(), scene: null));
     expect(find.byType(ThemeLoadingIndicator), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(FluxCircularProgress), findsNothing);
     expect(tester.hasRunningAnimations, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });

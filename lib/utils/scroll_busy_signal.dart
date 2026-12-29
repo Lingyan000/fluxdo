@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 /// 全局滚动繁忙信号:近期是否有列表在滚动。
 ///
 /// 由 app 根部的 NotificationListener 喂入(见 main.dart 的
-/// MaterialApp.builder),后台维护类任务动手前查询让路 —— 典型是
+/// AppWindow.builder),后台维护类任务动手前查询让路 —— 典型是
 /// cf_clearance 的 WebView cookie 兜底轮询:一趟平台主线程 IPC,与
 /// vsync 分发/触摸事件同线程,滚动中执行会直接顶出掉帧(诊断时间轴
 /// "[STALL] 平台主线程阻塞"的来源之一)。周期任务跳过本轮即可,

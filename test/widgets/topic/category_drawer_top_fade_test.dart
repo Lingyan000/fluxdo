@@ -1,22 +1,25 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/tag_search_result.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
+import 'package:fluxdo/providers/pinned_categories_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/common/top_fade_scrim.dart';
 import 'package:fluxdo/widgets/topic/category_drawer.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/input_field_shell.dart';
@@ -62,7 +65,7 @@ void main() {
     ),
   ];
 
-  Future<void> pumpDrawer(WidgetTester tester, {ThemeData? theme}) async {
+  Future<void> pumpDrawer(WidgetTester tester, {FluxThemeData? theme}) async {
     await tester.binding.setSurfaceSize(const Size(390, 700));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
@@ -77,7 +80,7 @@ void main() {
           currentUserProvider.overrideWith(_SignedOutUser.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             theme: theme,
             home: MediaQuery(
@@ -85,7 +88,7 @@ void main() {
                 size: Size(390, 700),
                 padding: EdgeInsets.only(top: 44, bottom: 20),
               ),
-              child: Scaffold(
+              child: FluxScaffold(
                 body: CategoryDrawer(
                   onPinnedSelected: (_) {},
                   onRequestClose: () {},
@@ -110,6 +113,42 @@ void main() {
   TopFadeScrim findScrim(WidgetTester tester) {
     return tester.widget<TopFadeScrim>(find.byType(TopFadeScrim));
   }
+
+  testWidgets('分类有编辑入口时，加载标签、显示搜索框与切回分类都复用同一分段轨道', (tester) async {
+    await pumpDrawer(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CategoryDrawer)),
+      listen: false,
+    );
+    container.read(pinnedCategoriesProvider.notifier).add(1);
+    await tester.pumpAndSettle();
+
+    final editButton = find.byWidgetPredicate(
+      (widget) =>
+          widget is FluxIconButton && widget.label == S.current.common_edit,
+    );
+    final control = find.byType(FluxSegmentedControl<bool>);
+    final element = tester.element(control);
+    final bounds = tester.getRect(control);
+    void expectSameTrack() {
+      expect(tester.element(control), same(element));
+      expect(tester.getRect(control), bounds);
+    }
+
+    expect(editButton, findsOneWidget);
+    await tester.tap(find.text(S.current.tag_tabTags));
+    await tester.pump();
+    expectSameTrack();
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxTextField), findsOneWidget);
+    expect(editButton, findsNothing);
+    expectSameTrack();
+
+    await tester.tap(find.text(S.current.category_categories));
+    await tester.pumpAndSettle();
+    expect(editButton, findsOneWidget);
+    expectSameTrack();
+  });
 
   testWidgets('分类页签静止时遮罩透明，滚动后淡入且滚回顶部归零', (tester) async {
     await pumpDrawer(tester);
@@ -159,10 +198,10 @@ void main() {
     expect(findScrimOpacity(tester).opacity, 1.0);
   });
 
-  final searchCapsule = find.ancestor(
-    of: find.byType(TextField),
+  final searchCapsule = find.descendant(
+    of: find.byType(FluxInputShell),
     matching: find.byWidgetPredicate(
-      (widget) => widget is Material && widget.clipBehavior == Clip.antiAlias,
+      (widget) => widget is FluxSurface && widget.clipBehavior == Clip.antiAlias,
     ),
   );
 
@@ -170,10 +209,10 @@ void main() {
     testWidgets('$inputs 标签搜索胶囊跟随输入框主题', (tester) async {
       const seed = Color(0xFFB9532F);
       final theme = buildAppTheme(
-        ColorScheme.fromSeed(seedColor: seed),
+        buildSeedPalette(seedColor: seed),
         AppColors.material(Brightness.light),
         UiShapes.standard,
-        const ThemeState(mode: ThemeMode.light, seedColor: seed),
+        const ThemeState(mode: FluxThemeMode.light, seedColor: seed),
         fullscreenSwipeBack: false,
         pageBackground: false,
         style: ThemeRegistry.minimal.style.copyWith(inputs: inputs),
@@ -182,13 +221,13 @@ void main() {
       await tester.tap(find.text(S.current.tag_tabTags));
       await tester.pumpAndSettle();
 
-      final field = find.byType(TextField);
-      Material capsule() => tester.widget<Material>(searchCapsule);
+      final field = find.byType(FluxTextField);
+      FluxSurface capsule() => tester.widget<FluxSurface>(searchCapsule);
       final inputTheme = theme.inputDecorationTheme;
       final outline = RoundedSuperellipseBorder(
         borderRadius: UiShapes.standard.borderRadius(20),
       );
-      void expectStroke(InputBorder? themeBorder) {
+      void expectStroke(FluxInputBorder? themeBorder) {
         expectInputShellStroke(
           stroke: capsule().shape!,
           outline: outline,
@@ -201,7 +240,7 @@ void main() {
       if (inputs == InputStyle.filled) {
         expect(enabledShape, isA<RoundedSuperellipseBorder>());
         final side = (enabledShape! as RoundedSuperellipseBorder).side;
-        expect(side.color.a, 0);
+        expect(side.style, BorderStyle.none);
       } else {
         expectStroke(inputTheme.enabledBorder);
         await tester.drag(find.byType(ListView).first, const Offset(0, -180));
@@ -213,29 +252,25 @@ void main() {
 
       final decorator = find.descendant(
         of: field,
-        matching: find.byType(InputDecorator),
+        matching: find.byType(FluxInputDecorator),
       );
       expect(
-        tester.widget<InputDecorator>(decorator).decoration.enabledBorder,
-        InputBorder.none,
+        tester.widget<FluxInputDecorator>(decorator).decoration.enabledBorder,
+        FluxInputBorder.none,
       );
 
       await tester.tap(field);
       await tester.pumpAndSettle();
-      final focused = tester.widget<InputDecorator>(decorator);
+      final focused = tester.widget<FluxInputDecorator>(decorator);
       expect(focused.isFocused, isTrue);
-      expect(focused.decoration.focusedBorder, InputBorder.none);
-      if (inputs == InputStyle.filled) {
-        expect(capsule().shape, enabledShape);
-      } else {
-        expectStroke(inputTheme.focusedBorder);
-      }
+      expect(focused.decoration.focusedBorder, FluxInputBorder.none);
+      expectStroke(inputTheme.focusedBorder);
 
       await tester.enterText(field, 'beta');
       await tester.pumpAndSettle();
       expect(find.text('beta-1'), findsOneWidget);
       expect(find.text('alpha-1'), findsNothing);
-      expect(tester.widget<InputDecorator>(decorator).isFocused, isTrue);
+      expect(tester.widget<FluxInputDecorator>(decorator).isFocused, isTrue);
 
       FocusManager.instance.primaryFocus!.unfocus();
       await tester.pumpAndSettle();
@@ -248,9 +283,9 @@ void main() {
     await tester.tap(find.text(S.current.tag_tabTags));
     await tester.pumpAndSettle();
 
-    expect(tester.widget<Material>(searchCapsule).elevation, 0);
+    expect(tester.widget<FluxSurface>(searchCapsule).elevation, 0);
     await tester.drag(find.byType(ListView).first, const Offset(0, -180));
     await tester.pumpAndSettle();
-    expect(tester.widget<Material>(searchCapsule).elevation, greaterThan(0));
+    expect(tester.widget<FluxSurface>(searchCapsule).elevation, greaterThan(0));
   });
 }

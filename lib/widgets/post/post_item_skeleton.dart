@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import '../common/skeleton.dart';
 
 /// 帖子骨架屏
@@ -8,7 +8,7 @@ class PostItemSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -79,7 +79,7 @@ class TopicDetailHeaderSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -145,7 +145,7 @@ class PostListSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
-    final appBarHeight = kToolbarHeight + MediaQuery.of(context).padding.top;
+    final appBarHeight = FluxPageBar.standardHeight + MediaQuery.of(context).padding.top;
     var availableHeight = screenHeight - appBarHeight;
 
     if (withHeader) {

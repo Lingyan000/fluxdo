@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../theme/theme_style.dart';
 
 /// 普通卡与自绘卡共用标题字形、行高和留白，字号始终沿用用户设置。
 TextStyle topicHeadline(
-  ThemeData theme, {
+  FluxThemeData theme, {
   required bool editorial,
   required bool read,
   required double fontSize,
@@ -25,10 +26,56 @@ TextStyle topicHeadline(
   );
 }
 
-double topicVerticalPadding(bool editorial) => editorial ? 15 : 10;
+double topicVerticalPadding(bool editorial, {bool standalone = true}) =>
+    editorial ? 15 : (standalone ? 12 : 10);
+
+/// 普通卡、预排版、骨架和长按预览共用同一份卡身尺寸。圆角在绘制时按主题换算。
+@immutable
+class TopicCardAppearance {
+  const TopicCardAppearance._({
+    required this.radius,
+    required this.gap,
+    required this.verticalPadding,
+    required this.color,
+  });
+
+  factory TopicCardAppearance.of(
+    FluxThemeData theme, {
+    bool messageStyle = false,
+  }) {
+    final style = theme.extension<ThemeStyle>() ?? ThemeStyle.material;
+    final standalone = !messageStyle && style.surfaces != SurfaceStyle.flat;
+    final base = theme.cardTheme.color ?? theme.colorScheme.surface;
+    // 深色填充卡稍微靠近页面底色，描边、浮起和通铺背景沿用各自的材质。
+    final soften =
+        !messageStyle &&
+        style.surfaces == SurfaceStyle.filled &&
+        theme.brightness == Brightness.dark;
+    return TopicCardAppearance._(
+      radius: standalone ? 18 : 10,
+      gap: standalone ? 6 : 8,
+      verticalPadding: topicVerticalPadding(
+        !messageStyle && style.detail == DetailStyle.editorial,
+        standalone: standalone,
+      ),
+      color: soften ? Color.lerp(theme.colors.page, base, .82)! : base,
+    );
+  }
+
+  final double radius;
+  final double gap;
+  final double verticalPadding;
+  final Color color;
+
+  Color background(BuildContext context) =>
+      PageBackgroundScope.contentColor(context, color);
+}
 
 /// 书签提醒过期时仍以错误色提示，优先于主题装饰。
-(Color, Color) bookmarkBandColors(ThemeData theme, {required bool expired}) {
+(Color, Color) bookmarkBandColors(
+  FluxThemeData theme, {
+  required bool expired,
+}) {
   final scheme = theme.colorScheme;
   if (expired) {
     return (scheme.errorContainer.withValues(alpha: .5), scheme.error);

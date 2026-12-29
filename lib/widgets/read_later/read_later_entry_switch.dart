@@ -3,8 +3,9 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/preferences_provider.dart';
@@ -77,13 +78,13 @@ class _ReadLaterEntryControlsState
     final l10n = context.l10n;
     return MouseRegion(
       onEnter: (_) => _hide(),
-      child: Tooltip(
+      child: FluxTooltip(
         message: inFeed
             ? l10n.readLater_switchToBubble
             : l10n.readLater_switchToFeed,
         preferBelow: false,
         onTriggered: _hide,
-        child: IconButton(
+        child: FluxIconButton(
           onPressed: () {
             ref.read(preferencesProvider.notifier).setReadLaterInFeed(!inFeed);
             setState(() {
@@ -108,7 +109,7 @@ class _ReadLaterEntryControlsState
       preferencesProvider.select((p) => p.readLaterInFeed),
     );
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final intro = l10n.readLater_entryHint;
     final feed = l10n.readLater_entryChanged(l10n.readLater_homeFeed);
     final bubble = l10n.readLater_entryChanged(l10n.readLater_floatingButton);
@@ -124,7 +125,7 @@ class _ReadLaterEntryControlsState
         ? Duration.zero
         : const Duration(milliseconds: 150);
     final notice = _visible
-        ? Material(
+        ? FluxSurface(
             color: theme.colorScheme.inverseSurface,
             borderRadius: context.shapes.borderRadius(12),
             child: Padding(

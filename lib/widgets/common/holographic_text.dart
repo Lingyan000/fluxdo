@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 全息渐变动画文字（模拟 CSS holographic 效果）
 class HolographicText extends StatefulWidget {
@@ -50,7 +51,7 @@ class _HolographicTextState extends State<HolographicText>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
     final colors = isDark ? _darkColors : _lightColors;
 
     // RepaintBoundary 隔离 60fps 的 ShaderMask 重建,

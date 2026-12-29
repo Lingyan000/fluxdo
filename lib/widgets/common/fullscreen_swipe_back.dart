@@ -30,8 +30,9 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
-import 'package:common_ui/common_ui.dart'
-    show DirectionalHorizontalDragGestureRecognizer, PredictiveBackCoordinator;
+import 'package:common_ui/common_ui.dart' show PredictiveBackCoordinator;
+import 'package:flux_ui/flux_ui.dart'
+    show DirectionalHorizontalDragGestureRecognizer;
 
 const double _kMinFlingVelocity = 1.0; // Screen widths per second.
 

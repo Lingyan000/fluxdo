@@ -1,5 +1,8 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/nested_topic.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -8,13 +11,13 @@ import 'package:fluxdo/pages/topic_reader_page/topic_reader_page.dart';
 import 'package:fluxdo/providers/nested_topic_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/widgets/nested/nested_post_card.dart';
 import 'package:fluxdo/widgets/post/post_item/render_parse_cache.dart';
 import 'package:fluxdo/widgets/post/small_action_item.dart' show PostTypes;
 import 'package:fluxdo/widgets/topic/topic_card_layout.dart';
 import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Post _makePost({
@@ -114,7 +117,7 @@ void main() {
 
     var showActivities = false;
     var tick = 0;
-    var seed = Colors.blue;
+    var seed = FluxSwatches.blue;
     late StateSetter setHostState;
     late BuildContext capturedContext;
 
@@ -123,14 +126,13 @@ void main() {
         builder: (context, setState) {
           setHostState = setState;
           return TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: seed)),
+              theme: FluxThemeData.standard(colorScheme: buildSeedPalette(seedColor: seed)),
               themeAnimationDuration: Duration.zero,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: Builder(
                   builder: (ctx) {
                     capturedContext = ctx;
@@ -168,7 +170,7 @@ void main() {
       identity: 'topic-${topic.id}',
       topic: topic,
       width: 360,
-      theme: Theme.of(capturedContext),
+      theme: FluxTheme.of(capturedContext),
       category: null,
       emojiUrlOf: (_) => '',
     );
@@ -191,7 +193,7 @@ void main() {
       identity: 'topic-${topic.id}',
       topic: topic,
       width: 360,
-      theme: Theme.of(capturedContext),
+      theme: FluxTheme.of(capturedContext),
       category: null,
       emojiUrlOf: (_) => '',
     );
@@ -209,7 +211,7 @@ void main() {
 
     // 真实改变主题颜色时，话题卡应按新主题重新排版
     setHostState(() {
-      seed = Colors.green;
+      seed = FluxSwatches.green;
       tick++;
     });
     await tester.pump();
@@ -218,7 +220,7 @@ void main() {
       identity: 'topic-${topic.id}',
       topic: topic,
       width: 360,
-      theme: Theme.of(capturedContext),
+      theme: FluxTheme.of(capturedContext),
       category: null,
       emojiUrlOf: (_) => '',
     );
@@ -246,12 +248,11 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: Scaffold(
+            home: FluxScaffold(
               body: visible
                   ? SingleChildScrollView(
                       child: NestedPostCard(
@@ -313,11 +314,10 @@ void main() {
     late BuildContext capturedContext;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: Builder(
             builder: (ctx) {
               capturedContext = ctx;
@@ -338,7 +338,7 @@ void main() {
       identity: 'old-topic',
       topic: oldTopic,
       width: 360,
-      theme: Theme.of(capturedContext),
+      theme: FluxTheme.of(capturedContext),
       category: null,
       emojiUrlOf: (_) => '',
     );
@@ -379,12 +379,11 @@ void main() {
             return child!;
           },
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              theme: ThemeData(brightness: Brightness.light),
+              theme: FluxThemeData.standard(brightness: Brightness.light),
               supportedLocales: AppLocaleUtils.supportedLocales,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               home: TopicReaderPage(initialDetail: detail),
             ),
           ),
@@ -445,12 +444,11 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            theme: ThemeData(brightness: Brightness.light),
+            theme: FluxThemeData.standard(brightness: Brightness.light),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: TopicReaderPage(initialDetail: detail),
           ),
         ),

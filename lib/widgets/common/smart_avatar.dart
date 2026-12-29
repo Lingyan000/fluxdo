@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../services/discourse_cache_manager.dart';
@@ -138,9 +139,9 @@ class _SmartAvatarState extends State<SmartAvatar> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 默认透明背景，只有在需要 fallback 时才用主题色
-    final bgColor = widget.backgroundColor ?? Colors.transparent;
+    final bgColor = widget.backgroundColor ?? FluxSwatches.transparent;
     final fgColor =
         widget.foregroundColor ?? theme.colorScheme.onPrimaryContainer;
 

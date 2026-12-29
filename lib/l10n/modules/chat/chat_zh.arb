@@ -12,6 +12,8 @@
     }
   },
   "chat_searchUserHint": "搜索用户",
+  "chat_userSearchNoMatchHint": "检查用户名，或换个关键词试试",
+  "chat_userSearchFailed": "暂时无法搜索",
   "chat_empty": "还没有会话",
   "chat_noMessages": "还没有消息，说点什么吧",
   "chat_previewImage": "[图片]",

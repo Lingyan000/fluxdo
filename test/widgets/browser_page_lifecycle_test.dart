@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,7 +59,7 @@ void main() {
           browserTabsProvider.overrideWithValue(tabs),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigator,
             navigatorObservers: [observer],
             builder: (context, child) => BrowserDockHost(
@@ -68,9 +70,10 @@ void main() {
               child: child!,
             ),
             home: Navigator(
-              onGenerateRoute: (_) => MaterialPageRoute<void>(
-                builder: (context) => Scaffold(
-                  body: TextButton(
+              onGenerateRoute: (_) => InteractionPageRoute<void>(
+                builder: (context) => FluxScaffold(
+                  body: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => WebViewPage.openBrowser(context),
                     child: const Text('打开网页'),
                   ),
@@ -132,10 +135,10 @@ void main() {
     // 后台页面可在收起期间改变标题和历史；恢复后应重新读取这些状态。
     expect(
       tester
-          .widget<IconButton>(
+          .widget<FluxIconButton>(
             find.ancestor(
               of: find.byTooltip('后退'),
-              matching: find.byType(IconButton),
+              matching: find.byType(FluxIconButton),
             ),
           )
           .onPressed,

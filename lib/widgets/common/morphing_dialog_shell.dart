@@ -1,9 +1,10 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
 import 'morphing_dialog_anchor.dart';
@@ -26,8 +27,15 @@ class MorphingDialogShell extends StatelessWidget {
   });
 
   static const enterDuration = Duration(milliseconds: 420);
-  static const exitDuration = Duration(milliseconds: 280);
+  static const exitDuration = Duration(milliseconds: 230);
   static const resizeDuration = Duration(milliseconds: 200);
+
+  /// 返程从松手时的进度起算，背景、正文与卡片共用同一条减速曲线。
+  static double returnFraction(double value, double start) {
+    if (start <= 0) return 0;
+    return 1 -
+        Curves.fastOutSlowIn.transform(1 - (value / start).clamp(0.0, 1.0));
+  }
 
   final Animation<double> animation;
   final Rect? anchorRect;
@@ -40,7 +48,7 @@ class MorphingDialogShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final media = MediaQuery.of(context);
     final reducedMotion = isReducedMotionEnabled(context);
     final insets = EdgeInsets.fromLTRB(
@@ -160,9 +168,13 @@ class _RenderDialogSurface extends RenderShiftedBox {
   Rect? _closingRect;
   Rect? _returnRect;
   double _reverseStart = 1;
+  double _remaining = 1;
+  double _initialContent = 1;
+  double _initialSource = 0;
   double _contentScale = 1;
   double _openness = 0;
   bool _orphaned = false;
+  final _landingLayer = LayerHandle<OpacityLayer>();
   final _clipLayer = LayerHandle<ClipRSuperellipseLayer>();
   final _opacityLayer = LayerHandle<OpacityLayer>();
   final _transformLayer = LayerHandle<TransformLayer>();
@@ -178,18 +190,36 @@ class _RenderDialogSurface extends RenderShiftedBox {
   }
 
   void _listen() {
-    _animation.addListener(markNeedsLayout);
+    _animation.addListener(_onTick);
     _animation.addStatusListener(_onStatus);
   }
 
   void _unlisten() {
-    _animation.removeListener(markNeedsLayout);
+    _animation.removeListener(_onTick);
     _animation.removeStatusListener(_onStatus);
+  }
+
+  // 快照可能带有按下时的底色，清晰度也与原卡不同。最后四分之一段时间
+  // 位移已接近结束，先恢复真实来源，再将包含底色和阴影的整个飞行层淡出。
+  double get _landingStart =>
+      _closingRect != null && _configuration.source != null && !_orphaned
+      ? _reverseStart * .25
+      : 0;
+
+  void _onTick() {
+    // 在布局前归还来源，让列表和浮层在同一帧完成交接。
+    if (_animation.value <= _landingStart && _landingStart > 0) {
+      _configuration.source?.restore();
+    }
+    markNeedsLayout();
   }
 
   void _onStatus(AnimationStatus status) {
     if (status == AnimationStatus.reverse) {
       // 从当前画面出发，正文加载和输入法变化不再改变返程轨迹。
+      _initialContent = _contentOpacity;
+      _initialSource = _sourceOpacity;
+      _remaining = 1;
       _closingRect = rect;
       _reverseStart = _animation.value;
       final currentSource = _configuration.source?.currentRect();
@@ -219,6 +249,7 @@ class _RenderDialogSurface extends RenderShiftedBox {
 
   @override
   void dispose() {
+    _landingLayer.layer = null;
     _clipLayer.layer = null;
     _opacityLayer.layer = null;
     _transformLayer.layer = null;
@@ -263,14 +294,17 @@ class _RenderDialogSurface extends RenderShiftedBox {
       rect = destination;
       _openness = _animation.status == AnimationStatus.reverse ? 0 : 1;
     } else if (_closingRect != null) {
-      final remaining = _reverseStart == 0
-          ? 0.0
-          : (raw / _reverseStart).clamp(0.0, 1.0);
-      final progress = Curves.easeInOutCubic.transform(1 - remaining);
+      // 交接开始时快照必须已和原卡重合，避免两份文字错位叠印。
+      final landing = _landingStart;
+      _remaining = MorphingDialogShell.returnFraction(
+        raw - landing,
+        _reverseStart - landing,
+      );
+      _openness = _reverseStart * _remaining;
       rect = Rect.lerp(
         _closingRect,
         _orphaned ? _closingRect : (_returnRect ?? anchor),
-        progress,
+        1 - _remaining,
       )!;
     } else {
       rect = Rect.lerp(
@@ -289,11 +323,16 @@ class _RenderDialogSurface extends RenderShiftedBox {
     );
   }
 
+  // 返程前段保留预览，接近来源时交叉淡化。避免两份内容都不可见的空壳。
+  double get _handoff =>
+      const Interval(.04, .46, curve: Curves.easeInOut).transform(_remaining);
+
   double get _contentOpacity {
-    if (_orphaned) return _surfaceOpacity;
+    if (_orphaned) return _initialContent * _surfaceOpacity;
     if (_configuration.source == null) {
       return Curves.easeOut.transform(_openness);
     }
+    if (_closingRect != null) return _initialContent * _handoff;
     return const Interval(
       0.22,
       0.52,
@@ -301,21 +340,25 @@ class _RenderDialogSurface extends RenderShiftedBox {
     ).transform(_openness);
   }
 
-  double get _surfaceOpacity => _orphaned
-      ? Curves.easeInOut.transform(
-          _reverseStart == 0
-              ? 0
-              : (_animation.value / _reverseStart).clamp(0.0, 1.0),
-        )
-      : 1;
+  double get _surfaceOpacity {
+    if (_orphaned) return _remaining;
+    if (_closingRect != null &&
+        _configuration.source == null &&
+        _configuration.anchorRect != null) {
+      return _handoff;
+    }
+    return 1;
+  }
 
-  double get _sourceOpacity =>
-      1 -
-      const Interval(
-        0.10,
-        0.25,
-        curve: Curves.easeInOutCubic,
-      ).transform(_openness);
+  double get _sourceOpacity {
+    if (_closingRect != null) return 1 - (1 - _initialSource) * _handoff;
+    return 1 -
+        const Interval(
+          0.10,
+          0.25,
+          curve: Curves.easeInOutCubic,
+        ).transform(_openness);
+  }
 
   RSuperellipse _shape(Offset offset) {
     final t = Curves.easeOutCubic.transform(_openness);
@@ -337,13 +380,31 @@ class _RenderDialogSurface extends RenderShiftedBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     if (size.isEmpty) return;
+    final landing = _landingStart;
+    if (landing > 0 && _animation.value < landing) {
+      final alpha =
+          (Curves.easeInOut.transform(_animation.value / landing) * 255)
+              .round();
+      if (alpha == 0) return;
+      _landingLayer.layer = context.pushOpacity(
+        offset,
+        alpha,
+        _paintSurface,
+        oldLayer: _landingLayer.layer,
+      );
+      return;
+    }
+    _paintSurface(context, offset);
+  }
+
+  void _paintSurface(PaintingContext context, Offset offset) {
     final config = _configuration;
     final opacity = _contentOpacity;
     final shape = _shape(offset);
     final effects = Curves.easeOutCubic.transform(_openness);
     context.canvas.drawShadow(
       Path()..addRSuperellipse(shape),
-      Colors.black.withValues(alpha: 0.22 * _surfaceOpacity),
+      FluxSwatches.black.withValues(alpha: 0.22 * _surfaceOpacity),
       12 * effects,
       true,
     );
@@ -404,7 +465,7 @@ class _RenderDialogSurface extends RenderShiftedBox {
               imageSize.height,
             ),
             Paint()
-              ..color = Colors.white.withValues(alpha: sourceOpacity)
+              ..color = FluxSwatches.white.withValues(alpha: sourceOpacity)
               ..filterQuality = FilterQuality.medium,
           );
         }

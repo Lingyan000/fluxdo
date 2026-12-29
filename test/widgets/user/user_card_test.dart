@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,7 +81,7 @@ Future<_Service> _openCard(
                       username: 'alice',
                     );
                   },
-                  child: const ColoredBox(color: Colors.blue),
+                  child: const ColoredBox(color: FluxSwatches.blue),
                 ),
               ),
             ),
@@ -98,9 +100,9 @@ Future<_Service> _openCard(
         currentUserProvider.overrideWith(_CurrentUser.new),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(body: body),
+          home: FluxScaffold(body: body),
         ),
       ),
     ),

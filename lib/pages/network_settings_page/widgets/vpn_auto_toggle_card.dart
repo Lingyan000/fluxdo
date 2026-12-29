@@ -1,5 +1,5 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/vpn_auto_toggle_service.dart';
@@ -21,6 +21,7 @@ class VpnAutoToggleCard extends StatelessWidget {
       animation: Listenable.merge([
         service.enabledNotifier,
         service.vpnActiveNotifier,
+        service.suppressionNotifier,
         service.detectionModeNotifier,
       ]),
       builder: (context, _) {
@@ -29,26 +30,24 @@ class VpnAutoToggleCard extends StatelessWidget {
           if (enabled && service.isDohSuppressed) 'DoH',
           if (enabled && service.isProxySuppressed) l.vpnToggle_upstreamProxy,
         ];
-        final status = !enabled
-            ? null
-            : service.vpnActive
-            ? l.vpnToggle_connected
-            : l.vpnToggle_disconnected;
-        final warning = suppressed.isEmpty
-            ? null
-            : '${suppressed.join(l.vpnToggle_and)}${l.vpnToggle_suppressedSuffix}';
-
         return NetworkSettingRows(
           children: [
             SettingsSwitchTile(
               settingId: 'vpnAutoToggle',
-              title: l.vpnToggle_title,
-              description: [l.vpnToggle_subtitle, ?status, ?warning].join('\n'),
-              compactDescription:
-                  warning ??
-                  (service.vpnActive && enabled
-                      ? l.vpnToggle_connected
-                      : l.networkSettings_vpnHint),
+              title: l.networkSettings_vpnHint,
+              status: enabled
+                  ? SettingsNote(
+                      [
+                        service.vpnActive
+                            ? l.vpnToggle_connected
+                            : l.vpnToggle_disconnected,
+                        if (suppressed.isNotEmpty)
+                          l.networkSettings_vpnPaused(
+                            suppressed.join(l.vpnToggle_and),
+                          ),
+                      ].join(' · '),
+                    )
+                  : null,
               value: enabled,
               onChanged: service.setEnabled,
             ),
@@ -58,10 +57,13 @@ class VpnAutoToggleCard extends StatelessWidget {
                   id: 'vpnDetectionMode',
                   icon: AppIcons.privacy,
                   title: l.vpnToggle_detectionMode,
-                  subtitle: _detectionDescription(context, service),
                   options: {
                     for (final mode in VpnDetectionMode.values)
                       mode: _detectionLabel(context, mode),
+                  },
+                  optionHelp: {
+                    for (final mode in VpnDetectionMode.values)
+                      mode: _detectionDescription(context, mode),
                   },
                   getValue: (_) => service.detectionMode,
                   onChanged: (_, value) => service.setDetectionMode(value),
@@ -83,11 +85,8 @@ class VpnAutoToggleCard extends StatelessWidget {
     };
   }
 
-  String _detectionDescription(
-    BuildContext context,
-    VpnAutoToggleService service,
-  ) {
-    return switch (service.detectionMode) {
+  String _detectionDescription(BuildContext context, VpnDetectionMode mode) {
+    return switch (mode) {
       VpnDetectionMode.automatic =>
         context.l10n.vpnToggle_detectionAutomaticDesc,
       VpnDetectionMode.forceActive =>

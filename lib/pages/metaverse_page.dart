@@ -1,9 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../navigation/navigation_activity_scope.dart';
@@ -186,36 +186,36 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
         }
       }
     });
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final services = ref.watch(metaverseServicesProvider);
     final cardLayout = ref.watch(metaverseCardLayoutProvider);
     final attention = ref.watch(metaverseAttentionProvider);
     final container = _container;
 
-    return DefaultTabController(
+    return FluxDefaultTabController(
       length: 2,
-      child: Scaffold(
-          appBar: AppBar(
+      child: FluxScaffold(
+          appBar: FluxPageBar(
             title: Text(context.l10n.metaverse_title),
-            centerTitle: false,
+            centerTitle: widget.workspace ? false : null,
             automaticallyImplyLeading: !widget.workspace,
             actions: [
-              IconButton(
-                icon: Badge.count(count: attention.length, isLabelVisible: attention.isNotEmpty,
+              FluxIconButton(
+                icon: FluxBadge.count(count: attention.length, isLabelVisible: attention.isNotEmpty,
                   child: AppIcon(AppIcons.plugin)),
-                tooltip: context.l10n.metaverse_pluginManage,
+                label: context.l10n.metaverse_pluginManage,
                 onPressed: () => Navigator.of(context).push(InteractionPageRoute(
                   builder: (_) => const MetaversePluginManagementPage(),
                 )),
               ),
             ],
-            bottom: TabBar(tabs: [
-              Tab(text: context.l10n.metaverse_myServices),
-              Tab(text: context.l10n.metaverse_market),
+            bottom: FluxTabBar.segmented(tabs: [
+              FluxTab(text: context.l10n.metaverse_myServices),
+              FluxTab(text: context.l10n.metaverse_market),
             ]),
           ),
       body: Builder(builder: (context) {
-        final tabs = DefaultTabController.of(context);
+        final tabs = FluxDefaultTabController.of(context);
         final active = NavigationActivityScope.isActive(context);
         return AnimatedBuilder(animation: tabs, builder: (context, _) {
         _tabIndex = tabs.index;
@@ -251,9 +251,9 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
                   for (final service in services.where((s) => s.isThirdParty && s.id == item.id))
                     ..._buildService(context, service, container),
                 if (!services.any((service) => service.isThirdParty)) ...[
-                  SegmentedCardGroup(
+                  FluxListGroup(
                     color: PageBackgroundScope.contentColor(context, theme.colorScheme.surfaceContainerLow),
-                    children: [ListTile(
+                    children: [FluxListRow(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       leading: AppIcon(AppIcons.compass, color: context.emphasis.accent),
                       title: Text(context.l10n.metaverse_discoverPlugins),
@@ -316,17 +316,17 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
     MetaverseService service,
     bool isProcessing,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(24),
     );
-    return Card(
+    return FluxCard(
       color: scheme.surfaceContainerHigh,
       shape: shape,
-      child: InkWell(
+      child: FluxPressable(
         onTap: isProcessing ? null : () => _enable(service),
-        customBorder: shape,
+        shape: shape,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Row(
@@ -376,19 +376,19 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
               ),
               const SizedBox(width: 8),
               if (isProcessing)
-                const LoadingSpinner(size: 24)
+                const FluxSpinner(size: 24)
               else ...[
                 if (service.canRemove)
-                  IconButton(
-                    tooltip: context.l10n.common_remove,
+                  FluxIconButton(
+                    label: context.l10n.common_remove,
                     icon: AppIcon(AppIcons.trash),
                     onPressed: () => _confirmRemove(service),
                   ),
-                FilledButton(
+                FluxButton(
                   onPressed: () => _enable(service),
-                  style: FilledButton.styleFrom(
+                  style: FluxButtonStyle.fixed(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    visualDensity: VisualDensity.compact,
+                    density: FluxDensity.compact,
                   ),
                   child: Text(context.l10n.common_enable),
                 ),
@@ -409,26 +409,26 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
   }
 
   /// 添加第三方服务的入口。
-  Widget _buildAddServiceItem(ThemeData theme) {
+  Widget _buildAddServiceItem(FluxThemeData theme) {
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(16),
     );
-    return Card(
+    return FluxCard(
       margin: EdgeInsets.zero,
       color: PageBackgroundScope.contentColor(
         context,
         theme.colorScheme.surfaceContainerLow,
       ),
       shape: shape,
-      child: InkWell(
+      child: FluxPressable(
         onTap: _installing ? null : _installPlugin,
-        customBorder: shape,
+        shape: shape,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
               if (_installing)
-                const LoadingSpinner(size: 24)
+                const FluxSpinner(size: 24)
               else
                 AppIcon(
                   AppIcons.plusCircle,

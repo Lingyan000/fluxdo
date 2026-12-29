@@ -2,14 +2,17 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../../support/material_ui_finders.dart';
+import '../../support/flux_ui_finders.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/metaverse/developer/metaverse_api_examples.dart';
@@ -149,10 +152,10 @@ void main() {
   Widget app({bool dark = false, double scale = 1, Widget? page, bool channels = false, bool waiting = false}) {
     final brightness = dark ? Brightness.dark : Brightness.light;
     final theme = buildAppTheme(
-      ColorScheme.fromSeed(seedColor: Colors.indigo, brightness: brightness),
+      buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness),
       AppColors.material(brightness),
       UiShapes.standard,
-      const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+      const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
       fullscreenSwipeBack: false,
       pageBackground: false,
     );
@@ -166,7 +169,7 @@ void main() {
       child: RepaintBoundary(
         key: capture,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             debugShowCheckedModeBanner: false,
             theme: snapshots
@@ -182,16 +185,16 @@ void main() {
             home:
                 page ??
                 Builder(
-                  builder: (context) => DefaultTabController(
+                  builder: (context) => FluxDefaultTabController(
                     length: 2,
                     initialIndex: 1,
-                    child: Scaffold(
-                      appBar: AppBar(
+                    child: FluxScaffold(
+                      appBar: FluxPageBar(
                         title: Text(context.l10n.metaverse_title),
-                        bottom: TabBar(
+                        bottom: FluxTabBar(
                           tabs: [
-                            Tab(text: context.l10n.metaverse_myServices),
-                            Tab(text: context.l10n.metaverse_market),
+                            FluxTab(text: context.l10n.metaverse_myServices),
+                            FluxTab(text: context.l10n.metaverse_market),
                           ],
                         ),
                       ),
@@ -216,6 +219,44 @@ void main() {
       await Directory('build/plugin-ui').create(recursive: true);
       await File('build/plugin-ui/$name.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
+    });
+  }
+
+  for (final contrast in [false, true]) {
+    testWidgets('市场源列表只避让一次顶栏，滚入栏下才模糊，高对比=$contrast', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 360);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        app(
+          page: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                padding: const EdgeInsets.only(top: 24),
+                highContrast: contrast,
+              ),
+              child: const MetaverseMarketSourcesPage(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bar = find.byType(FluxPageBar);
+      final bottom = tester.getBottomLeft(bar).dy;
+      final first = find.byType(FluxListGroup).first;
+      bool blurred() => FluxBarSurface.blurActiveOf(
+        tester.element(find.text(S.current.metaverse_marketSources)),
+      );
+      expect(tester.getTopLeft(find.byType(ListView)).dy, contrast ? bottom : 0);
+      expect(tester.getTopLeft(first).dy, bottom + 16);
+      expect(blurred(), isFalse);
+      final scroll = Scrollable.of(tester.element(first)).position;
+      scroll.jumpTo(40);
+      await tester.pumpAndSettle();
+      expect(blurred(), !contrast);
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(blurred(), isFalse);
     });
   }
 
@@ -280,18 +321,18 @@ void main() {
       await tester.tap(find.text('效率'));
       await tester.ensureVisible(find.text(S.current.metaverse_marketUpdates));
       await tester.tap(find.text(S.current.metaverse_marketUpdates));
-      await tester.enterText(find.byType(TextField), '找不到');
+      await tester.enterText(find.byType(FluxTextField), '找不到');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
       expect(find.text(S.current.metaverse_marketEmpty), findsOneWidget);
       await screenshot(tester, 'market-filter-empty-$dark');
       await tester.tap(find.text(S.current.metaverse_clearFilters));
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+      expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text, isEmpty);
       expect(find.text('LD士多'), findsOneWidget);
       expect(find.text('随手记'), findsOneWidget);
-      expect(tester.widget<FilterChip>(find.byType(FilterChip)).selected, isFalse);
-      expect(tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).every((c) => !c.selected), isTrue);
+      expect(tester.widget<FluxFilterChip>(find.byType(FluxFilterChip)).selected, isFalse);
+      expect(tester.widgetList<FluxChoiceChip>(find.byType(FluxChoiceChip)).every((c) => !c.selected), isTrue);
       expect(tester.takeException(), isNull);
     });
 
@@ -316,17 +357,17 @@ void main() {
           reason: '搜索提示和图标应垂直居中',
         );
         await screenshot(tester, 'market-${dark ? 'dark' : 'light'}-$scale');
-        await tester.enterText(find.byType(TextField), '随手记');
+        await tester.enterText(find.byType(FluxTextField), '随手记');
         await tester.pump();
         expect(find.text('LD士多'), findsNothing);
         expect(
           tester.getCenter(findAppIcon(AppIcons.magnifier)).dy,
           tester.getCenter(findAppIcon(AppIcons.close)).dy,
         );
-        await tester.tap(findMaterialTooltip(S.current.common_clear));
+        await tester.tap(findFluxTooltip(S.current.common_clear));
         await tester.pump();
         expect(find.text('LD士多'), findsOneWidget);
-        await tester.enterText(find.byType(TextField), '随手记');
+        await tester.enterText(find.byType(FluxTextField), '随手记');
         await tester.pump();
         await tester.tap(find.text('随手记').last);
         await tester.pumpAndSettle();
@@ -345,7 +386,7 @@ void main() {
       );
       expect(find.text(S.current.metaverse_developerCenter), findsNothing);
       await tester.tap(
-        find.byType(SwipeDismissiblePopupMenuButton<VoidCallback>),
+        find.byType(FluxMenuButton<VoidCallback>),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text(S.current.metaverse_developerCenter));
@@ -358,7 +399,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await screenshot(tester, 'components-${dark ? 'dark' : 'light'}');
-      await tester.enterText(find.byType(TextField), '搜索');
+      await tester.enterText(find.byType(FluxTextField), '搜索');
       await tester.pumpAndSettle();
       expect(find.text('ListPage'), findsOneWidget);
       expect(find.text('SearchInput'), findsOneWidget);
@@ -389,7 +430,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Lingyan000/fluxdo-plugins'), findsOneWidget);
-        final field = find.byType(TextField);
+        final field = find.byType(FluxTextField);
         final hint = find.text('https://github.com/owner/repo');
         expect(
           (tester.getCenter(hint).dy -
@@ -409,7 +450,7 @@ void main() {
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
         expect(find.text('example/catalog'), findsOneWidget);
-        expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+        expect(tester.widget<FluxTextField>(field).controller!.text, isEmpty);
         expect(
           find.text(S.current.metaverse_marketSourceInvalid),
           findsNothing,
@@ -428,11 +469,11 @@ void main() {
       await tester.tap(find.text(S.current.metaverse_developerApis));
       await tester.pumpAndSettle();
       await screenshot(tester, 'api-list-$dark');
-      await tester.enterText(find.byType(TextField), 'toast');
+      await tester.enterText(find.byType(FluxTextField), 'toast');
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ListTile, 'toast'), findsOneWidget);
+      expect(find.widgetWithText(FluxListRow, 'toast'), findsOneWidget);
       expect(find.text('storage.get'), findsNothing);
-      await tester.tap(find.widgetWithText(ListTile, 'toast'));
+      await tester.tap(find.widgetWithText(FluxListRow, 'toast'));
       await tester.pumpAndSettle();
       expect(find.byType(MetaverseApiPreviewPage), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -444,10 +485,10 @@ void main() {
           ),
         ),
       );
-      await tester.enterText(find.byType(TextField), '交互演示已触发');
+      await tester.enterText(findFluxEditableField(), '交互演示已触发');
       await tester.tap(find.text('success'));
-      final run = find.widgetWithText(
-        FilledButton,
+      final run = findFluxButton(
+        FluxButtonVariant.filled,
         S.current.metaverse_developerRun,
       );
       await tester.ensureVisible(run);
@@ -457,7 +498,7 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 30)),
         );
         await tester.pump(const Duration(milliseconds: 10));
-        if (tester.widget<FilledButton>(run).onPressed != null &&
+        if (tester.widget<FluxButton>(run).onPressed != null &&
             find
                 .text(
                   S.current.metaverse_pluginToast(
@@ -480,7 +521,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(tester.widget<FilledButton>(run).onPressed, isNotNull);
+      expect(tester.widget<FluxButton>(run).onPressed, isNotNull);
       tester
           .state<ScrollableState>(
             find
@@ -505,7 +546,7 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 30)),
         );
         await tester.pump(const Duration(milliseconds: 10));
-        if (tester.widget<FilledButton>(run).onPressed != null) break;
+        if (tester.widget<FluxButton>(run).onPressed != null) break;
       }
       expect(
         find.text(
@@ -538,8 +579,8 @@ void main() {
         ),
       ),
     );
-    final run = find.widgetWithText(
-      FilledButton,
+    final run = findFluxButton(
+      FluxButtonVariant.filled,
       S.current.metaverse_developerRun,
     );
     await tester.ensureVisible(run);
@@ -549,11 +590,11 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
       await tester.pump(const Duration(milliseconds: 10));
-      if (find.byType(PinInput).evaluate().isNotEmpty) break;
+      if (find.byType(FluxPinInput).evaluate().isNotEmpty) break;
     }
     await tester.pump(const Duration(seconds: 1));
     await screenshot(tester, 'api-payment-initial');
-    expect(find.byType(PinInput), findsOneWidget, reason: tester.widgetList<SelectableText>(find.byType(SelectableText)).map((w) => w.data).join('\n'));
+    expect(find.byType(FluxPinInput), findsOneWidget, reason: tester.widgetList<FluxSelectableText>(find.byType(FluxSelectableText)).map((w) => w.data).join('\n'));
     expect(find.text(S.current.metaverse_apiPaymentDemo), findsOneWidget);
     for (final digit in ['1', '2', '3', '4', '5', '6']) {
       await tester.tap(find.byKey(ValueKey('ldc-key-$digit')));
@@ -571,7 +612,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
       await tester.pump(const Duration(milliseconds: 10));
-      if (tester.widget<FilledButton>(run).onPressed != null) break;
+      if (tester.widget<FluxButton>(run).onPressed != null) break;
     }
     await tester.ensureVisible(find.text(S.current.metaverse_apiResult));
     expect(find.textContaining('"state": "paid"'), findsOneWidget);
@@ -588,10 +629,10 @@ void main() {
       await tester.pumpWidget(app(scale: scale, page: MetaverseApiPreviewPage(
         example: metaverseApiExamples.firstWhere((e) => e.name == 'browser.open'),
       )));
-      expect(find.byType(ChoiceChip), findsNWidgets(4));
-      await tester.tap(find.widgetWithText(ChoiceChip, S.current.externalLink_openInAppBrowser));
+      expect(find.byType(FluxChoiceChip), findsNWidgets(4));
+      await tester.tap(find.widgetWithText(FluxChoiceChip, S.current.externalLink_openInAppBrowser));
       await tester.pumpAndSettle();
-      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, S.current.externalLink_openInAppBrowser)).selected, isTrue);
+      expect(tester.widget<FluxChoiceChip>(find.widgetWithText(FluxChoiceChip, S.current.externalLink_openInAppBrowser)).selected, isTrue);
       await screenshot(tester, 'browser-api-$scale');
       final codeTitle = find.text(S.current.metaverse_developerCode);
       await tester.ensureVisible(codeTitle);
@@ -613,11 +654,11 @@ void main() {
               .firstWhere((example) => example.name == 'TileGrid'),
         )),
       ));
-      final choice = find.widgetWithText(ChoiceChip, mode);
+      final choice = find.widgetWithText(FluxChoiceChip, mode);
       await tester.ensureVisible(choice);
       await tester.tap(choice);
       await tester.pumpAndSettle();
-      expect(tester.widget<ChoiceChip>(choice).selected, isTrue);
+      expect(tester.widget<FluxChoiceChip>(choice).selected, isTrue);
       await tester.drag(find.byType(ListView).first, const Offset(0, 1200));
       await tester.pumpAndSettle();
       await screenshot(tester, 'tile-grid-$mode');

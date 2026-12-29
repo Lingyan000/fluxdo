@@ -1,26 +1,40 @@
+import 'package:ai_model_manager/ai_model_manager.dart' show AiL10n;
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/models/ocr_engine_preference.dart';
+import 'package:fluxdo/models/translation_engine.dart';
+import 'package:fluxdo/navigation/nav_action_bus.dart';
 import 'package:fluxdo/pages/reading_settings_page.dart';
+import 'package:fluxdo/providers/locale_provider.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
-import 'package:fluxdo/providers/settings_list_style_provider.dart';
+import 'package:fluxdo/providers/sticker_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/settings/definitions/appearance_defs.dart';
+import 'package:fluxdo/settings/definitions/bottom_nav_defs.dart';
+import 'package:fluxdo/settings/definitions/language_setting.dart';
+import 'package:fluxdo/settings/definitions/preferences_defs.dart';
 import 'package:fluxdo/settings/settings_model.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/app_bottom_sheet.dart';
 import 'package:fluxdo/widgets/settings/settings_group_page.dart';
-import 'package:fluxdo/widgets/settings/settings_list_style.dart';
+import 'package:fluxdo/widgets/settings/settings_section_header.dart';
 import 'package:fluxdo/widgets/settings/settings_tiles.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  late SharedPreferences preferences;
+  const longDescription =
+      '播放动画时，滑动页面会暂停动画。\n'
+      '停止滑动后自动恢复播放。\n'
+      '进入后台时也会暂停。';
   late ProviderContainer container;
   var changes = 0;
 
@@ -29,7 +43,7 @@ void main() {
     PlatformUtils.debugDesktopOverride = false;
     LocaleSettings.setLocale(AppLocale.zh);
     SharedPreferences.setMockInitialValues({});
-    preferences = await SharedPreferences.getInstance();
+    final preferences = await SharedPreferences.getInstance();
     container = ProviderContainer(
       overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
     );
@@ -47,7 +61,7 @@ void main() {
         SwitchModel(
           id: 'first',
           title: '自动播放',
-          subtitle: '这是完整说明',
+          subtitle: longDescription,
           compactSubtitle: '滚动时暂停',
           icon: AppIcons.motion,
           getValue: (_) => true,
@@ -56,8 +70,8 @@ void main() {
         SwitchModel(
           id: 'sensitive',
           title: '外部服务',
-          subtitle: '第三方可以看到你的 IP',
-          alwaysShowSubtitle: true,
+          subtitle: '第三方可以看到你的 IP\n请仔细确认\n再开启此项',
+          descriptionMode: SettingsDescriptionMode.always,
           icon: AppIcons.privacy,
           getValue: (_) => false,
           onChanged: (_, _) => changes++,
@@ -92,9 +106,11 @@ void main() {
   Future<void> pumpPage(
     WidgetTester tester, {
     bool reading = false,
+    List<SettingsGroup> Function(BuildContext)? groupsBuilder,
     double scale = 1,
     bool dark = false,
     double width = 360,
+    String? highlightId,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 760);
@@ -103,12 +119,16 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            theme: dark ? ThemeData.dark() : ThemeData.light(),
+            theme: FluxThemeData.standard(
+              brightness: dark ? Brightness.dark : Brightness.light,
+              platform: PlatformUtils.isDesktop
+                  ? TargetPlatform.windows
+                  : TargetPlatform.android,
+            ),
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context)
                   .copyWith(textScaler: TextScaler.linear(scale)),
@@ -116,7 +136,11 @@ void main() {
             ),
             home: reading
                 ? const ReadingSettingsPage()
-                : SettingsGroupPage(title: '偏好', groupsBuilder: sample),
+                : SettingsGroupPage(
+                    title: '偏好',
+                    highlightId: highlightId,
+                    groupsBuilder: groupsBuilder ?? sample,
+                  ),
           ),
         ),
       ),
@@ -124,109 +148,154 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> choose(WidgetTester tester, String label) async {
-    await tester.tap(find.byType(SettingsListStyleButton));
-    await tester.pumpAndSettle();
-    expect(find.text('长按设置项可查看详情'), findsOneWidget);
-    await tester.tap(find.text(label));
-    await tester.pumpAndSettle();
-  }
+  testWidgets('组标题与行首对齐，省略已显示的名称，但保留自定义组和操作', (tester) async {
+    ActionModel action(String label) => ActionModel(
+      id: label,
+      title: label,
+      icon: AppIcons.tune,
+      onTap: (_, _) {},
+    );
+    await pumpPage(
+      tester,
+      groupsBuilder: (context) => [
+        SettingsGroup(
+          title: '偏好',
+          icon: AppIcons.tune,
+          items: [action('用户选项')],
+        ),
+        SettingsGroup(
+          title: '清理',
+          icon: AppIcons.tune,
+          items: [
+            PlatformConditionalModel(
+              condition: () => true,
+              inner: action('清理'),
+            ),
+            PlatformConditionalModel(
+              condition: () => false,
+              inner: action('隐藏项'),
+            ),
+          ],
+          footnote: '整组说明',
+        ),
+        SettingsGroup(
+          title: '预览',
+          icon: AppIcons.tune,
+          items: [
+            CustomModel(
+              id: 'preview',
+              title: '预览',
+              builder: (_, _) => const Text('内容示意'),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          title: '管理',
+          icon: AppIcons.tune,
+          trailing: const Text('帮助'),
+          items: [action('管理')],
+        ),
+      ],
+    );
+    expect(find.byType(SettingsSectionHeader), findsNWidgets(2));
+    expect(find.text('清理'), findsOneWidget);
+    expect(find.text('隐藏项'), findsNothing);
+    expect(find.text('管理'), findsNWidgets(2));
+    expect(find.text('帮助'), findsOneWidget);
+    expect(find.byType(SettingsSectionNote), findsOneWidget);
+    for (final name in ['用户选项', '清理', '整组说明', '预览']) {
+      expect(tester.getTopLeft(find.text(name)).dx, 28, reason: name);
+    }
+    expect(
+      tester.getTopLeft(find.text('整组说明')).dy,
+      greaterThan(tester.getBottomLeft(find.text('清理')).dy),
+    );
+  });
 
-  Rect helpBounds(WidgetTester tester, Finder body) => tester.getRect(
-    find.ancestor(of: body, matching: find.byType(SingleChildScrollView)),
-  );
+  testWidgets('窄屏大字号组操作可换行且只触发一次', (tester) async {
+    await pumpPage(
+      tester,
+      width: 320,
+      scale: 1.8,
+      groupsBuilder: (_) => [
+        SettingsGroup(
+          title: '允许使用的服务器',
+          icon: AppIcons.tune,
+          trailing: FluxButton(
+            onPressed: () => changes++,
+            child: const Text('批量测速'),
+          ),
+          items: [
+            CustomModel(
+              id: 'server',
+              title: '列表',
+              builder: (_, _) => const Text('条目'),
+            ),
+          ],
+        ),
+      ],
+    );
+    final button = find.text('批量测速');
+    expect(
+      tester.getTopLeft(button).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(find.text('允许使用的服务器')).dy),
+    );
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(changes, 1);
+    expect(tester.takeException(), isNull);
+  });
 
-  testWidgets('桌面操作行的说明贴近标题后的按钮，点击和长按位置一致', (tester) async {
+  Finder helpFor(Finder row) =>
+      find.descendant(of: row, matching: find.byType(FluxIconButton));
+
+  testWidgets('桌面说明按钮始终显示，点击或回车打开，Esc 退回原按钮', (tester) async {
     PlatformUtils.debugDesktopOverride = true;
     await pumpPage(tester, width: 1120);
-    final row = find.byType(SettingsActionTile).first;
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer();
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(row));
-    await tester.pumpAndSettle();
-    final info = find.descendant(of: row, matching: find.byType(IconButton));
+    final row = find.byType(SettingsSwitchTile).first;
+    final info = helpFor(row);
+    expect(info.hitTestable(), findsOneWidget);
+    expect(tester.getSize(row).width, lessThanOrEqualTo(760));
     final anchor = tester.getRect(info);
-    final body = find.text('选择常用的位置');
-    for (final click in [true, false]) {
-      if (click) {
-        await tester.tap(info);
+    final body = find.text(longDescription);
+    for (final keyboard in [false, true]) {
+      final focus = Focus.of(tester.element(find.text('自动播放')));
+      if (keyboard) {
+        focus.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       } else {
-        await tester.longPress(find.text('入口'));
+        await tester.tap(info, kind: PointerDeviceKind.mouse);
       }
       await tester.pumpAndSettle();
-      final panel = helpBounds(tester, body);
+      expect(body, findsOneWidget);
+      final panel = tester.getRect(
+        find.ancestor(of: body, matching: find.byType(SingleChildScrollView)),
+      );
       expect(panel.left, anchor.left);
       expect(panel.top - anchor.bottom, inInclusiveRange(0, 8));
+      expect(find.byType(FluxBottomSheet), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(body, findsNothing);
       expect(changes, 0);
+      if (keyboard) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expect(body, findsOneWidget);
+        await tester.tapAt(tester.getCenter(row));
+        await tester.pumpAndSettle();
+        expect(body, findsNothing);
+        expect(changes, 0);
+      }
     }
-  });
-
-  testWidgets('桌面说明原位打开，焦点和右键都能使用，退出不改开关', (tester) async {
-    PlatformUtils.debugDesktopOverride = true;
-    await pumpPage(tester, width: 1120);
-    final row = find.byType(SettingsSwitchTile).first;
-    final bounds = tester.getRect(row);
-    expect(bounds.width, lessThanOrEqualTo(760));
-    expect(bounds.height, 64);
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer();
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(bounds.center);
-    await tester.pumpAndSettle();
-    final info = find.descendant(
-      of: row,
-      matching: find.byTooltip(S.current.common_viewDetails),
-    );
-    expect(info.hitTestable(), findsOneWidget);
-    final anchor = tester.getRect(
-      find.descendant(of: row, matching: find.byType(IconButton)),
-    );
-    await tester.tap(info);
-    await tester.pumpAndSettle();
-    final body = find.text('这是完整说明');
-    expect(body, findsOneWidget);
-    final panel = helpBounds(tester, body);
-    expect(panel.right, anchor.right);
-    expect(panel.top - anchor.bottom, inInclusiveRange(0, 8));
-    expect(tester.getRect(body).top, greaterThanOrEqualTo(bounds.bottom));
-    expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text(S.current.common_gotIt), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(body, findsNothing);
-    await tester.tap(
-      find.text('自动播放'),
-      kind: PointerDeviceKind.mouse,
-      buttons: kSecondaryMouseButton,
-    );
-    await tester.pumpAndSettle();
-    expect(body, findsOneWidget);
-    expect(helpBounds(tester, body), panel);
-    await tester.tapAt(tester.getCenter(find.text('外部服务')));
-    await tester.pumpAndSettle();
-    expect(body, findsNothing);
-    expect(changes, 0);
-    final focus = Focus.of(tester.element(find.text('自动播放')));
-    focus.requestFocus();
-    await tester.pumpAndSettle();
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.pumpAndSettle();
-    expect(body, findsOneWidget);
-    expect(helpBounds(tester, body), panel);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(focus.hasFocus, isTrue);
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.tap(find.text('自动播放'));
     expect(changes, 1);
   });
 
-  testWidgets('桌面少量单选可用方向键提交，取消不提交，字号预览和搜索用居中窗', (tester) async {
+  testWidgets('桌面少量单选可用方向键提交，取消不提交，字号预览用居中窗', (tester) async {
     PlatformUtils.debugDesktopOverride = true;
     await pumpPage(tester, reading: true, width: 1040);
     final l = S.current;
@@ -241,7 +310,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(find.text(l.readLater_homeFeed), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(FluxBottomSheet), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -258,33 +327,175 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(l.reading_fontSample));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(FluxDialog), findsOneWidget);
+    expect(find.byType(FluxBottomSheet), findsNothing);
+    final previewSlider = find.byType(FluxSlider).last;
+    expect(tester.getSize(previewSlider).height, FluxSpacing.touchTarget);
+    expect(
+      tester.getSemantics(previewSlider),
+      isSemantics(label: l.reader_fontSize),
+    );
     await tester.tap(find.text(l.common_done));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find
-          .byWidgetPredicate(
-            (w) => w is AppIcon && w.icon == AppIcons.magnifier,
-          )
-          .first,
+    expect(find.byType(FluxDialog), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is AppIcon && w.icon == AppIcons.magnifier,
+      ),
+      findsNothing,
     );
+  });
+
+  void checkChoice<T extends Enum>(
+    String id,
+    List<SettingsGroup> Function(BuildContext) build,
+    List<T> values,
+    T Function(AppPreferences) read, {
+    bool conditional = false,
+    bool descriptions = false,
+  }) {
+    testWidgets('单选 $id 保留选项、搜索和偏好回写', (tester) async {
+      final back = PredictiveBackCoordinator.instance;
+      final enabled = back.enabled;
+      addTearDown(() => back.enabled = enabled);
+      late ChoiceModel<T> model;
+      await pumpPage(
+        tester,
+        groupsBuilder: (context) {
+          final item = build(context)
+              .expand((group) => group.items)
+              .singleWhere((item) => item.id == id);
+          expect(item is PlatformConditionalModel, conditional);
+          // 保留平台限制的断言，单独挂载选项以在桌面验证移动平台偏好。
+          final inner = item is PlatformConditionalModel ? item.inner : item;
+          model = inner as ChoiceModel<T>;
+          expect(model.options.keys, orderedEquals(values));
+          expect(
+            model.optionHelp.keys,
+            descriptions ? orderedEquals(values) : isEmpty,
+          );
+          for (final term in [
+            ...model.options.values,
+            ...model.optionHelp.values,
+          ]) {
+            expect(item.matchesQuery(term), isTrue);
+          }
+          return [
+            SettingsGroup(title: '选项', icon: AppIcons.tune, items: [model]),
+          ];
+        },
+      );
+      final before = read(container.read(preferencesProvider));
+      final next = values.firstWhere((value) => value != before);
+      final label = find.text(model.options[next]!);
+      expect(find.text(model.options[before]!), findsOneWidget);
+      if (descriptions) {
+        await tester.tap(helpFor(find.byType(SettingsActionTile)));
+        await tester.pumpAndSettle();
+        expect(find.byType(FluxMenuPanel), findsNothing);
+        for (final note in model.optionHelp.values) {
+          expect(find.text(note), findsOneWidget);
+        }
+        Navigator.of(tester.element(find.text(model.optionHelp[next]!))).pop();
+        await tester.pumpAndSettle();
+        expect(read(container.read(preferencesProvider)), before);
+      }
+      await tester.tap(find.text(model.title));
+      await tester.pumpAndSettle();
+      for (final note in model.optionHelp.values) {
+        expect(find.text(note), findsNothing);
+      }
+      await tester.ensureVisible(label);
+      await tester.pumpAndSettle();
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(read(container.read(preferencesProvider)), next);
+      expect(find.byType(FluxMenuPanel), findsNothing);
+      expect(label, findsOneWidget);
+    });
+  }
+
+  checkChoice(
+    'bottomSingleTapAction',
+    buildBottomNavGroups,
+    NavTapAction.values,
+    (p) => p.bottomSingleTapAction,
+  );
+  checkChoice(
+    'bottomDoubleTapAction',
+    buildBottomNavGroups,
+    NavTapAction.values,
+    (p) => p.bottomDoubleTapAction,
+  );
+  checkChoice(
+    'pageTransition',
+    buildAppearanceSearchGroups,
+    PageTransitionStyle.values,
+    (p) => p.pageTransitionStyle,
+    descriptions: true,
+  );
+  checkChoice(
+    'predictiveBackMode',
+    buildAppearanceSearchGroups,
+    PredictiveBackMode.values,
+    (p) => p.predictiveBackMode,
+    conditional: true,
+    descriptions: true,
+  );
+  checkChoice(
+    'ocrEngine',
+    buildPreferencesGroups,
+    OcrEnginePreference.values,
+    (p) => p.ocrEngine,
+    conditional: true,
+    descriptions: true,
+  );
+  checkChoice(
+    'translationEngine',
+    buildPreferencesGroups,
+    TranslationEngine.values,
+    (p) => p.translationEngine,
+  );
+
+  testWidgets('语言菜单区分取消和主动选择跟随系统', (tester) async {
+    final original = AiL10n.current;
+    addTearDown(() => AiL10n.configure(original));
+    await pumpPage(
+      tester,
+      groupsBuilder: (context) => [
+        SettingsGroup(
+          title: '偏好',
+          icon: AppIcons.tune,
+          items: [buildLanguageSetting(context)],
+        ),
+      ],
+    );
+    final l = S.current;
+    await tester.tap(find.text(l.appearance_languageSystem));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
-    await tester.enterText(find.byType(TextField), l.readLater_entry);
-    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.tap(find.text(l.appearance_languageEn));
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 3));
-    expect(find.byType(Dialog), findsNothing);
-    expect(later.hitTestable(), findsOneWidget);
+    expect(container.read(localeProvider), const Locale('en', 'US'));
+    expect(AiL10n.current.cancel, 'Cancel');
+    await tester.tap(find.text(l.appearance_languageEn));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(2, 700));
+    await tester.pumpAndSettle();
+    expect(container.read(localeProvider), const Locale('en', 'US'));
+    await tester.tap(find.text(l.appearance_languageEn));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.appearance_languageSystem));
+    await tester.pumpAndSettle();
+    expect(container.read(localeProvider), isNull);
+    expect(find.text(l.appearance_languageSystem), findsOneWidget);
   });
 
   testWidgets('禁止下滑退出的面板不显示拖柄，允许拖动时保留', (tester) async {
     await pumpPage(tester);
     for (final (style, canDrag, visible) in [
-      (AppSheetStyle.edge, true, true),
-      (AppSheetStyle.edge, false, false),
-      (AppSheetStyle.card, true, false),
+      (FluxSheetVariant.edge, true, true),
+      (FluxSheetVariant.edge, false, false),
+      (FluxSheetVariant.card, true, false),
     ]) {
       final result = AppBottomSheet.show<void>(
         context: tester.element(find.byType(SettingsGroupPage)),
@@ -295,10 +506,10 @@ void main() {
         builder: (_) => const Text('内容'),
       );
       await tester.pumpAndSettle();
-      final sheet = find.byType(AppSheetScaffold);
-      expect(tester.widget<AppSheetScaffold>(sheet).showDragHandle, visible);
+      final sheet = find.byType(FluxSheetScaffold);
+      expect(tester.widget<FluxSheetScaffold>(sheet).showDragHandle, visible);
       expect(
-        tester.widget<BottomSheet>(find.byType(BottomSheet)).enableDrag,
+        tester.widget<FluxBottomSheet>(find.byType(FluxBottomSheet)).enableDrag,
         visible,
       );
       Navigator.of(tester.element(sheet)).pop();
@@ -307,7 +518,7 @@ void main() {
     }
   });
 
-  testWidgets('回复编辑器菜单按枚举保存，手机用底部面板，桌面原位选择', (tester) async {
+  testWidgets('回复编辑器在手机和桌面都用行尾下拉菜单，按枚举保存', (tester) async {
     for (final desktop in [false, true]) {
       PlatformUtils.debugDesktopOverride = desktop;
       await pumpPage(tester, reading: true, width: desktop ? 1040 : 375);
@@ -319,13 +530,47 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(entry);
+      final row = find.ancestor(
+        of: entry,
+        matching: find.byType(SettingsActionTile),
+      );
+      final value = find.descendant(
+        of: row,
+        matching: find.text(tester.widget<SettingsActionTile>(row).value!),
+      );
+      final original = tester.getRect(value);
+      final input = desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+      await tester.tap(entry, kind: input);
       await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), desktop ? findsNothing : findsOneWidget);
+      expect(find.byType(FluxBottomSheet), findsNothing);
+      expect(find.byType(FluxMenuPanel), findsOneWidget);
+      final menu = find.byType(FluxMenuPanel);
+      for (final name in [
+        l.appearance_modeAuto,
+        l.reading_replyComposerModeQuick,
+        l.reading_replyComposerModeFull,
+      ]) {
+        expect(
+          find.descendant(of: menu, matching: find.text(name)),
+          findsOneWidget,
+        );
+      }
+      expect(find.text(l.reading_replyComposerModeAuto), findsNothing);
+      expect(tester.getRect(value), original);
+      final fades = find.ancestor(
+        of: value,
+        matching: find.byType(FadeTransition),
+      );
+      expect(
+        tester
+            .widgetList<FadeTransition>(fades)
+            .any((w) => w.opacity.value == 0),
+        !desktop,
+      );
       final label = desktop
           ? l.reading_replyComposerModeQuick
           : l.reading_replyComposerModeFull;
-      await tester.tap(find.text(label));
+      await tester.tap(find.text(label), kind: input);
       await tester.pumpAndSettle();
       expect(
         container.read(preferencesProvider).replyComposerMode,
@@ -335,165 +580,114 @@ void main() {
     }
   });
 
-  testWidgets('精简保留提示、隐私与当前值，选择带说明后跨页面和容器恢复', (tester) async {
+  testWidgets('短说明、当前值和风险常显，长说明可单独点击，不切换开关', (tester) async {
     await pumpPage(tester);
-    expect(find.text('这是完整说明'), findsNothing);
+    expect(find.text(longDescription), findsNothing);
     expect(find.text('滚动时暂停'), findsOneWidget);
-    expect(find.text('第三方可以看到你的 IP'), findsOneWidget);
-    expect(find.text('选择常用的位置'), findsNothing);
-    expect(find.text('首页'), findsOneWidget);
-    expect(find.text('长按设置项可查看详情'), findsNothing);
-    await choose(tester, '带说明');
-    expect(find.text('这是完整说明'), findsOneWidget);
+    expect(find.text('第三方可以看到你的 IP\n请仔细确认\n再开启此项'), findsOneWidget);
     expect(find.text('选择常用的位置'), findsOneWidget);
     expect(find.text('首页'), findsOneWidget);
-    expect(find.text('滚动时暂停'), findsNothing);
-    final fresh = ProviderContainer(
-      overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
+    expect(helpFor(find.byType(SettingsActionTile)), findsNothing);
+    final row = find.byType(SettingsSwitchTile).first;
+    final info = helpFor(row);
+    expect(tester.getSize(info).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(info).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getSemantics(info),
+      isSemantics(
+        label: S.current.common_viewDetails,
+        isButton: true,
+        hasTapAction: true,
+      ),
     );
-    addTearDown(fresh.dispose);
-    expect(fresh.read(settingsDescriptionsProvider), isTrue);
-    await pumpPage(tester, reading: true);
-    expect(find.text(S.current.appearance_panguSpacingDesc), findsOneWidget);
-    await choose(tester, '精简');
-    expect(find.text(S.current.appearance_panguSpacingDesc), findsNothing);
-    expect(find.text(S.current.reading_svgPauseHint), findsOneWidget);
-    expect(container.read(settingsDescriptionsProvider), isFalse);
-  });
-
-  testWidgets('长按和右键查看单项详情不触发开关或跳转，普通点击仍有效', (tester) async {
-    await pumpPage(tester);
-    await tester.longPress(find.text('自动播放'));
+    await tester.tap(info);
     await tester.pumpAndSettle();
-    expect(find.text('这是完整说明'), findsOneWidget);
+    expect(find.byType(FluxBottomSheet), findsOneWidget);
+    expect(find.text(longDescription), findsOneWidget);
     await tester.tap(find.text(S.current.common_gotIt));
     await tester.pumpAndSettle();
-    expect(find.text('这是完整说明'), findsNothing);
-    final tile = tester.getRect(find.byType(SettingsSwitchTile).first);
-    await tester.longPressAt(Offset(tile.right - 42, tile.center.dy));
-    await tester.pumpAndSettle();
-    expect(find.text('这是完整说明'), findsOneWidget);
-    await tester.tap(find.text(S.current.common_gotIt));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.text('入口'),
-      buttons: kSecondaryMouseButton,
-      kind: PointerDeviceKind.mouse,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('选择常用的位置'), findsOneWidget);
-    await tester.tap(find.text(S.current.common_gotIt));
-    await tester.pumpAndSettle();
-    expect(container.read(settingsDescriptionsProvider), isFalse);
+    expect(find.text(longDescription), findsNothing);
     expect(changes, 0);
     await tester.tap(find.text('自动播放'));
     await tester.tap(find.text('入口'));
     expect(changes, 2);
   });
 
-  testWidgets('桌面页内搜索跟随键盘滚动，停在末项，提交当前结果', (tester) async {
-    PlatformUtils.debugDesktopOverride = true;
-    await pumpPage(tester, width: 800);
-    await tester.tap(
-      find.byWidgetPredicate(
-        (w) => w is AppIcon && w.icon == AppIcons.magnifier,
-      ),
-    );
-    await tester.pumpAndSettle();
-    final field = find.byType(TextField);
-    final dialog = find.byType(Dialog);
-    final input = tester.widget<TextField>(field);
-    void check(int index) {
-      final row = find.descendant(of: dialog, matching: find.text('功能 $index'));
-      expect(row.hitTestable(), findsOneWidget);
-      expect(
-        tester
-            .widget<ListTile>(
-              find.ancestor(of: row, matching: find.byType(ListTile)),
-            )
-            .selected,
-        isTrue,
-      );
-      expect(input.focusNode!.hasPrimaryFocus, isTrue);
-    }
-
-    await tester.enterText(field, '功能');
-    await tester.pumpAndSettle();
-    check(0);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
-    for (var i = 0; i < 15; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
-    }
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pumpAndSettle();
-    check(14);
-    await tester.enterText(field, '开关说明');
-    await tester.pumpAndSettle();
-    check(0);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pumpAndSettle();
-    check(1);
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 3));
-    expect(dialog, findsNothing);
-    expect(find.text('功能 1').hitTestable(), findsOneWidget);
-    expect(changes, 0);
-  });
-
-  testWidgets('在收起的说明中搜索，定位到屏幕外分组，再切换样式保留可见项', (tester) async {
-    await pumpPage(tester);
-    await tester.tap(
-      find.byWidgetPredicate(
-        (w) => w is AppIcon && w.icon == AppIcons.magnifier,
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '开关说明 10');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('功能 10'));
-    await tester.pumpAndSettle();
+  testWidgets('设置内页只接收目录搜索定位，不再提供搜索和列表样式入口', (tester) async {
+    await pumpPage(tester, highlightId: 'item10');
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
     expect(find.text('功能 10').hitTestable(), findsOneWidget);
-    final visible = find.byType(SettingsSwitchTile).hitTestable().first;
-    final title = tester.widget<SettingsSwitchTile>(visible).title;
-    await choose(tester, '带说明');
-    expect(find.text(title).hitTestable(), findsOneWidget);
+    expect(find.byType(FluxTextField), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is AppIcon && w.icon == AppIcons.magnifier,
+      ),
+      findsNothing,
+    );
+    expect(find.byTooltip('设置列表样式'), findsNothing);
     expect(changes, 0);
   });
 
-  testWidgets('桌面菜单只提示右键入口，放大文字后仍可选中样式', (tester) async {
+  testWidgets('表情插入比例显示实际百分比，密集档位仍可逐格调整并保存', (tester) async {
     PlatformUtils.debugDesktopOverride = true;
-    await pumpPage(tester, scale: 1.6);
-    await tester.tap(find.byType(SettingsListStyleButton));
+    await pumpPage(
+      tester,
+      groupsBuilder: (context) => [
+        for (final group in buildPreferencesGroups(context))
+          if (group.items.any((item) => item.id == 'stickerInsertScale')) group,
+      ],
+    );
+    final slider = find.byType(FluxSlider);
+    expect(find.byType(FluxSliderRow), findsOneWidget);
+    await tester.ensureVisible(slider);
     await tester.pumpAndSettle();
-    expect(find.text('右键点击设置项可查看详情'), findsOneWidget);
-    expect(find.text('长按设置项可查看详情'), findsNothing);
-    await tester.tap(find.text('带说明'));
+    expect(tester.getSize(slider).height, FluxSpacing.touchTarget);
+    await tester.tap(slider);
     await tester.pumpAndSettle();
-    expect(container.read(settingsDescriptionsProvider), isTrue);
-    expect(find.text('右键点击设置项可查看详情'), findsNothing);
+    expect(
+      tester.getSemantics(slider),
+      isSemantics(
+        label: S.current.preferences_stickerInsertScale,
+        value: '55%',
+        increasedValue: '56%',
+        decreasedValue: '54%',
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('56%'), findsOneWidget);
+    expect(container.read(stickerMarketServiceProvider).insertScale, 56);
   });
 
-  testWidgets('阅读页的字号卡片、正文预览与偏好同步，长按可查看排版示例', (tester) async {
+  testWidgets('阅读页的字号卡片、正文预览与偏好同步，点击说明可查看排版示例', (tester) async {
     await pumpPage(tester, reading: true);
     final l10n = S.current;
-    final pageTheme = Theme.of(
+    final pageTheme = FluxTheme.of(
       tester.element(find.byType(ReadingSettingsPage)),
     );
-    expect(Theme.of(tester.element(find.byType(SettingsGroupPage))), pageTheme);
-    final slider = find.byType(Slider);
-    expect(SliderTheme.of(tester.element(slider)), pageTheme.sliderTheme);
+    expect(
+      FluxTheme.of(tester.element(find.byType(SettingsGroupPage))),
+      pageTheme,
+    );
+    final slider = find.byType(FluxSlider);
+    expect(find.semantics.byLabel(l10n.appearance_contentFontSize), findsOne);
+    expect(find.semantics.byLabel('100%'), findsNothing);
+    expect(
+      tester.getSemantics(slider),
+      isSemantics(
+        label: l10n.appearance_contentFontSize,
+        value: '100%',
+        isSlider: true,
+      ),
+    );
     final bounds = tester.getRect(slider);
-    expect(tester.widget<Slider>(slider).padding, EdgeInsets.zero);
     expect(
       bounds.left,
       tester.getTopLeft(find.text(l10n.appearance_contentFontSize)).dx,
     );
     expect(bounds.right, tester.getTopRight(find.text('100%')).dx);
-    expect(bounds.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+    expect(bounds.height, greaterThanOrEqualTo(FluxSpacing.touchTarget));
     await tester.tapAt(bounds.centerLeft + const Offset(1, 0));
     await tester.pumpAndSettle();
     expect(
@@ -509,9 +703,17 @@ void main() {
     await tester.tap(find.text(l10n.reading_fontSample));
     await tester.pumpAndSettle();
     final preview = find.text(l10n.reading_fontPreviewText);
-    expect(SliderTheme.of(tester.element(slider.last)), pageTheme.sliderTheme);
-    expect(tester.widget<Slider>(slider.last).padding, isNull);
     final enlarged = tester.widget<Text>(preview).style!.fontSize!;
+    await tester.tap(slider.last);
+    await tester.pumpAndSettle();
+    expect(
+      container.read(preferencesProvider).contentFontScale,
+      closeTo(1.1, .001),
+    );
+    expect(
+      tester.widget<Text>(preview).style!.fontSize!,
+      closeTo(enlarged * 1.1 / 1.4, .01),
+    );
     await tester.tap(find.text(l10n.common_restoreDefault));
     await tester.pumpAndSettle();
     expect(
@@ -524,8 +726,14 @@ void main() {
     expect(find.text('100%'), findsOneWidget);
 
     final original = container.read(preferencesProvider).displayPanguSpacing;
-    await tester.longPress(find.text(l10n.appearance_panguSpacing));
+    final spacing = find.widgetWithText(
+      SettingsSwitchTile,
+      l10n.appearance_panguSpacing,
+    );
+    expect(find.text(l10n.appearance_panguSpacingDesc), findsNothing);
+    await tester.tap(helpFor(spacing));
     await tester.pumpAndSettle();
+    expect(find.text(l10n.appearance_panguSpacingDesc), findsOneWidget);
     expect(find.text(l10n.reading_spacingExampleTitle), findsOneWidget);
     expect(find.text(l10n.reading_spacingExample), findsOneWidget);
     expect(find.text(l10n.reading_spacingNote), findsOneWidget);
@@ -537,7 +745,24 @@ void main() {
     expect(container.read(preferencesProvider).displayPanguSpacing, !original);
   });
 
-  testWidgets('阅读设置窄屏大字下可以打开字号预览和列表样式菜单', (tester) async {
+  testWidgets('阅读页在组头集中说明，列表不重复解释开关', (tester) async {
+    await pumpPage(tester, reading: true);
+    final l10n = S.current;
+    final value = container.read(preferencesProvider).autoPlayAnimatedSvg;
+    expect(find.text(l10n.reading_autoPlayAnimatedSvgDesc), findsNothing);
+    expect(find.text(l10n.reading_boostDanmakuDesc), findsNothing);
+    final help = find.text(l10n.settings_explanation).first;
+    expect(help.hitTestable(), findsOneWidget);
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.reading_autoPlayAnimatedSvgDesc), findsOneWidget);
+    expect(find.text(l10n.reading_boostDanmakuDesc), findsOneWidget);
+    await tester.tap(find.text(l10n.common_gotIt));
+    await tester.pumpAndSettle();
+    expect(container.read(preferencesProvider).autoPlayAnimatedSvg, value);
+  });
+
+  testWidgets('阅读设置窄屏大字下可以打开字号预览和排版说明', (tester) async {
     await pumpPage(tester, reading: true, scale: 1.4, dark: true);
     tester.view.physicalSize = const Size(320, 620);
     await tester.pumpAndSettle();
@@ -549,7 +774,15 @@ void main() {
     Navigator.of(tester.element(find.text(S.current.reading_fontPreviewText)))
         .pop();
     await tester.pumpAndSettle();
-    await choose(tester, '带说明');
+    final spacing = find.widgetWithText(
+      SettingsSwitchTile,
+      S.current.appearance_panguSpacing,
+    );
+    await Scrollable.ensureVisible(tester.element(spacing), alignment: .4);
+    await tester.pumpAndSettle();
+    await tester.tap(helpFor(spacing));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.reading_spacingExample), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -32,7 +33,7 @@ class CategoryTagsLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final f = opacityFactor;
     final baseColor = f == 1.0
         ? metaColor
@@ -70,7 +71,7 @@ class CategoryTagsLine extends StatelessWidget {
     if (category == null) return text;
 
     final categoryColor = ColorUtils.readableOn(
-      ColorUtils.category(category.color, Theme.of(context)),
+      ColorUtils.category(category.color, FluxTheme.of(context)),
       theme.brightness,
     );
     final chipColor = f == 1.0

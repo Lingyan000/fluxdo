@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ai_model_manager/ai_model_manager.dart'
@@ -21,44 +22,47 @@ class WebBookmarkListPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bookmarks = ref.watch(webBookmarkProvider);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.myBrowser_bookmarks),
         actions: [
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.add),
-            tooltip: context.l10n.myBrowser_addManually,
+            label: context.l10n.myBrowser_addManually,
             onPressed: () => _showAddDialog(context, ref),
           ),
         ],
       ),
-      body: bookmarks.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AppIcon(
-                    AppIcons.star,
-                    size: 64,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.4,
+      scrollBody: (topInset) => bookmarks.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AppIcon(
+                      AppIcons.star,
+                      size: 64,
+                      color: theme.colorScheme.onSurfaceVariant.withValues(
+                        alpha: 0.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.myBrowser_empty,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                    const SizedBox(height: 16),
+                    Text(
+                      context.l10n.myBrowser_empty,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             )
           : SwipeActionScope(
               child: ListView.builder(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
                 itemCount: bookmarks.length,
                 itemBuilder: (context, index) {
                   final item = bookmarks[index];
@@ -100,35 +104,37 @@ class WebBookmarkListPage extends ConsumerWidget {
 
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
+        scrollable: true,
         title: Text(S.current.myBrowser_addManually),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
+            FluxTextField(
               controller: urlController,
               autofocus: true,
               keyboardType: TextInputType.url,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 labelText: S.current.myBrowser_inputUrl,
                 hintText: 'https://',
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
+            FluxTextField(
               controller: titleController,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 labelText: S.current.myBrowser_inputTitle,
               ),
             ),
           ],
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               var url = urlController.text.trim();
               if (url.isEmpty) return;
@@ -158,21 +164,23 @@ class WebBookmarkListPage extends ConsumerWidget {
 
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
+        scrollable: true,
         title: Text(S.current.myBrowser_editTitle),
-        content: TextField(
+        content: FluxTextField(
           controller: titleController,
           autofocus: true,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             labelText: S.current.myBrowser_inputTitle,
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               final notifier = ref.read(webBookmarkProvider.notifier);
               notifier.removeByUrl(item.url);
@@ -195,21 +203,22 @@ class WebBookmarkListPage extends ConsumerWidget {
   void _confirmDelete(BuildContext context, WidgetRef ref, WebBookmark item) {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(S.current.myBrowser_delete),
         content: Text(S.current.myBrowser_confirmDelete),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               ref.read(webBookmarkProvider.notifier).removeByUrl(item.url);
               Navigator.pop(ctx);
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(S.current.myBrowser_delete),
           ),
@@ -229,45 +238,48 @@ class WebHistoryPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final history = ref.watch(webHistoryProvider);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.myBrowser_history),
         actions: [
           if (history.isNotEmpty)
-            IconButton(
+            FluxIconButton(
               icon: AppIcon(AppIcons.clearList),
-              tooltip: context.l10n.myBrowser_clearHistory,
+              label: context.l10n.myBrowser_clearHistory,
               onPressed: () => _confirmClear(context, ref),
             ),
         ],
       ),
-      body: history.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AppIcon(
-                    AppIcons.history,
-                    size: 64,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.4,
+      scrollBody: (topInset) => history.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AppIcon(
+                      AppIcons.history,
+                      size: 64,
+                      color: theme.colorScheme.onSurfaceVariant.withValues(
+                        alpha: 0.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.myBrowser_historyEmpty,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                    const SizedBox(height: 16),
+                    Text(
+                      context.l10n.myBrowser_historyEmpty,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             )
           : SwipeActionScope(
               child: ListView.builder(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
                 itemCount: history.length,
                 itemBuilder: (context, index) {
                   final item = history[index];
@@ -304,21 +316,22 @@ class WebHistoryPage extends ConsumerWidget {
   void _confirmClear(BuildContext context, WidgetRef ref) {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(S.current.myBrowser_clearHistory),
         content: Text(S.current.myBrowser_clearHistoryConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               ref.read(webHistoryProvider.notifier).clearAll();
               Navigator.pop(ctx);
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(S.current.myBrowser_clearHistory),
           ),
@@ -337,11 +350,11 @@ class _HistoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final uri = Uri.tryParse(item.url);
     final host = uri?.host ?? '';
 
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -421,11 +434,11 @@ class _BookmarkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final uri = Uri.tryParse(item.url);
     final host = uri?.host ?? '';
 
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(16),

@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../app_colors.dart';
 import '../theme_scene.dart';
@@ -32,7 +33,7 @@ class ThemeRefreshPainter extends CustomPainter {
 
   /// 暂停前已播放的时间。
   final Duration elapsed;
-  final ColorScheme scheme;
+  final FluxPalette scheme;
   final AppColors colors;
   final Color accent;
 
@@ -87,7 +88,7 @@ class _RefreshFrame {
   final ThemeRefreshPainter painter;
   final bool compact;
   final Duration time;
-  ColorScheme get scheme => painter.scheme;
+  FluxPalette get scheme => painter.scheme;
   bool get dark => scheme.brightness == Brightness.dark;
   Color get ink => compact ? scheme.onPrimaryContainer : scheme.primary;
   Color get paper =>
@@ -217,7 +218,7 @@ class _RefreshFrame {
   ]) => canvas.drawPath(
     d,
     _fill
-      ..color = Colors.white
+      ..color = FluxSwatches.white
       ..shader = ui.Gradient.linear(
         a,
         b,
@@ -236,7 +237,7 @@ class _RefreshFrame {
         Offset.zero,
         rx,
         _fill
-          ..color = Colors.white
+          ..color = FluxSwatches.white
           ..shader = ui.Gradient.radial(
             Offset.zero,
             rx,

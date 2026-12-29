@@ -1,10 +1,11 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/topic_reader_page/reader_document.dart';
 import 'package:fluxdo/pages/topic_reader_page/reader_preferences.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/widgets/post/small_action_item.dart' show PostTypes;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Post _makePost({
@@ -90,8 +91,8 @@ void main() {
     });
 
     test('亮色纸张主题在浅色模式生效、深色模式自动回退深色主题', () {
-      final lightTheme = ThemeData(brightness: Brightness.light);
-      final darkTheme = ThemeData(brightness: Brightness.dark);
+      final lightTheme = FluxThemeData.standard(brightness: Brightness.light);
+      final darkTheme = FluxThemeData.standard(brightness: Brightness.dark);
 
       final warmLight = ReaderPalette.resolve(
         lightTheme,

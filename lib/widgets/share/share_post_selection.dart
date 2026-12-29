@@ -1,11 +1,12 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart' show LoadingSpinner;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
 import '../../utils/blocked_user_filter.dart';
+import '../common/fading_edge_scroll_view.dart';
 import '../common/smart_avatar.dart' show isSquareAvatarUrl;
 import '../post/small_action_item.dart' show PostTypes;
 
@@ -145,14 +146,14 @@ class ShareSelectableAvatar extends StatelessWidget {
     final selection = scope?.selection;
     if (selection == null) return child;
     final eligible = canSharePost(post, scope!.blocked);
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final accent = context.emphasis.selected;
     final badge = (size * .48).clamp(14.0, 20.0);
     // 描边贴合 SmartAvatar 的真实轮廓，右上角勾选控件则跟随主题。
     final outline = BorderSide(color: accent, width: 2.5);
-    final mark = ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
-        ? Colors.white
-        : Colors.black;
+    final mark = AdaptiveSurfaceColors.brightnessOf(accent) == Brightness.dark
+        ? FluxSwatches.white
+        : FluxSwatches.black;
     return ListenableBuilder(
       listenable: selection,
       child: IgnorePointer(child: child),
@@ -165,10 +166,10 @@ class ShareSelectableAvatar extends StatelessWidget {
           enabled: eligible,
           excludeSemantics: true,
           onTap: eligible ? toggle : null,
-          child: InkResponse(
+          child: FluxPressable(
+            shape: const CircleBorder(),
             key: ValueKey('share-post-${post.id}'),
             onTap: eligible ? toggle : null,
-            radius: size * .65,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -234,95 +235,218 @@ class ShareSelectableAvatar extends StatelessWidget {
   }
 }
 
-/// 用原有顶栏的高度显示已选楼号，长距离翻页后也能直接撤销之前的选择。
-class ShareSelectionBar extends StatelessWidget implements PreferredSizeWidget {
-  const ShareSelectionBar({
+/// 只构建选择模式的工具行。退场使用最后一次选择的快照，清空操作不影响退场内容。
+class ShareSelectionBar extends StatelessWidget {
+  ShareSelectionBar({
     super.key,
-    required this.selection,
+    required SharePostSelection selection,
     required this.onCancel,
     required this.onShareFirstPost,
     required this.onGenerate,
-  });
-  final SharePostSelection selection;
+  }) : posts = selection.posts.toList(growable: false),
+       loading = selection.loadingFirstPost,
+       onRemove = selection.toggle;
+
+  final List<Post> posts;
+  final bool loading;
+  final ValueChanged<Post> onRemove;
   final VoidCallback onCancel;
   final VoidCallback? onShareFirstPost;
   final VoidCallback onGenerate;
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final (action, label) = posts.isEmpty
+        ? (
+            onShareFirstPost,
+            onShareFirstPost == null
+                ? l10n.share_generate
+                : l10n.share_firstPost,
+          )
+        : (onGenerate, '${l10n.share_generate} (${posts.length})');
+    return FluxAppBar(
+      backgroundColor: FluxSwatches.transparent,
+      leading: FluxIconButton(
+        label: l10n.common_cancel,
+        onPressed: onCancel,
+        icon: AppIcon(AppIcons.close),
+      ),
+      title: AnimatedSize(
+        duration: isReducedMotionEnabled(context)
+            ? Duration.zero
+            : FluxMotion.controlDuration,
+        curve: FluxMotion.controlCurve,
+        child: _ShareLabel(
+          child: posts.isEmpty
+              ? Text(
+                  l10n.share_tapAvatar,
+                  key: const ValueKey(true),
+                  maxLines: 2,
+                  softWrap: true,
+                  overflow: TextOverflow.ellipsis,
+                )
+              : SizedBox(
+                  key: const ValueKey(false),
+                  height: 44,
+                  child: _SelectedFloors(posts: posts, onRemove: onRemove),
+                ),
+        ),
+      ),
+      actions: [
+        // 直接交给顶栏识别主操作，按钮本身提供底色和轮廓。
+        FluxButton(
+          onPressed: loading ? null : action,
+          style: FluxButtonStyle.fixed(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+          ),
+          child: AnimatedSize(
+            duration: isReducedMotionEnabled(context)
+                ? Duration.zero
+                : FluxMotion.controlDuration,
+            curve: FluxMotion.controlCurve,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // 加载时保留实际文案占位，操作区宽度不随进度指示器变化。
+                Visibility(
+                  visible: !loading,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: _ShareLabel(
+                    child: Text(
+                      label,
+                      key: ValueKey(posts.isEmpty),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                if (loading)
+                  Semantics(
+                    label: l10n.share_loadingPost,
+                    child: const FluxSpinner(size: 18),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 仅在提示与楼号列表、快捷分享与生成之间交接，不按选中数量重建滚动视图。
+class _ShareLabel extends StatelessWidget {
+  const _ShareLabel({required this.child});
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return ListenableBuilder(
-      listenable: selection,
-      builder: (context, _) {
-        final posts = selection.posts.toList(growable: false);
-        final loading = selection.loadingFirstPost;
-        final (action, label) = posts.isEmpty
-            ? (
-                onShareFirstPost,
-                onShareFirstPost == null
-                    ? l10n.share_generate
-                    : l10n.share_firstPost,
-              )
-            : (onGenerate, '${l10n.share_generate} (${posts.length})');
-        return AppBar(
-          leading: IconButton(
-            tooltip: l10n.common_cancel,
-            onPressed: onCancel,
-            icon: AppIcon(AppIcons.close),
-          ),
-          titleSpacing: 0,
-          centerTitle: false,
-          title: posts.isEmpty
-              ? Text(
-                  l10n.share_tapAvatar,
-                  style: Theme.of(context).textTheme.titleSmall,
-                  maxLines: 2,
-                )
-              : SizedBox(
-                  height: 44,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: posts.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 6),
-                    itemBuilder: (context, index) {
-                      final post = posts[posts.length - 1 - index];
-                      return InputChip(
-                        key: ValueKey(post.id),
-                        label: Text('#${post.postNumber}'),
-                        onDeleted: () => selection.toggle(post),
-                        deleteIcon: AppIcon(AppIcons.close, size: 16),
-                      );
-                    },
-                  ),
-                ),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: FilledButton(
-                onPressed: loading ? null : action,
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                ),
-                child: IndexedStack(
-                  alignment: Alignment.center,
-                  index: loading ? 1 : 0,
-                  children: [
-                    Text(label),
-                    if (loading)
-                      Semantics(
-                        label: l10n.share_loadingPost,
-                        child: const LoadingSpinner(size: 18),
-                      ),
-                  ],
+    if (isReducedMotionEnabled(context)) return child;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      reverseDuration: const Duration(milliseconds: 80),
+      switchInCurve: const Interval(.44, 1, curve: Curves.easeOutCubic),
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.center,
+        children: [
+          if (previous.isNotEmpty)
+            Positioned.fill(
+              child: ExcludeSemantics(
+                child: ExcludeFocus(
+                  child: IgnorePointer(child: Center(child: previous.last)),
                 ),
               ),
             ),
-          ],
-        );
-      },
+          ?current,
+        ],
+      ),
+      child: child,
     );
   }
+}
+
+class _SelectedFloors extends StatefulWidget {
+  const _SelectedFloors({required this.posts, required this.onRemove});
+
+  final List<Post> posts;
+  final ValueChanged<Post> onRemove;
+
+  @override
+  State<_SelectedFloors> createState() => _SelectedFloorsState();
+}
+
+class _SelectedFloorsState extends State<_SelectedFloors> {
+  final _list = GlobalKey<AnimatedListState>();
+
+  @override
+  void didUpdateWidget(_SelectedFloors oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = oldWidget.posts;
+    final after = widget.posts;
+    if (before.length == after.length) return;
+    final duration = isReducedMotionEnabled(context)
+        ? Duration.zero
+        : FluxMotion.controlDuration;
+    // 选择按加入顺序保存，横排从最新一项开始。批量移除按显示索引倒序处理。
+    final remaining = {for (final post in after) post.id};
+    var inserted = after.length - before.length;
+    for (var i = 0; i < before.length; i++) {
+      final post = before[i];
+      if (remaining.contains(post.id)) continue;
+      inserted++;
+      _list.currentState!.removeItem(
+        before.length - 1 - i,
+        (_, animation) => ExcludeSemantics(
+          child: ExcludeFocus(
+            child: IgnorePointer(child: _chip(post, animation)),
+          ),
+        ),
+        duration: duration,
+      );
+    }
+    if (inserted > 0) {
+      _list.currentState!.insertAllItems(0, inserted, duration: duration);
+    }
+  }
+
+  Widget _chip(Post post, Animation<double> animation) {
+    // 先为楼号让出空间再显示字形，移除时先淡出再收拢。
+    return SizeTransition(
+      axis: Axis.horizontal,
+      sizeFactor: animation.drive(
+        CurveTween(curve: const Interval(0, .78, curve: Curves.easeInOutCubic)),
+      ),
+      child: FadeTransition(
+        opacity: animation.drive(
+          CurveTween(curve: const Interval(.48, .95, curve: Curves.easeOut)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 4),
+          child: FluxInputChip(
+            key: ValueKey(post.id),
+            label: Text('#${post.postNumber}'),
+            padding: const EdgeInsetsDirectional.only(start: 8),
+            onDeleted: () => widget.onRemove(post),
+            deleteIcon: AppIcon(AppIcons.close, size: 16),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FadingEdgeScrollView(
+    fadeLeft: true,
+    fadePixels: 16,
+    child: AnimatedList(
+      key: _list,
+      scrollDirection: Axis.horizontal,
+      initialItemCount: widget.posts.length,
+      itemBuilder: (_, index, animation) =>
+          _chip(widget.posts[widget.posts.length - 1 - index], animation),
+    ),
+  );
 }

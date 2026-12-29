@@ -1,9 +1,11 @@
 import 'package:common_ui/common_ui.dart'
-    show AppDropdown, AppDropdownItem, AppEmptyIcon, UiShapesContext;
-import 'package:material_ui/material_ui.dart';
+    show
+        AppEmptyIcon,
+        UiShapesContext;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/category.dart';
@@ -38,6 +40,7 @@ import '../../utils/emoji_shortcodes.dart';
 class BookmarksListContent extends ConsumerWidget {
   const BookmarksListContent({
     super.key,
+    this.topInset = 0,
     required this.bookmarksAsync,
     required this.bookmarkNameSuggestions,
     required this.bookmarkNameSuggestionsLoader,
@@ -68,6 +71,7 @@ class BookmarksListContent extends ConsumerWidget {
     required this.onDeleteBookmark,
   });
 
+  final double topInset;
   final AsyncValue<List<Topic>> bookmarksAsync;
   final List<String> bookmarkNameSuggestions;
   final Future<List<String>> Function() bookmarkNameSuggestionsLoader;
@@ -191,6 +195,7 @@ class BookmarksListContent extends ConsumerWidget {
     ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
     return DesktopRefreshIndicator(
       onRefresh: onRefresh,
+      edgeOffset: topInset,
       child: bookmarksAsync.when(
         data: (topics) => _buildDataContent(
           context,
@@ -205,9 +210,13 @@ class BookmarksListContent extends ConsumerWidget {
           // 依赖注册)。首页早有此优化,书签页此前漏了
           ref.watch(categoryMapProvider).value,
         ),
-        loading: () => const TopicListSkeleton(),
-        error: (error, stack) =>
-            ErrorView(error: error, stackTrace: stack, onRetry: onRefresh),
+        loading: () => TopicListSkeleton(
+          padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
+        ),
+        error: (error, stack) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: ErrorView(error: error, stackTrace: stack, onRetry: onRefresh),
+        ),
       ),
     );
   }
@@ -234,7 +243,7 @@ class BookmarksListContent extends ConsumerWidget {
       identity: bookmarkTopicIdentity(topic),
       topic: topic,
       width: cardWidth,
-      theme: Theme.of(context),
+      theme: FluxTheme.of(context),
       category: categoryMap?[categoryId],
       excerptText: _cleanedExcerptOf(topic),
       bandPinned: isPinned,
@@ -257,7 +266,10 @@ class BookmarksListContent extends ConsumerWidget {
     Map<int, Category>? categoryMap,
   ) {
     if (topics.isEmpty) {
-      return _buildEmptyState(context);
+      return Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: _buildEmptyState(context),
+      );
     }
 
     final filteredTopics = _memoSorted(
@@ -283,10 +295,10 @@ class BookmarksListContent extends ConsumerWidget {
         return topic.bookmarkReminderAt == null &&
             (avatar == null || avatar.isEmpty);
       },
-      // 顶部间距随筛选栏调整，底部让出 extendBody 注入的底栏高度。
+      // 有固定筛选栏时由筛选栏避让顶栏，列表不用再次留空。
       padding: EdgeInsets.fromLTRB(
         12,
-        showSummaryBar ? 8 : 12,
+        showSummaryBar ? 8 : 12 + topInset,
         12,
         12 + MediaQuery.paddingOf(context).bottom,
       ),
@@ -298,7 +310,7 @@ class BookmarksListContent extends ConsumerWidget {
             child: Center(
               child: Text(
                 context.l10n.search_noResults,
-                style: TextStyle(color: Theme.of(context).colorScheme.outline),
+                style: TextStyle(color: FluxTheme.of(context).colorScheme.outline),
               ),
             ),
           );
@@ -327,6 +339,7 @@ class BookmarksListContent extends ConsumerWidget {
           );
           Widget card = MorphingDialogAnchor(
             enabled: enableLongPress,
+            bottomGap: layout.appearance.gap,
             builder: (cardContext) => PaintedTopicCard(
               key: ValueKey(bookmarkTopicIdentity(topic)),
               layout: layout,
@@ -338,6 +351,8 @@ class BookmarksListContent extends ConsumerWidget {
                       topic: topic,
                       onOpen: () => onTap(topic),
                       sourceContext: cardContext,
+                      anchorRadius: layout.appearance.radius,
+                      anchorColor: layout.appearance.background(cardContext),
                       // chat 书签无话题上下文:正文直接用书签 excerpt,
                       // 不按话题 id 拉详情(那个 id 是书签 id,必 404)
                       firstPostLoader: topic.isChatMessageBookmark
@@ -389,7 +404,7 @@ class BookmarksListContent extends ConsumerWidget {
           statsAvailableWidth: statsAvailableWidth,
           suggestions: bookmarkNameSuggestions,
           reminderExpired: reminderExpired,
-          themeSig: TopicCardLayout.themeSignature(Theme.of(context)),
+          themeSig: TopicCardLayout.themeSignature(FluxTheme.of(context)),
           categoryMap: categoryMap,
           cardStyle: TopicCardStyleScope.current,
         );
@@ -434,7 +449,7 @@ class BookmarksListContent extends ConsumerWidget {
       signature: (
         identityHashCode(filteredTopics),
         identityHashCode(pinnedBookmarkIds),
-        TopicCardLayout.themeSignature(Theme.of(context)),
+        TopicCardLayout.themeSignature(FluxTheme.of(context)),
         topicCardWidthFor(context),
         statsAvailableWidth,
         identityHashCode(categoryMap),
@@ -453,13 +468,13 @@ class BookmarksListContent extends ConsumerWidget {
       return bookmarkList;
     }
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showLoadAll =
         (hasMore || isLoadingAll) && onLoadAll != null && topics.isNotEmpty;
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          padding: EdgeInsets.fromLTRB(12, 6 + topInset, 12, 4),
           child: Row(
             children: [
               Expanded(
@@ -474,28 +489,28 @@ class BookmarksListContent extends ConsumerWidget {
               ),
               const SizedBox(width: 4),
               if (onSortChanged != null) ...[
-                AppDropdown<OfficialBookmarkSortBy>(
+                FluxDropdown<OfficialBookmarkSortBy>(
                   compact: true,
                   isDense: true,
                   menuMinWidth: 148,
                   value: sortBy,
                   items: [
-                    AppDropdownItem<OfficialBookmarkSortBy>(
+                    FluxDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.defaultOrder,
                       label: context.l10n.bookmarks_sortDefault,
                       leading: AppIcon(AppIcons.sort, size: 16),
                     ),
-                    AppDropdownItem<OfficialBookmarkSortBy>(
+                    FluxDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.oldestFirst,
                       label: context.l10n.bookmarks_sortOldest,
                       leading: AppIcon(AppIcons.history, size: 16),
                     ),
-                    AppDropdownItem<OfficialBookmarkSortBy>(
+                    FluxDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.lastActiveDesc,
                       label: context.l10n.bookmarks_sortLastActive,
                       leading: AppIcon(AppIcons.clock, size: 16),
                     ),
-                    AppDropdownItem<OfficialBookmarkSortBy>(
+                    FluxDropdownItem<OfficialBookmarkSortBy>(
                       value: OfficialBookmarkSortBy.titleAsc,
                       label: context.l10n.bookmarks_sortTitle,
                       leading: AppIcon(AppIcons.heading, size: 16),
@@ -508,7 +523,7 @@ class BookmarksListContent extends ConsumerWidget {
                 if (showLoadAll) const SizedBox(width: 2),
               ],
               if (showLoadAll)
-                InkWell(
+                FluxPressable(
                   borderRadius: context.shapes.borderRadius(8),
                   onTap: isLoadingAll ? onCancelLoadAll : onLoadAll,
                   child: Padding(
@@ -520,7 +535,7 @@ class BookmarksListContent extends ConsumerWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (isLoadingAll)
-                          const LoadingSpinner(size: 13)
+                          const FluxSpinner(size: 13)
                         else
                           AppIcon(
                             AppIcons.download,
@@ -555,13 +570,13 @@ class BookmarksListContent extends ConsumerWidget {
   /// 其余 → 真没有书签。此前失败态没有任何 UI 出口,断网首开显示
   /// 「暂无书签」误导用户。
   Widget _buildEmptyState(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     if (syncState.isSyncing) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const LoadingSpinner(size: 32),
+            const FluxSpinner(size: 32),
             const SizedBox(height: 16),
             Text(
               context.l10n.bookmarks_initialSyncing,
@@ -588,7 +603,8 @@ class BookmarksListContent extends ConsumerWidget {
             ),
             if (onRetrySync != null) ...[
               const SizedBox(height: 12),
-              FilledButton.tonal(
+              FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: onRetrySync,
                 child: Text(context.l10n.common_retry),
               ),
@@ -626,7 +642,7 @@ class BookmarksListContent extends ConsumerWidget {
   }
 
   List<PreviewAction> _buildPreviewActions(BuildContext context, Topic topic) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bookmarkId = topic.bookmarkId;
     if (bookmarkId == null) {
       return [];
@@ -674,7 +690,7 @@ class BookmarksListContent extends ConsumerWidget {
     final isExpired =
         hasReminder && topic.bookmarkReminderAt!.isBefore(DateTime.now());
     final (backgroundColor, foregroundColor) = bookmarkBandColors(
-      Theme.of(context),
+      FluxTheme.of(context),
       expired: isExpired,
     );
 
@@ -751,7 +767,7 @@ class BookmarksListContent extends ConsumerWidget {
       return null;
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return EmojiText(
       cleaned,
       inline: true,
@@ -795,14 +811,14 @@ class _BookmarkSummaryBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = <AppDropdownItem<String>>[
-      AppDropdownItem<String>(
+    final items = <FluxDropdownItem<String>>[
+      FluxDropdownItem<String>(
         value: _allSummaryKey,
         label: context.l10n.common_all,
         leading: AppIcon(AppIcons.bookmark, size: 16),
       ),
       for (final summary in summaries)
-        AppDropdownItem<String>(
+        FluxDropdownItem<String>(
           value: summary.filterKey,
           label: summary.isUnset
               ? '${context.l10n.common_notSet} (${summary.count})'
@@ -819,7 +835,7 @@ class _BookmarkSummaryBar extends StatelessWidget {
         ? currentKey
         : _allSummaryKey;
 
-    return AppDropdown<String>(
+    return FluxDropdown<String>(
       key: const ValueKey('bookmark-summary-dropdown'),
       compact: true,
       isDense: true,

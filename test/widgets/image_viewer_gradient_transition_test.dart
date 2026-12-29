@@ -1,13 +1,14 @@
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show GlassBackdrop, GlassCaptureHost;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -16,6 +17,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
+import 'package:fluxdo/widgets/common/image_viewer_pill.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,6 +33,7 @@ void main() {
     WidgetTester tester, {
     bool cover = false,
     bool filename = true,
+    bool blur = true,
     int count = 1,
     int initialIndex = 0,
   }) async {
@@ -53,7 +56,7 @@ void main() {
       policy: ResizeImagePolicy.fit,
     );
     final recorder = ui.PictureRecorder();
-    Canvas(recorder).drawColor(Colors.white, BlendMode.src);
+    Canvas(recorder).drawColor(FluxSwatches.white, BlendMode.src);
     final picture = recorder.endRecording();
     final white = picture.toImageSync(20, 40);
     picture.dispose();
@@ -89,14 +92,14 @@ void main() {
         child: TranslationProvider(
           child: RepaintBoundary(
             key: boundary,
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
-              builder: (_, child) => GlassCaptureHost(
-                enabled: true,
+              builder: (_, child) => BlurSettingsScope(
+                settings: BlurSettings(enabled: blur),
                 child: ImmersiveInsetsHoldScope(child: child!),
               ),
               home: Builder(
-                builder: (context) => Scaffold(
+                builder: (context) => FluxScaffold(
                   body: Center(
                     child: HeroImage(
                       heroTag: tag,
@@ -175,14 +178,14 @@ void main() {
     }
   }
 
-  testWidgets('网格淡入和收起跨过不透明帧时，玻璃底色保持连续', (tester) async {
+  testWidgets('网格淡入和收起跨过不透明帧时，面板底色保持连续', (tester) async {
     await open(tester, count: 68, initialIndex: 33);
     await tester.pumpAndSettle();
     final counter = tester.getCenter(find.text('34 / 68'));
     await tester.tapAt(counter);
     await tester.pump();
     final grid = tester.getRect(find.byKey(const ValueKey('gallery-grid')));
-    // 两列之间始终露出玻璃底色，避开渐隐边缘和缩放中的缩略图。
+    // 两列之间始终露出面板底色，避开渐隐边缘和缩放中的缩略图。
     final gap = Offset(grid.center.dx, grid.top + 107);
     Future<int> brightnessAfter(int milliseconds) async {
       await tester.pump(Duration(milliseconds: milliseconds));
@@ -259,32 +262,28 @@ void main() {
     });
   }
 
-  testWidgets('工具栏淡入时三块玻璃共用一次采样，完全显示后立即恢复实时背景', (tester) async {
+  testWidgets('工具栏淡入时暂停背景滤镜，完全显示的同一帧恢复局部模糊', (tester) async {
     await open(tester, count: 2);
     await tester.pump();
-    final before = GlassCaptureHost.debugPictureRecordings;
     await tester.pump(const Duration(milliseconds: 16));
     final flight = find.byType(CoverContainFlightImage);
     final start = tester.getRect(flight);
-    expect(GlassCaptureHost.debugLastCapture, (snapshots: 1, panes: 3));
-    expect(find.byType(GlassBackdrop), findsNWidgets(3));
+    expect(find.byType(ImageViewerPill), findsNWidgets(3));
     expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
     final close = tester.element(findAppIcon(AppIcons.close));
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
     }
     expect(tester.getRect(flight), isNot(start));
-    expect(GlassCaptureHost.debugPictureRecordings, before + 1);
-    expect(GlassCaptureHost.debugLastCapture, (snapshots: 0, panes: 3));
 
-    // 按住关闭按钮跨过采样切换点，切换时不能丢失当前手势。
+    // 按住关闭按钮跨过滤镜切换点，切换时不能丢失当前手势。
     final press = await tester.startGesture(
       tester.getCenter(findAppIcon(AppIcons.close)),
     );
-    // 工具栏比图片先落位。不能等 Hero 结束才让玻璃读到下面的图片。
+    // 工具栏比图片先落位，Hero 尚未结束时已经能模糊背后的图片。
     await tester.pump(const Duration(milliseconds: 40));
     expect(flight, findsOneWidget);
-    expect(find.byType(GlassBackdrop), findsNothing);
     expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(3));
     expect(tester.element(findAppIcon(AppIcons.close)), same(close));
     await press.up();
@@ -292,30 +291,51 @@ void main() {
     expect(find.byType(ImageViewerPage), findsNothing);
   });
 
-  testWidgets('工具栏还在淡入时就能点关闭，返回后释放采样', (tester) async {
+  testWidgets('工具栏淡入时可以点关闭，返回后不残留背景滤镜', (tester) async {
     await open(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 64));
-    expect(find.byType(GlassBackdrop), findsNWidgets(2));
+    expect(find.byType(ImageViewerPill), findsNWidgets(2));
+    expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
     await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
-    expect(find.byType(GlassBackdrop), findsNothing);
-    expect(GlassCaptureHost.debugLastCapture?.panes, 0);
+    expect(find.byType(ImageViewerPill), findsNothing);
+    expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
   });
 
-  testWidgets('高对比度下保持原有绘制路径，不启动局部玻璃采样', (tester) async {
-    tester.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(highContrast: true);
-    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await open(tester);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 64));
-    expect(find.byType(CoverContainFlightImage), findsOneWidget);
-    expect(find.byType(GlassBackdrop), findsNothing);
-    expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(2));
-    await tester.pumpAndSettle();
-  });
+  for (final (highContrast, blur) in [(true, true), (false, false)]) {
+    testWidgets('${highContrast ? '高对比度' : '关闭模糊'}时工具栏使用实色背景', (tester) async {
+      if (highContrast) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(highContrast: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+      }
+      await open(tester, blur: blur);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 64));
+      expect(find.byType(CoverContainFlightImage), findsOneWidget);
+      expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
+      await tester.pumpAndSettle();
+      expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
+      final pills = find.byType(ImageViewerPill);
+      expect(pills, findsNWidgets(2));
+      for (final pill in [pills.first, pills.last]) {
+        final surface = find.descendant(
+          of: pill,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is ShapeDecoration &&
+                (widget.decoration as ShapeDecoration).color?.a == 1,
+          ),
+        );
+        expect(surface, findsOneWidget);
+      }
+    });
+  }
 
   testWidgets('点开时，飞行末帧和落位后的画面边缘亮度连续', (tester) async {
     await open(tester);
@@ -335,10 +355,12 @@ void main() {
   testWidgets('点关闭时，图片开始缩回的首帧保持画面边缘亮度', (tester) async {
     await open(tester);
     await tester.pumpAndSettle();
+    expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(2));
     final before = await edgeBrightness(tester);
     await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 8));
+    expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
     final after = await edgeBrightness(tester);
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);

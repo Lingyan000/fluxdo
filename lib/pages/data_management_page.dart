@@ -1,18 +1,19 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../widgets/settings/settings_tiles.dart';
 import '../modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_backup.dart';
 
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
 
 import '../l10n/s.dart';
+import '../theme/system_accent.dart';
 import '../utils/share_utils.dart';
 import '../providers/app_state_refresher.dart';
 import '../providers/core_providers.dart';
@@ -24,7 +25,6 @@ import '../services/data_management/data_backup_service.dart';
 import '../services/toast_service.dart';
 import '../settings/definitions/data_management_defs.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../widgets/settings/settings_group_page.dart';
@@ -133,7 +133,7 @@ class _CacheManagementSectionState
   /// 不能从 colorScheme 派生(primary/secondary/tertiary 在单色主题下
   /// 几乎同色,六类无法区分);固定色板保证区分度,harmonize 保证与
   /// 任意主题色/深浅模式协调 —— Telegram 统计色板同款思路。
-  Color _categoryColor(ImageCacheCategory c, ColorScheme scheme) {
+  Color _categoryColor(ImageCacheCategory c, FluxPalette scheme) {
     const palette = {
       ImageCacheCategory.content: Color(0xFF4C8DF6), // 蓝
       ImageCacheCategory.sticker: Color(0xFFF2A03F), // 橙
@@ -147,12 +147,13 @@ class _CacheManagementSectionState
 
   Future<void> _clearSelected() async {
     final size = _selectedSize;
-    final confirmed = await _showConfirmDialog(
+    final confirmed = await showAppConfirmation(
+      context: context,
       title: S.current.dataManagement_clearSelectedTitle,
-      content: S.current.dataManagement_clearSelectedContent,
+      message: S.current.dataManagement_clearSelectedContent,
       confirmText: S.current.common_clear,
     );
-    if (confirmed != true) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _isClearing = true);
     try {
@@ -174,11 +175,14 @@ class _CacheManagementSectionState
   }
 
   Future<void> _clearAiChatData() async {
-    final confirmed = await _showConfirmDialog(
+    final confirmed = await showAppConfirmation(
+      context: context,
       title: S.current.dataManagement_clearAiChatTitle,
-      content: S.current.dataManagement_clearAiChatContent,
+      message: S.current.dataManagement_clearAiChatContent,
+      confirmText: S.current.common_clear,
+      destructive: true,
     );
-    if (confirmed != true) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _isClearing = true);
     try {
@@ -194,14 +198,16 @@ class _CacheManagementSectionState
     }
   }
 
-  Future<void> _clearOcrModel() async {
+  Future<void> _clearOcrModel(BuildContext buttonContext) async {
     final size = _ocrModelSize;
-    final confirmed = await _showConfirmDialog(
-      title: S.current.dataManagement_clearOcrModelTitle,
-      content: S.current.dataManagement_clearOcrModelContent,
-      confirmText: S.current.common_clear,
+    final confirmed = await showAppConfirmation(
+      context: context,
+      lowRiskAnchor: buttonContext,
+      title: S.current.dataManagement_clearOcrModelContent,
+      confirmText: S.current.dataManagement_clearOcrModelTitle,
+      confirmIcon: AppIcon(AppIcons.trash),
     );
-    if (confirmed != true) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _isClearing = true);
     try {
@@ -221,13 +227,14 @@ class _CacheManagementSectionState
   }
 
   Future<void> _clearCookieCache() async {
-    final confirmed = await _showConfirmDialog(
+    final confirmed = await showAppConfirmation(
+      context: context,
       title: S.current.dataManagement_clearCookieTitle,
-      content: S.current.dataManagement_clearCookieContent,
+      message: S.current.dataManagement_clearCookieContent,
       confirmText: S.current.dataManagement_clearAndLogout,
-      isDestructive: true,
+      destructive: true,
     );
-    if (confirmed != true) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _isClearing = true);
     try {
@@ -248,39 +255,9 @@ class _CacheManagementSectionState
     await AppStateRefresher.resetForLogout(container);
   }
 
-  Future<bool?> _showConfirmDialog({
-    required String title,
-    required String content,
-    String? confirmText,
-    bool isDestructive = false,
-  }) {
-    return showAppDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(content),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.common_cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: isDestructive
-                ? FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.error,
-                  )
-                : null,
-            child: Text(confirmText ?? context.l10n.common_confirm),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final breakdown = _breakdown;
 
     // 按大小降序(Telegram 同款);计算中保持枚举顺序。
@@ -292,7 +269,7 @@ class _CacheManagementSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SegmentedCardGroup(
+        FluxListGroup(
           children: [
             // 顶部总览:总量 + 分段彩条
             Padding(
@@ -344,13 +321,13 @@ class _CacheManagementSectionState
               child: SizedBox(
                 width: double.infinity,
                 height: 44,
-                child: FilledButton(
+                child: FluxButton(
                   onPressed:
                       _isClearing || breakdown == null || _selectedSize <= 0
                       ? null
                       : _clearSelected,
                   child: _isClearing
-                      ? const LoadingSpinner(size: 18)
+                      ? const FluxSpinner(size: 18)
                       : Text(
                           S.current.dataManagement_clearSelected(
                             CacheSizeService.formatSize(_selectedSize),
@@ -362,8 +339,8 @@ class _CacheManagementSectionState
           ],
         ),
         const SizedBox(height: 16),
-        // 本地数据(非"可再下载"):独立区块,不进多选
-        SegmentedCardGroup(
+        // 其他本地数据单独清理，不参与图片缓存多选。
+        FluxListGroup(
           children: [
             _buildLocalDataTile(
               theme: theme,
@@ -371,21 +348,21 @@ class _CacheManagementSectionState
               title: context.l10n.dataManagement_ocrModel,
               size: _ocrModelSize,
               emptyLabel: context.l10n.dataManagement_ocrModelNotDownloaded,
-              onClear: _isClearing ? null : _clearOcrModel,
+              onClearRecoverable: _clearOcrModel,
             ),
             _buildLocalDataTile(
               theme: theme,
               icon: AppIcons.assistant,
               title: context.l10n.dataManagement_aiChatData,
               size: _aiChatDataSize,
-              onClear: _isClearing ? null : _clearAiChatData,
+              onClear: _clearAiChatData,
             ),
             _buildLocalDataTile(
               theme: theme,
               icon: AppIcons.cookie,
               title: context.l10n.dataManagement_cookieCache,
               size: _cookieCacheSize,
-              onClear: _isClearing ? null : _clearCookieCache,
+              onClear: _clearCookieCache,
             ),
           ],
         ),
@@ -393,7 +370,7 @@ class _CacheManagementSectionState
     );
   }
 
-  Widget _buildCategoryTile(ThemeData theme, ImageCacheCategory c, int? size) {
+  Widget _buildCategoryTile(FluxThemeData theme, ImageCacheCategory c, int? size) {
     final color = _categoryColor(c, theme.colorScheme);
     final empty = size != null && size <= 0;
     final checked = _selected.contains(c) && !empty;
@@ -404,10 +381,10 @@ class _CacheManagementSectionState
       final p = size * 100 / total;
       percent = p < 1 ? '<1%' : '${p.round()}%';
     }
-    return ListTile(
+    return FluxListRow(
       dense: true,
       enabled: !empty && !_isClearing,
-      leading: Checkbox(
+      leading: FluxCheckbox(
         value: checked,
         shape: const CircleBorder(),
         activeColor: color,
@@ -463,24 +440,33 @@ class _CacheManagementSectionState
   }
 
   Widget _buildLocalDataTile({
-    required ThemeData theme,
+    required FluxThemeData theme,
     required AppIconSpec icon,
     required String title,
     required int size,
     String? emptyLabel,
-    required VoidCallback? onClear,
+    VoidCallback? onClear,
+    ValueChanged<BuildContext>? onClearRecoverable,
   }) {
+    assert((onClear == null) != (onClearRecoverable == null));
+    Widget button(VoidCallback onPressed) => FluxButton(
+      variant: FluxButtonVariant.plain,
+      onPressed: _isClearing || size <= 0 ? null : onPressed,
+      child: Text(S.current.common_clear),
+    );
+
     final subtitle = size == 0 && emptyLabel != null
         ? emptyLabel
         : _formatCacheSize(size);
-    return ListTile(
+    return FluxListRow(
       leading: AppIcon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
-      trailing: TextButton(
-        onPressed: size <= 0 ? null : onClear,
-        child: Text(S.current.common_clear),
-      ),
+      trailing: onClearRecoverable == null
+          ? button(onClear!)
+          : FluxConfirmationAnchor(
+              builder: (anchor) => button(() => onClearRecoverable(anchor)),
+            ),
     );
   }
 }
@@ -494,7 +480,7 @@ class _SegmentedBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return SizedBox(
       height: 12,
       child: segments == null
@@ -587,7 +573,7 @@ class _ShimmerBox extends StatelessWidget {
 
   final double width;
   final double height;
-  final ThemeData theme;
+  final FluxThemeData theme;
 
   @override
   Widget build(BuildContext context) {
@@ -614,24 +600,13 @@ class DataBackupSection extends ConsumerWidget {
 
   Future<void> _exportData(BuildContext context, WidgetRef ref) async {
     // 导出前敏感信息提示(备份 v2 含 API Key / 代理密码 / Notion Token)
-    final confirmed = await showAppDialog<bool>(
+    final confirmed = await showAppConfirmation(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.current.dataManagement_exportConfirmTitle),
-        content: Text(S.current.dataManagement_exportSensitiveWarning),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(ctx.l10n.common_cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(ctx.l10n.common_confirm),
-          ),
-        ],
-      ),
+      title: S.current.dataManagement_exportConfirmTitle,
+      message: S.current.dataManagement_exportSensitiveWarning,
+      confirmText: S.current.common_export,
     );
-    if (confirmed != true) return;
+    if (!confirmed || !context.mounted) return;
 
     try {
       final prefs = ref.read(sharedPreferencesProvider);
@@ -689,24 +664,13 @@ class DataBackupSection extends ConsumerWidget {
       details.write('\n${S.current.dataManagement_importWarning}');
       if (restore.isNotEmpty) details.write('\n${S.current.metaverse_restoreNote}');
 
-      final confirmed = await showAppDialog<bool>(
+      final confirmed = await showAppConfirmation(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(S.current.dataManagement_confirmImport),
-          content: Text(details.toString()),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(ctx.l10n.common_cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(S.current.dataManagement_importAndRestart),
-            ),
-          ],
-        ),
+        title: S.current.dataManagement_confirmImport,
+        message: details.toString(),
+        confirmText: S.current.dataManagement_importAndRestart,
       );
-      if (confirmed != true) return;
+      if (!confirmed || !context.mounted) return;
 
       final prefs = ref.read(sharedPreferencesProvider);
       await DataBackupService.importData(prefs, backup);
@@ -724,7 +688,7 @@ class DataBackupSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return SegmentedCardGroup(
+    return FluxListGroup(
       children: [
         SettingsActionTile(
           title: context.l10n.dataManagement_exportData,

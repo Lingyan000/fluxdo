@@ -1,12 +1,13 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeActionCell, SwipeAction, SwipeActionScope;
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:cross_file/cross_file.dart';
@@ -21,7 +22,7 @@ import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
 import '../services/public_file_channel.dart';
 import '../utils/platform_utils.dart';
-import '../widgets/common/app_bottom_sheet.dart';
+import '../widgets/common/app_context_menu.dart';
 import '../theme/app_colors.dart';
 
 /// 下载管理页面
@@ -87,46 +88,49 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
   @override
   Widget build(BuildContext context) {
     final downloads = ref.watch(downloadProvider);
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.myBrowser_downloads),
         actions: [
           if (downloads.any((e) => e.status == DownloadItemStatus.completed))
-            IconButton(
+            FluxIconButton(
               icon: AppIcon(AppIcons.clearList),
-              tooltip: context.l10n.myBrowser_clearCompleted,
+              label: context.l10n.myBrowser_clearCompleted,
               onPressed: () => _confirmClear(context),
             ),
         ],
       ),
-      body: downloads.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AppEmptyIcon(
-                    AppIcons.download,
-                    size: 64,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.4,
+      scrollBody: (topInset) => downloads.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AppEmptyIcon(
+                      AppIcons.download,
+                      size: 64,
+                      color: theme.colorScheme.onSurfaceVariant.withValues(
+                        alpha: 0.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.myBrowser_downloadEmpty,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                    const SizedBox(height: 16),
+                    Text(
+                      context.l10n.myBrowser_downloadEmpty,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             )
           : SwipeActionScope(
               child: ListView.builder(
                 controller: _scrollController,
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
                 itemCount: downloads.length,
                 itemBuilder: (context, index) {
                   final item = downloads[index];
@@ -138,6 +142,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                     ),
                     child: SwipeActionCell(
                       key: ValueKey(item.id),
+                      enableLongPressMenu: false,
                       trailingActions: [
                         // Linux 上 share_plus 不支持分享文件,隐藏该动作
                         if (item.status == DownloadItemStatus.completed &&
@@ -164,7 +169,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                               ? theme.colorScheme.primary.withValues(
                                   alpha: 0.12,
                                 )
-                              : Colors.transparent,
+                              : FluxSwatches.transparent,
                           shape: RoundedSuperellipseBorder(
                             borderRadius: context.shapes.borderRadius(12),
                           ),
@@ -172,7 +177,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                         child: _DownloadCard(
                           item: item,
                           onTap: () => _handleTap(item),
-                          onLongPress: () => _showItemActions(item),
+                          actionsBuilder: () => _itemActions(item),
                         ),
                       ),
                     ),
@@ -197,72 +202,47 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
     }
   }
 
-  /// 长按菜单：把下载好的文件交出去。
-  ///
-  /// 下载本身仍落在应用目录（进度、断点、重下都靠它），这里提供「保存到系统
-  /// 下载目录 / 另存为」让用户按需把副本放到自己能找到的地方 —— 与导出文章
-  /// 的去向选择同一套语义。
-  Future<void> _showItemActions(DownloadItem item) async {
-    if (item.status != DownloadItemStatus.completed) return;
-    if (!File(item.savePath).existsSync()) {
+  /// 用户请求操作时才核实文件。下载目录里的原件保留，保存只交付副本。
+  Future<List<FluxContextMenuAction>> _itemActions(DownloadItem item) async {
+    final exists = await File(item.savePath).exists();
+    if (!mounted) return const [];
+    if (!exists) {
       ToastService.showError(S.current.myBrowser_fileNotFound);
-      return;
+      return const [];
     }
-
-    final actions = <(String, AppIconSpec, String)>[
-      ('open', AppIcons.fileOpen, S.current.exportHistory_openFile),
-      // 桌面端「保存」本身就是另存为对话框，不重复给两行
-      if (PlatformUtils.isDesktop || PublicFileChannel.hasPublicDownloads)
-        ('save', AppIcons.download, S.current.export_deliverSave),
-      if (!PlatformUtils.isDesktop)
-        ('saveAs', AppIcons.upload, S.current.export_deliverSaveAs),
-      if (ShareUtils.canShareFiles)
-        ('share', AppIcons.share, S.current.common_share),
-      ('delete', AppIcons.trash, S.current.myBrowser_delete),
-    ];
-
-    await AppBottomSheet.show<void>(
-      context: context,
-      title: item.fileName,
-      contentPadding: EdgeInsets.zero,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (id, icon, label) in actions)
-            ListTile(
-              leading: AppIcon(
-                icon,
-                color: id == 'delete' ? Theme.of(ctx).colorScheme.error : null,
-              ),
-              title: Text(
-                label,
-                style: id == 'delete'
-                    ? TextStyle(color: Theme.of(ctx).colorScheme.error)
-                    : null,
-              ),
-              onTap: () {
-                Navigator.pop(ctx);
-                _runItemAction(id, item);
-              },
-            ),
-        ],
+    final l10n = context.l10n;
+    return [
+      FluxContextMenuAction(
+        icon: AppIcon(AppIcons.fileOpen),
+        label: l10n.exportHistory_openFile,
+        onTap: () => _openFile(item),
       ),
-    );
-  }
-
-  Future<void> _runItemAction(String id, DownloadItem item) async {
-    switch (id) {
-      case 'open':
-        await _openFile(item);
-      case 'save':
-        await _saveCopy(item, asNew: false);
-      case 'saveAs':
-        await _saveCopy(item, asNew: true);
-      case 'share':
-        _shareFile(item);
-      case 'delete':
-        ref.read(downloadProvider.notifier).removeById(item.id);
-    }
+      // 桌面系统的保存操作已经会弹出路径选择器。
+      if (PlatformUtils.isDesktop || PublicFileChannel.hasPublicDownloads)
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.download),
+          label: l10n.export_deliverSave,
+          onTap: () => _saveCopy(item, asNew: false),
+        ),
+      if (!PlatformUtils.isDesktop)
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.upload),
+          label: l10n.export_deliverSaveAs,
+          onTap: () => _saveCopy(item, asNew: true),
+        ),
+      if (ShareUtils.canShareFiles)
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.share),
+          label: l10n.common_share,
+          onTap: () => _shareFile(item),
+        ),
+      FluxContextMenuAction(
+        icon: AppIcon(AppIcons.trash),
+        label: l10n.myBrowser_delete,
+        destructive: true,
+        onTap: () => ref.read(downloadProvider.notifier).removeById(item.id),
+      ),
+    ];
   }
 
   /// 把下载好的文件另存一份到用户能找到的位置（原文件留在应用目录）。
@@ -305,21 +285,22 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
   void _confirmClear(BuildContext context) {
     showAppDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(S.current.myBrowser_clearCompleted),
         content: Text(S.current.myBrowser_clearCompletedConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx),
             child: Text(S.current.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () {
               ref.read(downloadProvider.notifier).clearCompleted();
               Navigator.pop(ctx);
             },
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(S.current.myBrowser_clearCompleted),
           ),
@@ -333,39 +314,25 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
 class _DownloadCard extends StatelessWidget {
   final DownloadItem item;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final Future<List<FluxContextMenuAction>> Function() actionsBuilder;
 
   const _DownloadCard({
     required this.item,
     required this.onTap,
-    required this.onLongPress,
+    required this.actionsBuilder,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return InkWell(
+    final row = FluxPressable(
       onTap: onTap,
-      onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: ShapeDecoration(
-                color: _statusColor(context).withValues(alpha: 0.1),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(12),
-                ),
-              ),
-              child: AppIcon(
-                _statusIcon,
-                color: _statusColor(context),
-                size: 24,
-              ),
-            ),
+            _icon(context),
             const SizedBox(width: 16),
             Expanded(
               child: Column(
@@ -410,7 +377,7 @@ class _DownloadCard extends StatelessWidget {
                   ),
                   if (item.status == DownloadItemStatus.downloading) ...[
                     const SizedBox(height: 8),
-                    M3eLinearProgress(
+                    FluxLinearProgress(
                       value: item.progress > 0 ? item.progress : null,
                       trackColor: theme.colorScheme.surfaceContainerHighest,
                     ),
@@ -428,7 +395,40 @@ class _DownloadCard extends StatelessWidget {
         ),
       ),
     );
+    if (item.status != DownloadItemStatus.completed) {
+      // 长按只取消当前点击手势，松手时不能误取消下载或重试。
+      return GestureDetector(
+        excludeFromSemantics: true,
+        onLongPress: () {},
+        child: row,
+      );
+    }
+    return AppContextMenuSource(
+      actionsBuilder: actionsBuilder,
+      onPreviewTap: onTap,
+      previewBuilder: (context) => FluxContextMenuCard(
+        leading: _icon(context),
+        title: item.fileName,
+        detail: [
+          if (item.fileSize > 0) _formatSize(item.fileSize),
+          _statusText(context),
+          TimeUtils.formatRelativeTime(item.createdAt),
+        ].join(' · '),
+      ),
+      child: row,
+    );
   }
+
+  Widget _icon(BuildContext context) => Container(
+    padding: const EdgeInsets.all(10),
+    decoration: ShapeDecoration(
+      color: _statusColor(context).withValues(alpha: 0.1),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(12),
+      ),
+    ),
+    child: AppIcon(_statusIcon, color: _statusColor(context), size: 24),
+  );
 
   Color _statusColor(BuildContext context) {
     switch (item.status) {

@@ -5,7 +5,9 @@
 /// 不可用项禁用但不换位置，保持长按选择的方向稳定。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -59,17 +61,16 @@ Future<void> _pump(
   await tester.pumpWidget(
     // S.current 走全局 navigatorKey 取本地化，必须把 key 接上
     TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
         home: Builder(
           builder: (context) => MediaQuery(
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(scale)),
-            child: Scaffold(
+            child: FluxScaffold(
               body: Center(
                 child: ContentActionsButton(provider: p, listenable: p),
               ),
@@ -94,7 +95,7 @@ void main() {
     expect(find.text('撤销'), findsOneWidget);
     expect(
       tester
-          .widget<TextButton>(
+          .widget<FluxButton>(
             find.byKey(const ValueKey('composer-content-action-0')),
           )
           .onPressed,
@@ -206,11 +207,11 @@ void main() {
     await tester.pumpAndSettle();
     final undo = find.byKey(const ValueKey('composer-content-action-0'));
     final before = tester.getRect(undo);
-    expect(tester.widget<TextButton>(undo).onPressed, isNull);
+    expect(tester.widget<FluxButton>(undo).onPressed, isNull);
     p.canUndoValue = true;
     p.notifyListeners();
     await tester.pump();
-    expect(tester.widget<TextButton>(undo).onPressed, isNotNull);
+    expect(tester.widget<FluxButton>(undo).onPressed, isNotNull);
     expect(tester.getRect(undo), before);
     await tester.tap(undo);
     await tester.pumpAndSettle();

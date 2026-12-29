@@ -1,4 +1,4 @@
-import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
@@ -30,63 +30,89 @@ void main() {
     }
   });
 
-  test('全局玻璃默认自动开启，不继承旧底栏关闭值', () async {
+  test('手机底栏默认悬浮并始终显示文字', () async {
+    final container = await _createContainer();
+    addTearDown(container.dispose);
+    final state = container.read(preferencesProvider);
+    expect(state.bottomNavFloating, isTrue);
+    expect(state.bottomNavLabelMode, FluxNavigationLabelMode.always);
+  });
+
+  for (final mode in FluxNavigationLabelMode.values) {
+    test('切换悬浮和贴底并重载后保留底栏文字模式 ${mode.name}', () async {
+      final oldValue = mode != FluxNavigationLabelMode.never;
+      final container = await _createContainer(
+        initialValues: {'pref_bottom_nav_labelless': oldValue},
+      );
+      addTearDown(container.dispose);
+      final prefs = container.read(sharedPreferencesProvider);
+      expect(
+        container.read(preferencesProvider).bottomNavLabelMode,
+        oldValue
+            ? FluxNavigationLabelMode.never
+            : FluxNavigationLabelMode.always,
+      );
+
+      final notifier = container.read(preferencesProvider.notifier);
+      await notifier.setBottomNavLabelMode(mode);
+      expect(prefs.getString('pref_bottom_nav_label_mode'), mode.name);
+      expect(prefs.getBool('pref_bottom_nav_labelless'), oldValue);
+      expect(container.read(preferencesProvider).bottomNavFloating, isTrue);
+      await notifier.setBottomNavFloating(false);
+      expect(container.read(preferencesProvider).bottomNavLabelMode, mode);
+
+      await prefs.reload();
+      container.invalidate(preferencesProvider);
+      expect(container.read(preferencesProvider).bottomNavFloating, isFalse);
+      expect(container.read(preferencesProvider).bottomNavLabelMode, mode);
+      await container
+          .read(preferencesProvider.notifier)
+          .setBottomNavFloating(true);
+      expect(container.read(preferencesProvider).bottomNavLabelMode, mode);
+    });
+  }
+
+  test('未知底栏文字模式回退到始终显示，不再读取旧版无字开关', () async {
     final container = await _createContainer(
       initialValues: {
-        'pref_bottom_nav_floating_blur': false,
-        'pref_dialog_blur': false,
+        'pref_bottom_nav_label_mode': 'future-mode',
+        'pref_bottom_nav_labelless': true,
+        'pref_bottom_nav_floating': false,
       },
     );
     addTearDown(container.dispose);
     final state = container.read(preferencesProvider);
-    expect(state.glassEnabled, isTrue);
-    expect(state.glassEffectLevel, GlassEffectLevel.auto);
-    expect(state.dialogBlur, isFalse);
+    expect(state.bottomNavLabelMode, FluxNavigationLabelMode.always);
+    expect(state.bottomNavFloating, isFalse);
   });
 
-  test('全局开关与档位分别持久化，关闭不会清空档位', () async {
-    final container = await _createContainer();
-    addTearDown(container.dispose);
-    final notifier = container.read(preferencesProvider.notifier);
-    await notifier.setGlassEffectLevel(GlassEffectLevel.basic);
-    await notifier.setGlassEnabled(false);
-    final prefs = container.read(sharedPreferencesProvider);
-    expect(prefs.getString('pref_glass_effect_level'), 'basic');
-    expect(prefs.getBool('pref_glass_enabled'), isFalse);
-    final reloaded = ProviderContainer(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-    );
-    addTearDown(reloaded.dispose);
-    expect(reloaded.read(preferencesProvider).glassEnabled, isFalse);
-    expect(
-      reloaded.read(preferencesProvider).glassEffectLevel,
-      GlassEffectLevel.basic,
-    );
-    await reloaded.read(preferencesProvider.notifier).setGlassEnabled(true);
-    expect(
-      reloaded.read(preferencesProvider).glassEffectLevel,
-      GlassEffectLevel.basic,
-    );
-    await reloaded
-        .read(preferencesProvider.notifier)
-        .setGlassEffectLevel(GlassEffectLevel.full);
-    expect(prefs.getString('pref_glass_effect_level'), 'full');
-  });
-
-  test('未知玻璃档位回到自动，不影响其他偏好', () async {
+  test('背景模糊默认开启，不继承旧底栏关闭值', () async {
     final container = await _createContainer(
-      initialValues: {'pref_glass_effect_level': 'future-level'},
+      initialValues: {'pref_bottom_nav_floating_blur': false},
     );
     addTearDown(container.dispose);
-    expect(
-      container.read(preferencesProvider).glassEffectLevel,
-      GlassEffectLevel.auto,
+    expect(container.read(preferencesProvider).backgroundBlurEnabled, isTrue);
+  });
+
+  test('背景模糊保留原有开关选择，切换后重新加载仍生效', () async {
+    final container = await _createContainer(
+      initialValues: {'pref_glass_enabled': false},
     );
-    await container.read(preferencesProvider.notifier).setGlassEnabled(false);
-    await container
-        .read(preferencesProvider.notifier)
-        .setBottomNavFloating(true);
-    expect(container.read(preferencesProvider).glassEnabled, isFalse);
+    addTearDown(container.dispose);
+    final prefs = container.read(sharedPreferencesProvider);
+    expect(container.read(preferencesProvider).backgroundBlurEnabled, isFalse);
+    for (final enabled in [true, false]) {
+      await container
+          .read(preferencesProvider.notifier)
+          .setBackgroundBlurEnabled(enabled);
+      expect(prefs.getBool('pref_glass_enabled'), enabled);
+      await prefs.reload();
+      container.invalidate(preferencesProvider);
+      expect(
+        container.read(preferencesProvider).backgroundBlurEnabled,
+        enabled,
+      );
+    }
   });
 
   test('单次返回退出默认关闭并可以持久化', () async {

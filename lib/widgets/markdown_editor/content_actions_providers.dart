@@ -1,14 +1,15 @@
 /// [ContentActionsProvider] 的两个实现：源码模式与富文本模式。
 ///
 /// 两种模式的内容操作语义相同、实现路径完全不同：
-/// - 源码模式是原生 [TextField]，撤销走 [UndoHistoryController]、剪贴板走
+/// - 源码模式是原生 [FluxTextField]，撤销走 [UndoHistoryController]、剪贴板走
 ///   系统 [Clipboard] 的纯文本通道；
 /// - 富文本是自绘编辑器，撤销走 EditorState 历史栈、剪贴板要经 markdown
 ///   序列化与 cook 导入链（见 fluxdo_render 的 FluxdoEditorContentActions）。
 library;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_render/editor.dart'
     show EditorTableContext, FluxdoEditorContentActions;

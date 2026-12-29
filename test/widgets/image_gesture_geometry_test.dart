@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:extended_image_lite/extended_image_lite.dart';
+import 'package:flux_ui/flux_ui.dart' show FluxTheme;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,6 +27,30 @@ void _expectRect(Rect? actual, Rect expected) {
 }
 
 void main() {
+  testWidgets('滑退默认读取表面色，图片查看器指定的背景回调优先', (tester) async {
+    Widget host({SlidePageBackgroundHandler? background}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: MediaQuery(
+        data: const MediaQueryData(size: Size(400, 800)),
+        child: ExtendedImageSlidePage(
+            slidePageBackgroundHandler: background,
+            child: const SizedBox.expand(),
+          ),
+      ),
+    );
+    await tester.pumpWidget(host());
+    final slide = find.byType(ExtendedImageSlidePage);
+    final colors = FluxTheme.of(tester.element(slide)).colors;
+    Color? pageColor() => tester
+        .widget<Container>(
+          find.descendant(of: slide, matching: find.byType(Container)),
+        )
+        .color;
+    expect(pageColor(), colors.surface);
+    await tester.pumpWidget(host(background: (_, _) => colors.accent));
+    expect(pageColor(), colors.accent);
+  });
+
   for (final isolated in [false, true]) {
     testWidgets('绘制${isolated ? '独立分层' : '带偏移'}时图片范围包含父级位移和缩放', (tester) async {
       tester.view.devicePixelRatio = 1;

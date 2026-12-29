@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/user_group.dart';
@@ -175,21 +176,20 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
     GroupDirectoryOrder.members => context.l10n.group_sortCount,
   };
 
-  Widget _buildSearch() => InputFieldShell(
-    child: TextField(
+  Widget _buildSearch() => FluxInputShell(
+    child: FluxTextField(
       controller: _searchController,
       onChanged: _search,
       textInputAction: TextInputAction.search,
       textAlignVertical: TextAlignVertical.center,
       onSubmitted: (_) => _load(),
-      decoration: InputDecoration(
-        visualDensity: VisualDensity.standard,
+      decoration: FluxInputDecoration(
         hintText: context.l10n.group_searchGroups,
         prefixIcon: AppIcon(AppIcons.magnifier),
         suffixIcon: _filter.isEmpty
             ? null
-            : IconButton(
-                tooltip: context.l10n.common_clear,
+            : FluxIconButton(
+                label: context.l10n.common_clear,
                 onPressed: () {
                   _searchController.clear();
                   _search('');
@@ -200,7 +200,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
     ),
   );
 
-  Widget _buildTypeFilter() => SwipeDismissiblePopupMenuButton<String>(
+  Widget _buildTypeFilter() => FluxMenuButton<String>(
     tooltip: context.l10n.group_filterType,
     onSelected: (value) {
       final type = value.isEmpty ? null : value;
@@ -211,7 +211,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
     },
     itemBuilder: (_) => [
       for (final type in <String?>{null, ..._typeFilters, ?_type})
-        CheckedPopupMenuItem(
+        FluxCheckedMenuItem(
           value: type ?? '',
           checked: _type == type,
           child: Text(_typeLabel(type)),
@@ -230,14 +230,14 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
             ),
           ),
           const SizedBox(width: 4),
-          AppIcon(AppIcons.chevronDown, size: 18),
+          AppIcon(AppIcons.unfold, size: 18),
         ],
       ),
     ),
   );
 
   Widget _buildSort() =>
-      SwipeDismissiblePopupMenuButton<({GroupDirectoryOrder? order})>(
+      FluxMenuButton<({GroupDirectoryOrder? order})>(
         tooltip: context.l10n.group_sortGroups,
         icon: AppIcon(AppIcons.sort),
         onSelected: (selection) {
@@ -251,7 +251,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
             null,
             ...GroupDirectoryOrder.values,
           ])
-            CheckedPopupMenuItem(
+            FluxCheckedMenuItem(
               value: (order: order),
               checked: order == _order,
               child: Text(_orderLabel(order)),
@@ -260,14 +260,14 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
       );
 
   Widget _buildToolbar() {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final sorting = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         _buildSort(),
         if (_order != null)
-          IconButton(
-            tooltip: _ascending
+          FluxIconButton(
+            label: _ascending
                 ? context.l10n.group_ascending
                 : context.l10n.group_descending,
             icon: AppIcon(_ascending ? AppIcons.up : AppIcons.down),
@@ -326,8 +326,8 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(
           widget.username == null
               ? context.l10n.userProfile_groups
@@ -346,7 +346,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
                   child: _buildToolbar(),
                 ),
                 Expanded(
-                  child: M3eRefreshIndicator(
+                  child: FluxRefreshIndicator(
                     onRefresh: _load,
                     child: CustomScrollView(
                       controller: _scrollController,
@@ -358,10 +358,10 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
                           SliverFillRemaining(
                             hasScrollBody: false,
                             child: _loading
-                                ? const Center(child: LoadingSpinner())
+                                ? const Center(child: FluxSpinner())
                                 : _error != null
                                 ? ErrorView(error: _error!, onRetry: _load)
-                                : AppEmptyState(
+                                : FluxEmptyState(
                                     icon: AppEmptyIcon(AppIcons.people),
                                     title: context.l10n.group_noGroups,
                                   ),
@@ -399,7 +399,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
                                                   row * columns + column >=
                                                       _groups.length
                                                   ? const SizedBox.shrink()
-                                                  : SegmentedCardItem(
+                                                  : FluxListItem(
                                                       key: ValueKey(
                                                         _groups[row * columns +
                                                                 column]
@@ -459,15 +459,10 @@ class _GroupDirectoryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final description = group.bioExcerpt ?? group.bio;
-    return InkWell(
+    return FluxListAction(
       onTap: onTap,
-      borderRadius: SegmentedCardItem.borderRadiusOf(
-        context,
-        index: 0,
-        count: 1,
-      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

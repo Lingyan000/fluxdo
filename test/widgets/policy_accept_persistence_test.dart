@@ -3,7 +3,9 @@
 // 销毁 State 后,initState 从 post 旧值 _syncFromPost,接受状态丢失。
 // 修复:成功后 updatePostPolicy 回写 provider(copyWith 新 post →
 // CurrentPostScope 广播),重建时 post 已是新值。
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html_parser;
@@ -54,17 +56,16 @@ void main() {
     final el = doc.querySelector('div.policy')!;
     return ProviderScope(
       child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh'), Locale('en')],
-        home: Scaffold(
+        home: FluxScaffold(
           body: Builder(
             builder: (context) {
               final policy = buildPolicy(
                 context: context,
-                theme: ThemeData(),
+                theme: FluxThemeData.standard(),
                 element: el,
                 post: post,
                 // 纯 UI 验证:无话题上下文,_syncToProvider 判空静默

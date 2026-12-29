@@ -14,8 +14,7 @@
     "titleFont": "serif",
     "bodyLineHeight": 1.7,
     "quote": "bar",
-    "shadows": false,
-    "glass": "frosted"
+    "shadows": false
   },
   "supportsPureBlack": true,
   "allowCustomAccent": true,

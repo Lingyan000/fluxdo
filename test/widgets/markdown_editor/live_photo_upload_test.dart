@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/chat/channel/chat_channel_page.dart';
 import 'package:fluxdo/pages/chat/channel/chat_composer_controller.dart';
@@ -26,7 +30,6 @@ import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:fluxdo_render/semantic_editor.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_media_upload_coordinator.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
-import 'package:material_ui/material_ui.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -868,18 +871,18 @@ void main() {
       ImageUploadResult? dialogResult;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Builder(
                 builder: (ctx) => Column(
                   children: [
-                    ElevatedButton(
+                    FluxButton(
                       onPressed: () {
                         dialogDone = false;
                         dialogResult = null;
                         unawaited(
-                          showDialog<ImageUploadResult>(
+                          showInteractionDialog<ImageUploadResult>(
                             context: ctx,
                             builder: (_) => ImageUploadDialog(
                               imagePath: userOrigin.path,
@@ -1068,16 +1071,16 @@ void main() {
       List<ImageUploadResult>? results;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Builder(
-                builder: (ctx) => ElevatedButton(
+                builder: (ctx) => FluxButton(
                   onPressed: () {
                     multiDone = false;
                     results = null;
                     unawaited(
-                      showDialog<List<ImageUploadResult>>(
+                      showInteractionDialog<List<ImageUploadResult>>(
                         context: ctx,
                         builder: (_) => MultiImageUploadDialog(
                           imagePaths: leases.map((e) => e.photo.path).toList(),
@@ -1121,8 +1124,8 @@ void main() {
 
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(FilledButton),
+          of: find.byType(FluxAlertDialog),
+          matching: findFluxButton(FluxButtonVariant.filled),
         ),
       );
       await tester.pump();
@@ -1350,9 +1353,9 @@ void main() {
       Widget buildApp() => ProviderScope(
         overrides: [discourseServiceProvider.overrideWithValue(fakeService)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Align(
                 alignment: Alignment.bottomCenter,
                 child: buildChatComposerForTest(
@@ -1545,16 +1548,16 @@ void main() {
 
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Column(
                 children: [
                   Builder(
-                    builder: (ctx) => ElevatedButton(
+                    builder: (ctx) => FluxButton(
                       onPressed: () {
                         unawaited(
-                          showDialog<ImageUploadResult>(
+                          showInteractionDialog<ImageUploadResult>(
                             context: ctx,
                             builder: (_) => ImageUploadDialog(
                               imagePath: userOrigin.path,
@@ -1650,7 +1653,7 @@ void main() {
       );
       addTearDown(richSession.dispose);
       final coordinator = ComposerMediaUploadCoordinator(
-        context: () => tester.element(find.byType(Scaffold)),
+        context: () => tester.element(find.byType(FluxScaffold)),
         editor: () => richSession.editor,
         session: () => richSession,
         semanticCodec: () => SemanticComposerCodec(),

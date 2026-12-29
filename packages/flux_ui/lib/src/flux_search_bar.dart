@@ -1,0 +1,161 @@
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'flux_adaptive.dart';
+import 'flux_bar_surface.dart';
+import 'flux_edge_border.dart';
+import 'flux_input_decoration.dart';
+import 'flux_input_shell.dart';
+import 'flux_text_field.dart';
+import 'flux_theme.dart';
+import 'motion.dart';
+
+/// 关键字搜索独立于页面导航，复用表单焦点、键盘动作和边框。
+class FluxSearchBar extends StatelessWidget {
+  const FluxSearchBar({
+    super.key,
+    this.controller,
+    this.focusNode,
+    this.autofocus = false,
+    this.hintText,
+    this.leading,
+    this.trailing = const [],
+    this.constraints = const BoxConstraints(minHeight: 48),
+    this.backgroundColor,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+  final bool autofocus;
+  final String? hintText;
+  final Widget? leading;
+  final List<Widget> trailing;
+  final BoxConstraints constraints;
+  final Color? backgroundColor;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: constraints,
+    child: FluxInputShell(
+      surfaceBuilder: FluxSearchSurface.useFor(context)
+          ? (_, child) => FluxSearchSurface(
+              backgroundColor: backgroundColor,
+              child: child,
+            )
+          : null,
+      radius: 999,
+      color: backgroundColor ?? FluxTheme.of(context).colors.panel,
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: FluxTextField(
+              controller: controller,
+              focusNode: focusNode,
+              autofocus: autofocus,
+              onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              textInputAction: TextInputAction.search,
+              textAlignVertical: TextAlignVertical.center,
+              decoration: FluxInputDecoration(
+                hintText: hintText,
+                // 放大镜和周围留白一起交给输入框处理点击与键盘唤起。
+                prefixIcon: leading == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          start: 16,
+                          end: 12,
+                        ),
+                        child: IconTheme(
+                          data: IconTheme.of(context),
+                          child: leading!,
+                        ),
+                      ),
+                prefixIconConstraints: const BoxConstraints(),
+                contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                  16,
+                  10,
+                  0,
+                  10,
+                ),
+              ).withoutBorder(),
+            ),
+          ),
+          ...trailing,
+        ],
+      ),
+    ),
+  );
+}
+
+/// 搜索入口与输入态共用底色。触摸反馈不参与手势竞争，光标和选区由输入框管理。
+class FluxSearchSurface extends StatefulWidget {
+  const FluxSearchSurface({
+    super.key,
+    this.backgroundColor,
+    required this.child,
+  });
+
+  static bool useFor(BuildContext context) =>
+      FluxAdaptive.of(context).input == FluxInput.touchOnly &&
+      !MediaQuery.highContrastOf(context);
+
+  final Color? backgroundColor;
+  final Widget child;
+
+  @override
+  State<FluxSearchSurface> createState() => _FluxSearchSurfaceState();
+}
+
+class _FluxSearchSurfaceState extends State<FluxSearchSurface> {
+  int? _pointer;
+
+  void _release(PointerEvent event) {
+    if (event.pointer == _pointer) setState(() => _pointer = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final fill = widget.backgroundColor ?? theme.colors.panel;
+    final radius = theme.shapes.borderRadius(999);
+    return Listener(
+      onPointerDown: (event) => setState(() => _pointer = event.pointer),
+      onPointerUp: _release,
+      onPointerCancel: _release,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: FluxEdgeBorder.resolve(
+            context,
+            borderRadius: radius,
+            surface: fill,
+            intensity: FluxBarSurface.edgeProgressOf(context),
+          ),
+        ),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: _pointer == null ? 0 : .10),
+          duration: isReducedMotionEnabled(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 110),
+          builder: (context, press, child) => DecoratedBox(
+            decoration: ShapeDecoration(
+              color: Color.alphaBlend(
+                theme.colors.foreground.withValues(alpha: press),
+                fill,
+              ),
+              shape: RoundedSuperellipseBorder(borderRadius: radius),
+            ),
+            child: child,
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}

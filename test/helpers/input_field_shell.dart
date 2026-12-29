@@ -1,14 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 void expectInputShellStroke({
   required ShapeBorder stroke,
   required RoundedSuperellipseBorder outline,
   required Size size,
-  required InputBorder? themeBorder,
+  required FluxInputBorder? themeBorder,
 }) {
   final side = themeBorder?.borderSide ?? BorderSide.none;
-  if (themeBorder is! UnderlineInputBorder) {
+  if (themeBorder is! FluxUnderlineBorder) {
     expect(stroke, outline.copyWith(side: side));
     return;
   }

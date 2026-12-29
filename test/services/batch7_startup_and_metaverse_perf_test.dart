@@ -3,15 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart'
     show CanonicalCookie;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/main.dart' show runStartupBootstrap;
@@ -3289,7 +3292,7 @@ void main() {
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
           child: TranslationProvider(
-            child: const MaterialApp(home: WebViewLoginPage()),
+            child: const AppWindow(home: WebViewLoginPage()),
           ),
         ),
       );
@@ -3314,10 +3317,10 @@ void main() {
       expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
       expect(fakePlatform.createdCookieManagerParams, isEmpty);
-      expect(find.byType(FilledButton), findsOneWidget);
+      expect(findFluxButton(FluxButtonVariant.filled), findsOneWidget);
 
       // 恢复工厂为正常返回 fakeEnv（attempt == 2），点击重试按钮成功挂载！
-      await tester.tap(find.byType(FilledButton));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
@@ -3452,8 +3455,8 @@ void main() {
 
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            home: Scaffold(
+          child: AppWindow(
+            home: FluxScaffold(
               body: IframeWidget(
                 attributes: IframeAttributes(
                   src: 'https://example.com/embed/1',
@@ -3468,7 +3471,7 @@ void main() {
       expect(find.byType(WebView), findsNothing);
 
       // 用户点击展开后仍需等待 Windows 独立环境。
-      await tester.tap(find.byType(InkWell));
+      await tester.tap(find.byType(FluxPressable));
       await tester.pump();
       expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
@@ -3528,8 +3531,8 @@ void main() {
 
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            home: Scaffold(
+          child: AppWindow(
+            home: FluxScaffold(
               body: CdkClaimContent(client: cdkClient, project: project),
             ),
           ),
@@ -3538,7 +3541,7 @@ void main() {
       await tester.pump();
 
       // 点击确认按钮进入准备态。
-      await tester.tap(find.byType(FilledButton));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled));
       await tester.pump();
       await tester.pump();
       expect(find.byType(WebView), findsNothing);

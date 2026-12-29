@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
@@ -19,7 +22,6 @@ import 'package:fluxdo/utils/hero_visibility_controller.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -87,14 +89,15 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => ImageViewerPage.openBytes(context, png),
                       child: const Text('打开'),
                     ),
@@ -207,14 +210,15 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => ImageViewerPage.open(
                         context,
                         urls.first,
@@ -317,14 +321,15 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => ImageViewerPage.openBytes(context, png),
                       child: const Text('打开宽图'),
                     ),
@@ -379,8 +384,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: GestureImageView(
             image: const _PendingImageProvider(),
             placeholder: MemoryImage(png),
@@ -449,14 +454,14 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_NotReadyModelStore()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
               builder: (context) {
                 hostContext = context;
                 // 订阅 ModalRoute，模拟真实帖子页在 push 首帧因 isCurrent 变化触发重建
                 ModalRoute.of(context);
-                return Scaffold(
+                return FluxScaffold(
                   body: Center(
                     child: ValueListenableBuilder<bool>(
                       valueListenable: showSource,

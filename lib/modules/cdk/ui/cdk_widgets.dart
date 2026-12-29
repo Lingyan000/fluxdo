@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/cdk_user_info.dart';
@@ -38,7 +38,7 @@ class CdkSessionGate extends ConsumerWidget {
         skipLoadingOnRefresh: false,
         data: (client) =>
             KeyedSubtree(key: ObjectKey(client), child: builder(client)),
-        loading: () => const Center(child: LoadingSpinner()),
+        loading: () => const Center(child: FluxSpinner()),
         error: (error, _) => CdkError(
           error: error,
           retry: () async {
@@ -108,7 +108,7 @@ class _CdkErrorState extends ConsumerState<CdkError> {
   Widget build(BuildContext context) => Center(
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(24),
-      child: AppEmptyState(
+      child: FluxEmptyState(
         icon: AppIcon(AppIcons.error),
         title: cdkErrorText(context, widget.error),
         action: OAuthErrorPolicy.isCfChallenge(widget.error)
@@ -117,7 +117,8 @@ class _CdkErrorState extends ConsumerState<CdkError> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.tonal(
+                  FluxButton(
+                    variant: FluxButtonVariant.tonal,
                     onPressed: _busy
                         ? null
                         : () => WebViewPage.open<void>(
@@ -126,18 +127,20 @@ class _CdkErrorState extends ConsumerState<CdkError> {
                           ),
                     child: Text(context.l10n.cdk_openWebsite),
                   ),
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: _busy ? null : _retry,
                     child: _busy
-                        ? const LoadingSpinner(size: 20)
+                        ? const FluxSpinner(size: 20)
                         : Text(context.l10n.common_retry),
                   ),
                 ],
               )
-            : FilledButton.tonal(
+            : FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: _busy ? null : _retry,
                 child: _busy
-                    ? const LoadingSpinner(size: 20)
+                    ? const FluxSpinner(size: 20)
                     : Text(
                         widget.error is OAuthExpiredException
                             ? context.l10n.common_reAuth
@@ -161,7 +164,7 @@ class CdkMetrics extends StatelessWidget {
         for (final (label, value) in values)
           SizedBox(
             width: (box.maxWidth - 12) / 2,
-            child: SegmentedCardItem(
+            child: FluxListItem(
               index: 0,
               count: 1,
               child: Padding(
@@ -169,11 +172,11 @@ class CdkMetrics extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(label, style: Theme.of(context).textTheme.bodySmall),
+                    Text(label, style: FluxTheme.of(context).textTheme.bodySmall),
                     const SizedBox(height: 10),
                     Text(
                       value,
-                      style: Theme.of(context).textTheme.headlineSmall
+                      style: FluxTheme.of(context).textTheme.headlineSmall
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ],
@@ -192,9 +195,9 @@ class CdkAccountCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final t = FluxTheme.of(context);
     final cs = t.colorScheme;
-    return Material(
+    return FluxSurface(
       color: cs.tertiaryContainer,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(28),
@@ -302,7 +305,7 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
   }
 
   @override
-  Widget build(BuildContext context) => SegmentedCardGroup(
+  Widget build(BuildContext context) => FluxListGroup(
     children: [
       Padding(
         padding: const EdgeInsets.all(20),
@@ -316,18 +319,18 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
                 Expanded(
                   child: Text(
                     context.l10n.cdk_receivedContent,
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: FluxTheme.of(context).textTheme.titleMedium,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 20),
-            CdkPerforation(color: Theme.of(context).colorScheme.outlineVariant),
+            CdkPerforation(color: FluxTheme.of(context).colorScheme.outlineVariant),
             const SizedBox(height: 20),
             if (_revealed)
-              SelectableText(
+              FluxSelectableText(
                 widget.content.replaceAll('\$\n*', '\n\n'),
-                style: Theme.of(context).textTheme.bodyLarge
+                style: FluxTheme.of(context).textTheme.bodyLarge
                     ?.copyWith(fontFamily: 'monospace', height: 1.6),
               )
             else ...[
@@ -340,8 +343,8 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
               const SizedBox(height: 8),
               Text(
                 context.l10n.cdk_contentHidden,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                style: FluxTheme.of(context).textTheme.bodySmall?.copyWith(
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -350,26 +353,27 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Tooltip(
+                FluxTooltip(
                   message: _revealed
                       ? context.l10n.cdk_hideContent
                       : context.l10n.cdk_showContent,
-                  child: TextButton.icon(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => setState(() => _revealed = !_revealed),
-                    label: Text(
-                      _revealed
-                          ? context.l10n.cdk_hideContent
-                          : context.l10n.cdk_showContent,
-                    ),
                     icon: AppIcon(
                       _revealed
                           ? AppIcons.visibilityOff
                           : AppIcons.preview,
                     ),
+                    child: Text(
+                      _revealed
+                          ? context.l10n.cdk_hideContent
+                          : context.l10n.cdk_showContent,
+                    ),
                   ),
                 ),
-                TextButton.icon(
-                  label: Text(context.l10n.common_copy),
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () async {
                     await Clipboard.setData(
                       ClipboardData(text: widget.content),
@@ -381,6 +385,7 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
                     }
                   },
                   icon: AppIcon(AppIcons.copy),
+                  child: Text(context.l10n.common_copy),
                 ),
               ],
             ),

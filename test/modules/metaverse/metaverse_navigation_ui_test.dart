@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -95,8 +97,8 @@ void main() {
     final nav = navigatorKey;
     await tester.pumpWidget(ProviderScope(
       overrides: [metaversePluginsProvider.overrideWith(_Plugins.new)],
-      child: TranslationProvider(child: MaterialApp(navigatorKey: nav,
-        home: const Scaffold(body: Text('前一页')))),
+      child: TranslationProvider(child: AppWindow(navigatorKey: nav,
+        home: const FluxScaffold(body: Text('前一页')))),
     ));
     nav.currentState!.push(InteractionPageRoute<void>(builder: (_) =>
       const MetaversePluginPage(pluginId: 'test.plugin', page: 'form')));
@@ -118,7 +120,7 @@ void main() {
       final nav = navigatorKey;
       await tester.pumpWidget(ProviderScope(
         overrides: [metaversePluginsProvider.overrideWith(_Plugins.new)],
-        child: TranslationProvider(child: MaterialApp(navigatorKey: nav,
+        child: TranslationProvider(child: AppWindow(navigatorKey: nav,
           home: MetaversePluginPage(pluginId: 'test.plugin', page: 'form',
             modal: mode == 'modal', workspace: mode == 'workspace'))),
       ));
@@ -126,7 +128,7 @@ void main() {
       final source = tester.element(find.byType(MetaversePluginErrorView));
       if (mode == 'covered') {
         nav.currentState!.push(InteractionPageRoute<void>(builder: (_) =>
-          const Scaffold(body: Text('覆盖页'))));
+          const FluxScaffold(body: Text('覆盖页'))));
         await tester.pumpAndSettle();
       }
       expect(() => MetaversePluginPage.replace(source, 'test.plugin', 'result'),
@@ -155,7 +157,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: StatefulBuilder(
               builder: (context, setState) {
@@ -250,10 +252,10 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final brightness = dark ? Brightness.dark : Brightness.light;
       final theme = buildAppTheme(
-        ColorScheme.fromSeed(seedColor: Colors.indigo, brightness: brightness),
+        buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness),
         AppColors.material(brightness),
         UiShapes.standard,
-        const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+        const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
         fullscreenSwipeBack: false,
         pageBackground: false,
       );
@@ -280,7 +282,7 @@ void main() {
         child: RepaintBoundary(
           key: capture,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               debugShowCheckedModeBanner: false,
               theme: snapshots
@@ -327,7 +329,7 @@ void main() {
       ]);
       final pluginEntry = find.ancestor(
         of: find.text(m.name),
-        matching: find.widgetWithText(ListTile, '动态'),
+        matching: find.widgetWithText(FluxListRow, '动态'),
       );
       await tester.scrollUntilVisible(
         pluginEntry,
@@ -350,10 +352,10 @@ void main() {
       await screenshot('navigation-${dark ? 'dark-large' : 'light'}');
       await tester.pumpWidget(
         app(
-          Scaffold(
+          FluxScaffold(
             body: Builder(
               builder: (context) => Center(
-                child: FilledButton(
+                child: FluxButton(
                   onPressed: () => showMetaversePluginInstallSheet(
                     context,
                     m,

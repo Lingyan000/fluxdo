@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../l10n/s.dart';
@@ -36,7 +36,8 @@ class ComposerHeaderActions extends StatelessWidget {
     this.draftStatus,
     this.onRetryDraft,
     this.minimumTitleWidth,
-    this.floating = false,
+    this.compact = false,
+    this.showPreview = true,
     this.endInset = 16,
   });
 
@@ -55,10 +56,11 @@ class ComposerHeaderActions extends StatelessWidget {
   final ValueListenable<DraftSaveStatus>? draftStatus;
   final VoidCallback? onRetryDraft;
 
-  /// 顶栏没有实底（只有渐隐遮罩）时，操作与提交键收进同一块浮起胶囊
-  final bool floating;
+  /// 页面顶栏已经提供操作组背景，紧凑排列组内按钮。
+  final bool compact;
+  final bool showPreview;
 
-  /// 与屏幕右缘的距离（编辑页按 ComposerPageGrid）
+  /// 由宿主在未分组时预留的尾部间距。
   final double endInset;
 
   /// 审核状态跨收纳保留，结果锚定当前外显按钮或菜单入口。
@@ -66,11 +68,11 @@ class ComposerHeaderActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     const submitWidth = 48.0;
     final actions = [
-      _HeaderAction.preview,
+      if (showPreview) _HeaderAction.preview,
       if (reviewBuilder != null) _HeaderAction.review,
       if (showDiscard && draftStatus == null) _HeaderAction.discard,
     ];
@@ -137,11 +139,11 @@ class ComposerHeaderActions extends StatelessWidget {
     Widget more(
       bool reviewing,
       VoidCallback? onReview,
-    ) => SwipeDismissiblePopupMenuButton<_HeaderAction>(
+    ) => FluxMenuButton<_HeaderAction>(
       key: const ValueKey('composer-header-more'),
       tooltip: S.current.common_more,
       requestFocus: PlatformUtils.isDesktop,
-      position: PopupMenuPosition.under,
+      position: FluxMenuPosition.under,
       offset: const Offset(0, 4),
       icon: draftStatus == null
           ? AppIcon(AppIcons.moreHoriz, size: 21)
@@ -157,7 +159,7 @@ class ComposerHeaderActions extends StatelessWidget {
               action != _HeaderAction.draft &&
                   overflow.first == _HeaderAction.draft &&
                   overflow.indexOf(action) == 1)
-            const PopupMenuDivider(),
+            const FluxMenuDivider(),
           if (action == _HeaderAction.draft)
             ComposerDraftMenuEntry<_HeaderAction>(
               status: draftStatus!,
@@ -165,7 +167,7 @@ class ComposerHeaderActions extends StatelessWidget {
               canRetry: onRetryDraft != null,
             )
           else
-            PopupMenuItem<_HeaderAction>(
+            FluxMenuItem<_HeaderAction>(
               key: ValueKey('composer-header-${action.name}'),
               value: action,
               enabled: callback(action, onReview) != null,
@@ -174,7 +176,7 @@ class ComposerHeaderActions extends StatelessWidget {
                   if (action == _HeaderAction.review && reviewing)
                     const SizedBox.square(
                       dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: FluxCircularProgress(size: 36, strokeWidth: 2),
                     )
                   else
                     AppIcon(
@@ -244,26 +246,16 @@ class ComposerHeaderActions extends StatelessWidget {
       icon: submitIcon,
       busy: submitting,
       onPressed: onSubmit,
-      compact: floating,
+      compact: compact,
     );
     return TextFieldTapRegion(
       child: Padding(
-        padding: EdgeInsets.only(right: endInset),
-        child: floating
-            // 提交键的 48px 触控外框贴住胶囊右缘，36px 实心圆与胶囊上下右
-            // 三边等距
-            ? ComposerBarCapsule(
-                padding: const EdgeInsetsDirectional.only(start: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [...buttons, submit],
-                ),
-              )
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 8,
-                children: [...buttons, submit],
-              ),
+        padding: EdgeInsetsDirectional.only(end: endInset),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: compact ? 0 : 8,
+          children: [...buttons, submit],
+        ),
       ),
     );
   }

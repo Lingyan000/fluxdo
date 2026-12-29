@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:popover/popover.dart';
 
@@ -211,7 +212,7 @@ class _BoostListState extends State<BoostList>
       });
     }
 
-    final theme = Theme.of(anchorContext);
+    final theme = FluxTheme.of(anchorContext);
 
     try {
       await showPopover(
@@ -232,11 +233,11 @@ class _BoostListState extends State<BoostList>
           arrowHeight: 8,
           arrowWidth: 12,
           backgroundColor: theme.colorScheme.surface,
-          barrierColor: Colors.transparent,
+          barrierColor: FluxSwatches.transparent,
           radius: 8,
           shadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.15),
+              color: FluxSwatches.black.withValues(alpha: 0.15),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -267,7 +268,7 @@ class _BoostListState extends State<BoostList>
     return AnimatedBuilder(
       animation: _highlightOpacity,
       builder: (context, child) {
-        final theme = Theme.of(context);
+        final theme = FluxTheme.of(context);
         return DecoratedBox(
           key: _highlightKey,
           decoration: ShapeDecoration(
@@ -347,8 +348,8 @@ class _BoostListState extends State<BoostList>
   }
 
   Widget _buildAddButton(BuildContext context) {
-    final theme = Theme.of(context);
-    return Tooltip(
+    final theme = FluxTheme.of(context);
+    return FluxTooltip(
       message: 'Boost',
       child: GestureDetector(
         onTap: widget.onAddBoost == null
@@ -377,7 +378,7 @@ class _BoostListState extends State<BoostList>
   }
 
   double _estimateSingleBubbleWidth(BuildContext context, String displayText) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(height: 1.2);
     final textWidth = _measureDisplayTextWidth(
       context,
@@ -388,7 +389,7 @@ class _BoostListState extends State<BoostList>
   }
 
   double _estimateGroupedBubbleWidth(BuildContext context, BoostGroup group) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(height: 1.2);
     final labelStyle = theme.textTheme.labelSmall?.copyWith(
       fontWeight: FontWeight.w600,
@@ -549,7 +550,7 @@ class _InlineControlChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Semantics(
       button: true,
       label: icon == AppIcons.chevronLeft ? '收起' : '展开',
@@ -589,8 +590,8 @@ class _BoostPopoverContent extends StatelessWidget {
     final screenHeight = MediaQuery.of(context).size.height;
     final screenWidth = MediaQuery.of(context).size.width;
 
-    return Material(
-      color: Colors.transparent,
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: screenHeight * 0.3,

@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/browser_navigation.dart';
@@ -65,7 +65,7 @@ class BrowserPagePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final start = session.isStartPage;
     final icon = AppIcon(
       start ? AppIcons.compass : AppIcons.network,
@@ -94,7 +94,7 @@ class BrowserPagePreview extends StatelessWidget {
                             ? browserDisplayHost(session.url)
                             : session.title,
                         maxLines: 2,
-                        style: Theme.of(context).textTheme.titleSmall,
+                        style: FluxTheme.of(context).textTheme.titleSmall,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                       ),

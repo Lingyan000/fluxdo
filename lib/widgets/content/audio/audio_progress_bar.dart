@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 /// 自绘音频进度条：背景轨 / 缓冲段 / 已播段三层 + 拖动把手。
 ///

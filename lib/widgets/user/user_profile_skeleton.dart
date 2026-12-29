@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/responsive.dart';
 import '../common/skeleton.dart';
@@ -33,10 +33,10 @@ class UserProfileSkeleton extends StatelessWidget {
                 constraints.maxWidth >=
                     MediaQuery.textScalerOf(context).scale(14) * 60;
             final coverHeight = (constraints.maxWidth / 3).clamp(
-              topInset + kToolbarHeight + 32,
+              topInset + FluxPageBar.standardHeight + 32,
               224.0,
             );
-            return Scaffold(
+            return FluxScaffold(
               body: Skeleton(
                 child: Stack(
                   children: [
@@ -135,12 +135,12 @@ class UserProfileSkeleton extends StatelessWidget {
                       top: 0,
                       left: 0,
                       right: 0,
-                      height: topInset + kToolbarHeight,
-                      child: AppBar(
-                        forceMaterialTransparency: true,
+                      height: topInset + FluxPageBar.standardHeight,
+                      child: FluxPageBar(
+                        backgroundColor: FluxSwatches.transparent,
                         automaticallyImplyLeading: !embeddedMode,
                         leading: embeddedMode && onBack != null
-                            ? BackButton(onPressed: onBack)
+                            ? AppBackButton(onPressed: onBack)
                             : null,
                       ),
                     ),
@@ -180,7 +180,7 @@ class UserActionItemSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final authorStyle = theme.textTheme.labelLarge!;
     final authorHeight =
@@ -344,10 +344,10 @@ class UserBadgeListSkeleton extends StatelessWidget {
             child: SkeletonBox(width: 64, height: 20),
           ),
         ),
-        SegmentedCardGroup(
+        FluxListGroup(
           children: [
             for (var index = 0; index < 4; index++)
-              const ListTile(
+              const FluxListRow(
                 contentPadding: EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 4,
@@ -386,7 +386,7 @@ class UserSummaryStatsSkeleton extends StatelessWidget {
               : available >= 14
               ? 2
               : 1;
-          return SegmentedCardGroup(
+          return FluxListGroup(
             children: [
               for (var row = 0; row < 4; row += columns)
                 Padding(

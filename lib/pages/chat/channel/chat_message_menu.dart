@@ -1,7 +1,7 @@
-import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +16,7 @@ import '../../../services/toast_service.dart';
 import '../../../utils/time_utils.dart';
 import '../../../widgets/common/smart_avatar.dart';
 import '../../../widgets/common/app_bottom_sheet.dart';
+import '../../../widgets/common/app_context_menu.dart';
 import '../../../widgets/markdown_editor/emoji_picker.dart';
 
 import 'package:common_ui/common_ui.dart';
@@ -142,15 +143,15 @@ Future<String?> showChatEmojiPicker(
     return AppBottomSheet.showDraggable<String>(
       context: context,
       initialSize: 0.55,
-      minSize: 0.4,
       bodyBuilder: (pickerContext, scrollController) => EmojiPicker(
+        scrollController: scrollController,
         onEmojiSelected: (emoji) => Navigator.pop(pickerContext, emoji.name),
       ),
     );
   }
   return showInteractionDialog<String>(
     context: context,
-    builder: (dialogContext) => Dialog(
+    builder: (dialogContext) => FluxDialog(
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         width: 380,
@@ -165,621 +166,239 @@ Future<String?> showChatEmojiPicker(
   );
 }
 
-// ======================= 移动端:长按 overlay =======================
-
-/// 长按菜单:背景模糊压暗,反应条/消息卡/菜单跟随长按位置就地
-/// 展开(消息原地长出头部与卡壳,仅屏缘时最小位移让条/菜单放得下),
-/// 关闭时收回原位与列表衔接。
+/// 消息正文和可选的快捷表情分别交给通用菜单排版。
+/// 所有动作都在退场后执行，打开完整表情选择器时不会叠加两层遮罩。
 Future<ChatMessageMenuResult?> showChatMessageActionsOverlay({
   required BuildContext context,
-  required Rect bubbleRect,
+  required FluxContextMenuPress press,
   required WidgetBuilder bubbleBuilder,
   required ChatMessage message,
   required ChatMessageCaps caps,
   required List<String> quickReactions,
-}) {
-  HapticFeedback.mediumImpact();
-  return Navigator.of(context, rootNavigator: true).push<ChatMessageMenuResult>(
-    InteractionPageRouteBuilder(
-      opaque: false,
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: const Duration(milliseconds: 190),
-      pageBuilder: (routeContext, animation, _) => _MessageActionsOverlay(
-        animation: animation,
-        bubbleRect: bubbleRect,
-        bubbleBuilder: bubbleBuilder,
-        message: message,
-        caps: caps,
-        quickReactions: quickReactions,
-      ),
-    ),
-  );
-}
+}) async {
+  final result = Completer<ChatMessageMenuResult?>();
 
-class _MessageActionsOverlay extends StatefulWidget {
-  final Animation<double> animation;
-  final Rect bubbleRect;
-  final WidgetBuilder bubbleBuilder;
-  final ChatMessage message;
-  final ChatMessageCaps caps;
-  final List<String> quickReactions;
-
-  const _MessageActionsOverlay({
-    required this.animation,
-    required this.bubbleRect,
-    required this.bubbleBuilder,
-    required this.message,
-    required this.caps,
-    required this.quickReactions,
-  });
-
-  @override
-  State<_MessageActionsOverlay> createState() => _MessageActionsOverlayState();
-}
-
-class _MessageActionsOverlayState extends State<_MessageActionsOverlay> {
-  late CurvedAnimation _moveT;
-  late CurvedAnimation _barScaleT;
-  late CurvedAnimation _barFadeT;
-  late CurvedAnimation _menuScaleT;
-  late CurvedAnimation _menuFadeT;
-
-  @override
-  void initState() {
-    super.initState();
-    _initCurves();
-  }
-
-  @override
-  void didUpdateWidget(covariant _MessageActionsOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation) {
-      _disposeCurves();
-      _initCurves();
+  Future<ChatMessageMenuResult?> pickReaction() async {
+    if (!context.mounted || ModalRoute.isCurrentOf(context) == false) {
+      return null;
     }
+    final emoji = await showChatEmojiPicker(context, desktop: false);
+    return emoji == null ? null : (null, emoji);
   }
 
-  @override
-  void dispose() {
-    _disposeCurves();
-    super.dispose();
-  }
+  final opened = showAppContextMenu(
+    context: context,
+    press: press,
+    previewFit: FluxContextMenuPreviewFit.content,
+    minPreviewWidth: 232,
+    previewBuilder: (_) =>
+        _MessagePreview(message: message, bubbleBuilder: bubbleBuilder),
+    accessoryBuilder: message.isDeleted
+        ? null
+        : (context, select) {
+            final theme = FluxTheme.of(context);
+            return FluxSurface(
+              kind: FluxSurfaceKind.panel,
+              color: theme.colorScheme.surfaceContainerHigh,
+              elevation: theme.popupMenuTheme.panelElevation,
+              shadowColor: theme.popupMenuTheme.shadowColor,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(9999),
+                side: BorderSide(
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.25,
+                  ),
+                  width: 0.5,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: _ReactionButtons(
+                  message: message,
+                  quickReactions: quickReactions,
+                  onSelect: (emoji) =>
+                      select(() => result.complete((null, emoji))),
+                  onMore: () => select(() => result.complete(pickReaction())),
+                ),
+              ),
+            );
+          },
+    actions: [
+      for (final item in _buildChatMenuItems(
+        context,
+        caps: caps,
+        deleted: message.isDeleted,
+      ))
+        FluxContextMenuAction(
+          label: item.label,
+          icon: AppIcon(item.icon),
+          destructive: item.destructive,
+          onTap: () => result.complete((item.action, null)),
+        ),
+    ],
+    onCancel: () => result.complete(null),
+  );
+  if (!opened) return null;
+  return result.future;
+}
 
-  void _initCurves() {
-    // 编排:只有消息在飞(被拎到聚光灯下),条/菜单在簇位原地长出
-    // ——条 15% 起弹(easeOutBack 回弹),菜单 22% 跟进;退场全员
-    // easeIn 快收,消息飞回原位与列表衔接
-    _moveT = CurvedAnimation(
-      parent: widget.animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    _barScaleT = CurvedAnimation(
-      parent: widget.animation,
-      curve: const Interval(0.15, 0.85, curve: Curves.easeOutBack),
-      reverseCurve: Curves.easeInCubic,
-    );
-    _barFadeT = CurvedAnimation(
-      parent: widget.animation,
-      curve: const Interval(0.15, 0.50, curve: Curves.easeOut),
-      reverseCurve: Curves.easeInCubic,
-    );
-    _menuScaleT = CurvedAnimation(
-      parent: widget.animation,
-      curve: const Interval(0.22, 1.0, curve: Curves.easeOutBack),
-      reverseCurve: Curves.easeInCubic,
-    );
-    _menuFadeT = CurvedAnimation(
-      parent: widget.animation,
-      curve: const Interval(0.22, 0.60, curve: Curves.easeOut),
-      reverseCurve: Curves.easeInCubic,
-    );
-  }
+class _MessagePreview extends StatelessWidget {
+  const _MessagePreview({required this.message, required this.bubbleBuilder});
 
-  void _disposeCurves() {
-    _moveT.dispose();
-    _barScaleT.dispose();
-    _barFadeT.dispose();
-    _menuScaleT.dispose();
-    _menuFadeT.dispose();
-  }
-
-  List<ChatMenuItemSpec> _menuItems(BuildContext context) =>
-      buildChatMenuItems(context, caps: widget.caps, includeCopyText: true);
+  final ChatMessage message;
+  final WidgetBuilder bubbleBuilder;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final media = MediaQuery.of(context);
-    final screen = media.size;
-    final topSafe = media.padding.top;
-    final bottomSafe = media.padding.bottom;
-
-    final items = _menuItems(context);
-    final mainItems = items.where((i) => !i.destructive).toList();
-    final destItems = items.where((i) => i.destructive).toList();
-
-    const edge = 12.0;
-    const gap = 10.0;
-    const barHeight = 48.0;
-    const menuWidth = 252.0;
-    const rowHeight = 46.0;
-    const hairline = 0.5;
-
-    // 菜单:主动作卡 + 危险动作独立卡(双卡分组,红字自成一岛),
-    // 行内 label 左/icon 右,行间发丝线
-    double cardHeightOf(int n) =>
-        n == 0 ? 0.0 : n * rowHeight + 12 + (n - 1) * hairline;
-    final mainMenuHeight = cardHeightOf(mainItems.length);
-    final destMenuHeight = cardHeightOf(destItems.length);
-    var menuHeight =
-        mainMenuHeight +
-        (destItems.isEmpty || mainItems.isEmpty ? 0 : gap) +
-        destMenuHeight;
-    final menuMaxHeight = screen.height * 0.5;
-    final menuScrollable = menuHeight > menuMaxHeight;
-    if (menuScrollable) menuHeight = menuMaxHeight;
-
-    // 消息卡:头部(头像+昵称+时间)在飞行中显形。
-    // 目标宽:量测宽装不下头部行(纯 emoji/短消息几十 px)时按头部
-    // 最小需求扩,封顶屏宽;宽度随飞行插值,第 0 帧仍与列表对齐
-    const headerHeight = 40.0;
-    const headerMinWidth = 232.0;
-    final bubbleRect = widget.bubbleRect;
-    final targetWidth = math.min(
-      screen.width - edge * 2,
-      math.max(bubbleRect.width, headerMinWidth),
-    );
-    final cardHeight = headerHeight + bubbleRect.height;
-
-    // 纵向:跟随长按位置(屏底固定簇被否——长按上半屏消息、菜单却
-    // 在屏底出现,手眼脱节)。理想位 = 消息原地不动(头部向上长出),
-    // 仅在条放不下(太靠顶)或菜单放不下(太靠底)时最小位移 clamp;
-    // 整簇高过屏(超长消息)时卡顶钉在条下方,菜单钉屏底盖住卡下半部
-    // (菜单不透明,天然分层)
-    final bottomLimit = screen.height - bottomSafe - 16;
-    final desiredCardTop = bubbleRect.top - headerHeight;
-    final minCardTop = topSafe + 12 + barHeight + gap;
-    final maxCardTop = bottomLimit - menuHeight - gap - cardHeight;
-    final double cardTop;
-    final double menuTop;
-    if (maxCardTop < minCardTop) {
-      cardTop = minCardTop;
-      menuTop = bottomLimit - menuHeight;
-    } else {
-      cardTop = desiredCardTop.clamp(minCardTop, maxCardTop);
-      menuTop = cardTop + cardHeight + gap;
-    }
-    final barTop = cardTop - gap - barHeight;
-
-    // 横向:也跟随消息左缘(clamp 进屏),条/卡/菜单共享这条构图线
-    final targetLeft = bubbleRect.left
-        .clamp(edge, math.max(edge, screen.width - edge - targetWidth))
-        .toDouble();
-    final menuLeft = math.max(
-      edge,
-      math.min(targetLeft, screen.width - edge - menuWidth),
-    );
-    final barMaxWidth = screen.width - targetLeft - edge;
-
-    // 第 0 帧正文对齐列表原文:卡顶 = 原文顶 - 头部高(头部透明不可见)。
-    // 未被 clamp 时 startTop == cardTop,消息原地不动,只有头部长出
-    final startTop = bubbleRect.top - headerHeight;
-
-    return AnimatedBuilder(
-      animation: widget.animation,
-      // 副本内容只构建一次:builder 每帧重建 _buildBubbleCore(markdown/
-      // emoji 渲染)会让副本闪烁。child 跨帧复用,每帧只更新外围装饰。
-      child: widget.bubbleBuilder(context),
-      builder: (context, child) {
-        final t = _moveT.value;
-        final left = bubbleRect.left + (targetLeft - bubbleRect.left) * t;
-        final top = startTop + (cardTop - startTop) * t;
-        final width = bubbleRect.width + (targetWidth - bubbleRect.width) * t;
-        return Stack(
+    final theme = FluxTheme.of(context);
+    final user = message.user;
+    return ColoredBox(
+      color: theme.colors.surface,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // 背景:重模糊 + 压暗聚焦,点击关闭
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.pop(context),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16 * t, sigmaY: 16 * t),
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.32 * t),
-                  ),
-                ),
-              ),
-            ),
-            // 消息卡:第 0 帧与列表原文逐像素一致(正文全程不透明、
-            // 壳全透明),飞行途中底色/投影/头部渐次显形
-            Positioned(
-              left: left,
-              top: top,
-              width: width,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    shadows: [
-                      if (t > 0)
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.25 * t),
-                          blurRadius: 24 * t,
-                          offset: Offset(0, 8 * t),
-                        ),
-                    ],
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: context.shapes.borderRadius(16),
-                    ),
-                  ),
-                  child: ClipRSuperellipse(
-                    borderRadius: context.shapes.borderRadius(16),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHigh
-                            .withValues(alpha: t),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            height: headerHeight,
-                            child: Opacity(
-                              opacity: t,
-                              // 头部恒按目标宽布局(OverflowBox 解除窄卡
-                              // 约束),ClipRect 裁到当前动画宽——展开即
-                              // 逐渐揭示;此前 Row 在窄约束下布局,debug
-                              // 溢出条纹照画(ClipRect 只裁不了布局溢出)
-                              child: ClipRect(
-                                child: OverflowBox(
-                                  alignment: Alignment.centerLeft,
-                                  minWidth: targetWidth,
-                                  maxWidth: targetWidth,
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      10,
-                                      10,
-                                      12,
-                                      0,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        SmartAvatar(
-                                          imageUrl: widget.message.user
-                                              ?.getAvatarUrl(size: 64),
-                                          radius: 11,
-                                          fallbackText:
-                                              widget.message.user?.username,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Flexible(
-                                          child: Text(
-                                            widget
-                                                        .message
-                                                        .user
-                                                        ?.name
-                                                        ?.isNotEmpty ==
-                                                    true
-                                                ? widget.message.user!.name!
-                                                : (widget
-                                                          .message
-                                                          .user
-                                                          ?.username ??
-                                                      ''),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.labelMedium
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          TimeUtils.formatDetailTime(
-                                            widget.message.createdAt,
-                                          ),
-                                          maxLines: 1,
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                color:
-                                                    theme.colorScheme.outline,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          child!,
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            // 反应条:簇顶原地弹出,emoji 逐个瀑布跟进
-            Positioned(
-              left: targetLeft,
-              top: barTop,
-              child: Transform.scale(
-                scale: 0.92 + 0.08 * _barScaleT.value,
-                alignment: Alignment.bottomLeft,
-                child: Opacity(
-                  opacity: _barFadeT.value.clamp(0.0, 1.0),
-                  child: _ReactionBar(
-                    message: widget.message,
-                    quickReactions: widget.quickReactions,
-                    maxWidth: barMaxWidth,
-                    progress: widget.animation.value,
-                    onSelect: (emoji) => Navigator.pop(context, (null, emoji)),
-                    onMore: () async {
-                      final selected = await showChatEmojiPicker(
-                        context,
-                        desktop: false,
-                      );
-                      if (selected != null && context.mounted) {
-                        Navigator.pop(context, (null, selected));
-                      }
-                    },
-                  ),
-                ),
-              ),
-            ),
-            // 菜单双卡:簇底原地长出(scale 从顶缘展开)
-            Positioned(
-              left: menuLeft,
-              top: menuTop,
-              child: Transform.scale(
-                scale: 0.94 + 0.06 * _menuScaleT.value,
-                alignment: Alignment.topLeft,
-                child: Opacity(
-                  opacity: _menuFadeT.value.clamp(0.0, 1.0),
-                  child: _buildMenuCards(
-                    context,
-                    theme,
-                    mainItems,
-                    destItems,
-                    width: menuWidth,
-                    gap: gap,
-                    maxHeight: menuHeight,
-                    scrollable: menuScrollable,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  /// 菜单双卡:主动作一卡,危险动作(删除等)独立红卡;
-  /// 行 = label 左 + icon 右,行间发丝线
-  Widget _buildMenuCards(
-    BuildContext context,
-    ThemeData theme,
-    List<ChatMenuItemSpec> mainItems,
-    List<ChatMenuItemSpec> destItems, {
-    required double width,
-    required double gap,
-    required double maxHeight,
-    required bool scrollable,
-  }) {
-    Widget row(ChatMenuItemSpec item) {
-      final color = item.destructive
-          ? theme.colorScheme.error
-          : theme.colorScheme.onSurface;
-      return InkWell(
-        onTap: () => Navigator.pop(context, (item.action, null)),
-        child: SizedBox(
-          height: 46,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
+            Row(
               children: [
+                SmartAvatar(
+                  imageUrl: user?.getAvatarUrl(size: 64),
+                  radius: 11,
+                  fallbackText: user?.username,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    item.label,
-                    style: theme.textTheme.bodyMedium?.copyWith(color: color),
+                    user?.name?.isNotEmpty == true
+                        ? user!.name!
+                        : (user?.username ?? ''),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                AppIcon(
-                  item.icon,
-                  size: 20,
-                  color: item.destructive
-                      ? theme.colorScheme.error
-                      : theme.colorScheme.onSurfaceVariant,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    TimeUtils.formatDetailTime(message.createdAt),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.outline,
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-        ),
-      );
-    }
-
-    Widget card(List<ChatMenuItemSpec> list) => Material(
-      color: theme.colorScheme.surfaceContainerHigh,
-      elevation: 8,
-      shadowColor: Colors.black.withValues(alpha: 0.25),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(18),
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.25),
-          width: 0.5,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < list.length; i++) ...[
-              if (i > 0)
-                Divider(
-                  height: 0.5,
-                  thickness: 0.5,
-                  indent: 16,
-                  endIndent: 16,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.2,
-                  ),
-                ),
-              row(list[i]),
-            ],
+            const SizedBox(height: 8),
+            bubbleBuilder(context),
           ],
         ),
       ),
     );
-
-    Widget column = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (mainItems.isNotEmpty) card(mainItems),
-        if (mainItems.isNotEmpty && destItems.isNotEmpty) SizedBox(height: gap),
-        if (destItems.isNotEmpty) card(destItems),
-      ],
-    );
-    if (scrollable) {
-      column = SizedBox(
-        height: maxHeight,
-        child: SingleChildScrollView(child: column),
-      );
-    }
-    return SizedBox(width: width, child: column);
   }
 }
 
-/// 悬浮反应条:横排 emoji(可滚) + "+";入场时 emoji 逐个瀑布弹入
-class _ReactionBar extends StatelessWidget {
-  final ChatMessage message;
-  final List<String> quickReactions;
-
-  /// 可用宽度上限(由簇左缘右侧余量算出;超出的 emoji 走横滚)
-  final double maxWidth;
-
-  /// 路由动画原始进度:驱动 emoji 逐个弹入的瀑布(每个错 5%,
-  /// easeOutBack 带回弹;退场反向瀑布收拢)
-  final double progress;
-  final void Function(String emoji) onSelect;
-  final VoidCallback onMore;
-
-  const _ReactionBar({
+/// 常用表情允许横向滚动，更多入口始终留在可见区域。
+class _ReactionButtons extends StatelessWidget {
+  const _ReactionButtons({
     required this.message,
     required this.quickReactions,
-    required this.maxWidth,
-    required this.progress,
     required this.onSelect,
     required this.onMore,
   });
 
-  Widget _staggered(int index, Widget child) {
-    final start = math.min(0.20 + index * 0.05, 0.62);
-    final end = math.min(start + 0.34, 1.0);
-    final t = Interval(
-      start,
-      end,
-      curve: Curves.easeOutBack,
-    ).transform(progress.clamp(0.0, 1.0));
-    return Transform.scale(
-      scale: 0.4 + 0.6 * t,
-      child: Opacity(opacity: t.clamp(0.0, 1.0), child: child),
-    );
-  }
+  final ChatMessage message;
+  final Iterable<String> quickReactions;
+  final ValueChanged<String> onSelect;
+  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
-      color: theme.colorScheme.surfaceContainerHigh,
-      elevation: 8,
-      shadowColor: Colors.black.withValues(alpha: 0.25),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.all(context.shapes.radius(9999)),
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.25),
-          width: 0.5,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < quickReactions.length; i++)
-                _staggered(
-                  i,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: SingleChildScrollView(
+            primary: false,
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final emoji in quickReactions)
                   _ReactionBarButton(
-                    emoji: quickReactions[i],
+                    emoji: emoji,
                     reacted: message.reactions.any(
-                      (r) => r.emoji == quickReactions[i] && r.reacted,
+                      (r) => r.emoji == emoji && r.reacted,
                     ),
-                    onTap: () => onSelect(quickReactions[i]),
+                    onTap: () => onSelect(emoji),
                   ),
-                ),
-              _staggered(
-                quickReactions.length,
-                InkWell(
-                  onTap: onMore,
-                  customBorder: context.shapes.circle(),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: AppIcon(
-                      AppIcons.add,
-                      size: 24,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
+        FluxPressable(
+          onTap: onMore,
+          semanticLabel: context.l10n.chat_moreReactions,
+          shape: context.shapes.circle(),
+          child: SizedBox.square(
+            dimension: 40,
+            child: Center(
+              child: AppIcon(
+                AppIcons.add,
+                size: 22,
+                color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _ReactionBarButton extends StatelessWidget {
-  final String emoji;
-  final bool reacted;
-  final VoidCallback onTap;
-
   const _ReactionBarButton({
     required this.emoji,
     required this.reacted,
     required this.onTap,
   });
 
+  final String emoji;
+  final bool reacted;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final url = EmojiHandler().getEmojiUrl(emoji);
-    return InkWell(
-      onTap: onTap,
-      customBorder: context.shapes.circle(),
-      child: Container(
-        padding: const EdgeInsets.all(7),
-        decoration: reacted
-            ? ShapeDecoration(
-                color: theme.colorScheme.primaryContainer,
-                shape: context.shapes.circle(),
-              )
-            : null,
-        child: url.isEmpty
-            ? Text(emoji, style: const TextStyle(fontSize: 22))
-            : Image(image: emojiImageProvider(url), width: 26, height: 26),
+    final shape = context.shapes.circle();
+    return Semantics(
+      selected: reacted,
+      child: FluxPressable(
+        semanticLabel: emoji,
+        onTap: onTap,
+        shape: shape,
+        child: Container(
+          width: 40,
+          height: 40,
+          padding: const EdgeInsets.all(7),
+          decoration: reacted
+              ? ShapeDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  shape: shape,
+                )
+              : null,
+          child: Image(
+            image: emojiImageProvider(url),
+            errorBuilder: (_, _, _) =>
+                FittedBox(fit: BoxFit.scaleDown, child: Text(emoji)),
+          ),
+        ),
       ),
     );
   }
@@ -788,31 +407,34 @@ class _ReactionBarButton extends StatelessWidget {
 // ======================= 桌面端:右键/更多 锚点菜单 =======================
 
 /// 桌面锚点菜单(右键、hover 工具条"更多"共用):
-/// 首行 reaction 条 + 动作项,showSwipeDismissibleMenu 外壳。
+/// 首行 reaction 条 + 动作项,showFluxMenu 外壳。
 Future<ChatMessageMenuResult?> showChatMessageContextMenu({
   required BuildContext context,
   required Offset globalPosition,
   required ChatMessage message,
-  required bool isSelf,
   required ChatMessageCaps caps,
   required List<String> quickReactions,
 }) {
-  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-  final position = RelativeRect.fromLTRB(
-    globalPosition.dx,
-    globalPosition.dy,
-    overlay.size.width - globalPosition.dx,
-    overlay.size.height - globalPosition.dy,
+  final overlay =
+      Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+  final anchor = overlay.globalToLocal(globalPosition);
+  final position = RelativeRect.fromRect(
+    anchor & Size.zero,
+    Offset.zero & overlay.size,
   );
-  final items = buildChatMenuItems(context, caps: caps, includeCopyText: true);
-  return showSwipeDismissibleMenu<ChatMessageMenuResult>(
+  final items = _buildChatMenuItems(
+    context,
+    caps: caps,
+    deleted: message.isDeleted,
+  );
+  return showFluxMenu<ChatMessageMenuResult>(
     context: context,
     position: position,
     items: [
       if (!message.isDeleted)
         _ReactionRowEntry(message: message, quickReactions: quickReactions),
       for (final item in items)
-        PopupMenuItem<ChatMessageMenuResult>(
+        FluxMenuItem<ChatMessageMenuResult>(
           value: (item.action, null),
           height: 42,
           child: Row(
@@ -821,14 +443,14 @@ Future<ChatMessageMenuResult?> showChatMessageContextMenu({
                 item.icon,
                 size: 20,
                 color: item.destructive
-                    ? Theme.of(context).colorScheme.error
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ? FluxTheme.of(context).colorScheme.error
+                    : FluxTheme.of(context).colorScheme.onSurfaceVariant,
               ),
               const SizedBox(width: 12),
               Text(
                 item.label,
                 style: item.destructive
-                    ? TextStyle(color: Theme.of(context).colorScheme.error)
+                    ? TextStyle(color: FluxTheme.of(context).colorScheme.error)
                     : null,
               ),
             ],
@@ -839,7 +461,7 @@ Future<ChatMessageMenuResult?> showChatMessageContextMenu({
 }
 
 /// 弹出菜单首行:快速 reaction 行(自绘 entry,点击带值收起菜单)
-class _ReactionRowEntry extends PopupMenuEntry<ChatMessageMenuResult> {
+class _ReactionRowEntry extends FluxMenuEntry<ChatMessageMenuResult> {
   final ChatMessage message;
   final List<String> quickReactions;
 
@@ -863,38 +485,16 @@ class _ReactionRowEntryState extends State<_ReactionRowEntry> {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final emoji in widget.quickReactions.take(5))
-            _ReactionBarButton(
-              emoji: emoji,
-              reacted: widget.message.reactions.any(
-                (r) => r.emoji == emoji && r.reacted,
-              ),
-              onTap: () => Navigator.pop(context, (null, emoji)),
-            ),
-          InkWell(
-            onTap: () async {
-              final selected = await showChatEmojiPicker(
-                context,
-                desktop: true,
-              );
-              if (selected != null && context.mounted) {
-                Navigator.pop(context, (null, selected));
-              }
-            },
-            customBorder: context.shapes.circle(),
-            child: Padding(
-              padding: const EdgeInsets.all(7),
-              child: AppIcon(
-                AppIcons.add,
-                size: 22,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
+      child: _ReactionButtons(
+        message: widget.message,
+        quickReactions: widget.quickReactions.take(5),
+        onSelect: (emoji) => Navigator.pop(context, (null, emoji)),
+        onMore: () async {
+          final selected = await showChatEmojiPicker(context, desktop: true);
+          if (selected != null && context.mounted) {
+            Navigator.pop(context, (null, selected));
+          }
+        },
       ),
     );
   }
@@ -902,14 +502,14 @@ class _ReactionRowEntryState extends State<_ReactionRowEntry> {
 
 // ============================ 菜单项定义 ============================
 
-/// 菜单项条目(内部与聊天页共用,故公开)
-class ChatMenuItemSpec {
+/// 长按预览和桌面右键共用同一份可用操作。
+class _ChatMenuItemSpec {
   final ChatMessageAction action;
   final AppIconSpec icon;
   final String label;
   final bool destructive;
 
-  const ChatMenuItemSpec(
+  const _ChatMenuItemSpec(
     this.action,
     this.icon,
     this.label, {
@@ -918,76 +518,74 @@ class ChatMenuItemSpec {
 }
 
 /// 菜单项(顺序与网页版 secondaryActions 一致:链接/文本/回复/编辑/删除/恢复)
-List<ChatMenuItemSpec> buildChatMenuItems(
+List<_ChatMenuItemSpec> _buildChatMenuItems(
   BuildContext context, {
   required ChatMessageCaps caps,
-  required bool includeCopyText,
+  required bool deleted,
 }) {
   final l10n = context.l10n;
   return [
     if (caps.canReply)
-      ChatMenuItemSpec(
+      _ChatMenuItemSpec(
         ChatMessageAction.reply,
         AppIcons.reply,
         l10n.chat_menuReply,
       ),
-    ChatMenuItemSpec(
+    _ChatMenuItemSpec(
       ChatMessageAction.copyLink,
       AppIcons.link,
       l10n.chat_menuCopyLink,
     ),
-    ChatMenuItemSpec(
+    _ChatMenuItemSpec(
       ChatMessageAction.bookmark,
-      caps.bookmarked
-          ? AppIcons.bookmarkRemove
-          : AppIcons.bookmarkAdd,
+      caps.bookmarked ? AppIcons.bookmarkRemove : AppIcons.bookmarkAdd,
       caps.bookmarked ? l10n.chat_menuRemoveBookmark : l10n.chat_menuBookmark,
     ),
-    if (includeCopyText && !caps.canRestore)
-      ChatMenuItemSpec(
+    if (!deleted)
+      _ChatMenuItemSpec(
         ChatMessageAction.copyText,
         AppIcons.copy,
         l10n.chat_menuCopy,
       ),
-    if (!caps.canRestore)
-      ChatMenuItemSpec(
+    if (!deleted)
+      _ChatMenuItemSpec(
         ChatMessageAction.select,
         AppIcons.checklist,
         l10n.chat_menuSelect,
       ),
     if (caps.canEdit)
-      ChatMenuItemSpec(
+      _ChatMenuItemSpec(
         ChatMessageAction.edit,
         AppIcons.compose,
         l10n.chat_menuEdit,
       ),
     if (caps.canManagePins)
       caps.pinned
-          ? ChatMenuItemSpec(
+          ? _ChatMenuItemSpec(
               ChatMessageAction.unpin,
               AppIcons.unpin,
               l10n.chat_menuUnpin,
             )
-          : ChatMenuItemSpec(
+          : _ChatMenuItemSpec(
               ChatMessageAction.pin,
               AppIcons.pin,
               l10n.chat_menuPin,
             ),
     if (caps.canFlag)
-      ChatMenuItemSpec(
+      _ChatMenuItemSpec(
         ChatMessageAction.flag,
         AppIcons.report,
         l10n.chat_menuFlag,
       ),
     if (caps.canDelete)
-      ChatMenuItemSpec(
+      _ChatMenuItemSpec(
         ChatMessageAction.delete,
         AppIcons.trash,
         l10n.chat_menuDelete,
         destructive: true,
       ),
     if (caps.canRestore)
-      ChatMenuItemSpec(
+      _ChatMenuItemSpec(
         ChatMessageAction.restore,
         AppIcons.restoreTrash,
         l10n.chat_menuRestore,

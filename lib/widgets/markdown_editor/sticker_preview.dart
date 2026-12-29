@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../models/sticker.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../common/cached_image.dart';
+import 'picker_interaction.dart';
 
 /// 预览浮层里的操作项。
 class StickerPreviewAction {
@@ -262,6 +264,7 @@ class StickerGridCell extends StatelessWidget {
           onExit: (_) => preview.hoverEnd(),
           child: GestureDetector(
             onTap: () {
+              HapticFeedback.selectionClick();
               preview.hoverEnd();
               if (onTap != null) {
                 onTap!();
@@ -278,9 +281,12 @@ class StickerGridCell extends StatelessWidget {
                 preview.move(details.globalPosition),
             onLongPressEnd: (_) => preview.release(),
             onLongPressCancel: preview.release,
-            child: Padding(
-              padding: const EdgeInsets.all(4.0),
-              child: StickerThumbnail(sticker: sticker, priority: priority),
+            behavior: HitTestBehavior.opaque,
+            child: PickerCellFeedback(
+              child: Padding(
+                padding: const EdgeInsets.all(4.0),
+                child: StickerThumbnail(sticker: sticker, priority: priority),
+              ),
             ),
           ),
         ),
@@ -315,7 +321,7 @@ class StickerThumbnail extends StatelessWidget {
       // (每格一个 spinner 会让 grid 视觉吵)。配合 gaplessPlayback 平滑切到图。
       placeholder: (ctx) => DecoratedBox(
         decoration: ShapeDecoration(
-          color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+          color: FluxTheme.of(ctx).colorScheme.surfaceContainerHighest,
           shape: RoundedSuperellipseBorder(
             borderRadius: ctx.shapes.borderRadius(6),
           ),
@@ -324,7 +330,7 @@ class StickerThumbnail extends StatelessWidget {
       errorBuilder: (_, _, _) => AppIcon(
         AppIcons.imageBroken,
         size: 24,
-        color: Theme.of(context).colorScheme.outline,
+        color: FluxTheme.of(context).colorScheme.outline,
       ),
     );
   }
@@ -417,7 +423,7 @@ class _StickerPreviewPopup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final sticker = data.target.sticker;
     final itemRect = data.itemRect;
     final screenSize = data.screenSize;
@@ -447,7 +453,7 @@ class _StickerPreviewPopup extends StatelessWidget {
       screenSize.width - _totalWidth - _screenMargin,
     );
 
-    final card = Material(
+    final card = FluxSurface(
       elevation: 8,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
@@ -548,7 +554,7 @@ class _ActionMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0.0, end: 1.0),
       duration: const Duration(milliseconds: 180),
@@ -560,7 +566,7 @@ class _ActionMenu extends StatelessWidget {
           child: child,
         ),
       ),
-      child: Material(
+      child: FluxSurface(
         elevation: 8,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
@@ -575,7 +581,7 @@ class _ActionMenu extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final action in actions)
-                  InkWell(
+                  FluxPressable(
                     onTap: () => onAction(action),
                     child: SizedBox(
                       height: itemHeight,

@@ -48,10 +48,8 @@ extension NavTapActionX on NavTapAction {
     }
   }
 
-  /// 本地化标签。用于设置页 picker 和副标题。
-  /// 不依赖 BuildContext，方便在 defs 中通过 `S.current` 访问。
-  String get label {
-    final l10n = S.current;
+  /// 设置项和搜索索引共享所属页面的语言。
+  String labelFor(AppLocalizations l10n) {
     switch (this) {
       case NavTapAction.none:
         return l10n.navTapAction_none;

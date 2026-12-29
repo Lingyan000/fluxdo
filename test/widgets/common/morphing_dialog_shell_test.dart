@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/morphing_dialog_anchor.dart';
 import 'package:fluxdo/widgets/common/morphing_dialog_shell.dart';
@@ -11,10 +13,10 @@ Widget _app(
   double height = 160,
   MediaQueryData? media,
   VoidCallback? onTap,
-}) => MaterialApp(
+}) => AppWindow(
   home: MediaQuery(
     data: media ?? const MediaQueryData(size: Size(800, 600)),
-    child: Scaffold(
+    child: FluxScaffold(
       body: MorphingDialogShell(
         animation: animation,
         anchorRect: _anchor,
@@ -23,7 +25,7 @@ Widget _app(
           child: SizedBox(
             key: const ValueKey('body'),
             height: height,
-            child: const ColoredBox(color: Colors.blue),
+            child: const ColoredBox(color: FluxSwatches.blue),
           ),
         ),
       ),
@@ -166,8 +168,8 @@ void main() {
   testWidgets('快照只截取卡身，隐藏来源时保持原有列表布局', (tester) async {
     late BuildContext cardContext;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: SizedBox(
               width: 360,
@@ -179,7 +181,7 @@ void main() {
                     child: SizedBox(
                       key: ValueKey('card'),
                       height: 78,
-                      child: ColoredBox(color: Colors.green),
+                      child: ColoredBox(color: FluxSwatches.green),
                     ),
                   );
                 },
@@ -226,8 +228,8 @@ void main() {
     final scroll = ScrollController(initialScrollOffset: 40);
     addTearDown(scroll.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: SizedBox(
               key: const ValueKey('viewport'),
@@ -241,7 +243,7 @@ void main() {
                       cardContext = context;
                       return const SizedBox(
                         height: 108,
-                        child: ColoredBox(color: Colors.green),
+                        child: ColoredBox(color: FluxSwatches.green),
                       );
                     },
                   ),

@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -11,18 +13,17 @@ import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/widgets/content/code_block_card.dart';
 import 'package:fluxdo/widgets/content/virtualized_code_view.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/app_icon_finder.dart';
 
 Widget _wrapApp(Widget child) {
   LocaleSettings.setLocaleRawSync('zh');
   return TranslationProvider(
-    child: MaterialApp(
-      theme: ThemeData(
+    child: AppWindow(
+      theme: FluxThemeData.standard(
         extensions: [AppColors.material(Brightness.light)],
       ),
-      home: Scaffold(
+      home: FluxScaffold(
         body: SingleChildScrollView(
           child: Padding(
             padding: const EdgeInsets.all(16),

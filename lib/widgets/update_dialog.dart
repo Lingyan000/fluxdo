@@ -1,11 +1,11 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:markdown/markdown.dart' as md;
 
 import '../l10n/s.dart';
 import '../services/update_service.dart';
-import '../utils/fluxdo_render_callbacks.dart';
+import 'update_release_notes.dart';
 
 class UpdateDialog extends StatelessWidget {
   final UpdateInfo updateInfo;
@@ -25,22 +25,24 @@ class UpdateDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final size = MediaQuery.of(context).size;
     final maxContentHeight = size.height * 0.5;
 
-    return Dialog(
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(24)),
+    return FluxDialog(
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(24),
+      ),
       elevation: 0,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       child: Container(
         constraints: const BoxConstraints(maxWidth: 380),
         decoration: ShapeDecoration(
           color: colorScheme.surface,
           shadows: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.15),
+              color: FluxSwatches.black.withValues(alpha: 0.15),
               blurRadius: 25,
               offset: const Offset(0, 10),
             ),
@@ -149,20 +151,7 @@ class UpdateDialog extends StatelessWidget {
                     constraints: BoxConstraints(maxHeight: maxContentHeight),
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-                      child:
-                          FluxdoRenderCallbacks.generic(
-                            heroTagNamespace: 'update_notes',
-                          ).render(
-                            cookedHtml: md.markdownToHtml(
-                              updateInfo.releaseNotes,
-                            ),
-                            baseTextStyle: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              height: 1.5,
-                              fontSize: 14,
-                            ),
-                            selectionEnabled: false,
-                          ),
+                      child: UpdateReleaseNotes(updateInfo.releaseNotes),
                     ),
                   ),
 
@@ -172,9 +161,9 @@ class UpdateDialog extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      FilledButton(
+                      FluxButton(
                         onPressed: onUpdate,
-                        style: FilledButton.styleFrom(
+                        style: FluxButtonStyle.fixed(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedSuperellipseBorder(
                             borderRadius: context.shapes.borderRadius(12),
@@ -190,9 +179,10 @@ class UpdateDialog extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           if (onIgnore != null)
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: onIgnore,
-                              style: TextButton.styleFrom(
+                              style: FluxButtonStyle.fixed(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 16,
                                   vertical: 8,
@@ -200,7 +190,7 @@ class UpdateDialog extends StatelessWidget {
                                 foregroundColor: colorScheme.onSurfaceVariant
                                     .withValues(alpha: 0.7),
                                 minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                target: FluxDensity.compact,
                               ),
                               child: Text(
                                 context.l10n.update_dontRemind,
@@ -208,16 +198,17 @@ class UpdateDialog extends StatelessWidget {
                               ),
                             ),
                           if (onOpenReleasePage != null)
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: onOpenReleasePage,
-                              style: TextButton.styleFrom(
+                              style: FluxButtonStyle.fixed(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 16,
                                   vertical: 8,
                                 ),
                                 foregroundColor: colorScheme.primary,
                                 minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                target: FluxDensity.compact,
                               ),
                               child: Text(
                                 context.l10n.common_viewDetails,
@@ -225,16 +216,17 @@ class UpdateDialog extends StatelessWidget {
                               ),
                             ),
                           const Spacer(),
-                          TextButton(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: onCancel,
-                            style: TextButton.styleFrom(
+                            style: FluxButtonStyle.fixed(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 8,
                               ),
                               foregroundColor: colorScheme.onSurfaceVariant,
                               minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              target: FluxDensity.compact,
                             ),
                             child: Text(
                               context.l10n.common_later,
@@ -255,7 +247,7 @@ class UpdateDialog extends StatelessWidget {
   }
 
   Widget _buildVersionText(BuildContext context, String version, bool isNew) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: ShapeDecoration(

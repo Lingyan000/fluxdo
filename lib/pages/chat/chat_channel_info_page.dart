@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/chat/chat_channel.dart';
@@ -69,22 +69,25 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
     final controller = TextEditingController(text: channel.title ?? '');
     final name = await showAppDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
+        scrollable: true,
         title: Text(dialogContext.l10n.chat_renameGroup),
-        content: TextField(
+        content: FluxTextField(
           controller: controller,
           autofocus: true,
           maxLength: 100,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             hintText: dialogContext.l10n.chat_groupNameHint,
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext),
             child: Text(dialogContext.l10n.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () =>
                 Navigator.pop(dialogContext, controller.text.trim()),
             child: Text(dialogContext.l10n.common_confirm),
@@ -168,7 +171,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
         : context.l10n.chat_retentionDays(days);
   }
 
-  Widget _sectionLabel(ThemeData theme, String label) {
+  Widget _sectionLabel(FluxThemeData theme, String label) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       child: Text(
@@ -242,7 +245,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final level in const ['never', 'mention', 'always'])
-            ListTile(
+            FluxListRow(
               title: Text(_levelLabel(sheetContext, level)),
               trailing: current == level
                   ? AppIcon(
@@ -273,20 +276,22 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
   Future<void> _leave() async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(dialogContext.l10n.chat_leaveConfirm),
         content: Text(dialogContext.l10n.chat_leaveHint),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(dialogContext.l10n.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               dialogContext.l10n.chat_leave,
               style: TextStyle(
-                color: Theme.of(dialogContext).colorScheme.error,
+                color: FluxTheme.of(dialogContext).colorScheme.error,
               ),
             ),
           ),
@@ -309,15 +314,15 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // watch 列表使改名/成员数变化实时反映
     ref.watch(chatChannelsProvider);
     final channel = _channel;
 
     if (channel == null) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: const Center(child: LoadingSpinner()),
+      return FluxScaffold(
+        appBar: FluxPageBar(),
+        body: const Center(child: FluxSpinner()),
       );
     }
 
@@ -325,10 +330,10 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
         ? channel.title!
         : channel.dmUsers.map((u) => u.username).join(', ');
 
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.chat_channelInfo)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(context.l10n.chat_channelInfo)),
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(12, 8 + topInset, 12, 24),
         children: [
           // 头部:头像 + 标题
           Padding(
@@ -351,11 +356,11 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                     ),
                     if (channel.isGroupDm) ...[
                       const SizedBox(width: 4),
-                      IconButton(
+                      FluxIconButton(
                         icon: AppIcon(AppIcons.compose, size: 18),
-                        visualDensity: VisualDensity.compact,
+                        density: FluxDensity.compact,
                         onPressed: _rename,
-                        tooltip: context.l10n.chat_renameGroup,
+                        label: context.l10n.chat_renameGroup,
                       ),
                     ],
                   ],
@@ -388,11 +393,11 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
             ),
           ),
           // 频道信息:所属类别(公共频道) + 历史保留时长
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               if (channel.isPublicChannel &&
                   channel.categoryName?.isNotEmpty == true)
-                ListTile(
+                FluxListRow(
                   leading: AppIcon(AppIcons.layers),
                   title: Text(context.l10n.chat_infoCategory),
                   trailing: Text(
@@ -402,7 +407,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                     ),
                   ),
                 ),
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.history),
                 title: Text(context.l10n.chat_infoRetention),
                 trailing: Text(
@@ -419,9 +424,9 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
           // 管理动作独立成行 —— 不再内嵌大列表
           if (channel.isGroupDm || channel.isPublicChannel) ...[
             _sectionLabel(theme, context.l10n.chat_members),
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
-                ListTile(
+                FluxListRow(
                   leading: AppIcon(AppIcons.people),
                   title: Text(context.l10n.chat_viewMembers),
                   subtitle: Text(
@@ -479,7 +484,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                   ),
                 ),
                 if (channel.isGroupDm)
-                  ListTile(
+                  FluxListRow(
                     leading: AppIcon(AppIcons.addUser),
                     title: Text(context.l10n.chat_addMembers),
                     onTap: _addMembers,
@@ -488,9 +493,9 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
             ),
           ] else if (channel.dmUsers.isNotEmpty) ...[
             // 1:1:对端资料入口 + 拉人升级群
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
-                ListTile(
+                FluxListRow(
                   leading: SmartAvatar(
                     imageUrl: channel.dmUsers.first.getAvatarUrl(size: 96),
                     radius: 20,
@@ -510,7 +515,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                     ),
                   ),
                 ),
-                ListTile(
+                FluxListRow(
                   leading: AppIcon(AppIcons.groupAdd),
                   title: Text(context.l10n.chat_upgradeToGroup),
                   subtitle: Text(
@@ -536,17 +541,17 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
               ),
             ),
           ),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
-              M3eSwitchListTile(
-                secondary: AppIcon(AppIcons.notificationOff),
+              FluxSwitchRow(
+                leading: AppIcon(AppIcons.notificationOff),
                 title: Text(context.l10n.chat_muteChannel),
                 value: channel.currentUserMembership?.muted == true,
                 onChanged: (v) => _setMuted(v),
               ),
               // 消息串开关(DM 成员可改;公共频道需管理权限,失败弹错)
-              M3eSwitchListTile(
-                secondary: AppIcon(AppIcons.chat),
+              FluxSwitchRow(
+                leading: AppIcon(AppIcons.chat),
                 title: Text(context.l10n.chat_threadingEnabled),
                 subtitle: Text(
                   context.l10n.chat_threadingHint,
@@ -557,7 +562,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                 value: channel.threadingEnabled,
                 onChanged: (v) => _setThreading(v),
               ),
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.notification),
                 title: Text(context.l10n.chat_notificationLevel),
                 trailing: Row(
@@ -581,9 +586,9 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
           ),
           const SizedBox(height: 16),
           // 危险区:退出会话
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(
                   AppIcons.logout,
                   color: theme.colorScheme.error,

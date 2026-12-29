@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/platform_utils.dart';
@@ -25,16 +24,16 @@ class MiniAppDiscoveryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final description = app.description.trim().replaceAll(RegExp(r'\s+'), ' ');
-    return SegmentedCardItem(
+    return FluxListItem(
       index: 0,
       count: 1,
       outerRadius: 26,
       child: MiniAppCardSurface(
         app: app,
-        child: InkWell(
+        child: FluxListAction(
           key: ValueKey('mini-app-launch-${app.id}'),
           onTap: opening ? null : onOpen,
           onSecondaryTap: opening ? null : onInfo,
@@ -50,7 +49,7 @@ class MiniAppDiscoveryCard extends StatelessWidget {
                       alignment: Alignment.center,
                       children: [
                         MiniAppIcon(app, size: 44),
-                        if (opening) const LoadingSpinner(size: 24),
+                        if (opening) const FluxSpinner(size: 24),
                       ],
                     ),
                     const SizedBox(width: 10),
@@ -104,15 +103,15 @@ class MiniAppDiscoveryCard extends StatelessWidget {
                         fill: 1,
                         color: context.emphasis.selected,
                       ),
-                    IconButton(
-                      tooltip: context.l10n.miniApp_info,
+                    FluxIconButton(
+                      label: context.l10n.miniApp_info,
                       onPressed: onInfo,
-                      visualDensity: VisualDensity.compact,
+                      density: FluxDensity.compact,
                       icon: AppIcon(AppIcons.about, size: 18),
                     ),
                   ],
                 ),
-                const Divider(height: 12),
+                const FluxDivider(height: 12),
                 MiniAppStatistics(app: app, compact: true),
               ],
             ),
@@ -137,12 +136,12 @@ class MiniAppDiscoveryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final secondary = theme.colorScheme.onSurfaceVariant;
     final description = app.description.trim().replaceAll(RegExp(r'\s+'), ' ');
     return MiniAppCardSurface(
       app: app,
-      child: InkWell(
+      child: FluxListAction(
         key: ValueKey('mini-app-launch-${app.id}'),
         onTap: opening ? null : onOpen,
         onSecondaryTap: opening ? null : onInfo,
@@ -158,7 +157,7 @@ class MiniAppDiscoveryRow extends StatelessWidget {
                     alignment: Alignment.center,
                     children: [
                       MiniAppIcon(app, size: 52),
-                      if (opening) const LoadingSpinner(size: 28),
+                      if (opening) const FluxSpinner(size: 28),
                     ],
                   ),
                   const SizedBox(width: 14),
@@ -208,10 +207,10 @@ class MiniAppDiscoveryRow extends StatelessWidget {
                       size: 16,
                       color: context.emphasis.selected,
                     ),
-                  IconButton(
-                    tooltip: context.l10n.miniApp_info,
+                  FluxIconButton(
+                    label: context.l10n.miniApp_info,
                     onPressed: onInfo,
-                    visualDensity: VisualDensity.compact,
+                    density: FluxDensity.compact,
                     icon: AppIcon(AppIcons.about, size: 22),
                   ),
                 ],
@@ -238,7 +237,7 @@ class MiniAppDirectoryEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -262,7 +261,7 @@ class MiniAppDirectoryEmpty extends StatelessWidget {
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 16),
-            TextButton(onPressed: onDiscover, child: Text(l.miniApp_discover)),
+            FluxButton(variant: FluxButtonVariant.plain, onPressed: onDiscover, child: Text(l.miniApp_discover)),
           ],
         ),
       ),

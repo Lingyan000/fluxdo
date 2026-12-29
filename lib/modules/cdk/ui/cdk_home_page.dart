@@ -3,9 +3,9 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../providers/cdk_providers.dart';
@@ -24,12 +24,12 @@ class CdkHomePage extends StatelessWidget {
   static Future<void> open(BuildContext context) => Navigator.of(context)
       .push(InteractionPageRoute<void>(builder: (_) => const CdkHomePage()));
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+  Widget build(BuildContext context) => FluxScaffold(
+    appBar: FluxPageBar(
       title: const Text('LINUX DO CDK'),
       actions: [
-        IconButton(
-          tooltip: context.l10n.cdk_openWebsite,
+        FluxIconButton(
+          label: context.l10n.cdk_openWebsite,
           onPressed: () => launchExternalLink(
             context,
             '${CdkClient.origin}/dashboard',
@@ -57,18 +57,15 @@ class _CdkHomeContentState extends ConsumerState<CdkHomeContent> {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 960),
-        child: DefaultTabController(
+        child: FluxDefaultTabController(
           length: 3,
           child: Column(
             children: [
-              TabBar(
-                isScrollable:
-                    MediaQuery.textScalerOf(context).scale(14) > 17 ||
-                    MediaQuery.sizeOf(context).width < 360,
+              FluxTabBar.segmented(
                 tabs: [
-                  Tab(text: l.cdk_explore),
-                  Tab(text: l.cdk_myReceipts),
-                  Tab(text: l.cdk_overview),
+                  FluxTab(text: l.cdk_explore),
+                  FluxTab(text: l.cdk_myReceipts),
+                  FluxTab(text: l.cdk_overview),
                 ],
               ),
               Expanded(
@@ -144,7 +141,7 @@ class _ProjectTagBar extends StatelessWidget {
   final String? selected;
   final ValueChanged<String?> onSelected;
   static const _duration = Duration(milliseconds: 220);
-  static final _fade = M3eMotion.defaultEffects.curveFor(_duration);
+  static final _fade = FluxMotion.defaultEffects.curveFor(_duration);
 
   @override
   Widget build(BuildContext context) {
@@ -168,7 +165,7 @@ class _ProjectTagBar extends StatelessWidget {
             spacing: 8,
             children: [
               for (final tag in options)
-                ChoiceChip(
+                FluxChoiceChip(
                   label: Text(tag),
                   selected: selected == tag,
                   onSelected: (_) => onSelected(tag),
@@ -183,7 +180,7 @@ class _ProjectTagBar extends StatelessWidget {
         child: Row(
           spacing: 8,
           children: [
-            ChoiceChip(
+            FluxChoiceChip(
               label: Text(context.l10n.common_all),
               selected: selected == null,
               onSelected: (_) => onSelected(null),
@@ -223,13 +220,13 @@ class _TagPlaceholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 保留本地化标签排版，只隐藏文字，由 ChoiceChip 绘制与真实标签等高的轮廓。
-    return ChoiceChip(
+    return FluxChoiceChip(
       label: Opacity(opacity: 0, child: Text(context.l10n.common_all)),
       selected: false,
-      disabledColor: Theme.of(context).colorScheme.surfaceContainerHighest
+      disabledColor: FluxTheme.of(context).colorScheme.surfaceContainerHighest
           .withAlpha(100),
       // 保留描边占用的空间，否则上下会各缩进一个像素。
-      side: const BorderSide(color: Colors.transparent),
+      side: const BorderSide(color: FluxSwatches.transparent),
     );
   }
 }
@@ -262,11 +259,11 @@ class _ReceiptsState extends State<_Receipts>
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
-          child: InputFieldShell(
-            child: TextField(
+          child: FluxInputShell(
+            child: FluxTextField(
               controller: _search,
               textAlignVertical: TextAlignVertical.center,
-              decoration: InputDecoration(
+              decoration: FluxInputDecoration(
                 hintText: context.l10n.cdk_searchReceipts,
                 prefixIcon: AppIcon(AppIcons.magnifier),
                 isDense: true,
@@ -284,7 +281,7 @@ class _ReceiptsState extends State<_Receipts>
           child: _Paged<CdkReceipt>(
             key: ValueKey(_query),
             load: (page) => widget.client.receipts(page: page, search: _query),
-            item: (receipt) => ListTile(
+            item: (receipt) => FluxListRow(
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 20,
                 vertical: 12,
@@ -297,7 +294,7 @@ class _ReceiptsState extends State<_Receipts>
                 receipt.name,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium
+                style: FluxTheme.of(context).textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
               subtitle: Text(
@@ -391,12 +388,12 @@ class _PagedState<T> extends State<_Paged<T>> {
   @override
   Widget build(BuildContext context) {
     if (_items.isEmpty && _loading) {
-      return const Center(child: LoadingSpinner());
+      return const Center(child: FluxSpinner());
     }
     if (_items.isEmpty && _error != null) {
       return CdkError(error: _error, retry: () => _load(reset: true));
     }
-    return M3eRefreshIndicator(
+    return FluxRefreshIndicator(
       onRefresh: () => _load(reset: true),
       child: ListView.builder(
         controller: _scroll,
@@ -408,7 +405,7 @@ class _PagedState<T> extends State<_Paged<T>> {
             if (_items.isEmpty) {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 72),
-                child: AppEmptyState(
+                child: FluxEmptyState(
                   icon: AppIcon(AppIcons.inbox),
                   title: context.l10n.cdk_empty,
                 ),
@@ -423,7 +420,7 @@ class _PagedState<T> extends State<_Paged<T>> {
           }
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: SegmentedCardItem(
+            child: FluxListItem(
               index: 0,
               count: 1,
               child: widget.item(_items[index]),
@@ -479,7 +476,7 @@ class _OverviewState extends ConsumerState<_Overview>
                 spacing: 8,
                 children: [
                   for (final days in [7, 15, 30])
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: Text(l.cdk_days(days)),
                       selected: _days == days,
                       onSelected: (_) => setState(() {
@@ -490,8 +487,8 @@ class _OverviewState extends ConsumerState<_Overview>
                 ],
               ),
             ),
-            IconButton(
-              tooltip: l.common_refresh,
+            FluxIconButton(
+              label: l.common_refresh,
               onPressed: () => setState(_reload),
               icon: AppIcon(AppIcons.reload),
             ),
@@ -503,7 +500,7 @@ class _OverviewState extends ConsumerState<_Overview>
           future: _history,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: LoadingSpinner());
+              return const Center(child: FluxSpinner());
             }
             if (snapshot.hasError) {
               return CdkError(
@@ -523,7 +520,7 @@ class _OverviewState extends ConsumerState<_Overview>
           future: _stats,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: LoadingSpinner());
+              return const Center(child: FluxSpinner());
             }
             if (snapshot.hasError) {
               return CdkError(
@@ -571,7 +568,7 @@ class _OverviewState extends ConsumerState<_Overview>
                     runSpacing: 4,
                     children: [
                       for (final tag in stats.tags)
-                        Chip(label: Text('${tag['name']} · ${tag['value']}')),
+                        FluxChip(label: Text('${tag['name']} · ${tag['value']}')),
                     ],
                   ),
                 ],
@@ -617,7 +614,7 @@ class _Trend extends StatelessWidget {
                 children: [
                   Text(
                     '${count.toInt()}',
-                    style: Theme.of(context).textTheme.labelSmall,
+                    style: FluxTheme.of(context).textTheme.labelSmall,
                   ),
                   Expanded(
                     child: Align(
@@ -626,7 +623,7 @@ class _Trend extends StatelessWidget {
                         width: 18,
                         height: math.max(2, 68 * count / maximum),
                         decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primaryContainer,
+                          color: FluxTheme.of(context).colorScheme.primaryContainer,
                           borderRadius: context.shapes.borderRadius(4),
                         ),
                       ),
@@ -635,7 +632,7 @@ class _Trend extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                     date.length >= 10 ? date.substring(5, 10) : date,
-                    style: Theme.of(context).textTheme.labelSmall,
+                    style: FluxTheme.of(context).textTheme.labelSmall,
                   ),
                 ],
               ),

@@ -1,7 +1,8 @@
 import 'dart:ui' show GestureSettings;
 
-import 'package:common_ui/common_ui.dart'
-    show DirectionalHorizontalDragGestureRecognizer;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,15 +10,13 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_keyboard_dismiss.dart';
 import 'package:fluxdo/widgets/markdown_editor/cursor_swipe_control.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _wrapApp(Widget body) => TranslationProvider(
-  child: MaterialApp(
+  child: AppWindow(
     locale: const Locale('zh'),
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: AppLocaleUtils.supportedLocales,
-    home: Scaffold(body: body),
+    home: FluxScaffold(body: body),
   ),
 );
 
@@ -153,7 +152,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.byType(PopupMenuItem<int>),
+        find.byType(FluxMenuItem<int>),
         findsNothing,
         reason: 'PointerCancelEvent 绝不得误弹方向菜单',
       );
@@ -161,7 +160,7 @@ void main() {
       // 正常单击松手仍弹出菜单
       await tester.tapAt(knob, kind: PointerDeviceKind.touch);
       await tester.pumpAndSettle();
-      expect(find.byType(PopupMenuItem<int>), findsWidgets);
+      expect(find.byType(FluxMenuItem<int>), findsWidgets);
     });
 
     testWidgets('选择开关与指针模式收到 PointerCancelEvent 不翻转 _selecting，且正常收尾虚拟指针', (

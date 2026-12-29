@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -18,10 +21,8 @@ import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo/services/svg_image_cookies.dart';
 import 'package:fluxdo/services/svg_resvg_service.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
-import 'package:fluxdo/widgets/common/image_lift_menu.dart';
 import 'package:fluxdo/widgets/content/animated_svg_view.dart';
 import 'package:fluxdo/widgets/content/svg_view.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -122,10 +123,9 @@ void main() {
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        child: AppWindow(
           supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
-          home: Scaffold(
+          home: FluxScaffold(
             body: SizedBox(
               width: 240,
               child: callbacks.render(cookedHtml: html),
@@ -184,7 +184,7 @@ void main() {
       '<p><a href="/t/topic/789"><img src="upload://missingLinkCard.png" '
       'width="80" height="60"></a></p>',
     );
-    final placeholder = find.byType(CircularProgressIndicator);
+    final placeholder = find.byType(FluxCircularProgress);
     await tester.tapAt(tester.getCenter(placeholder) + const Offset(30, 20));
     expect(opened, [789]);
     await tester.pump(const Duration(milliseconds: 60));
@@ -222,7 +222,7 @@ void main() {
           '<picture><source srcset="https://images.test/$container-$suffix.svg 1x">'
           '<img width="80" height="60"></picture></a>$close';
       await pump(tester, callbacks, html('success'));
-      final source = find.byType(ImageLiftSource).first;
+      final source = find.byType(FluxContextMenuSource).first;
       // 点击边缘，验证占位内容之外的整个图片盒子也可命中。
       await tester.tapAt(tester.getTopLeft(source) + const Offset(3, 3));
       expect(opened, [123]);
@@ -338,7 +338,7 @@ void main() {
       '<p><img src="https://images.test/plain-diagram.svg" width="80" height="60"></p>',
     );
     await waitFor(tester, scalableImage());
-    await tester.tap(find.byType(ImageLiftSource));
+    await tester.tap(find.byType(FluxContextMenuSource));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -366,7 +366,7 @@ void main() {
         matching: find.byType(RawImage),
       ),
     );
-    await tester.tap(find.byType(ImageLiftSource));
+    await tester.tap(find.byType(FluxContextMenuSource));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -385,7 +385,7 @@ void main() {
       '<p><img src="https://images.test/plain-animated.svg" width="80" height="60"></p>',
     );
     await waitFor(tester, find.byType(AnimatedSvgView));
-    await tester.tap(find.byType(ImageLiftSource));
+    await tester.tap(find.byType(FluxContextMenuSource));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 80));
     }
@@ -411,7 +411,7 @@ void main() {
       '<img width="80" height="60"></picture></a></div>',
     );
     await waitFor(tester, scalableImage());
-    await tester.tapAt(tester.getCenter(find.byType(ImageLiftSource)));
+    await tester.tapAt(tester.getCenter(find.byType(FluxContextMenuSource)));
     await tester.pumpAndSettle();
     expect(find.text('hb.lafi.sh'), findsOneWidget);
     await tester.tap(find.text(t.externalLink_openInSystemBrowser));

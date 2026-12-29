@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 /// 网格图标框；宽字形按自然宽度居中，不被方框压缩。
@@ -44,7 +45,7 @@ class ToolCellBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final highlight = pinned;
 
     return Column(
@@ -149,12 +150,12 @@ class ToolCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       clipBehavior: Clip.antiAlias,
       shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(14)),
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(14),
         ),
         onTap: onTap,

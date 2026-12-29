@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/category.dart';
@@ -60,7 +59,7 @@ class GroupMemberTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final dates = [
       (AppIcons.login, context.l10n.group_joinedAt, joinedAt),
       (
@@ -106,7 +105,7 @@ class GroupMemberTile extends StatelessWidget {
           ),
         ),
         if (owner)
-          Tooltip(
+          FluxTooltip(
             message: context.l10n.group_owner,
             child: AppIcon(
               AppIcons.verifiedUser,
@@ -116,13 +115,8 @@ class GroupMemberTile extends StatelessWidget {
           ),
       ],
     );
-    return InkWell(
+    return FluxListAction(
       onTap: () => EmbeddedStackScope.openProfile(context, user.username),
-      borderRadius: SegmentedCardItem.borderRadiusOf(
-        context,
-        index: position.index,
-        count: position.count,
-      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: LayoutBuilder(
@@ -151,7 +145,7 @@ class GroupMemberTile extends StatelessWidget {
             final metadata = [
               for (final (icon, label, date) in dates)
                 if (date != null)
-                  Tooltip(
+                  FluxTooltip(
                     message: label,
                     child: Semantics(
                       label: label,
@@ -244,7 +238,7 @@ class GroupCategoryLabel extends StatelessWidget {
       AppIcon(
         AppIcons.dot,
         size: 8,
-        color: ColorUtils.category(category.color, Theme.of(context)),
+        color: ColorUtils.category(category.color, FluxTheme.of(context)),
       ),
       const SizedBox(width: 8),
       Flexible(
@@ -252,7 +246,7 @@ class GroupCategoryLabel extends StatelessWidget {
           category.name,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelLarge,
+          style: FluxTheme.of(context).textTheme.labelLarge,
         ),
       ),
     ],
@@ -270,7 +264,7 @@ class GroupPermissionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final label = switch (permission.type) {
       1 => context.l10n.group_permissionFull,
       2 => context.l10n.group_permissionReply,
@@ -283,16 +277,11 @@ class GroupPermissionTile extends StatelessWidget {
       3 => AppIcons.preview,
       _ => AppIcons.folderOpen,
     };
-    return InkWell(
+    return FluxListAction(
       onTap: () => openCategoryPage(
         context,
         permission.category.id,
         useWorkspace: false,
-      ),
-      borderRadius: SegmentedCardItem.borderRadiusOf(
-        context,
-        index: position.index,
-        count: position.count,
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),

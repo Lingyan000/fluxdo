@@ -1,8 +1,9 @@
 import 'dart:io';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,7 @@ import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/blocked_user_filter.dart';
 import '../../utils/platform_utils.dart';
+import '../../widgets/settings/settings_tiles.dart';
 import '../../widgets/ai/ai_model_select_sheet.dart';
 import '../../providers/sticker_provider.dart';
 import '../../services/sticker_market_service.dart';
@@ -39,6 +41,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         buildLanguageSetting(context),
         SwitchModel(
           id: 'anonymousShare',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_anonymousShare,
           subtitle: l10n.preferences_anonymousShareDesc,
           icon: AppIcons.anonymousShare,
@@ -48,8 +51,8 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'autoFillLogin',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_autoFillLogin,
-          alwaysShowSubtitle: true,
           subtitle: l10n.preferences_autoFillLoginDesc,
           icon: AppIcons.password,
           getValue: (ref) => ref.watch(preferencesProvider).autoFillLogin,
@@ -58,6 +61,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'homeRefreshButton',
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           title: l10n.preferences_homeRefreshButton,
           subtitle: l10n.preferences_homeRefreshButtonDesc,
           icon: AppIcons.reload,
@@ -67,8 +71,8 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'clipboardTopicLinkDetection',
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           title: l10n.preferences_clipboardTopicLinkDetection,
-          alwaysShowSubtitle: true,
           subtitle: l10n.preferences_clipboardTopicLinkDetectionDesc,
           icon: AppIcons.clipboard,
           getValue: (ref) =>
@@ -81,10 +85,11 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           condition: () => AppLinkService.supportsDefaultLinkSettings,
           inner: ActionModel(
             id: 'defaultLinkSettings',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.settings_defaultLinks,
             subtitle: l10n.settings_defaultLinksDesc,
             icon: AppIcons.link,
-            wrapSubtitle: true,
+            trailingIcon: AppIcons.openInNew,
             onTap: (context, ref) async {
               final opened = await AppLinkService.openDefaultLinkSettings();
               if (!opened && context.mounted) {
@@ -103,10 +108,10 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
       items: [
         ActionModel(
           id: 'topicFilterKeywords',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_topicFilterKeywords,
           subtitle: l10n.preferences_topicFilterKeywordsDesc,
           icon: AppIcons.keywordFilter,
-          wrapSubtitle: true,
           getDynamicSubtitle: (ref) {
             final count = ref
                 .watch(preferencesProvider)
@@ -119,17 +124,15 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         ActionModel(
           id: 'blockedUsernames',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_blockedUsernames,
           subtitle: l10n.preferences_blockedUsernamesDesc,
           icon: AppIcons.ignoreUser,
-          wrapSubtitle: true,
           getDynamicSubtitle: (ref) {
             final count = ref
                 .watch(preferencesProvider)
                 .blockedUsernames
                 .length;
-            // 空态回落到静态说明(见 subtitle):「未拉黑任何用户」等于没说,
-            // 而空态恰恰是最该解释这功能干什么的时刻。与上面的关键词过滤同体例。
             if (count == 0) return null;
             return l10n.preferences_blockedUsernamesCount(count);
           },
@@ -137,6 +140,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'showFilterHint',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_showFilterHint,
           subtitle: l10n.preferences_showFilterHintDesc,
           icon: AppIcons.preview,
@@ -152,6 +156,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
       items: [
         ActionModel(
           id: 'miniAppEngine',
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           title: l10n.miniApp_engine,
           subtitle: l10n.miniApp_engineSettingDescription,
           icon: AppIcons.miniApps,
@@ -175,6 +180,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         PlatformConditionalModel(
           inner: SwitchModel(
             id: 'miniAppPullEnabled',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.miniApp_pullSetting,
             subtitle: l10n.miniApp_pullSettingDescription,
             icon: AppIcons.swipeDown,
@@ -188,6 +194,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         PlatformConditionalModel(
           inner: SwitchModel(
             id: 'portraitLock',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.preferences_portraitLock,
             subtitle: l10n.preferences_portraitLockDesc,
             icon: AppIcons.screenLock,
@@ -200,6 +207,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         PlatformConditionalModel(
           inner: SwitchModel(
             id: 'exitOnSingleBack',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.preferences_exitOnSingleBack,
             subtitle: l10n.preferences_exitOnSingleBackDesc,
             icon: AppIcons.logout,
@@ -211,7 +219,10 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'imageDirectTextSelect',
-          title: l10n.imageViewer_directTextSelect,
+          title: PlatformUtils.isDesktop
+              ? l10n.preferences_dragImageText
+              : l10n.preferences_holdImageText,
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           subtitle: PlatformUtils.isDesktop
               ? l10n.imageViewer_directTextSelectDescDesktop
               : l10n.imageViewer_directTextSelectDescMobile,
@@ -237,52 +248,23 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
               .setImageDirectTextSelect(v),
         ),
         PlatformConditionalModel(
-          inner: ActionModel(
+          inner: ChoiceModel<OcrEnginePreference>(
             id: 'ocrEngine',
+            descriptionMode: SettingsDescriptionMode.helpOnly,
             title: l10n.imageViewer_ocrEngine,
-            subtitle: l10n.imageViewer_ocrEngineSystemDesc,
             icon: AppIcons.chip,
-            getDynamicSubtitle: (ref) =>
-                ref.watch(preferencesProvider).ocrEngine ==
-                    OcrEnginePreference.system
-                ? l10n.imageViewer_ocrEngineSystem
-                : l10n.imageViewer_ocrEngineLitert,
-            onTap: (context, ref) async {
-              final current = ref.read(preferencesProvider).ocrEngine;
-              final selected = await showAppDialog<OcrEnginePreference>(
-                context: context,
-                builder: (ctx) => SimpleDialog(
-                  title: Text(l10n.imageViewer_ocrEngine),
-                  children: [
-                    for (final option in OcrEnginePreference.values)
-                      ListTile(
-                        title: Text(
-                          option == OcrEnginePreference.system
-                              ? l10n.imageViewer_ocrEngineSystem
-                              : l10n.imageViewer_ocrEngineLitert,
-                        ),
-                        subtitle: Text(
-                          option == OcrEnginePreference.system
-                              ? l10n.imageViewer_ocrEngineSystemDesc
-                              : l10n.imageViewer_ocrEngineLitertDesc,
-                        ),
-                        trailing: option == current
-                            ? AppIcon(
-                                AppIcons.check,
-                                color: ctx.emphasis.accent,
-                              )
-                            : null,
-                        onTap: () => Navigator.pop(ctx, option),
-                      ),
-                  ],
-                ),
-              );
-              if (selected != null && context.mounted) {
-                await ref
-                    .read(preferencesProvider.notifier)
-                    .setOcrEngine(selected);
-              }
+            options: {
+              OcrEnginePreference.system: l10n.imageViewer_ocrEngineSystem,
+              OcrEnginePreference.litert: l10n.imageViewer_ocrEngineLitert,
             },
+            optionHelp: {
+              OcrEnginePreference.system: l10n.imageViewer_ocrEngineSystemDesc,
+              OcrEnginePreference.litert: l10n.imageViewer_ocrEngineLitertDesc,
+            },
+            getValue: (ref) =>
+                ref.watch(preferencesProvider.select((p) => p.ocrEngine)),
+            onChanged: (ref, value) =>
+                ref.read(preferencesProvider.notifier).setOcrEngine(value),
           ),
           condition: () => Platform.isMacOS || Platform.isIOS,
         ),
@@ -291,9 +273,30 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     SettingsGroup(
       title: l10n.preferences_editor,
       icon: AppIcons.draft,
+      trailing: SettingsHelpAction(
+        title: l10n.preferences_editor,
+        data: (
+          summary: l10n.preferences_useRichComposerDesc,
+          items: [
+            (
+              icon: AppIcons.draft,
+              title: l10n.preferences_composerEnterSoftBreak,
+              body: l10n.preferences_composerEnterSoftBreakDesc,
+              note: null,
+            ),
+            (
+              icon: AppIcons.preview,
+              title: l10n.preferences_composerLiveRender,
+              body: l10n.preferences_composerLiveRenderDesc,
+              note: null,
+            ),
+          ],
+        ),
+      ),
       items: [
         SwitchModel(
           id: 'autoPanguSpacing',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_autoPanguSpacing,
           subtitle: l10n.preferences_autoPanguSpacingDesc,
           icon: AppIcons.mixOptimize,
@@ -303,6 +306,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'useRichComposer',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_useRichComposer,
           subtitle: l10n.preferences_useRichComposerDesc,
           icon: AppIcons.compose,
@@ -312,6 +316,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'composerEnterSoftBreak',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_composerEnterSoftBreak,
           subtitle: l10n.preferences_composerEnterSoftBreakDesc,
           icon: AppIcons.enter,
@@ -325,6 +330,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'composerLiveRender',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_composerLiveRender,
           subtitle: l10n.preferences_composerLiveRenderDesc,
           icon: AppIcons.preview,
@@ -344,6 +350,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'stickerThumbnailProxy',
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           title: l10n.preferences_stickerThumbnailProxy,
           subtitle: l10n.preferences_stickerThumbnailProxyDesc,
           icon: AppIcons.lightning,
@@ -353,6 +360,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'stickerDynamicOrder',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_stickerDynamicOrder,
           subtitle: l10n.preferences_stickerDynamicOrderDesc,
           icon: AppIcons.traffic,
@@ -362,6 +370,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         IntSliderModel(
           id: 'stickerInsertScale',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_stickerInsertScale,
           subtitle: l10n.preferences_stickerInsertScaleDesc,
           icon: AppIcons.imageSize,
@@ -374,6 +383,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'stickerTransferExternal',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_stickerTransferExternal,
           subtitle: l10n.preferences_stickerTransferExternalDesc,
           icon: AppIcons.cloudUpload,
@@ -389,8 +399,10 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
       items: [
         SwitchModel(
           id: 'aiPostReview',
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           title: l10n.preferences_aiPostReview,
           subtitle: l10n.preferences_aiPostReviewDesc,
+          compactSubtitle: l10n.preferences_reviewSharing,
           icon: AppIcons.checklist,
           getValue: (ref) => ref.watch(preferencesProvider).aiPostReviewEnabled,
           onChanged: (ref, v) async {
@@ -422,6 +434,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'aiTranslation',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.ai_translationEnabled,
           subtitle: l10n.ai_translationEnabledDesc,
           icon: AppIcons.translate,
@@ -443,33 +456,19 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             );
           },
         ),
-        ActionModel(
+        ChoiceModel<TranslationEngine>(
           id: 'translationEngine',
           title: l10n.ai_translationEngine,
           icon: AppIcons.translate,
-          getDynamicSubtitle: (ref) => translationEngineLabel(
-            ref.watch(preferencesProvider).translationEngine,
-          ),
-          onTap: (context, ref) async {
-            final engine = await showAppDialog<TranslationEngine>(
-              context: context,
-              builder: (ctx) => SimpleDialog(
-                title: Text(l10n.ai_translationEngine),
-                children: [
-                  for (final engine in TranslationEngine.values)
-                    SimpleDialogOption(
-                      onPressed: () => Navigator.pop(ctx, engine),
-                      child: Text(translationEngineLabel(engine)),
-                    ),
-                ],
-              ),
-            );
-            if (engine != null && context.mounted) {
-              await ref
-                  .read(preferencesProvider.notifier)
-                  .setTranslationEngine(engine);
-            }
+          options: {
+            for (final engine in TranslationEngine.values)
+              engine: translationEngineLabel(engine, l10n: l10n),
           },
+          getValue: (ref) =>
+              ref.watch(preferencesProvider.select((p) => p.translationEngine)),
+          onChanged: (ref, value) => ref
+              .read(preferencesProvider.notifier)
+              .setTranslationEngine(value),
         ),
         ActionModel(
           id: 'aiTranslationTargetLanguage',
@@ -509,11 +508,15 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
       SettingsGroup(
         title: l10n.preferences_advanced,
         icon: AppIcons.debug,
+        trailing: SettingsHelpAction(
+          title: l10n.preferences_renderGlesBackend,
+          description: l10n.preferences_renderGlesBackendDesc,
+        ),
         items: [
           SwitchModel(
             id: 'crashlytics',
+            descriptionMode: SettingsDescriptionMode.always,
             title: l10n.preferences_crashlytics,
-            alwaysShowSubtitle: true,
             subtitle: l10n.preferences_crashlyticsDesc,
             icon: AppIcons.debug,
             getValue: (ref) => ref.watch(preferencesProvider).crashlytics,
@@ -526,8 +529,8 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           // Vulkan 驱动的 SIGABRT；代价是关闭 Impeller 与 HCPP。
           SwitchModel(
             id: 'renderGlesBackend',
+            descriptionMode: SettingsDescriptionMode.always,
             title: l10n.preferences_renderGlesBackend,
-            alwaysShowSubtitle: true,
             subtitle: l10n.preferences_renderGlesBackendDesc,
             icon: AppIcons.layers,
             // 检测到过渲染崩溃时追加「建议开启」，让点过「暂不开启」
@@ -536,9 +539,8 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
               final detected = ref
                   .watch(renderCrashDetectedProvider)
                   .maybeWhen(data: (v) => v, orElse: () => false);
-              if (!detected) return null;
-              return '${l10n.preferences_renderGlesBackendDesc}'
-                  '\n⚠ ${l10n.preferences_renderGlesRecommended}';
+              if (!detected) return l10n.preferences_renderImpact;
+              return '${l10n.preferences_renderImpact}\n${l10n.preferences_renderGlesRecommended}';
             },
             getValue: (ref) => ref.watch(preferencesProvider).renderGlesBackend,
             onChanged: (ref, v) async {
@@ -555,11 +557,15 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
     SettingsGroup(
       title: l10n.crypto_settingsGroup,
       icon: AppIcons.key,
+      trailing: SettingsHelpAction(
+        title: l10n.crypto_settingsGroup,
+        description: l10n.crypto_settingsRememberPasswordDesc,
+      ),
       items: [
         SwitchModel(
           id: 'cryptoRememberPassword',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.crypto_settingsRememberPassword,
-          alwaysShowSubtitle: true,
           subtitle: l10n.crypto_settingsRememberPasswordDesc,
           icon: AppIcons.password,
           getValue: (ref) =>
@@ -572,19 +578,19 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           id: 'cryptoClearRememberedPasswords',
           title: l10n.crypto_settingsClearPasswords,
           icon: AppIcons.trash,
-          getDynamicSubtitle: (ref) => l10n.crypto_secureStorageNote,
           onTap: (context, ref) async {
             final confirmed = await showInteractionDialog<bool>(
               context: context,
-              builder: (dialogContext) => AlertDialog(
+              builder: (dialogContext) => FluxAlertDialog(
                 title: Text(l10n.crypto_settingsClearPasswords),
                 content: Text(l10n.crypto_settingsClearPasswordsConfirm),
                 actions: [
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => Navigator.pop(dialogContext, false),
                     child: Text(l10n.common_cancel),
                   ),
-                  FilledButton(
+                  FluxButton(
                     onPressed: () => Navigator.pop(dialogContext, true),
                     child: Text(l10n.common_confirm),
                   ),
@@ -607,11 +613,11 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
 void _showRenderBackendRestartDialog(BuildContext context) {
   showAppDialog(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => FluxAlertDialog(
       title: Text(dialogContext.l10n.preferences_renderGlesRestartTitle),
       content: Text(dialogContext.l10n.preferences_renderGlesRestartBody),
       actions: [
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.pop(dialogContext),
           child: Text(dialogContext.l10n.common_gotIt),
         ),
@@ -657,46 +663,27 @@ void _showAiTranslationLanguagePicker(BuildContext context, WidgetRef ref) {
   final current = ref.read(preferencesProvider).aiTranslationTargetLanguage;
   showAppDialog<String?>(
     context: context,
-    builder: (dialogContext) => SimpleDialog(
+    builder: (dialogContext) => FluxChoiceDialog(
       title: Text(l10n.ai_translationTargetLanguage),
       children: [
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(dialogContext, ''),
-          child: Row(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: FluxListGroup(
             children: [
-              AppIcon(
-                current == null || current.isEmpty
-                    ? AppIcons.radioButton
-                    : AppIcons.radioButtonOff,
-                color: current == null || current.isEmpty
-                    ? Theme.of(dialogContext).colorScheme.primary
-                    : null,
-                size: 20,
+              FluxChoiceRow(
+                selected: current == null || current.isEmpty,
+                title: Text(l10n.ai_translationTargetLanguageFollowApp),
+                onTap: () => Navigator.pop(dialogContext, ''),
               ),
-              const SizedBox(width: 12),
-              Text(l10n.ai_translationTargetLanguageFollowApp),
+              for (final entry in aiTranslationLanguages.entries)
+                FluxChoiceRow(
+                  selected: entry.key == current,
+                  title: Text(entry.value),
+                  onTap: () => Navigator.pop(dialogContext, entry.key),
+                ),
             ],
           ),
         ),
-        for (final entry in aiTranslationLanguages.entries)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialogContext, entry.key),
-            child: Row(
-              children: [
-                AppIcon(
-                  entry.key == current
-                      ? AppIcons.radioButton
-                      : AppIcons.radioButtonOff,
-                  color: entry.key == current
-                      ? Theme.of(dialogContext).colorScheme.primary
-                      : null,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Text(entry.value),
-              ],
-            ),
-          ),
       ],
     ),
   ).then((selected) {
@@ -798,7 +785,7 @@ class _TopicFilterKeywordsDialogState
   Widget build(BuildContext context) {
     final l10n = context.l10n;
 
-    return AlertDialog(
+    return FluxAlertDialog(
       scrollable: true,
       title: Text(l10n.preferences_topicFilterKeywords),
       content: SizedBox(
@@ -809,9 +796,10 @@ class _TopicFilterKeywordsDialogState
           children: [
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 icon: AppIcon(AppIcons.clearList, size: 18),
-                label: Text(l10n.common_clear),
+                child: Text(l10n.common_clear),
                 onPressed: () => setState(() {
                   _keywords.clear();
                   _controller.clear();
@@ -834,7 +822,7 @@ class _TopicFilterKeywordsDialogState
               },
             ),
             const SizedBox(height: 8),
-            M3eSwitchListTile(
+            FluxSwitchRow(
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.preferences_topicFilterWholeWord),
               subtitle: Text(l10n.preferences_topicFilterWholeWordDesc),
@@ -845,11 +833,12 @@ class _TopicFilterKeywordsDialogState
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () {
             final keywords = _appendTokenEntries(
               _keywords,
@@ -909,7 +898,7 @@ class _BlockedUsernamesDialogState extends State<_BlockedUsernamesDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return FluxAlertDialog(
       scrollable: true,
       title: Text(l10n.preferences_blockedUsernames),
       content: SizedBox(
@@ -918,11 +907,13 @@ class _BlockedUsernamesDialogState extends State<_BlockedUsernamesDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text(l10n.preferences_blockedUsernamesDesc),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 icon: AppIcon(AppIcons.clearList, size: 18),
-                label: Text(l10n.common_clear),
+                child: Text(l10n.common_clear),
                 onPressed: () => setState(() {
                   _usernames.clear();
                   _controller.clear();
@@ -950,11 +941,12 @@ class _BlockedUsernamesDialogState extends State<_BlockedUsernamesDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () {
             final usernames = _appendTokenEntries(
               _usernames,
@@ -1048,7 +1040,7 @@ class _EntryChipsEditorState extends State<_EntryChipsEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1060,7 +1052,7 @@ class _EntryChipsEditorState extends State<_EntryChipsEditor> {
               runSpacing: 8,
               children: [
                 for (var index = 0; index < widget.entries.length; index++)
-                  InputChip(
+                  FluxInputChip(
                     label: Text(widget.entries[index]),
                     onDeleted: () {
                       final nextEntries = List<String>.from(widget.entries)
@@ -1073,10 +1065,10 @@ class _EntryChipsEditorState extends State<_EntryChipsEditor> {
           ),
           const SizedBox(height: 12),
         ],
-        TextField(
+        FluxTextField(
           controller: widget.controller,
           focusNode: _focusNode,
-          decoration: InputDecoration(
+          decoration: FluxInputDecoration(
             hintText: widget.hintText,
             helperText: widget.helperText,
             helperMaxLines: 2,
@@ -1101,14 +1093,15 @@ void _showStickerBaseUrlDialog(BuildContext context, WidgetRef ref) {
 
   showAppDialog(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => FluxAlertDialog(
+      scrollable: true,
       title: Text(context.l10n.preferences_stickerSource),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
+          FluxTextField(
             controller: controller,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               hintText: context.l10n.preferences_enterUrl,
             ),
             keyboardType: TextInputType.url,
@@ -1117,7 +1110,8 @@ void _showStickerBaseUrlDialog(BuildContext context, WidgetRef ref) {
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
                 controller.text = StickerMarketService.defaultBaseUrl;
               },
@@ -1127,11 +1121,12 @@ void _showStickerBaseUrlDialog(BuildContext context, WidgetRef ref) {
         ],
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(dialogContext),
           child: Text(context.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () async {
             final url = controller.text.trim();
             if (url.isNotEmpty) {

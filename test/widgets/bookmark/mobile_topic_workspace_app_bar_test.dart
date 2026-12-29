@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/bookmark/mobile_topic_workspace_app_bar.dart';
 
@@ -12,8 +15,8 @@ void main() {
     const moreKey = ValueKey('more');
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           appBar: MobileTopicWorkspaceAppBar(
             backButtonKey: backKey,
             closeButtonKey: closeKey,
@@ -26,10 +29,10 @@ void main() {
             onBack: () {},
             onClose: () {},
             actions: [
-              IconButton(
+              FluxIconButton(
                 key: searchKey,
                 onPressed: () {},
-                icon: const Icon(Icons.search),
+                icon: const Icon(Symbols.search),
               ),
               MobileWorkspaceCountButton(
                 key: countKey,
@@ -37,10 +40,10 @@ void main() {
                 tooltip: '已打开 3 个',
                 onPressed: () {},
               ),
-              IconButton(
+              FluxIconButton(
                 key: moreKey,
                 onPressed: () {},
-                icon: const Icon(Icons.more_vert),
+                icon: const Icon(Symbols.more_vert),
               ),
             ],
           ),
@@ -68,8 +71,8 @@ void main() {
     const badgeKey = ValueKey('count-badge');
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: MobileWorkspaceCountButton(
               count: 12,

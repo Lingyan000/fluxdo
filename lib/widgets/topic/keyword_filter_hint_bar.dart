@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -28,7 +29,7 @@ class KeywordFilterHintBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (hiddenCount <= 0) return const SizedBox.shrink();
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final mutedColor = theme.colorScheme.onSurfaceVariant;
     // 全部由屏蔽名单导致才跳名单管理；混合或纯关键词时管理关键词
@@ -36,13 +37,13 @@ class KeywordFilterHintBar extends ConsumerWidget {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      child: Material(
+      child: FluxSurface(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           onTap: () => onlyBlocked

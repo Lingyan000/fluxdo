@@ -1,5 +1,7 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -33,8 +35,8 @@ class _UserCardService extends Fake implements DiscourseService {
 
 Future<void> _prewarmPost(WidgetTester tester, List<BlockNode> nodes) async {
   await tester.pumpWidget(
-    const MaterialApp(
-      home: Scaffold(body: FluxdoRender(cookedHtml: '<p>上一楼的正文</p>')),
+    const AppWindow(
+      home: FluxScaffold(body: FluxdoRender(cookedHtml: '<p>上一楼的正文</p>')),
     ),
   );
   final next = ParagraphWarmup.warmParagraphs(
@@ -49,7 +51,11 @@ Future<void> _prewarmPost(WidgetTester tester, List<BlockNode> nodes) async {
 
 void main() {
   testWidgets('预热正文同时显示在两个分栏时，链接只压入点击所在栈', (tester) async {
-    final container = ProviderContainer();
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
+    );
     addTearDown(container.dispose);
     container.read(selectedTopicProvider.notifier).select(topicId: 1);
     container.read(selectedMessageProvider.notifier).select(topicId: 2);
@@ -63,8 +69,8 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: Row(
               children: [
                 for (final provider in [
@@ -113,7 +119,11 @@ void main() {
   });
 
   testWidgets('正文站内链接压入当前平行视界栈', (tester) async {
-    final container = ProviderContainer();
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
+    );
     addTearDown(container.dispose);
     container.read(selectedMessageProvider.notifier).select(topicId: 1);
     final callbacks = FluxdoRenderCallbacks.generic(
@@ -123,11 +133,12 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: EmbeddedStackScope(
             stackProvider: selectedMessageProvider,
             child: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => callbacks.linkHandler(
                   context,
                   'https://linux.do/t/topic/42/7',
@@ -151,7 +162,11 @@ void main() {
   });
 
   testWidgets('master 预览里的正文链接替换右栏而不继续叠层', (tester) async {
-    final container = ProviderContainer();
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(preferences)],
+    );
     addTearDown(container.dispose);
     container.read(selectedTopicProvider.notifier).select(topicId: 1);
     container.read(selectedTopicProvider.notifier)
@@ -164,12 +179,13 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: EmbeddedStackScope(
             stackProvider: selectedTopicProvider,
             truncateOnPush: true,
             child: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => callbacks.linkHandler(
                   context,
                   'https://linux.do/t/topic/99',
@@ -230,11 +246,11 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               home: EmbeddedStackScope(
                 stackProvider: selectedFollowingFeedProvider,
-                child: Scaffold(
+                child: FluxScaffold(
                   body: Align(
                     alignment: Alignment.centerLeft,
                     child: callbacks.render(

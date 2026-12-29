@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
@@ -205,7 +206,7 @@ class _PostItemState extends ConsumerState<PostItem> {
 
   Widget _buildPost(BuildContext context) {
     final post = widget.post;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 帧内构建归因:JANK 大帧 detail 会列出本帧构建的帖子与正文大小,
     // 区分"物化新帖成本 / rebuild 风暴 / GC·线程挤占"(监控关闭零开销)
     FrameJankMonitor.noteBuild(
@@ -449,9 +450,9 @@ class _PostItemState extends ConsumerState<PostItem> {
                   widget.onExpandHiddenPost != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: InkWell(
+                  child: FluxPressable(
                     onTap: () => widget.onExpandHiddenPost!(post.id),
-                    customBorder: RoundedSuperellipseBorder(
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(6),
                     ),
                     child: Padding(
@@ -551,11 +552,11 @@ class _PostAssignmentBadge extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: InkWell(
-        customBorder: RoundedSuperellipseBorder(
+      child: FluxPressable(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16),
         ),
         onTap: () => showPostAssignDialog(
@@ -593,7 +594,7 @@ class _PostAssignmentBadge extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              PopupMenuButton<String>(
+              FluxMenuButton<String>(
                 padding: EdgeInsets.zero,
                 icon: AppIcon(
                   AppIcons.moreVert,
@@ -614,8 +615,8 @@ class _PostAssignmentBadge extends ConsumerWidget {
                   }
                 },
                 itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'edit', child: Text('编辑指定')),
-                  PopupMenuItem(value: 'cancel', child: Text('取消指定')),
+                  FluxMenuItem(value: 'edit', child: Text('编辑指定')),
+                  FluxMenuItem(value: 'cancel', child: Text('取消指定')),
                 ],
               ),
             ],

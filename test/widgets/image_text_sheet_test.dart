@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
@@ -106,9 +108,9 @@ void main() {
               localOcrServiceProvider.overrideWithValue(service),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: ImageTextSheet(
                     loadImage: (_) async {
                       imageLoads++;
@@ -178,7 +180,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.byType(SelectableText), findsOneWidget);
+          expect(find.byType(FluxSelectableText), findsOneWidget);
           expect(find.text('<原文> Hello'), findsOneWidget);
           expect(find.text('复制'), findsOneWidget);
           expect(find.text('翻译'), findsOneWidget);
@@ -201,9 +203,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageTextSheet(
                 loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
               ),
@@ -236,9 +238,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageTextSheet(
                 loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
               ),
@@ -273,9 +275,9 @@ void main() {
           localOcrServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ImageTextSheet(
                 loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
               ),

@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,12 +46,40 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
     SettingsGroup(
       title: l10n.reading_contentGroup,
       icon: AppIcons.reading,
+      trailing: SettingsHelpAction(
+        title: l10n.reading_contentGroup,
+        data: (
+          summary: null,
+          items: [
+            (
+              icon: AppIcons.boost,
+              title: l10n.reading_boostDanmaku,
+              body: l10n.reading_boostDanmakuDesc,
+              note: null,
+            ),
+            (
+              icon: AppIcons.motion,
+              title: l10n.reading_autoPlayAnimatedSvg,
+              body: l10n.reading_autoPlayAnimatedSvgDesc,
+              note: null,
+            ),
+            if (PreloadedDataService().signaturesEnabled)
+              (
+                icon: AppIcons.speed,
+                title: l10n.reading_adaptiveSignatureFrameRate,
+                body: l10n.reading_adaptiveSignatureFrameRateDesc,
+                note: null,
+              ),
+          ],
+        ),
+      ),
       items: [
         ...settings.readingTypography(l10n),
         // 服务端未启用签名插件时隐藏该开关
         if (PreloadedDataService().signaturesEnabled)
           SwitchModel(
             id: 'showSignatures',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.reading_showSignatures,
             subtitle: l10n.reading_showSignaturesDesc,
             icon: AppIcons.pen,
@@ -60,6 +89,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           ),
         SwitchModel(
           id: 'boostDanmaku',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.reading_boostDanmaku,
           subtitle: l10n.reading_boostDanmakuDesc,
           icon: AppIcons.boost,
@@ -69,9 +99,9 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'autoPlayAnimatedSvg',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.reading_autoPlayAnimatedSvg,
           subtitle: l10n.reading_autoPlayAnimatedSvgDesc,
-          compactSubtitle: l10n.reading_svgPauseHint,
           icon: AppIcons.motion,
           getValue: (ref) => ref.watch(preferencesProvider).autoPlayAnimatedSvg,
           onChanged: (ref, v) =>
@@ -85,6 +115,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
       items: [
         SwitchModel(
           id: 'longPressPreview',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_longPressPreview,
           subtitle: l10n.preferences_longPressPreviewDesc,
           icon: AppIcons.fingerTap,
@@ -94,6 +125,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'showSuggestedTopics',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.reading_showSuggestedTopics,
           subtitle: l10n.reading_showSuggestedTopicsDesc,
           icon: AppIcons.chat,
@@ -103,6 +135,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'expandRelatedLinks',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.reading_expandRelatedLinks,
           subtitle: l10n.reading_expandRelatedLinksDesc,
           icon: AppIcons.link,
@@ -112,6 +145,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'openExternalLinksInAppBrowser',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_openLinksInApp,
           subtitle: l10n.preferences_openLinksInAppDesc,
           icon: AppIcons.webView,
@@ -123,6 +157,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         ChoiceModel<bool>(
           id: 'readLaterInFeed',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.readLater_entry,
           icon: AppIcons.readLater,
           subtitle: l10n.reading_laterDescription,
@@ -143,6 +178,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
       items: [
         SwitchModel(
           id: 'hideBarOnScroll',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.preferences_hideBarOnScroll,
           subtitle: l10n.preferences_hideBarOnScrollDesc,
           icon: AppIcons.traffic,
@@ -153,6 +189,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         if (PreloadedDataService().signaturesEnabled)
           SwitchModel(
             id: 'adaptiveSignatureFrameRate',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.reading_adaptiveSignatureFrameRate,
             subtitle: l10n.reading_adaptiveSignatureFrameRateDesc,
             icon: AppIcons.speed,
@@ -179,15 +216,15 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         ChoiceModel<ReplyComposerMode>(
           id: 'replyComposerMode',
+          descriptionMode: SettingsDescriptionMode.helpOnly,
           title: l10n.reading_replyComposerMode,
           icon: AppIcons.draft,
           subtitle: l10n.reading_replyComposerModeAuto,
           options: {
-            ReplyComposerMode.auto: l10n.reading_replyComposerModeAuto,
+            ReplyComposerMode.auto: l10n.appearance_modeAuto,
             ReplyComposerMode.quick: l10n.reading_replyComposerModeQuick,
             ReplyComposerMode.full: l10n.reading_replyComposerModeFull,
           },
-          compactLabels: {ReplyComposerMode.auto: l10n.appearance_modeAuto},
           getValue: (ref) =>
               ref.watch(preferencesProvider.select((p) => p.replyComposerMode)),
           onChanged: (ref, v) =>
@@ -196,6 +233,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         PlatformConditionalModel(
           inner: SwitchModel(
             id: 'aiSwipeEntry',
+            descriptionMode: SettingsDescriptionMode.searchOnly,
             title: l10n.reading_aiSwipeEntry,
             subtitle: l10n.reading_aiSwipeEntryDesc,
             icon: AppIcons.swipeLeft,
@@ -210,9 +248,30 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
     SettingsGroup(
       title: l10n.progressGesture_title,
       icon: AppIcons.gesture,
+      trailing: SettingsHelpAction(
+        title: l10n.progressGesture_title,
+        data: (
+          summary: l10n.progressGesture_enableDesc,
+          items: [
+            (
+              icon: AppIcons.swipe,
+              title: l10n.progressGesture_dragToLocate,
+              body: l10n.progressGesture_dragToLocateDesc,
+              note: null,
+            ),
+            (
+              icon: AppIcons.fingerTap,
+              title: l10n.progressGesture_longPressMenu,
+              body: l10n.progressGesture_longPressMenuDesc,
+              note: null,
+            ),
+          ],
+        ),
+      ),
       items: [
         SwitchModel(
           id: 'topicBarAutoHide',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.reading_topicBarAutoHide,
           subtitle: l10n.reading_topicBarAutoHideDesc,
           icon: AppIcons.fold,
@@ -222,30 +281,19 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
         ),
         SwitchModel(
           id: 'progressGesturesEnabled',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.progressGesture_enable,
           subtitle: l10n.progressGesture_enableDesc,
+          searchTerms: [
+            l10n.progressGesture_dragToLocate,
+            l10n.progressGesture_dragToLocateDesc,
+          ],
           icon: AppIcons.swipe,
           getValue: (ref) =>
               ref.watch(preferencesProvider).progressGesturesEnabled,
           onChanged: (ref, v) => ref
               .read(preferencesProvider.notifier)
               .setProgressGesturesEnabled(v),
-        ),
-        CustomModel(
-          id: 'progressGestureDragToLocate',
-          title: l10n.progressGesture_dragToLocate,
-          subtitle: l10n.progressGesture_dragToLocateDesc,
-          builder: (context, ref) {
-            final enabled = ref.watch(
-              preferencesProvider.select((p) => p.progressGesturesEnabled),
-            );
-            return SettingsActionTile(
-              enabled: enabled,
-              title: l10n.progressGesture_dragToLocate,
-              description: l10n.progressGesture_dragToLocateDesc,
-              onTap: null,
-            );
-          },
         ),
         CustomModel(
           id: 'progressGestureSwipeUp',
@@ -289,10 +337,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             return SettingsActionTile(
               enabled: enabled,
               title: l10n.progressGesture_longPressMenu,
-              description: l10n.progressGesture_longPressMenuDesc,
-              value:
-                  '${items.length}/$kProgressGestureMenuMax · '
-                  '${items.map((a) => progressGestureActionMeta(context, a).label).join(' · ')}',
+              value: '${items.length}/$kProgressGestureMenuMax',
               onTap: enabled
                   ? () => Navigator.of(context).push(
                       InteractionPageRoute(
@@ -311,6 +356,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
       items: [
         SwitchModel(
           id: 'defaultNestedView',
+          descriptionMode: SettingsDescriptionMode.searchOnly,
           title: l10n.nested_defaultView,
           subtitle: l10n.nested_defaultViewDesc,
           icon: AppIcons.nestedView,
@@ -346,7 +392,6 @@ void _showLineStylePicker(
   NestedLineStyle current,
 ) {
   final l10n = context.l10n;
-  final theme = Theme.of(context);
   final options = [
     (
       NestedLineStyle.auto,
@@ -368,45 +413,23 @@ void _showLineStylePicker(
 
   showInteractionDialog<NestedLineStyle>(
     context: context,
-    builder: (context) => SimpleDialog(
+    builder: (context) => FluxChoiceDialog(
       title: Text(l10n.nested_lineStyle),
       children: [
-        for (final (style, label, desc) in options)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, style),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: AppIcon(
-                    style == current
-                        ? AppIcons.radioButton
-                        : AppIcons.radioButtonOff,
-                    color: style == current ? context.emphasis.selected : null,
-                    size: 20,
-                  ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: FluxListGroup(
+            children: [
+              for (final (style, label, desc) in options)
+                FluxChoiceRow(
+                  selected: style == current,
+                  title: Text(label),
+                  subtitle: Text(desc),
+                  onTap: () => Navigator.pop(context, style),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(label, style: theme.textTheme.bodyMedium),
-                      const SizedBox(height: 2),
-                      Text(
-                        desc,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
+        ),
       ],
     ),
   ).then((selected) {
@@ -430,7 +453,7 @@ void _showGestureActionPicker(
       // 桌面端拉宽到 560，移动端贴近全宽；自动按列宽切换 1/2/3 列
       final dialogWidth = math.min(screen.width - 48, 560.0);
       final dialogMaxHeight = math.min(screen.height * 0.85, 640.0);
-      return Dialog(
+      return FluxDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
@@ -446,7 +469,7 @@ void _showGestureActionPicker(
                 padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
                 child: Text(
                   l10n.progressGesture_pickAction,
-                  style: Theme.of(dialogContext).textTheme.titleMedium
+                  style: FluxTheme.of(dialogContext).textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -465,53 +488,22 @@ void _showGestureActionPicker(
                     final action = ProgressGestureAction.values[index];
                     final meta = progressGestureActionMeta(context, action);
                     final isCurrent = action == current;
-                    final theme = Theme.of(context);
-                    return InkWell(
+                    return FluxChoiceRow(
+                      selected: isCurrent,
                       onTap: () => Navigator.pop(dialogContext, action),
-                      customBorder: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          children: [
-                            AppIcon(
-                              isCurrent
-                                  ? AppIcons.radioButton
-                                  : AppIcons.radioButtonOff,
-                              color: isCurrent
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                              size: 18,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                      title: Row(
+                        children: [
+                          AppIcon(meta.icon, fill: isCurrent ? 1 : 0, size: 18),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              meta.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            const SizedBox(width: 10),
-                            AppIcon(
-                              meta.icon,
-                              fill: isCurrent ? 1 : 0,
-                              size: 18,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                meta.label,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: isCurrent
-                                      ? theme.colorScheme.primary
-                                      : null,
-                                  fontWeight: isCurrent
-                                      ? FontWeight.w600
-                                      : null,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     );
                   },
@@ -521,7 +513,8 @@ void _showGestureActionPicker(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: TextButton(
+                  child: FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => Navigator.pop(dialogContext),
                     child: Text(l10n.common_cancel),
                   ),

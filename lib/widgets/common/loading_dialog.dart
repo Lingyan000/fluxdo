@@ -1,9 +1,9 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/dialog_utils.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// 显示 Loading 对话框
 ///
@@ -23,7 +23,7 @@ class LoadingDialog {
     final result = await showAppDialog<_LoadingResult<T>>(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black26,
+      barrierColor: FluxSwatches.black26,
       builder: (_) => _LoadingTask<T>(action: action),
     );
     if (result?.error case final error?) {
@@ -38,7 +38,7 @@ class LoadingDialog {
     showAppDialog(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black26,
+      barrierColor: FluxSwatches.black26,
       builder: (context) => _LoadingDialogContent(message: message),
     ).whenComplete(controller._markClosed);
     return controller;
@@ -139,7 +139,7 @@ class _LoadingDialogContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return Center(
       child: Container(
@@ -148,7 +148,7 @@ class _LoadingDialogContent extends StatelessWidget {
           color: theme.colorScheme.surface,
           shadows: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.1),
+              color: FluxSwatches.black.withValues(alpha: 0.1),
               blurRadius: 20,
               offset: const Offset(0, 4),
             ),
@@ -160,7 +160,7 @@ class _LoadingDialogContent extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const LoadingSpinner(size: 36),
+            const FluxSpinner(size: 36),
             if (message != null) ...[
               const SizedBox(height: 16),
               Text(

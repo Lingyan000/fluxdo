@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -76,10 +77,9 @@ Future<_Chat> _pump(WidgetTester tester, List<AiChatMessage> messages) async {
         topicAiChatProvider(1).overrideWith((ref) => chat),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           scrollBehavior: appScrollBehavior,
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: const AiChatPage(topicId: 1, embedded: true),
         ),

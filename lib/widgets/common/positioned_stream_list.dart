@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderViewport, ScrollCacheExtent;
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
@@ -32,6 +32,7 @@ class PositionedStreamList extends StatefulWidget {
     ),
     this.addAutomaticKeepAlives = true,
     this.paintItemBackgrounds = false,
+    this.leadingPaintExtent = 0,
     this.reverse = false,
     this.firstAnchorIndex = 0,
   });
@@ -52,6 +53,9 @@ class PositionedStreamList extends StatefulWidget {
 
   /// 将 [SliverItemBackground] 的底色统一画在所有列表项下方。
   final bool paintItemBackgrounds;
+
+  /// 正向列表允许已缓存的内容绘制到顶栏后面，不扩大可见范围或改变索引定位。
+  final double leadingPaintExtent;
   final bool reverse;
 
   /// 结构更新时从内容行保位，跳过加载提示等临时前缀。
@@ -257,7 +261,9 @@ class _PositionedStreamListState extends State<PositionedStreamList> {
         ),
       ),
     );
-    return CustomScrollView(
+    final overhang = widget.reverse ? 0.0 : widget.leadingPaintExtent;
+    final viewport = CustomScrollView(
+      clipBehavior: overhang == 0 ? Clip.hardEdge : Clip.none,
       controller: widget.scrollController,
       reverse: widget.reverse,
       scrollCacheExtent: ScrollCacheExtent.pixels(
@@ -265,13 +271,29 @@ class _PositionedStreamListState extends State<PositionedStreamList> {
       ),
       physics: widget.physics,
       slivers: [
-        if (widget.paintItemBackgrounds)
-          SliverItemBackgrounds(sliver: sliver)
+        if (widget.paintItemBackgrounds || overhang > 0)
+          SliverItemBackgrounds(sliver: sliver, leadingPaintExtent: overhang)
         else
           sliver,
       ],
     );
+    return ClipRect(
+      clipBehavior: overhang == 0 ? Clip.none : Clip.hardEdge,
+      clipper: _StreamClipper(overhang),
+      child: viewport,
+    );
   }
+}
+
+class _StreamClipper extends CustomClipper<Rect> {
+  const _StreamClipper(this.extent);
+  final double extent;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(0, -extent, size.width, size.height);
+
+  @override
+  bool shouldReclip(_StreamClipper oldClipper) => oldClipper.extent != extent;
 }
 
 /// 空闲时向两侧最多多准备一屏。滚动时按已移动距离消耗预留范围，

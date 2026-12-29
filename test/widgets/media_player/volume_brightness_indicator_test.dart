@@ -1,7 +1,9 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/media_player/controls/volume_brightness_indicator.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/app_icon_finder.dart';
 
@@ -16,8 +18,8 @@ void main() {
       (false, 0.0, AppIcons.lightMode),
     ]) {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: VolumeBrightnessIndicator(
               visible: true,
               isVolume: isVolume,

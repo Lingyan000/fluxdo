@@ -1,11 +1,12 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -247,11 +248,11 @@ class _PreheatGateState extends ConsumerState<PreheatGate>
       // ignore: use_build_context_synchronously
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(S.current.migration_title),
         content: Text(S.current.migration_reloginRequired),
         actions: [
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: Text(S.current.common_confirm),
           ),
@@ -646,7 +647,7 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
   }
 
   Widget _header(BuildContext context, _PreheatStatus status) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final title = Text(
       'FluxDO',
       style: theme.textTheme.headlineMedium?.copyWith(
@@ -702,7 +703,8 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
 
   Widget _skipButton(BuildContext context) {
     final onSkip = widget.onSkip;
-    final button = TextButton(
+    final button = FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: _showSkip && !widget.exiting && onSkip != null
           ? () {
               _verificationHost.cancelVerification?.call();
@@ -711,7 +713,7 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
           : null,
       child: Text(
         context.l10n.common_skip,
-        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        style: TextStyle(color: FluxTheme.of(context).colorScheme.onSurfaceVariant),
       ),
     );
     if (_hasShownVerificationPage) return button;
@@ -734,7 +736,7 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final brightness = theme.brightness;
     final opaqueBackdrop = _ExitTimeline.opaqueBackdrop;
@@ -769,8 +771,8 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
         ? colorScheme.onErrorContainer
         : colorScheme.onPrimaryContainer;
 
-    final page = Scaffold(
-      backgroundColor: Colors.transparent,
+    final page = FluxScaffold(
+      backgroundColor: FluxSwatches.transparent,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -893,7 +895,8 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
                           children: [
                             if (_hasShownVerificationPage ||
                                 _verificationHost.reloadPage != null)
-                              TextButton(
+                              FluxButton(
+                                variant: FluxButtonVariant.plain,
                                 onPressed: _verificationHost.reloadPage,
                                 child: Text(context.l10n.cf_retryVerify),
                               ),
@@ -1026,15 +1029,17 @@ class _PreheatFailed extends StatelessWidget {
   Future<void> _confirmLogout(BuildContext context) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FluxAlertDialog(
         title: Text(context.l10n.common_logout),
         content: Text(context.l10n.preheat_logoutConfirm),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(context, true),
             child: Text(context.l10n.common_exit),
           ),
@@ -1057,11 +1062,11 @@ class _PreheatFailed extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final hasAcrylic = Platform.isMacOS || Platform.isWindows;
 
-    return Scaffold(
-      backgroundColor: hasAcrylic ? Colors.transparent : colorScheme.surface,
+    return FluxScaffold(
+      backgroundColor: hasAcrylic ? FluxSwatches.transparent : colorScheme.surface,
       body: SafeArea(
         child: Stack(
           children: [
@@ -1099,13 +1104,14 @@ class _PreheatFailed extends StatelessWidget {
               right: 0,
               bottom: 16,
               child: Center(
-                child: TextButton.icon(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => _confirmLogout(context),
                   icon: AppIcon(AppIcons.logout, size: 18),
-                  label: Text(context.l10n.common_logout),
-                  style: TextButton.styleFrom(
+                  style: FluxButtonStyle.fixed(
                     foregroundColor: colorScheme.onSurfaceVariant,
                   ),
+                  child: Text(context.l10n.common_logout),
                 ),
               ),
             ),

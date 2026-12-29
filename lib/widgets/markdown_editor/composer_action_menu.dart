@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
-import 'composer_object_surface.dart';
 import 'composer_menu_placement.dart';
 
 double composerActionMenuWidth(BuildContext context) {
@@ -20,9 +20,8 @@ double composerActionMenuWidth(BuildContext context) {
 /// 编辑中的操作菜单不抢输入焦点，按完整菜单所需空间选择上下方向。
 Future<T?> showComposerActionMenu<T>({
   required BuildContext context,
-  required List<PopupMenuEntry<T>> items,
+  required List<FluxMenuEntry<T>> items,
   double cornerRadius = 12,
-  bool useGlass = false,
   Offset? globalPosition,
   Rect? globalAnchorRect,
   List<Rect> avoidRects = const [],
@@ -58,9 +57,10 @@ Future<T?> showComposerActionMenu<T>({
   final minimumTop =
       math.max(media.viewPadding.top, editorViewport?.top ?? 0) + 8;
   if (visibleBottom <= minimumTop) return null;
+  final density = FluxTheme.of(context).density;
   final naturalHeight = items.fold<double>(
     16,
-    (height, item) => height + item.height,
+    (height, item) => height + item.heightFor(density),
   );
   final aboveBottom = (rect.top - 8).clamp(minimumTop, visibleBottom);
   final belowTop = (rect.bottom + 8).clamp(minimumTop, visibleBottom);
@@ -115,17 +115,13 @@ Future<T?> showComposerActionMenu<T>({
       ],
     );
   }
-  final theme = Theme.of(context);
-  return showSwipeDismissibleMenu<T>(
+  final theme = FluxTheme.of(context);
+  return showFluxMenu<T>(
     context: context,
     navigator: navigator,
     requestFocus: false,
     position: RelativeRect.fromRect(position, Offset.zero & overlay.size),
     animationAnchorRect: rect,
-    surfaceBuilder: useGlass
-        ? (context, child) =>
-              ComposerObjectSurface(radius: cornerRadius, child: child)
-        : null,
     constraints: BoxConstraints(
       minWidth: math.min(160.0, width),
       maxWidth: width,

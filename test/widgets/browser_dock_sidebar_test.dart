@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -43,7 +46,7 @@ void main() {
             categoriesProvider.overrideWith((_) async => []),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigator,
               navigatorObservers: [observer],
               builder: (context, child) => MediaQuery(
@@ -65,21 +68,21 @@ void main() {
                 destinations: const [
                   AdaptiveDestination(
                     id: 'home',
-                    icon: Icon(Icons.home),
-                    selectedIcon: Icon(Icons.home),
+                    icon: Icon(Symbols.home),
+                    selectedIcon: Icon(Symbols.home),
                     label: '首页',
                   ),
                   AdaptiveDestination(
                     id: 'profile',
-                    icon: Icon(Icons.person),
-                    selectedIcon: Icon(Icons.person),
+                    icon: Icon(Symbols.person),
+                    selectedIcon: Icon(Symbols.person),
                     label: '我的',
                   ),
                 ],
-                floatingActionButton: FloatingActionButton(
+                floatingActionButton: FluxFloatingButton(
                   key: fabKey,
                   onPressed: () {},
-                  child: const Icon(Icons.add),
+                  child: const Icon(Symbols.add),
                 ),
                 body: SizedBox.expand(
                   key: contentKey,
@@ -143,7 +146,7 @@ void main() {
 
       // 普通详情页没有常驻侧栏，仍使用原有全宽底栏和内容避让。
       navigator.currentState!.push(
-        MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+        InteractionPageRoute<void>(builder: (_) => const FluxScaffold()),
       );
       await tester.pumpAndSettle();
       expect(
@@ -161,7 +164,7 @@ void main() {
         fromDock: true,
         session: session,
         motion: BrowserDockViewport.motionOf(navigator.currentContext!),
-        builder: (_) => const Scaffold(),
+        builder: (_) => const FluxScaffold(),
       );
       navigator.currentState!.push(route);
       await tester.pump();

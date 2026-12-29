@@ -3,12 +3,15 @@
 /// 可点行为)、光标越界时跟随外层滚动。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -18,12 +21,11 @@ Future<Widget> _wrap(Widget child) async {
   return ProviderScope(
     overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(body: child),
+        home: FluxScaffold(body: child),
       ),
     ),
   );
@@ -37,6 +39,8 @@ double _outerScrollOffset(WidgetTester tester) {
 }
 
 void main() {
+  setUp(() => PreloadedDataService().debugSeed(loaded: true));
+  tearDown(PreloadedDataService().reset);
   testWidgets('header 与正文同一滚动流:上滑后 header 离场', (tester) async {
     final controller = TextEditingController(
       text: List.generate(120, (i) => '正文第 $i 行').join('\n'),
@@ -129,10 +133,10 @@ void main() {
     // 聚焦后灌入超过一屏的文本(IME 路径,光标置末)——外滚化后
     // EditableText 自己的 showCaretOnScreen 管不到外层,靠
     // _scrollToCursor 手动跟随
-    await tester.tap(find.byType(TextField), warnIfMissed: false);
+    await tester.tap(find.byType(FluxTextField), warnIfMissed: false);
     await tester.pump();
     await tester.enterText(
-      find.byType(TextField),
+      find.byType(FluxTextField),
       List.generate(120, (i) => '第 $i 行').join('\n'),
     );
     await tester.pump(); // postFrame 里计算越界

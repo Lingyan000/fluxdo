@@ -6,13 +6,11 @@ enum AppearanceSection {
   colors({'themeOptions'}),
   fonts({'fontBody', 'fontMono', 'fontSource'}),
   background({
+    'backgroundBlurEnabled',
     'customBackground',
     'pageTransition',
     'predictiveBackMode',
     'fullscreenSwipeBack',
-    'glassEnabled',
-    'glassEffectLevel',
-    'dialogBlur',
   }),
   interface({
     'appIcon',
@@ -65,7 +63,9 @@ class AppearanceSectionPage extends StatelessWidget {
     isSubpage: true,
     groupsBuilder: (context) => buildAppearanceSectionGroups(context, section),
     highlightId: highlightId,
-    maxContentWidth: section == AppearanceSection.themes ? 960 : 720,
+    maxContentWidth: section == AppearanceSection.themes
+        ? 960
+        : SettingsPresentation.defaultContentWidthOf(context) ?? 720,
   );
 }
 
@@ -89,9 +89,7 @@ List<SettingsGroup> buildAppearanceSectionGroups(
       AppearanceSection.colors,
     }.contains(section))
       SettingsGroup(
-        title: section == AppearanceSection.fonts
-            ? context.l10n.appearance_fontPreview
-            : context.l10n.appearance_theme,
+        title: '',
         icon: AppIcons.preview,
         wrapInCard: false,
         items: [
@@ -107,6 +105,8 @@ List<SettingsGroup> buildAppearanceSectionGroups(
         SettingsGroup(
           title: group.title,
           icon: group.icon,
+          trailing: group.trailing,
+          footnote: group.footnote,
           wrapInCard: group.wrapInCard,
           items: [
             for (final item in group.items)
@@ -136,9 +136,10 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
 
   return [
     SettingsGroup(
-      title: l10n.appearance_themeMode,
+      title: '',
       icon: AppIcons.themeMode,
       wrapInCard: false,
+      desktopColumnMinWidth: 320,
       items: [items['themePreview']!, items['themeMode']!],
     ),
     SettingsGroup(
@@ -149,7 +150,8 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
         mainAxisSize: MainAxisSize.min,
         children: [
           const _ThemeResetButton(),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () =>
                 _openAppearanceSection(context, AppearanceSection.themes),
             child: Text(l10n.appearance_themeLibrary),
@@ -176,7 +178,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
       items: [items['shapePreset']!],
     ),
     SettingsGroup(
-      title: l10n.appearance_surfaceStyle,
+      title: '',
       icon: AppIcons.contrast,
       items: [
         items['black']!,
@@ -184,7 +186,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
       ],
     ),
     SettingsGroup(
-      title: l10n.appearance_interface,
+      title: '',
       icon: AppIcons.tune,
       items: [
         entry(
@@ -242,21 +244,22 @@ class _ThemeResetButton extends ConsumerWidget {
           ScaleTransition(scale: animation, child: child),
       child: isDefault
           ? const SizedBox.shrink()
-          : IconButton(
-              tooltip: l10n.common_reset,
-              visualDensity: VisualDensity.compact,
+          : FluxIconButton(
+              label: l10n.common_reset,
+              density: FluxDensity.compact,
               icon: AppIcon(AppIcons.reset, size: 20),
               onPressed: () async {
                 final confirmed = await showAppDialog<bool>(
                   context: context,
-                  builder: (dialogContext) => AlertDialog(
+                  builder: (dialogContext) => FluxAlertDialog(
                     content: Text(l10n.appearance_themeResetConfirm),
                     actions: [
-                      TextButton(
+                      FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () => Navigator.of(dialogContext).pop(false),
                         child: Text(l10n.common_cancel),
                       ),
-                      FilledButton(
+                      FluxButton(
                         onPressed: () => Navigator.of(dialogContext).pop(true),
                         child: Text(l10n.common_reset),
                       ),
@@ -294,23 +297,33 @@ class _ThemeQuickGallery extends ConsumerWidget {
         if (state.activeFestival != null) const _FestivalBanner(),
         LayoutBuilder(
           builder: (context, constraints) {
-            final width =
-                (constraints.maxWidth - 12 * (choices.length - 1)) /
-                choices.length;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
+            final columns = _AppearancePreviewRow.columnsFor(
+              constraints.maxWidth,
+            );
+            final visible = [...choices];
+            // 宽栏按画廊列数补充不同主题族，切换配色时各入口的位置保持稳定。
+            if (SettingsPresentation.defaultContentWidthOf(context) != null &&
+                visible.length < columns) {
+              for (final spec in ThemeRegistry.all) {
+                if (spec.group == ThemeGroup.festival ||
+                    visible.any((item) => item.familyId == spec.familyId)) {
+                  continue;
+                }
+                visible.add(spec.familyId == current.familyId ? current : spec);
+                if (visible.length == columns) break;
+              }
+            }
+            return _AppearancePreviewRow(
               children: [
-                for (final spec in choices)
+                for (final spec in visible)
                   _ThemeCard(
                     key: ValueKey('quick-theme-${spec.familyId}'),
-                    width: width,
                     previewHeight: 56,
                     name: _themeName(context, spec),
                     scheme: _galleryScheme(
                       spec,
                       state,
-                      Theme.of(context).brightness,
+                      FluxTheme.of(context).brightness,
                     ),
                     shapes: (state.shapeOverride ?? spec.shape).shapes,
                     style: spec.style,
@@ -348,29 +361,23 @@ class _CompactThemeOptions extends ConsumerWidget {
     Color color(Color seed) => SeedColorScheme.from(
       seedColor: seed,
       variant: state.schemeVariant,
-      brightness: Theme.of(context).brightness,
+      brightness: FluxTheme.of(context).brightness,
     ).primary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l10n.appearance_themeAccent,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () =>
-                  _openAppearanceSection(context, AppearanceSection.colors),
-              icon: AppIcon(AppIcons.palette, size: 18),
-              label: Text(l10n.appearance_schemeVariant),
-            ),
-          ],
+        SettingsSectionHeader(
+          title: l10n.appearance_themeAccent,
+          wrapActions: true,
+          trailing: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: () =>
+                _openAppearanceSection(context, AppearanceSection.colors),
+            icon: AppIcon(AppIcons.palette, size: 18),
+            child: Text(l10n.appearance_schemeVariant),
+          ),
         ),
-        const SizedBox(height: 4),
         _AccentPanel(
           children: [
             _AccentDot(

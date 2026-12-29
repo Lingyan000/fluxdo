@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 可拖动的分隔线组件
 ///
@@ -92,7 +93,7 @@ class _DraggableDividerState extends State<DraggableDivider> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
 
     final double lineWidth;
     final Color lineColor;
@@ -107,7 +108,7 @@ class _DraggableDividerState extends State<DraggableDivider> {
       lineColor = colorScheme.outlineVariant;
     } else {
       lineWidth = 0;
-      lineColor = Colors.transparent;
+      lineColor = FluxSwatches.transparent;
     }
 
     return MouseRegion(

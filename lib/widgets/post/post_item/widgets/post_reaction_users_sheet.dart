@@ -1,7 +1,7 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
@@ -113,17 +113,17 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final hasData = _groups != null && _groups!.isNotEmpty;
 
-    Widget content;
+    Widget? placeholder;
     if (_isLoading) {
-      content = const Padding(
+      placeholder = const Padding(
         padding: EdgeInsets.all(32),
-        child: Center(child: LoadingSpinner()),
+        child: Center(child: FluxSpinner()),
       );
     } else if (_error != null) {
-      content = Padding(
+      placeholder = Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -139,18 +139,16 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
         ),
       );
     } else if (!hasData) {
-      content = Padding(
+      placeholder = Padding(
         padding: const EdgeInsets.all(32),
         child: Text(
           context.l10n.post_noReactions,
           style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
         ),
       );
-    } else {
-      content = _buildUserList(theme);
     }
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       maxHeightFactor: 0.6,
       contentPadding: EdgeInsets.zero,
@@ -173,14 +171,17 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
       footer: hasData
           ? Column(
               mainAxisSize: MainAxisSize.min,
-              children: [const Divider(height: 1), _buildTabBar(theme)],
+              children: [const FluxDivider(height: 1), _buildTabBar(theme)],
             )
           : null,
-      child: content,
+      scrollBuilder: placeholder == null
+          ? (_, topInset) => _buildUserList(theme, topInset)
+          : null,
+      child: placeholder,
     );
   }
 
-  Widget _buildTabBar(ThemeData theme) {
+  Widget _buildTabBar(FluxThemeData theme) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -210,7 +211,7 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
   }
 
   Widget _buildTab({
-    required ThemeData theme,
+    required FluxThemeData theme,
     String? label,
     String? emojiId,
     required int count,
@@ -234,7 +235,7 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
               side: BorderSide(
                 color: isSelected
                     ? theme.colorScheme.primary.withValues(alpha: 0.3)
-                    : Colors.transparent,
+                    : FluxSwatches.transparent,
               ),
             ),
           ),
@@ -277,12 +278,12 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
     );
   }
 
-  Widget _buildUserList(ThemeData theme) {
+  Widget _buildUserList(FluxThemeData theme, double topInset) {
     final users = _getDisplayUsers();
 
     if (users.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(32),
+        padding: EdgeInsets.fromLTRB(32, topInset + 32, 32, 32),
         child: Text(
           context.l10n.common_noData,
           style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -292,7 +293,7 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
 
     return ListView.builder(
       shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: EdgeInsets.only(top: topInset + 4, bottom: 4),
       itemCount: users.length,
       itemBuilder: (context, index) {
         final item = users[index];
@@ -301,14 +302,14 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
     );
   }
 
-  Widget _buildUserItem(ThemeData theme, _DisplayUser item) {
+  Widget _buildUserItem(FluxThemeData theme, _DisplayUser item) {
     final user = item.user;
     final displayName = user.name?.isNotEmpty == true
         ? user.name!
         : user.username;
 
     return Builder(
-      builder: (rowContext) => InkWell(
+      builder: (rowContext) => FluxPressable(
         onTap: () {
           final box = rowContext.findRenderObject() as RenderBox?;
           if (box == null || !box.hasSize) return;

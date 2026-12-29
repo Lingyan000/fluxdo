@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import 'share_image_art.dart';
@@ -57,7 +58,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final grid = widget.side || _all;
     final compact = widget.compact;
@@ -68,7 +69,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
       return Semantics(
         selected: active,
         button: true,
-        child: InkWell(
+        child: FluxPressable(
           borderRadius: context.shapes.borderRadius(13),
           onTap: () {
             setState(() => _colors = colors);
@@ -96,7 +97,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
                     shape: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(2),
                     ),
-                    color: active ? accent : Colors.transparent,
+                    color: active ? accent : FluxSwatches.transparent,
                   ),
                 ),
               ],
@@ -114,8 +115,8 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
           tab(l10n.share_colors, true),
           const Spacer(),
           if (!_colors && !widget.side)
-            IconButton(
-              tooltip: l10n.share_allStyles,
+            FluxIconButton(
+              label: l10n.share_allStyles,
               onPressed: () {
                 setState(() => _all = !_all);
                 _reveal();
@@ -195,7 +196,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
 
   Widget _tile(ShareImageLayout layout, bool compact) {
     final active = widget.layout == layout;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final accent = context.emphasis.selected;
     final colors = SharePosterColors(layout, widget.palette);
     final radius = context.shapes.borderRadius(10);
@@ -203,8 +204,9 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
       key: active ? _selected : null,
       selected: active,
       button: true,
-      child: InkWell(
+      child: FluxPressable(
         key: ValueKey(layout),
+        cardPress: true,
         borderRadius: radius,
         onTap: widget.onLayout == null
             ? null
@@ -280,7 +282,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
     return Semantics(
       selected: active,
       button: true,
-      child: InkWell(
+      child: FluxPressable(
         onTap: widget.onPalette == null
             ? null
             : () => widget.onPalette!(palette),
@@ -303,7 +305,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
                 decoration: ShapeDecoration(
                   shape: context.shapes.circle(
                     side: BorderSide(
-                      color: Theme.of(context).colorScheme.outlineVariant,
+                      color: FluxTheme.of(context).colorScheme.outlineVariant,
                     ),
                   ),
                   color: c.paper,
@@ -318,7 +320,7 @@ class _ShareImageOptionsState extends State<ShareImageOptions> {
               name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall,
+              style: FluxTheme.of(context).textTheme.labelSmall,
             ),
           ],
         ),

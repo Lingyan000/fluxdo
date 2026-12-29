@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo/pages/topics_page.dart';
@@ -24,8 +27,9 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       SharedPreferences.setMockInitialValues({
         'pref_bottom_nav_floating': floating,
-        'pref_bottom_nav_labelless': true,
+        'pref_bottom_nav_label_mode': FluxNavigationLabelMode.never.name,
         'pref_hide_bar_on_scroll': true,
+        'pref_home_refresh_button': true,
       });
       final prefs = await SharedPreferences.getInstance();
       final container = ProviderContainer(
@@ -37,7 +41,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               home: MediaQuery(
                 data: const MediaQueryData(
                   size: Size(375, 815),
@@ -50,14 +54,14 @@ void main() {
                   destinations: const [
                     AdaptiveDestination(
                       id: 'home',
-                      icon: Icon(Icons.home),
-                      selectedIcon: Icon(Icons.home),
+                      icon: Icon(Symbols.home),
+                      selectedIcon: Icon(Symbols.home),
                       label: '首页',
                     ),
                     AdaptiveDestination(
                       id: 'chat',
-                      icon: Icon(Icons.chat),
-                      selectedIcon: Icon(Icons.chat),
+                      icon: Icon(Symbols.chat),
+                      selectedIcon: Icon(Symbols.chat),
                       label: '聊天',
                     ),
                   ],
@@ -71,7 +75,6 @@ void main() {
                     masterFloatingActionButton: TopicsFab(
                       canCreate: true,
                       isActive: true,
-                      onRefresh: () {},
                       onCreateTopic: () {},
                       onOpenDrafts: () {},
                     ),
@@ -85,88 +88,130 @@ void main() {
       await tester.pumpAndSettle();
       final bar = tester.getRect(find.byType(AdaptiveBottomNavigation));
       final fab = find.byKey(const ValueKey('topics-create-menu'));
-      final fabBottom = tester.getBottomRight(fab).dy;
-      final fabCenter = tester.getCenter(fab).dy;
+      final refresh = find.byKey(const ValueKey('topics-refresh'));
+      final button = tester.getRect(fab);
+      final refreshButton = tester.getRect(refresh.hitTestable());
       expect(contentMedia!.padding.bottom, closeTo(bar.height, 1));
-      expect(fabBottom, lessThanOrEqualTo(bar.top - 16));
+      expect(button.bottom, closeTo(bar.top - FluxSpacing.medium, .01));
+      if (floating) {
+        final pill = tester.getRect(
+          find
+              .descendant(
+                of: find.byType(AdaptiveBottomNavigation),
+                matching: find.byType(ClipRSuperellipse),
+              )
+              .first,
+        );
+        expect(pill.center.dx, closeTo(375 / 2, .01));
+      }
+      await tester.tapAt(button.bottomCenter - const Offset(0, 3));
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxFabMenuItems), findsOneWidget);
+      await tester.tap(fab);
+      await tester.pumpAndSettle();
       final bodyHeight = tester
           .getSize(find.byKey(const ValueKey('master-pane')))
           .height;
       container.read(barVisibilityProvider.notifier).state = 0;
       await tester.pumpAndSettle();
-      expect(tester.getCenter(fab).dy - fabCenter, closeTo(bar.height - 24, 1));
+      expect(
+        tester.getTopLeft(find.byType(AdaptiveBottomNavigation)).dy,
+        greaterThanOrEqualTo(815),
+      );
+      expect(fab.hitTestable(), findsNothing);
+      expect(refresh.hitTestable(), findsNothing);
       expect(
         tester.getSize(find.byKey(const ValueKey('master-pane'))).height,
         bodyHeight,
       );
+      container.read(barVisibilityProvider.notifier).state = 1;
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(AdaptiveBottomNavigation)), bar);
+      expect(tester.getRect(fab.hitTestable()), button);
+      expect(tester.getRect(refresh.hitTestable()), refreshButton);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
   for (final floating in [false, true]) {
-    testWidgets('描边主题的贴底底栏顶边画细线，悬浮胶囊不画 floating=$floating', (tester) async {
-      await tester.binding.setSurfaceSize(const Size(375, 815));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      SharedPreferences.setMockInitialValues({
-        'pref_bottom_nav_floating': floating,
-      });
-      final prefs = await SharedPreferences.getInstance();
-      final container = ProviderContainer(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-      );
-      addTearDown(container.dispose);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(
-                extensions: const [ThemeStyle(surfaces: SurfaceStyle.outlined)],
-              ),
-              home: MediaQuery(
-                data: const MediaQueryData(size: Size(375, 815)),
-                child: AdaptiveScaffold(
-                  selectedIndex: 0,
-                  onDestinationSelected: (_) {},
-                  destinations: const [
-                    AdaptiveDestination(
-                      id: 'home',
-                      icon: Icon(Icons.home),
-                      selectedIcon: Icon(Icons.home),
-                      label: '首页',
+    for (final highContrast in [false, true]) {
+      testWidgets(
+        '描边主题仅在贴底实色时显示分隔线 floating=$floating highContrast=$highContrast',
+        (tester) async {
+          await tester.binding.setSurfaceSize(const Size(375, 815));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          SharedPreferences.setMockInitialValues({
+            'pref_bottom_nav_floating': floating,
+          });
+          final prefs = await SharedPreferences.getInstance();
+          final container = ProviderContainer(
+            overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          );
+          addTearDown(container.dispose);
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: TranslationProvider(
+                child: AppWindow(
+                  theme: FluxThemeData.standard(
+                    extensions: const [
+                      ThemeStyle(surfaces: SurfaceStyle.outlined),
+                    ],
+                  ),
+                  home: MediaQuery(
+                    data: MediaQueryData(
+                      size: const Size(375, 815),
+                      highContrast: highContrast,
                     ),
-                    AdaptiveDestination(
-                      id: 'chat',
-                      icon: Icon(Icons.chat),
-                      selectedIcon: Icon(Icons.chat),
-                      label: '聊天',
+                    child: AdaptiveScaffold(
+                      selectedIndex: 0,
+                      onDestinationSelected: (_) {},
+                      destinations: const [
+                        AdaptiveDestination(
+                          id: 'home',
+                          icon: Icon(Symbols.home),
+                          selectedIcon: Icon(Symbols.home),
+                          label: '首页',
+                        ),
+                        AdaptiveDestination(
+                          id: 'chat',
+                          icon: Icon(Symbols.chat),
+                          selectedIcon: Icon(Symbols.chat),
+                          label: '聊天',
+                        ),
+                      ],
+                      body: const SizedBox.expand(),
                     ),
-                  ],
-                  body: const SizedBox.expand(),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final edges = tester
-          .widgetList<DecoratedBox>(
-            find.ancestor(
-              of: find.byType(AdaptiveBottomNavigation),
-              matching: find.byType(DecoratedBox),
-            ),
-          )
-          .where(
-            (box) =>
-                box.decoration is BoxDecoration &&
-                (box.decoration as BoxDecoration).border is Border &&
-                ((box.decoration as BoxDecoration).border! as Border).top !=
-                    BorderSide.none,
           );
-      expect(edges, floating ? isEmpty : hasLength(1));
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+          await tester.pumpAndSettle();
+          final edges = tester
+              .widgetList<DecoratedBox>(
+                find.ancestor(
+                  of: find.byType(AdaptiveBottomNavigation),
+                  matching: find.byType(DecoratedBox),
+                ),
+              )
+              .where(
+                (box) =>
+                    box.decoration is BoxDecoration &&
+                    (box.decoration as BoxDecoration).border is Border &&
+                    ((box.decoration as BoxDecoration).border! as Border).top !=
+                        BorderSide.none,
+              );
+          expect(edges, !floating && highContrast ? hasLength(1) : isEmpty);
+          final blur = find.descendant(
+            of: find.byType(AdaptiveBottomNavigation),
+            matching: find.byType(BackdropFilter),
+          );
+          expect(blur, highContrast ? findsNothing : findsOneWidget);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
   }
 
   testWidgets('桌面窄窗口保留侧栏和广场入口，不挂移动端下拉层或底栏', (tester) async {
@@ -184,27 +229,27 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(prefs),
           categoriesProvider.overrideWith((_) async => []),
         ],
-        child: MaterialApp(
+        child: AppWindow(
           home: AdaptiveScaffold(
             selectedIndex: 0,
             onDestinationSelected: (index) => selected = index,
             destinations: const [
               AdaptiveDestination(
                 id: 'home',
-                icon: Icon(Icons.home),
-                selectedIcon: Icon(Icons.home),
+                icon: Icon(Symbols.home),
+                selectedIcon: Icon(Symbols.home),
                 label: '首页',
               ),
               AdaptiveDestination(
                 id: 'mini_apps',
-                icon: Icon(Icons.apps),
-                selectedIcon: Icon(Icons.apps),
+                icon: Icon(Symbols.apps),
+                selectedIcon: Icon(Symbols.apps),
                 label: '应用广场',
               ),
               AdaptiveDestination(
                 id: 'profile',
-                icon: Icon(Icons.person),
-                selectedIcon: Icon(Icons.person),
+                icon: Icon(Symbols.person),
+                selectedIcon: Icon(Symbols.person),
                 label: '我的',
               ),
             ],
@@ -236,7 +281,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: MediaQuery(
             data: const MediaQueryData(size: Size(390, 844)),
             child: AdaptiveScaffold(
@@ -245,14 +290,14 @@ void main() {
               destinations: const [
                 AdaptiveDestination(
                   id: 'home',
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home),
+                  icon: Icon(Symbols.home),
+                  selectedIcon: Icon(Symbols.home),
                   label: '首页',
                 ),
                 AdaptiveDestination(
                   id: 'bookmarks',
-                  icon: Icon(Icons.bookmark_outline_rounded),
-                  selectedIcon: Icon(Icons.bookmark_rounded),
+                  icon: Icon(Symbols.bookmark_rounded),
+                  selectedIcon: Icon(Symbols.bookmark_rounded),
                   label: '书签',
                 ),
               ],
@@ -263,29 +308,17 @@ void main() {
       ),
     );
 
-    // 滚动平移层的 child 是投影开合层(AnimatedSlide),再往里才是底栏
-    // 本体;AnimatedSlide 自身也由 FractionalTranslation 实现,不能只按
-    // 类型找。
-    final bottomNavTranslation = find.byWidgetPredicate(
-      (widget) =>
-          widget is FractionalTranslation && widget.child is AnimatedSlide,
-    );
-
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(bottomNavTranslation, findsOneWidget);
+    final bar = find.byType(FluxNavigationBar);
+    expect(bar, findsOneWidget);
     expect(
-      tester.widget<FractionalTranslation>(bottomNavTranslation).translation,
-      const Offset(0, 1),
+      tester.getTopLeft(bar).dy,
+      greaterThanOrEqualTo(844 + FluxShadow.floating.outset),
     );
 
     container.read(barVisibilityProvider.notifier).state = 1;
     await tester.pumpAndSettle();
 
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(
-      tester.widget<FractionalTranslation>(bottomNavTranslation).translation,
-      Offset.zero,
-    );
+    expect(tester.getBottomRight(bar).dy, closeTo(844, 0.01));
   });
 
   testWidgets('横屏二级平行视界隐藏全局侧栏', (tester) async {
@@ -302,7 +335,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
+        child: AppWindow(
           home: MediaQuery(
             data: const MediaQueryData(size: Size(1400, 900)),
             child: AdaptiveScaffold(
@@ -312,14 +345,14 @@ void main() {
               destinations: const [
                 AdaptiveDestination(
                   id: 'home',
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home),
+                  icon: Icon(Symbols.home),
+                  selectedIcon: Icon(Symbols.home),
                   label: '首页',
                 ),
                 AdaptiveDestination(
                   id: 'messages',
-                  icon: Icon(Icons.mail_outline),
-                  selectedIcon: Icon(Icons.mail),
+                  icon: Icon(Symbols.mail_outline),
+                  selectedIcon: Icon(Symbols.mail),
                   label: '私信',
                 ),
               ],
@@ -331,7 +364,7 @@ void main() {
     );
 
     expect(find.byType(AdaptiveNavigationRail), findsNothing);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(FluxNavigationBar), findsNothing);
     expect(find.text('平行视界内容'), findsOneWidget);
   });
 }

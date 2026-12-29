@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_sheet_controller.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
   test('开启前跟手比例稳定，过阈值后的阻力与速度连续', () {

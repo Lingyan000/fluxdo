@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/layout/pane_filmstrip.dart';
@@ -34,13 +35,13 @@ void main() {
   });
   tearDown(() => data.dispose());
 
-  Widget app() => MaterialApp(
+  Widget app() => AppWindow(
     navigatorKey: navigator,
-    home: Scaffold(body: _list(data)),
+    home: FluxScaffold(body: _list(data)),
   );
 
   PageRoute<void> cover() =>
-      MaterialPageRoute<void>(builder: (_) => const Scaffold());
+      InteractionPageRoute<void>(builder: (_) => const FluxScaffold());
 
   testWidgets('push/pop 期间保持列表，结束只展示最新结果', (tester) async {
     await tester.pumpWidget(app());
@@ -93,8 +94,8 @@ void main() {
     addTearDown(panes.dispose);
     addTearDown(drag.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: ValueListenableBuilder<List<Widget>>(
             valueListenable: panes,
             builder: (_, value, _) => PaneFilmstrip(
@@ -138,10 +139,10 @@ void main() {
 
   testWidgets('新页面进场期间暂存到达的数据', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(navigatorKey: navigator, home: const Scaffold()),
+      AppWindow(navigatorKey: navigator, home: const FluxScaffold()),
     );
     navigator.currentState!.push(
-      MaterialPageRoute<void>(builder: (_) => Scaffold(body: _list(data))),
+      InteractionPageRoute<void>(builder: (_) => FluxScaffold(body: _list(data))),
     );
     await tester.pump();
     data.value = (identity: 'account/query', value: 2);
@@ -153,11 +154,11 @@ void main() {
 
   testWidgets('嵌套 Navigator 内的列表也等待外层路由转场', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
         home: Navigator(
-          onGenerateRoute: (_) => MaterialPageRoute<void>(
-            builder: (_) => Scaffold(body: _list(data)),
+          onGenerateRoute: (_) => InteractionPageRoute<void>(
+            builder: (_) => FluxScaffold(body: _list(data)),
           ),
         ),
       ),
@@ -176,7 +177,7 @@ void main() {
     final outerMoving = ValueNotifier(false);
     addTearDown(outerMoving.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: ValueListenableBuilder<bool>(
           valueListenable: outerMoving,
           builder: (_, moving, child) =>
@@ -214,21 +215,21 @@ void main() {
           (_) {},
         );
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigator,
-        theme: ThemeData(
-          pageTransitionsTheme: const PageTransitionsTheme(
+        theme: FluxThemeData.standard(
+          extensions: [const AppRouteTransitions(
             builders: {
               TargetPlatform.android:
                   PredictiveBackCupertinoPageTransitionsBuilder(),
             },
-          ),
+          )],
         ),
-        home: const Scaffold(),
+        home: const FluxScaffold(),
       ),
     );
     navigator.currentState!.push(
-      MaterialPageRoute<void>(builder: (_) => Scaffold(body: _list(data))),
+      InteractionPageRoute<void>(builder: (_) => FluxScaffold(body: _list(data))),
     );
     await tester.pumpAndSettle();
     await send('startBackGesture', 0);

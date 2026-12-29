@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 极光环境背景。
 ///
@@ -39,7 +40,7 @@ class _AmbientBackgroundState extends State<AmbientBackground>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
     final secondary = theme.colorScheme.secondary;
@@ -71,7 +72,7 @@ class _AmbientBackgroundState extends State<AmbientBackground>
           ),
           if (isDark)
             Positioned.fill(
-              child: ColoredBox(color: Colors.black.withValues(alpha: 0.2)),
+              child: ColoredBox(color: FluxSwatches.black.withValues(alpha: 0.2)),
             ),
           if (widget.child != null) Positioned.fill(child: widget.child!),
         ],
@@ -98,11 +99,11 @@ class AmbientIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
+    return FluxIconButton(
       icon: AppIcon(icon),
-      tooltip: tooltip,
-      style: IconButton.styleFrom(
-        backgroundColor: Theme.of(context).colorScheme.surface
+      label: tooltip,
+      style: FluxButtonStyle.fixed(
+        backgroundColor: FluxTheme.of(context).colorScheme.surface
             .withValues(alpha: 0.3),
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),

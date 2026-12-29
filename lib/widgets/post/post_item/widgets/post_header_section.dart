@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../models/topic.dart';
@@ -80,7 +81,7 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
   Widget? _cachedAvatarWidget;
   int? _cachedPostId;
   bool? _cachedHasMention;
-  ThemeData? _cachedAvatarThemeRaw;
+  FluxThemeData? _cachedAvatarThemeRaw;
   Object? _cachedAvatarThemeKey;
 
   /// 父帖快照存放处(页面级),State 随 sliver 回收后靠它恢复;
@@ -143,7 +144,7 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
 
   void _rebuildAvatarIfNeeded() {
     final hasMention = widget.onMentionUser != null;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     var themeChanged = false;
     if (!identical(_cachedAvatarThemeRaw, theme)) {
       final nextKey = (
@@ -243,7 +244,7 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
     // 帖内构成归因:单帖首建 6~20ms 的大头在 header/footer/正文哪块,
     // 由本帧清单直接点名(监控关闭零开销)
     FrameJankMonitor.noteBuild('pHdr#${widget.post.postNumber}');
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final post = widget.post;
     final currentUser = ref.read(currentUserProvider).value;
     final isOwnPost =

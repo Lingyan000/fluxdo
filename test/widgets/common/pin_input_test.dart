@@ -1,7 +1,9 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 
 void main() {
   late TextEditingController controller;
@@ -22,10 +24,9 @@ void main() {
     double textScale = 1,
     double width = 328,
     Brightness brightness = Brightness.light,
-  }) => MaterialApp(
-    theme: ThemeData(
-      colorSchemeSeed: Colors.indigo,
-      brightness: brightness,
+  }) => AppWindow(
+    theme: FluxThemeData.standard(
+      colorScheme: buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness),
       extensions: const [UiShapes(scale: .5)],
     ),
     builder: (context, child) => MediaQuery(
@@ -35,11 +36,11 @@ void main() {
       ),
       child: child!,
     ),
-    home: Scaffold(
+    home: FluxScaffold(
       body: Center(
         child: SizedBox(
           width: width,
-          child: PinInput(
+          child: FluxPinInput(
             controller: controller,
             focusNode: focus,
             label: '支付密码',
@@ -51,7 +52,7 @@ void main() {
   );
 
   Finder slot(int index) => find.descendant(
-    of: find.byType(PinInput),
+    of: find.byType(FluxPinInput),
     matching: find.byKey(ValueKey(index)),
   );
 
@@ -102,7 +103,7 @@ void main() {
             as RoundedSuperellipseBorder;
     expect(shape.side.width, closeTo(2, .001));
     expect(shape.borderRadius.resolve(TextDirection.ltr).topLeft.x, 7);
-    final input = tester.widget<TextField>(find.byType(TextField));
+    final input = tester.widget<FluxTextField>(find.byType(FluxTextField));
     expect(input.obscureText, isTrue);
     expect(
       find
@@ -127,13 +128,13 @@ void main() {
     await tester.pumpAndSettle();
     final before = tester.getRect(slot(0));
     expect(tester.getRect(slot(1)).left - before.right, 8);
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).enabled, isTrue);
     await tester.pumpWidget(app(status: '正在支付…'));
     await tester.pump(const Duration(milliseconds: 50));
     final current = tester.getRect(slot(0));
     expect(current.left, greaterThan(before.left));
     expect(current.height, before.height);
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).enabled, isFalse);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(
@@ -148,8 +149,8 @@ void main() {
     for (var index = 0; index < 6; index++) {
       expect(dotOpacity(tester, index), 0);
     }
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
-    await tester.enterText(find.byType(TextField), '12a345678');
+    expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).enabled, isTrue);
+    await tester.enterText(find.byType(FluxTextField), '12a345678');
     await tester.pumpAndSettle();
     expect(controller.text, '123456');
     await tester.pumpWidget(const SizedBox());
@@ -183,22 +184,22 @@ void main() {
     await tester.pumpAndSettle();
     controller.clear();
     await tester.pumpWidget(app(status: '正在支付…'));
-    final input = tester.widget<TextField>(find.byType(TextField));
+    final input = tester.widget<FluxTextField>(find.byType(FluxTextField));
     expect(input.controller!.text, isEmpty);
     expect(
-      tester.getSemantics(find.byType(PinInput)).toStringDeep(),
+      tester.getSemantics(find.byType(FluxPinInput)).toStringDeep(),
       isNot(contains('123456')),
     );
     expect(dotOpacity(tester, 0), 1);
     expect(statusOpacity(tester), 0);
     await tester.pump(const Duration(milliseconds: 150));
     expect(dotOpacity(tester, 0), 1);
-    expect(tester.widget<TextField>(find.byType(TextField)), same(input));
+    expect(tester.widget<FluxTextField>(find.byType(FluxTextField)), same(input));
     await tester.pump(const Duration(milliseconds: 160));
     await tester.pump(const Duration(milliseconds: 80));
     expect(dotOpacity(tester, 0), inExclusiveRange(0, 1));
     expect(statusOpacity(tester), inExclusiveRange(0, 1));
-    expect(tester.widget<TextField>(find.byType(TextField)), same(input));
+    expect(tester.widget<FluxTextField>(find.byType(FluxTextField)), same(input));
     await tester.pumpAndSettle();
     expect(dotOpacity(tester, 0), 0);
     expect(statusOpacity(tester), 1);

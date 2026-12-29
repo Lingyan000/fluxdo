@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
@@ -26,14 +26,14 @@ class NotificationLevelButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final title = context.l10n.topic_notificationSettings;
     final subscribed = errorTooltip == null && (level ?? 1) >= 2;
-    return IconButton(
-      tooltip: errorTooltip ?? (label == null ? title : '$title: $label'),
+    return FluxIconButton(
+      label: errorTooltip ?? (label == null ? title : '$title: $label'),
       onPressed: isLoading ? null : onPressed,
-      color: subscribed ? Theme.of(context).colorScheme.primary : null,
+      color: subscribed ? FluxTheme.of(context).colorScheme.primary : null,
       icon: isLoading
           ? const SizedBox.square(
               dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: FluxCircularProgress(size: 36, strokeWidth: 2),
             )
           : AppIcon(
               errorTooltip == null
@@ -77,19 +77,20 @@ void showNotificationLevelSelectionSheet<T>({
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (sheetContext) {
-      final theme = Theme.of(sheetContext);
-      return AppSheetScaffold(
+      final theme = FluxTheme.of(sheetContext);
+      return FluxSheetScaffold(
         title: sheetContext.l10n.topic_notificationSettings,
         showCloseButton: false,
         contentPadding: EdgeInsets.zero,
-        child: SingleChildScrollView(
+        scrollBuilder: (_, topInset) => SingleChildScrollView(
+          padding: EdgeInsets.only(top: topInset),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: options.map((option) {
               final isSelected = option.value == currentLevel;
-              return ListTile(
+              return FluxListRow(
                 leading: AppIcon(
                   option.icon,
                   fill: isSelected ? 1 : 0,

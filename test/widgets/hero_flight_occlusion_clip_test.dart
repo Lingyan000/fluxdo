@@ -1,6 +1,8 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('标准 Scaffold.appBar 遮挡图片顶部时自动推导顶栏下沿及局部内缩比例', (tester) async {
@@ -13,9 +15,9 @@ void main() {
     final heroKey = GlobalKey();
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          appBar: AppBar(toolbarHeight: 56, title: const Text('Title')),
+      AppWindow(
+        home: FluxScaffold(
+          appBar: FluxPageBar(toolbarHeight: 56, title: const Text('Title')),
           body: ListView(
             controller: scrollController,
             children: [
@@ -66,12 +68,12 @@ void main() {
     final heroKey = GlobalKey();
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: CustomScrollView(
             controller: scrollController,
             slivers: [
-              const SliverAppBar(
+              const FluxSliverBar(
                 pinned: true,
                 expandedHeight: 160,
                 toolbarHeight: 56,
@@ -120,11 +122,11 @@ void main() {
     var bottomInset = 64.0;
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: HeroClipInsetsScope(
           insetsBuilder: () => EdgeInsets.only(bottom: bottomInset),
-          child: Scaffold(
-            appBar: AppBar(toolbarHeight: 56, title: const Text('Topic')),
+          child: FluxScaffold(
+            appBar: FluxPageBar(toolbarHeight: 56, title: const Text('Topic')),
             body: ListView(
               children: [
                 // 视口高 744（56..800）；图片 y: 636..786，底部 50px 被 64px 底栏遮挡。
@@ -168,10 +170,10 @@ void main() {
     addTearDown(scrollController.dispose);
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: nav,
-        home: Scaffold(
-          appBar: AppBar(toolbarHeight: 56, title: const Text('Title')),
+        home: FluxScaffold(
+          appBar: FluxPageBar(toolbarHeight: 56, title: const Text('Title')),
           body: ListView(
             controller: scrollController,
             children: const [
@@ -181,7 +183,7 @@ void main() {
                 child: SizedBox(
                   height: 200,
                   width: 320,
-                  child: ColoredBox(color: Colors.red),
+                  child: ColoredBox(color: FluxSwatches.red),
                 ),
               ),
               SizedBox(height: 1200),
@@ -201,15 +203,15 @@ void main() {
         opaque: false,
         transitionDuration: const Duration(milliseconds: 280),
         reverseTransitionDuration: const Duration(milliseconds: 250),
-        pageBuilder: (_, _, _) => Scaffold(
-          backgroundColor: Colors.black,
+        pageBuilder: (_, _, _) => FluxScaffold(
+          backgroundColor: FluxSwatches.black,
           body: Center(
             child: Hero(
               tag: 'e2e-occluded',
               curve: Curves.easeInQuad,
               reverseCurve: Curves.easeInQuad,
               flightShuttleBuilder: ViewerHeroForeground.wrapFlight(
-                (_, _, _, _, _) => const ColoredBox(color: Colors.red),
+                (_, _, _, _, _) => const ColoredBox(color: FluxSwatches.red),
               ),
               child: const SizedBox(width: 400, height: 250),
             ),
@@ -229,7 +231,7 @@ void main() {
         .descendant(
           of: find.byType(Overlay),
           matching: find.byWidgetPredicate(
-            (w) => w is ColoredBox && w.color == Colors.red,
+            (w) => w is ColoredBox && w.color == FluxSwatches.red,
           ),
         )
         .last;

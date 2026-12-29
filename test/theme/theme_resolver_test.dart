@@ -1,26 +1,28 @@
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/theme/accent_colors.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_palettes.dart';
 import 'package:fluxdo/theme/color_contrast.dart';
 import 'package:fluxdo/theme/neutral_ramps.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/utils/seed_color_scheme.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 重构前的 ThemeResolver.resolve 原样拷贝，作为零视觉变化的参照。
 ///
 /// 唯一有意的差异：简约（原中性开关）的表面从带冷调的中性灰改为锌灰。
 ResolvedTheme _legacyResolve({
-  required ThemeMode mode,
+  required FluxThemeMode mode,
   required bool neutral,
   required bool black,
   required Color seed,
-  required DynamicSchemeVariant variant,
+  required SeedVariant variant,
 }) {
-  ColorScheme schemeFor(Brightness brightness) {
+  FluxPalette schemeFor(Brightness brightness) {
     final useBlackRamp = black && brightness == Brightness.dark;
     if (neutral || useBlackRamp) {
       final light = brightness == Brightness.light;
@@ -116,17 +118,17 @@ void main() {
     ]) {
       test(spec.id, () {
         for (final seed in seeds) {
-          for (final variant in DynamicSchemeVariant.values) {
+          for (final variant in SeedVariant.values) {
             for (final black in [false, true]) {
               final actual = ThemeResolver.resolve(
                 spec: spec,
-                mode: ThemeMode.system,
+                mode: FluxThemeMode.system,
                 black: black,
                 seed: seed,
                 variant: variant,
               );
               final expected = _legacyResolve(
-                mode: ThemeMode.system,
+                mode: FluxThemeMode.system,
                 neutral: neutral,
                 black: black,
                 seed: seed,
@@ -207,14 +209,14 @@ void main() {
     ResolvedTheme resolve({String? accentId, bool black = false}) =>
         ThemeResolver.resolve(
           spec: spec,
-          mode: ThemeMode.system,
+          mode: FluxThemeMode.system,
           black: black,
-          seed: Colors.blue,
-          variant: DynamicSchemeVariant.tonalSpot,
+          seed: FluxSwatches.blue,
+          variant: SeedVariant.tonalSpot,
           accentId: accentId,
         );
 
-    void expectReadable(ColorScheme s, String where) {
+    void expectReadable(FluxPalette s, String where) {
       void check(Color fg, Color bg, double min, String pair) => expect(
         ColorContrast.ratio(fg, bg),
         greaterThanOrEqualTo(min - 0.01),
@@ -294,10 +296,10 @@ void main() {
       final noBlack = ThemeSpec.fromJson(json);
       final themes = ThemeResolver.resolve(
         spec: noBlack,
-        mode: ThemeMode.dark,
+        mode: FluxThemeMode.dark,
         black: true,
-        seed: Colors.blue,
-        variant: DynamicSchemeVariant.tonalSpot,
+        seed: FluxSwatches.blue,
+        variant: SeedVariant.tonalSpot,
       );
       expect(themes.dark.surface, const Color(0xFF1E1E2E));
     });
@@ -340,24 +342,24 @@ void main() {
     test('Material 语义色就是 Flutter 原色板与 GitHub 高亮', () {
       final light = AppColors.material(Brightness.light);
       final dark = AppColors.material(Brightness.dark);
-      expect(light.red, same(Colors.red));
-      expect(light.grey, same(Colors.grey));
-      expect(light.redAccent, same(Colors.redAccent));
+      expect(light.red, same(FluxSwatches.red));
+      expect(light.grey, same(FluxSwatches.grey));
+      expect(light.redAccent, same(FluxSwatches.redAccent));
       expect(light.codeBackground, const Color(0xfff6f8fa));
       expect(dark.codeBackground, const Color(0xff282a36));
       expect(light.syntax['keyword']!.color, const Color(0xffd73a49));
       // 渲染引擎调色板取默认值（callout 等与引入前一致）
-      expect(light.render.blue, Colors.blue);
+      expect(light.render.blue.toARGB32(), FluxSwatches.blue.toARGB32());
       expect(light.render.clickCountBackground, isNull);
     });
 
     test('固定配色主题的色相来自主题，shade500 为主题原色', () {
       final themes = ThemeResolver.resolve(
         spec: ThemeSpec.fromJson(_fixedJson()),
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
-        seed: Colors.blue,
-        variant: DynamicSchemeVariant.tonalSpot,
+        seed: FluxSwatches.blue,
+        variant: SeedVariant.tonalSpot,
       );
       final dark = themes.darkColors;
       expect(dark.blue.shade500, const Color(0xFF89B4FA));
@@ -376,10 +378,10 @@ void main() {
     test('固定配色主题的高亮色对代码块底色可读', () {
       final themes = ThemeResolver.resolve(
         spec: ThemeSpec.fromJson(_fixedJson()),
-        mode: ThemeMode.system,
+        mode: FluxThemeMode.system,
         black: false,
-        seed: Colors.blue,
-        variant: DynamicSchemeVariant.tonalSpot,
+        seed: FluxSwatches.blue,
+        variant: SeedVariant.tonalSpot,
       );
       for (final colors in [themes.lightColors, themes.darkColors]) {
         for (final entry in colors.syntax.entries) {
@@ -393,7 +395,7 @@ void main() {
     });
 
     test('未注入扩展时 context.appColors 回退 Material', () {
-      final theme = ThemeData(brightness: Brightness.dark);
+      final theme = FluxThemeData.standard(brightness: Brightness.dark);
       expect(theme.extension<AppColors>(), isNull);
       expect(
         AppColors.material(theme.brightness).codeBackground,

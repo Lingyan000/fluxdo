@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
@@ -34,8 +36,8 @@ void main() {
         expect(codec.export(session.exportTree()), '$url$newline$tail');
 
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          AppWindow(
+            home: FluxScaffold(
               body: Align(
                 alignment: Alignment.topLeft,
                 child: SizedBox(

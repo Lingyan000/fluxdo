@@ -1,8 +1,10 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../utils/responsive.dart';
 import '../common/skeleton.dart';
+import '../topic/topic_card_appearance.dart';
 import '../topic/topic_item_builder.dart' show topicCardWidthFor;
 
 /// 搜索结果列表骨架屏 — 匹配 SearchPostCard 的标题置顶布局:
@@ -100,22 +102,28 @@ class _SearchPostCardSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: PageBackgroundScope.isContentTransparent(context)
-          ? Colors.transparent
-          : null,
-      margin: const EdgeInsets.only(bottom: 8),
+    final appearance = TopicCardAppearance.of(FluxTheme.of(context));
+    return FluxCard(
+      color: appearance.background(context),
+      margin: EdgeInsets.only(bottom: appearance.gap),
       clipBehavior: Clip.antiAlias,
       shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(10),
+        borderRadius: context.shapes.borderRadius(appearance.radius),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: appearance.verticalPadding,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 标题满宽两行(次行错落宽度)
-            const SkeletonBox(width: double.infinity, height: 15, borderRadius: 5),
+            const SkeletonBox(
+              width: double.infinity,
+              height: 15,
+              borderRadius: 5,
+            ),
             const SizedBox(height: 5),
             FractionallySizedBox(
               widthFactor: spec.titleLine2Factor,
@@ -144,17 +152,29 @@ class _SearchPostCardSkeleton extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          SkeletonBox(width: spec.authorWidth, height: 11),
-                          const Spacer(),
+                          Flexible(
+                            child: SkeletonBox(
+                              width: spec.authorWidth,
+                              height: 11,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           const SkeletonBox(width: 44, height: 11),
                         ],
                       ),
                       const SizedBox(height: 6),
                       Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          SkeletonBox(width: spec.categoryWidth, height: 11),
-                          const Spacer(),
+                          Flexible(
+                            child: SkeletonBox(
+                              width: spec.categoryWidth,
+                              height: 11,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           const SkeletonBox(width: 32, height: 11),
                         ],
                       ),

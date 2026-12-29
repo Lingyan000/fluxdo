@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -24,8 +25,8 @@ class AiModelConfigPage extends ConsumerWidget {
     final textDefault = _resolveModel(allModels, textDefaultKey);
     final imageDefault = _resolveModel(allModels, imageDefaultKey);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(AiL10n.current.modelConfig)),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(AiL10n.current.modelConfig)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
@@ -135,13 +136,13 @@ class AiModelConfigPage extends ConsumerWidget {
   }) {
     showAppBottomSheet<void>(
       context: context,
-      builder: (ctx) => AppSheetScaffold(
+      builder: (ctx) => FluxSheetScaffold(
         contentPadding: EdgeInsets.zero,
         child: ListView(
           shrinkWrap: true,
           padding: EdgeInsets.zero,
           children: [
-            ListTile(
+            FluxListRow(
               title: Text(clearLabel ?? AiL10n.current.notSet),
               trailing: (currentKey == null && current == null)
                   ? AppIcon(AppIcons.check)
@@ -161,7 +162,7 @@ class AiModelConfigPage extends ConsumerWidget {
                     item.provider.id == current.provider.id &&
                     item.model.id == current.model.id;
               }
-              return ListTile(
+              return FluxListRow(
                 leading: ModelIcon(
                   providerName: item.provider.name,
                   modelName: item.model.name ?? item.model.id,
@@ -203,8 +204,8 @@ class _ModelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = FluxTheme.of(context).colorScheme;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
 
     return Container(
       decoration: ShapeDecoration(
@@ -241,10 +242,10 @@ class _ModelCard extends StatelessWidget {
                 width: 32,
                 height: 32,
                 child: onReset != null
-                    ? IconButton(
+                    ? FluxIconButton(
                         icon: AppIcon(AppIcons.reset,
                             size: 18, color: cs.onSurfaceVariant),
-                        tooltip: AiL10n.current.modelDetailResetAuto,
+                        label: AiL10n.current.modelDetailResetAuto,
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                         onPressed: onReset,
@@ -266,12 +267,12 @@ class _ModelCard extends StatelessWidget {
           ],
           const SizedBox(height: 10),
           // 模型选择行
-          Material(
+          FluxSurface(
             color: cs.surfaceContainerHigh,
             shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(12)),
-            child: InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            child: FluxPressable(
+              shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(12)),
               onTap: onPick,
               child: Padding(

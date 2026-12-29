@@ -15,7 +15,7 @@ class ThemeEmptyIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     // 保留字体图标的字形种子。自绘图标按场景和分栏位置固定星点分布。
     final seed = switch (icon) {
       IconData data => data.codePoint,

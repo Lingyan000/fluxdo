@@ -189,13 +189,13 @@ extension _FilterActions on _TopicDetailPageState {
       context: context,
       contentPadding: EdgeInsets.zero,
       builder: (ctx) {
-        final theme = Theme.of(ctx);
+        final theme = FluxTheme.of(ctx);
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             // 问答话题:默认按票排序,可切按活动(时间流)
             if (detail?.isPostVoting ?? false)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(
                   AppIcons.history,
                   fill: notifier.isActivityMode ? 1 : 0,
@@ -214,7 +214,7 @@ extension _FilterActions on _TopicDetailPageState {
                 },
               ),
             if (detail?.hasSummary ?? false)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(
                   AppIcons.hot,
                   fill: notifier.isSummaryMode ? 1 : 0,
@@ -232,7 +232,7 @@ extension _FilterActions on _TopicDetailPageState {
                   }
                 },
               ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.profile, fill: isAuthorFilter ? 1 : 0),
               title: Text(context.l10n.topicDetail_authorOnly),
               trailing: isAuthorFilter
@@ -248,7 +248,7 @@ extension _FilterActions on _TopicDetailPageState {
               },
             ),
             if (isOtherUserFilter)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.searchUser, fill: 1),
                 title: Text(context.l10n.topicDetail_userOnly(userFilter)),
                 trailing: AppIcon(
@@ -260,7 +260,7 @@ extension _FilterActions on _TopicDetailPageState {
                   _handleCancelFilter();
                 },
               ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(
                 AppIcons.topLevelOnly,
                 fill: notifier.isTopLevelMode ? 1 : 0,
@@ -278,8 +278,8 @@ extension _FilterActions on _TopicDetailPageState {
                 }
               },
             ),
-            const Divider(height: 1, indent: 16, endIndent: 16),
-            ListTile(
+            const FluxDivider(height: 1, indent: 16, endIndent: 16),
+            FluxListRow(
               leading: AppIcon(AppIcons.nestedView, fill: _isNestedView ? 1 : 0),
               title: Text(context.l10n.nested_title),
               trailing: _isNestedView
@@ -291,8 +291,8 @@ extension _FilterActions on _TopicDetailPageState {
               },
             ),
             if (hasActiveFilter) ...[
-              const Divider(height: 1, indent: 16, endIndent: 16),
-              ListTile(
+              const FluxDivider(height: 1, indent: 16, endIndent: 16),
+              FluxListRow(
                 leading: AppIcon(
                   AppIcons.filterOff,
                   color: theme.colorScheme.error,

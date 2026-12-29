@@ -1,9 +1,11 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/models/sticker.dart';
 import 'package:fluxdo/widgets/markdown_editor/sticker_preview.dart';
-import 'package:material_ui/material_ui.dart';
 
 StickerItem _sticker(String id) => StickerItem(
   id: id,
@@ -37,8 +39,8 @@ void main() {
     VoidCallback? onTap,
   }) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: Center(
             child: Row(
               mainAxisSize: MainAxisSize.min,

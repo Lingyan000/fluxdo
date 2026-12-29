@@ -1,13 +1,13 @@
 import 'dart:async';
 
-import 'package:common_ui/common_ui.dart' show AppDropdown, AppDropdownFormField;
 import 'package:flutter/services.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/emoji_alias_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart'
     show HashtagSearchItem;
 import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_element_dialog.dart';
@@ -347,7 +347,7 @@ void main() {
     addTearDown(controller.dispose);
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: MarkdownToolbar(
           key: key,
           controller: controller,
@@ -377,12 +377,12 @@ void main() {
   });
 
   testWidgets('公式输入、清空和无效表达式不会移动弹窗', (tester) async {
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
-    final ctx = tester.element(find.byType(Scaffold));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
+    final ctx = tester.element(find.byType(FluxScaffold));
     for (final element in [ComposerElement.math, ComposerElement.inlineMath]) {
       final result = composeElement(ctx, element, '');
       await tester.pumpAndSettle();
-      final field = find.byType(TextField);
+      final field = find.byType(FluxTextField);
       final before = tester.getRect(field);
       for (final formula in [r'\frac{a}{b}', r'\frac{', '', 'x^2']) {
         await tester.enterText(field, formula);
@@ -396,8 +396,8 @@ void main() {
   });
 
   testWidgets('图表插入预览与实际代码一致，支持切换 Graphviz 引擎', (tester) async {
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
-    final ctx = tester.element(find.byType(Scaffold));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
+    final ctx = tester.element(find.byType(FluxScaffold));
     for (final element in [ComposerElement.mermaid, ComposerElement.graphviz]) {
       final isDot = element == ComposerElement.graphviz;
       final raw = isDot ? 'graph { a -- b }' : 'flowchart LR\n A --> B';
@@ -409,17 +409,17 @@ void main() {
         raw,
       );
       if (isDot) {
-        final input = tester.getRect(find.byType(TextField));
+        final input = tester.getRect(find.byType(FluxTextField));
         final preview = tester.getRect(find.byType(DiagramPreview));
-        expect(find.byType(AppDropdownFormField<String>), findsOneWidget);
-        await tester.tap(find.byType(AppDropdown<String>));
+        expect(find.byType(FluxDropdownFormField<String>), findsOneWidget);
+        await tester.tap(find.byType(FluxDropdown<String>));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
         await tester.ensureVisible(find.text('circo').last);
         await tester.tap(find.text('circo').last);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-        expect(tester.getRect(find.byType(TextField)), input);
+        expect(tester.getRect(find.byType(FluxTextField)), input);
         expect(tester.getRect(find.byType(DiagramPreview)), preview);
         expect(
           tester.widget<DiagramPreview>(find.byType(DiagramPreview)).engine,
@@ -444,7 +444,7 @@ void main() {
     addTearDown(controller.dispose);
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: MarkdownToolbar(
           key: key,
           controller: controller,
@@ -455,8 +455,8 @@ void main() {
     controller.selection = const TextSelection(baseOffset: 1, extentOffset: 3);
     final future = key.currentState!.insertElement(ComposerElement.details);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextField, '原文'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, '点开看');
+    expect(find.widgetWithText(FluxTextField, '原文'), findsOneWidget);
+    await tester.enterText(find.byType(FluxTextField).first, '点开看');
     await tester.tap(find.text(S.current.editor_open));
     await tester.tap(find.text(S.current.common_confirm));
     await tester.pumpAndSettle();
@@ -475,13 +475,13 @@ void main() {
     final toolbar = GlobalKey<MarkdownToolbarState>();
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: ComposerSwitchFade(
           child: Column(
             children: [
               const Text('标题'),
               ComposerBodyTransitionContent(
-                child: TextField(controller: controller),
+                child: FluxTextField(controller: controller),
               ),
               MarkdownToolbar(
                 key: toolbar,
@@ -498,7 +498,7 @@ void main() {
     action.action!(toolbar.currentState!);
     await tester.pumpAndSettle();
     expect(
-      Directionality.of(tester.element(find.byType(TextField))),
+      Directionality.of(tester.element(find.byType(FluxTextField))),
       TextDirection.rtl,
     );
     expect(
@@ -509,7 +509,7 @@ void main() {
     action.action!(toolbar.currentState!);
     await tester.pumpAndSettle();
     expect(
-      Directionality.of(tester.element(find.byType(TextField))),
+      Directionality.of(tester.element(find.byType(FluxTextField))),
       TextDirection.ltr,
     );
   });
@@ -532,7 +532,7 @@ void main() {
     );
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: MarkdownEditor(
           controller: controller,
           expands: true,
@@ -541,7 +541,7 @@ void main() {
         ),
       ),
     );
-    final field = find.byType(TextField).first;
+    final field = find.byType(FluxTextField).first;
     await tester.enterText(field, '前文\n/check');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));

@@ -1,6 +1,8 @@
-import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/topic_reader_page/reader_preferences.dart';
@@ -11,7 +13,6 @@ import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
 import 'package:fluxdo/widgets/post/small_action_item.dart' show PostTypes;
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _ReaderTestThemeNotifier extends ThemeNotifier {
@@ -82,8 +83,8 @@ void main() {
     required TopicDetail detail,
     Future<Post?> Function(int topicId)? firstPostLoader,
     Size size = const Size(420, 840),
-    ThemeMode themeMode = ThemeMode.light,
-    ThemeData? theme,
+    FluxThemeMode themeMode = FluxThemeMode.light,
+    FluxThemeData? theme,
     Set<String>? loadedFonts,
   }) {
     return ProviderScope(
@@ -95,14 +96,13 @@ void main() {
           ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           themeMode: themeMode,
-          theme: theme ?? ThemeData(brightness: Brightness.light),
-          darkTheme: ThemeData(brightness: Brightness.dark),
+          theme: theme ?? FluxThemeData.standard(brightness: Brightness.light),
+          darkTheme: FluxThemeData.standard(brightness: Brightness.dark),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: MediaQuery(
             data: MediaQueryData(size: size),
             child: TopicReaderPage(
@@ -126,7 +126,7 @@ void main() {
       tableStyle: FluxdoTableStyle.card,
       tableWidthMode: FluxdoTableWidthMode.fixed,
     );
-    final theme = ThemeData(fontFamily: miSans.family, extensions: [original]);
+    final theme = FluxThemeData.standard(fontFamily: miSans.family, extensions: [original]);
     final detail = _makeDetail([
       _makePost(id: 1, postNumber: 1, cooked: '<p>阅读模式正文</p>'),
     ]);
@@ -141,14 +141,14 @@ void main() {
 
     final render = find.byType(FluxdoRender);
     FluxdoRenderStyle readerStyle() =>
-        FluxdoRenderStyle.of(Theme.of(tester.element(render)));
+        FluxTheme.of(tester.element(render)).extension<FluxdoRenderStyle>() ?? FluxdoRenderStyle.standard;
     final articleTitle = find.byWidgetPredicate(
       (widget) =>
-          widget is SelectableText &&
+          widget is FluxSelectableText &&
           widget.textSpan?.toPlainText() == detail.title,
     );
     TextStyle titleStyle() =>
-        tester.widget<SelectableText>(articleTitle).textSpan!.style!;
+        tester.widget<FluxSelectableText>(articleTitle).textSpan!.style!;
     final initialBody = tester.widget<FluxdoRender>(render).baseTextStyle!;
     expect(initialBody.letterSpacing, 0.0);
     expect(initialBody.leadingDistribution, TextLeadingDistribution.even);
@@ -209,7 +209,7 @@ void main() {
     );
   });
 
-  testWidgets('窄屏：首贴沉浸阅读，轻触呼出自适应返回栏与玻璃胶囊，支持目录与排版调节', (tester) async {
+  testWidgets('窄屏：首贴沉浸阅读，轻触呼出自适应返回栏与悬浮胶囊，支持目录与排版调节', (tester) async {
     tester.view.physicalSize = const Size(420, 840);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -233,10 +233,14 @@ void main() {
     expect(find.text('深入理解 Flutter 渲染架构'), findsWidgets);
     expect(find.textContaining('14 条回复'), findsOneWidget);
 
-    // 轻触正文区呼出顶栏（含平台自适应 BackButton）与底部胶囊
-    await tester.tapAt(const Offset(210, 420));
+    // 轻触正文空白处，确保没有点中回到讨论按钮。
+    final surface = find.byKey(const ValueKey('reader_content_tap_surface'));
+    final footer = find.byKey(const ValueKey('reader_footer_back_to_discussion'));
+    final point = tester.getRect(surface).centerLeft + const Offset(12, 0);
+    expect(tester.getRect(footer).contains(point), isFalse);
+    await tester.tapAt(point);
     await tester.pumpAndSettle();
-    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.byType(AppBackButton), findsOneWidget);
     expect(find.byKey(const ValueKey('reader_capsule_toc')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('reader_capsule_typesetting')),
@@ -250,7 +254,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 重新呼出浮层并打开排版设置
-    await tester.tapAt(const Offset(210, 420));
+    await tester.tapAt(point);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('reader_capsule_typesetting')));
     await tester.pumpAndSettle();
@@ -259,6 +263,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('reader_paper_paper')));
     await tester.tap(find.byKey(const ValueKey('reader_font_system')));
     await tester.tap(find.byKey(const ValueKey('reader_font_size_19')));
+    await tester.tap(find.byKey(const ValueKey('reader_spacing_relaxed')));
+    await tester.tap(find.byKey(const ValueKey('reader_weight_semibold')));
     await tester.pumpAndSettle();
 
     final container = ProviderScope.containerOf(
@@ -268,6 +274,8 @@ void main() {
     expect(updatedPrefs.paperTheme, ReaderPaperTheme.paper);
     expect(updatedPrefs.fontChoice, FontChoice.system);
     expect(updatedPrefs.fontSize, 19.0);
+    expect(updatedPrefs.lineSpacing, ReaderLineSpacing.relaxed);
+    expect(updatedPrefs.fontWeight, ReaderFontWeight.semiBold);
     expect(find.byType(PaperBackground), findsWidgets);
   });
 
@@ -340,15 +348,14 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: Builder(
-              builder: (context) => Scaffold(
+              builder: (context) => FluxScaffold(
                 body: Center(
-                  child: ElevatedButton(
+                  child: FluxButton(
                     onPressed: () {
                       Navigator.of(context).push<void>(
                         InteractionPageRoute<void>(

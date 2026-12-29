@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/widgets/topic/pinned_topics_header.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
 
 void main() {
   for (final brightness in Brightness.values) {
@@ -15,15 +16,15 @@ void main() {
         var reads = 0;
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(brightness: brightness),
+            child: AppWindow(
+              theme: FluxThemeData.standard(brightness: brightness),
               home: MediaQuery(
                 data: MediaQueryData(
                   size: Size(width, 600),
                   textScaler: const TextScaler.linear(2),
                   disableAnimations: true,
                 ),
-                child: Scaffold(
+                child: FluxScaffold(
                   body: Align(
                     alignment: Alignment.topCenter,
                     child: Padding(
@@ -63,13 +64,13 @@ void main() {
     }
   }
 
-  for (final mode in SegmentedCardMode.values) {
+  for (final mode in FluxListMode.values) {
     testWidgets('置顶标题行随分段卡片样式 $mode 绘制，与话题卡同一套规则', (tester) async {
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            theme: ThemeData(extensions: [SegmentedCardStyle(mode: mode)]),
-            home: Scaffold(
+          child: AppWindow(
+            theme: FluxThemeData.standard(extensions: [FluxListGroupStyle(mode: mode)]),
+            home: FluxScaffold(
               body: PinnedTopicsHeader(
                 count: 3,
                 unreadCount: 0,
@@ -81,7 +82,7 @@ void main() {
           ),
         ),
       );
-      final item = find.byType(SegmentedCardItem);
+      final item = find.byType(FluxListItem);
       expect(item, findsOneWidget);
       expect(
         find.text(
@@ -90,20 +91,20 @@ void main() {
         findsOneWidget,
         reason: '标题行显示置顶话题数量，不是分段数',
       );
-      final material = tester.widget<Material>(
-        find.descendant(of: item, matching: find.byType(Material)).first,
+      final material = tester.widget<FluxSurface>(
+        find.descendant(of: item, matching: find.byType(FluxSurface)).first,
       );
       switch (mode) {
-        case SegmentedCardMode.segmented:
-          expect(material.color, isNot(Colors.transparent));
-        case SegmentedCardMode.outlined:
+        case FluxListMode.segmented:
+          expect(material.color, isNot(FluxSwatches.transparent));
+        case FluxListMode.outlined:
           // 描边模式：外框由条目自己画（折叠时整框都在这一行）
           expect(
             find.descendant(of: item, matching: find.byType(CustomPaint)),
             findsWidgets,
           );
-        case SegmentedCardMode.flat:
-          expect(material.color, Colors.transparent);
+        case FluxListMode.flat:
+          expect(material.color, FluxSwatches.transparent);
       }
       expect(tester.takeException(), isNull);
     });

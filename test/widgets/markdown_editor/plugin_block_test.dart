@@ -1,6 +1,7 @@
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show AppDropdown;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
@@ -8,14 +9,14 @@ import 'package:fluxdo/widgets/content/plugin_block_preview.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_element_dialog.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_elements.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show PluginBlockNode;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 
 import '../../helpers/app_icon_finder.dart';
 
 Future<void> choose(WidgetTester tester, int index, String label) async {
-  final field = find.byType(AppDropdown<String>).at(index);
+  final field = find.byType(FluxDropdown<String>).at(index);
   await tester.ensureVisible(field);
   await tester.tap(field);
   await tester.pumpAndSettle();
@@ -33,18 +34,18 @@ void main() {
   });
 
   testWidgets('日历默认视图和时区可编辑，静态日历可插入日期', (tester) async {
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
     final result = composeElement(
-      tester.element(find.byType(Scaffold)),
+      tester.element(find.byType(FluxScaffold)),
       ComposerElement.calendar,
       '',
     );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Bad/Zone');
+    await tester.enterText(find.byType(FluxTextField), 'Bad/Zone');
     await tester.tap(find.text(S.current.common_confirm));
     await tester.pumpAndSettle();
     expect(find.text(S.current.editor_invalidTimezone), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Asia/Shanghai');
+    await tester.enterText(find.byType(FluxTextField), 'Asia/Shanghai');
     await choose(tester, 1, S.current.editor_calendarWeek);
     await choose(tester, 0, S.current.editor_calendarStatic);
     final button = find.text(S.current.editor_calendarAddDate);
@@ -54,7 +55,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.current.composer_toolsApply).last);
     await tester.pumpAndSettle();
-    final name = find.byType(TextFormField);
+    final name = find.byType(FluxTextFormField);
     expect(name, findsOneWidget);
     expect(find.textContaining('[date='), findsNothing);
     await tester.ensureVisible(name);
@@ -70,8 +71,8 @@ void main() {
   });
 
   testWidgets('活动和签署确认打开预填表单，修改一个字段保留其余属性和正文', (tester) async {
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
-    final ctx = tester.element(find.byType(Scaffold));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
+    final ctx = tester.element(find.byType(FluxScaffold));
     for (final (raw, before, after) in [
       (
         '[event start="2026-12-15 11:00:30" end="2026-12-16 11:00" timezone="Asia/Shanghai" status="standalone" name="周会" recurrence="weekly"]\n**会议**\n[/event]',
@@ -92,10 +93,10 @@ void main() {
         initial: node,
       );
       await tester.pumpAndSettle();
-      final input = find.byType(TextField).first;
-      expect(tester.widget<TextField>(input).controller!.text, before);
+      final input = find.byType(FluxTextField).first;
+      expect(tester.widget<FluxTextField>(input).controller!.text, before);
       await tester.enterText(input, after);
-      await tester.tap(find.byType(FilledButton).last);
+      await tester.tap(findFluxButton(FluxButtonVariant.filled).last);
       await tester.pumpAndSettle();
       expect(await result, raw.replaceFirst(before, after));
     }
@@ -123,7 +124,7 @@ void main() {
     }).copyWith(likeCount: 1);
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: SingleChildScrollView(
           child: FluxdoRenderCallbacks.forPost(post: post).render(
             cookedHtml: post.cooked,
@@ -170,7 +171,7 @@ void main() {
     });
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: SizedBox(
           width: 268,
           child: SingleChildScrollView(
@@ -200,7 +201,7 @@ void main() {
     await tester.drag(find.byType(ListView).last, const Offset(0, -480));
     await tester.pumpAndSettle();
     expect(find.text('@Member0').hitTestable(), findsNothing);
-    final search = find.byType(TextField);
+    final search = find.byType(FluxTextField);
     await tester.enterText(search, '@mEmbER9999');
     await tester.pumpAndSettle();
     expect(find.text('@Member9999').hitTestable(), findsOneWidget);
@@ -248,7 +249,7 @@ void main() {
     )!;
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: SizedBox(
           width: 296,
           child: SingleChildScrollView(
@@ -267,7 +268,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('@alice'), findsOneWidget);
     expect(find.text('@bob'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(FluxTextField), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

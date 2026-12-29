@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 /// 启动页决定网页的位置和尺寸，验证会话持有同一个平台视图。
 class CfStartupVerificationHost extends ChangeNotifier {
@@ -70,7 +71,7 @@ class CfStartupVerificationViewport extends StatelessWidget {
                 visible: host.pageVisible,
                 loadingBackground: host.loadingBackground,
                 child: ColoredBox(
-                  color: Theme.of(context).colorScheme.surface,
+                  color: FluxTheme.of(context).colorScheme.surface,
                   child: browser,
                 ),
               ),
@@ -204,7 +205,7 @@ class CfVerificationPanelReveal extends StatelessWidget {
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: radius,
-                        color: Theme.of(context).colorScheme.surface.withValues(
+                        color: FluxTheme.of(context).colorScheme.surface.withValues(
                           alpha: 1 - const Interval(0.25, 1).transform(t),
                         ),
                       ),

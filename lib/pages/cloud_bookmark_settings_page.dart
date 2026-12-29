@@ -1,14 +1,13 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart'
-    show InteractionPageRoute, UiEmphasisContext, UiShapesContext;
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
-import '../widgets/settings/settings_list_style.dart';
-import '../widgets/settings/settings_tiles.dart';
 import '../l10n/s.dart';
 import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_section_header.dart';
+import '../widgets/settings/settings_tiles.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../providers/notion_config_provider.dart';
 import '../services/bookmarks/bookmark_export_import_service.dart';
@@ -180,7 +179,8 @@ class _CloudBookmarkSettingsPageState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
     final l10n = context.l10n;
     final notionCfg = ref.watch(notionConfigProvider);
     final webDavCfg = ref.watch(webDavConfigProvider);
@@ -190,65 +190,19 @@ class _CloudBookmarkSettingsPageState
       cloudBookmarksProvider.select((s) => s.items.length),
     );
 
-    final page = Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: l10n.bookmarkSync_settingsTitle,
-        actions: const [SettingsListStyleButton()],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+    return SettingsScaffold(
+      title: l10n.bookmarkSync_settingsTitle,
+      scrollBody: (topInset) => ListView(
+        padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 36),
         children: [
-          // 顶部简介卡
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerLow,
-              borderRadius: context.shapes.borderRadius(14),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AppIcon(
-                  AppIcons.bookmarkSync,
-                  size: 26,
-                  color: context.emphasis.accent,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.bookmarkSync_localCountTitle(localCount),
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        l10n.bookmarkSync_settingsSubtitle,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          height: 1.45,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+          SettingsSectionHeader(
+            title: l10n.bookmarkSync_localCountTitle(localCount),
+            trailing: SettingsHelpAction(
+              title: l10n.bookmarkSync_settingsTitle,
+              description: l10n.bookmarkSync_settingsSubtitle,
             ),
           ),
-
-          const SizedBox(height: 20),
-          Text(
-            l10n.bookmarkSync_behaviorSection,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               SettingsSwitchTile(
                 title: l10n.bookmarkSync_autoCollectTitle,
@@ -260,7 +214,6 @@ class _CloudBookmarkSettingsPageState
               ),
               SettingsSwitchTile(
                 title: l10n.bookmarkSync_autoCollectSaveArticleTitle,
-                description: l10n.bookmarkSync_autoCollectSaveArticleDesc,
                 value: autoCollectSaveArticle,
                 onChanged: autoCollect
                     ? (val) => ref
@@ -271,15 +224,13 @@ class _CloudBookmarkSettingsPageState
             ],
           ),
 
-          const SizedBox(height: 20),
-          Text(
-            l10n.bookmarkSync_syncSection,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          const SizedBox(height: 6),
+          SettingsSectionNote(l10n.bookmarkSync_autoCollectSaveArticleDesc),
+
+          SizedBox(height: gap),
+          SettingsSectionHeader(title: l10n.bookmarkSync_syncSection),
           const SizedBox(height: 8),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               _ServiceEntryTile(
                 icon: AppIcons.sync,
@@ -290,11 +241,11 @@ class _CloudBookmarkSettingsPageState
                     : l10n.bookmarkSync_webdavSubtitle,
                 connected: webDavCfg.isComplete,
                 trailingAction: webDavCfg.isComplete
-                    ? IconButton(
-                        tooltip: l10n.bookmarkSync_syncNow,
+                    ? FluxIconButton(
+                        label: l10n.bookmarkSync_syncNow,
                         onPressed: _busy ? null : _syncWebDav,
                         icon: _busy
-                            ? const LoadingSpinner(size: 18)
+                            ? const FluxSpinner(size: 18)
                             : AppIcon(AppIcons.sync, size: 20),
                       )
                     : null,
@@ -316,11 +267,11 @@ class _CloudBookmarkSettingsPageState
                     : l10n.cloudBookmark_notionSubtitle,
                 connected: notionCfg.isComplete,
                 trailingAction: notionCfg.isComplete
-                    ? IconButton(
-                        tooltip: l10n.bookmarkSync_syncNow,
+                    ? FluxIconButton(
+                        label: l10n.bookmarkSync_syncNow,
                         onPressed: _busy ? null : _syncNotion,
                         icon: _busy
-                            ? const LoadingSpinner(size: 18)
+                            ? const FluxSpinner(size: 18)
                             : AppIcon(AppIcons.sync, size: 20),
                       )
                     : null,
@@ -335,15 +286,10 @@ class _CloudBookmarkSettingsPageState
             ],
           ),
 
-          const SizedBox(height: 20),
-          Text(
-            l10n.bookmarkSync_dataSection,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          SizedBox(height: gap),
+          SettingsSectionHeader(title: l10n.bookmarkSync_dataSection),
           const SizedBox(height: 8),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               SettingsActionTile(
                 title: l10n.bookmarkSync_importFromForum,
@@ -379,7 +325,6 @@ class _CloudBookmarkSettingsPageState
         ],
       ),
     );
-    return SettingsListBody(child: page);
   }
 }
 
@@ -404,9 +349,9 @@ class _ServiceEntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
-    return InkWell(
+    return FluxListAction(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -427,7 +372,10 @@ class _ServiceEntryTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         title,
@@ -435,7 +383,6 @@ class _ServiceEntryTile extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 7,

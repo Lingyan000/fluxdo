@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart' show UiShapesContext;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -63,7 +64,7 @@ class TagBadge extends StatelessWidget {
           : FaIcon(
               tagInfo.icon,
               size: size.iconSize,
-              color: ColorUtils.themed(tagInfo.color, Theme.of(context)),
+              color: ColorUtils.themed(tagInfo.color, FluxTheme.of(context)),
             ),
     );
     if (onTap == null) return badge;
@@ -92,7 +93,7 @@ class TopicLabelBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bg =
         backgroundColor ??
         theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5);
@@ -137,17 +138,17 @@ class RemovableTagBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final tagInfo = TagIconList.get(name);
     final bg =
         backgroundColor ??
         theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6);
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: onDeleted,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(size.radius),
         ),
         child: Container(
@@ -165,7 +166,7 @@ class RemovableTagBadge extends StatelessWidget {
                 FaIcon(
                   tagInfo.icon,
                   size: size.iconSize,
-                  color: ColorUtils.themed(tagInfo.color, Theme.of(context)),
+                  color: ColorUtils.themed(tagInfo.color, FluxTheme.of(context)),
                 ),
                 const SizedBox(width: 4),
               ],
@@ -207,14 +208,14 @@ class RemovableCategoryBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bg = theme.colorScheme.secondaryContainer;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: onDeleted,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(size.radius),
         ),
         child: Container(
@@ -279,10 +280,10 @@ class CategoryBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final categoryColor = ColorUtils.category(
       category.color,
-      Theme.of(context),
+      FluxTheme.of(context),
     );
     final text =
         textStyle ??

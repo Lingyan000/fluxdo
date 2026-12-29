@@ -13,5 +13,10 @@ dependencies:
     sdk: flutter
 
 dev_dependencies:
+  material_new_shapes: ^1.0.0 # 仅离线生成和校验轮廓，不随组件运行
   flutter_test:
     sdk: flutter
+
+flutter:
+  shaders:
+    - shaders/bar_variable_blur.frag

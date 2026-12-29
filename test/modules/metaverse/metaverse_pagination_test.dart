@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
@@ -37,8 +39,8 @@ void main() {
         var requests = 0;
         await tester.pumpWidget(
           TranslationProvider(
-            child: MaterialApp(
-              home: Scaffold(
+            child: AppWindow(
+              home: FluxScaffold(
                 body: RemoteWidget(
                   runtime: runtime,
                   widget: const FullyQualifiedWidgetName(

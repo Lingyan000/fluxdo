@@ -50,7 +50,7 @@
   "crypto_settingsClearPasswordsConfirm": "Clear all remembered passwords?",
   "crypto_settingsClearPasswordsDone": "Remembered passwords cleared",
   "crypto_settingsGroup": "Crypto toolbox",
-  "crypto_settingsRememberPassword": "Remember encryption passwords",
+  "crypto_settingsRememberPassword": "Save and autofill passwords for decryption",
   "crypto_settingsRememberPasswordDesc": "Store recent passwords in system secure storage and auto-fill when decrypting",
   "crypto_toggleLayout": "Toggle list/grid layout",
   "crypto_toolbox": "Crypto toolbox",

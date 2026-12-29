@@ -1,9 +1,12 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
 import 'package:fluxdo/models/category.dart';
+import 'package:fluxdo/models/search_filter.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/navigation/nav_action_bus.dart';
 import 'package:fluxdo/pages/bookmarks_page.dart';
@@ -17,13 +20,16 @@ import 'package:fluxdo/providers/cloud_bookmark_providers.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/user_content_providers.dart';
+import 'package:fluxdo/providers/user_content_search_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/webdav/webdav_config.dart';
 import 'package:fluxdo/storage/bookmark_cache_dao.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_workspace_tab_bar.dart';
 import 'package:fluxdo/widgets/common/emoji_text.dart';
+import 'package:fluxdo/widgets/search/user_content_search_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_icon_finder.dart';
@@ -234,8 +240,12 @@ void main() {
     _testPage('${mode.name} 中横滑和点按都能切换书签页签，并保留所选分类', (tester) async {
       PlatformUtils.debugDesktopOverride = false;
       addTearDown(() => PlatformUtils.debugDesktopOverride = null);
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.binding.setSurfaceSize(const Size(390, 844));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      tester.view.display.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize;
+      addTearDown(tester.view.display.reset);
 
       final container = await _createContainerForWidgetTest(tester);
       await container
@@ -249,10 +259,38 @@ void main() {
       );
       await _pumpPage(tester);
 
-      final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+      final tabBar = tester.widget<FluxTabBar>(find.byType(FluxTabBar));
       final category = find.text('image (1)');
       final localEmpty = find.text('本地收藏暂无条目');
-      await tester.tap(find.byKey(const ValueKey('bookmark-summary-dropdown')));
+      final summary = find.byKey(const ValueKey('bookmark-summary-dropdown'));
+      final bar = find.byType(FluxPageBar);
+      final top = tester.getBottomLeft(bar).dy;
+      final content = tester.widget<BookmarksListContent>(
+        find.byType(BookmarksListContent),
+      );
+      expect(
+        content.topInset,
+        mode == BookmarksOpenMode.tabbedWorkspace ? 0.0 : top,
+      );
+      expect(tester.getTopLeft(summary).dy, greaterThanOrEqualTo(top));
+      final position = content.scrollController.position;
+      final search = container.read(
+        userContentSearchProvider(SearchInType.bookmarks).notifier,
+      );
+      search.enterSearchMode();
+      await _pumpPage(tester);
+      final searchView = find.byType(UserContentSearchView);
+      final filter = find.descendant(
+        of: searchView,
+        matching: find.byType(FluxButton),
+      );
+      expect(tester.getRect(filter).bottom, tester.getRect(searchView).bottom);
+      expect(tester.getCenter(filter).dx, greaterThan(195));
+      search.exitSearchMode();
+      await _pumpPage(tester);
+      expect(content.scrollController.position, same(position));
+      expect(tester.getBottomLeft(bar).dy, top);
+      await tester.tap(summary);
       await tester.pumpAndSettle();
       await tester.tap(category);
       await tester.pumpAndSettle();
@@ -266,6 +304,22 @@ void main() {
       expect(tabBar.controller!.index, 1);
       expect(localEmpty.hitTestable(), findsOneWidget);
 
+      // 本地收藏始终位于顶栏下方，不能让外层误判为内容进入栏后。
+      final message = find.ancestor(
+        of: localEmpty,
+        matching: find.byType(FluxEmptyState),
+      );
+      final local = Scrollable.of(tester.element(message));
+      ScrollUpdateNotification(
+        metrics: local.position.copyWith(pixels: 80, maxScrollExtent: 200),
+        context: local.context,
+      ).dispatch(local.context);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: bar, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+
       await tester.fling(localEmpty, const Offset(160, 0), 1000);
       await tester.pumpAndSettle();
       expect(tabBar.controller!.index, 0);
@@ -278,6 +332,95 @@ void main() {
       await tester.tap(find.text('论坛书签'));
       await tester.pumpAndSettle();
       expect(category.hitTestable(), findsOneWidget);
+    });
+  }
+
+  _testPage('手机本地收藏在搜索框内即时过滤，清除不退出，关闭恢复标签栏', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.display.reset);
+    final container = await _createContainerForWidgetTest(tester);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const _BookmarksPageTestApp(),
+      ),
+    );
+    await _pumpPage(tester);
+    await tester.tap(find.text('本地收藏'));
+    await tester.pumpAndSettle();
+    await tester.tap(findAppIconButton(AppIcons.magnifier));
+    await tester.pumpAndSettle();
+    final field = find.byType(FluxSearchBar);
+    expect(field, findsOneWidget);
+    expect(find.byType(UserContentSearchView), findsNothing);
+    expect(find.byType(FluxTabBar), findsNothing);
+    await tester.enterText(field, '本地');
+    await tester.pumpAndSettle();
+    expect(container.read(cloudBookmarkFilterProvider).query, '本地');
+    await tester.tap(findAppIconButton(AppIcons.cancelCircle));
+    await tester.pumpAndSettle();
+    expect(container.read(cloudBookmarkFilterProvider).query, isEmpty);
+    expect(tester.widget<FluxSearchBar>(field).focusNode!.hasFocus, isTrue);
+    await tester.tap(findAppIconButton(AppIcons.close));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(
+      tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller!.index,
+      1,
+    );
+  });
+
+  for (final mode in BookmarksOpenMode.values) {
+    _testPage('桌面 ${mode.name} 共用书签顶栏、本地空态居中、搜索只保留一组操作', (tester) async {
+      PlatformUtils.debugDesktopOverride = true;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1414, 998);
+      addTearDown(tester.view.reset);
+      final container = await _createContainerForWidgetTest(tester);
+      await container
+          .read(preferencesProvider.notifier)
+          .setBookmarksOpenMode(mode);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const _BookmarksPageTestApp(),
+        ),
+      );
+      await _pumpPage(tester);
+      final bar = find.byType(FluxPageBar);
+      final tabs = find.byType(FluxTabBar);
+      final forum = find.byType(BookmarksListContent);
+      expect(find.byType(BookmarksWorkspaceTabBar), findsNothing);
+      expect(find.descendant(of: bar, matching: tabs), findsOneWidget);
+      expect(tester.getCenter(forum).dx, closeTo(707, 1));
+      expect(tester.getSize(forum).width, Breakpoints.maxContentWidth + 24);
+      await tester.tap(find.text('本地收藏'));
+      await tester.pumpAndSettle();
+      final empty = find.byType(FluxEmptyState);
+      expect(
+        tester.getCenter(empty).dy,
+        closeTo((tester.getBottomLeft(bar).dy + 998) / 2, 1),
+      );
+      await tester.tap(findAppIconButton(AppIcons.magnifier));
+      await tester.pumpAndSettle();
+      expect(find.byType(BookmarksWorkspaceTabBar), findsNothing);
+      expect(tabs, findsNothing);
+      expect(findAppIconButton(AppIcons.back), findsOneWidget);
+      expect(find.byType(FluxTextField), findsOneWidget);
+      await tester.tap(findAppIconButton(AppIcons.back));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FluxTabBar>(tabs).controller!.index, 1);
+      tester.view.physicalSize = const Size(500, 440);
+      await _pumpPage(tester);
+      expect(tester.getSize(empty).width, lessThanOrEqualTo(500));
+      expect(tester.takeException(), isNull);
     });
   }
 
@@ -310,6 +453,7 @@ void main() {
 
     expect(find.text('detail:1 active:true'), findsOneWidget);
     expect(_findWorkspaceTab('Alpha'), findsOneWidget);
+    expect(find.byType(FluxTabBar), findsNothing);
 
     await tester.tap(_findWorkspaceTab('我的书签'));
     await _pumpPage(tester);
@@ -317,6 +461,7 @@ void main() {
     expect(find.text('detail:1 active:true'), findsNothing);
     expect(_findWorkspaceTab('Alpha'), findsOneWidget);
     expect(_findBookmarkInList(_alphaBookmark), findsOneWidget);
+    expect(find.byType(FluxTabBar), findsOneWidget);
 
     await tester.tap(_findBookmarkInList(_alphaBookmark));
     await _pumpPage(tester);
@@ -330,6 +475,7 @@ void main() {
 
     expect(find.text('detail:1 active:true'), findsNothing);
     expect(_findWorkspaceTab('Alpha'), findsNothing);
+    expect(find.byType(BookmarksWorkspaceTabBar), findsNothing);
     expect(_findBookmarkInList(_alphaBookmark), findsOneWidget);
   });
 
@@ -393,12 +539,11 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
             navigatorKey: navigatorKey,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: BookmarksPage(
                 workspaceTopicPageBuilder: (context, tab, parentActive) {
                   return Center(
@@ -620,12 +765,11 @@ class _BookmarksPageTestApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(
+        home: FluxScaffold(
           body: BookmarksPage(
             workspaceTopicPageBuilder: (context, tab, parentActive) {
               return Center(
@@ -667,12 +811,11 @@ class _BookmarksPageLifecycleHostState
   @override
   Widget build(BuildContext context) {
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(
+        home: FluxScaffold(
           body: _isVisible
               ? BookmarksPage(
                   isActive: _isActive,

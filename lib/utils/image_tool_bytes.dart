@@ -61,7 +61,8 @@ abstract final class ImageToolBytes {
     return (bytes, ext);
   }
 
-  static Future<Uint8List> png(Uint8List bytes) async {
+  /// 解码一帧交给画布，使用方持有并释放图像，避免先压 PNG 再解码。
+  static Future<ui.Image> decodeFrame(Uint8List bytes) async {
     final ui.Image image;
     if (SvgUtils.isSvgBytes(bytes)) {
       final svg = await PreparedSvg.fromBytes(bytes);
@@ -102,6 +103,11 @@ abstract final class ImageToolBytes {
         buffer?.dispose();
       }
     }
+    return image;
+  }
+
+  static Future<Uint8List> png(Uint8List bytes) async {
+    final image = await decodeFrame(bytes);
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw const FormatException('无法转换图片');

@@ -1,7 +1,7 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
@@ -72,19 +72,11 @@ class MiniAppDetailPage extends ConsumerWidget {
 
   static Future<void> showSummary(
     BuildContext context,
-    MiniAppDetails details, {
-    bool blur = true,
-    ValueChanged<double>? onBlurSigmaChanged,
-    ValueListenable<bool>? blurReady,
-    bool filterBackdrop = true,
-  }) async {
+    MiniAppDetails details,
+  ) async {
     if (PlatformUtils.isDesktop) {
       await _showDesktopInfo<void>(
         context,
-        blur: blur,
-        onBlurSigmaChanged: onBlurSigmaChanged,
-        blurReady: blurReady,
-        filterBackdrop: filterBackdrop,
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: MiniAppDetailsContent(details: details),
@@ -94,10 +86,6 @@ class MiniAppDetailPage extends ConsumerWidget {
     }
     await AppBottomSheet.show<void>(
       context: context,
-      blur: blur,
-      onBlurSigmaChanged: onBlurSigmaChanged,
-      blurReady: blurReady,
-      filterBackdrop: filterBackdrop,
       title: context.l10n.miniApp_info,
       builder: (_) =>
           SingleChildScrollView(child: MiniAppDetailsContent(details: details)),
@@ -109,17 +97,9 @@ class MiniAppDetailPage extends ConsumerWidget {
     BuildContext context, {
     required Widget body,
     Widget? footer,
-    bool blur = true,
-    ValueChanged<double>? onBlurSigmaChanged,
-    ValueListenable<bool>? blurReady,
-    bool filterBackdrop = true,
   }) => showAppDialog<T>(
     context: context,
-    blur: blur,
-    onBlurSigmaChanged: onBlurSigmaChanged,
-    blurReady: blurReady,
-    filterBackdrop: filterBackdrop,
-    builder: (context) => Dialog(
+    builder: (context) => FluxDialog(
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 600,
@@ -138,11 +118,11 @@ class MiniAppDetailPage extends ConsumerWidget {
                   Expanded(
                     child: Text(
                       context.l10n.miniApp_info,
-                      style: Theme.of(context).textTheme.titleLarge,
+                      style: FluxTheme.of(context).textTheme.titleLarge,
                     ),
                   ),
-                  IconButton(
-                    tooltip: context.l10n.common_close,
+                  FluxIconButton(
+                    label: context.l10n.common_close,
                     onPressed: () => Navigator.pop(context),
                     icon: AppIcon(AppIcons.close),
                   ),
@@ -160,8 +140,8 @@ class MiniAppDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(miniAppDetailsProvider(appId));
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.miniApp_info)),
+    return FluxScaffold(
+      appBar: FluxPageBar(title: Text(context.l10n.miniApp_info)),
       bottomNavigationBar: SafeArea(
         child: _OpenButton(
           onPressed: data.value == null
@@ -194,10 +174,10 @@ class _OpenButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-    child: FilledButton.icon(
+    child: FluxButton(
       onPressed: onPressed,
       icon: AppIcon(AppIcons.play),
-      label: Text(context.l10n.miniApp_open),
+      child: Text(context.l10n.miniApp_open),
     ),
   );
 }
@@ -214,7 +194,7 @@ class _MiniAppDetailsBody extends ConsumerWidget {
       shrinkWrap: shrinkWrap,
       padding: const EdgeInsets.all(24),
       children: [
-        AppLoadingSwitcher(
+        FluxLoadingSwitcher(
           identity: (appId, AuthSession().generation),
           loading: data.isLoading,
           delay: Duration.zero,
@@ -243,7 +223,7 @@ class MiniAppDetailsContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = details.app;
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -274,13 +254,13 @@ class MiniAppDetailsContent extends StatelessWidget {
           const SizedBox(height: 20),
           MiniAppDeveloper(app: app, showRole: true),
         ],
-        const Divider(height: 32),
+        const FluxDivider(height: 32),
         MiniAppStatistics(app: app),
         if (app.description.trim().isNotEmpty)
           _section(context, l.miniApp_description, app.description),
         if (app.discussionTopicId case final int topicId) ...[
           const SizedBox(height: 16),
-          ListTile(
+          FluxListRow(
             contentPadding: EdgeInsets.zero,
             leading: AppIcon(AppIcons.chat),
             title: Text(l.miniApp_discussion),
@@ -296,18 +276,18 @@ class MiniAppDetailsContent extends StatelessWidget {
         ],
         if (app.releaseNotes.trim().isNotEmpty) ...[
           const SizedBox(height: 16),
-          ExpansionTile(
+          FluxExpansionRow(
             title: Text(
               l.miniApp_releaseNotes,
               style: theme.textTheme.titleSmall,
             ),
-            tilePadding: EdgeInsets.zero,
+            contentPadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 8),
             shape: const Border(),
             collapsedShape: const Border(),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SelectableText(
+              FluxSelectableText(
                 app.releaseNotes,
                 style: theme.textTheme.bodyMedium,
               ),
@@ -323,9 +303,9 @@ class MiniAppDetailsContent extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        Text(title, style: FluxTheme.of(context).textTheme.titleSmall),
         const SizedBox(height: 10),
-        SelectableText(text, style: Theme.of(context).textTheme.bodyMedium),
+        FluxSelectableText(text, style: FluxTheme.of(context).textTheme.bodyMedium),
       ],
     ),
   );

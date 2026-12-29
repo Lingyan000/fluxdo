@@ -121,7 +121,7 @@ void build() {
     // 存量原生横向分页已全部迁移清零；后续新增文件必须使用公共入口。
     // 通用分页之外的专用手势由各自组件处理，不机械替换图片查看器等入口。
     const baseline = <String, int>{};
-    // 与路由入口守卫保持相同的应用边界；common_ui 负责框架适配。
+    // 与路由入口守卫保持相同的应用边界。标签页适配留在 common_ui。
     final sources = [
       Directory('lib'),
       Directory('packages/ai_model_manager/lib'),
@@ -159,7 +159,7 @@ void build() {
       isEmpty,
       reason:
           '页面级横向分页使用 DirectionalPageView / DirectionalTabBarView，'
-          '需要新的分页能力时先扩展 common_ui；存量基线只减不增。'
+          '需要新的分页能力时先扩展 flux_ui，存量基线只减不增。'
           '\n${violations.join('\n')}',
     );
   });

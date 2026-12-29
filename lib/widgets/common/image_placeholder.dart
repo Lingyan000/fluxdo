@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 
@@ -12,15 +13,15 @@ class ImagePlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final label = loading
         ? context.l10n.common_loading
         : context.l10n.common_imageUnavailable;
     final retry = loading ? null : onRetry;
-    final content = Material(
+    final content = FluxSurface(
       color: colors.surfaceContainerHighest.withValues(alpha: 0.35),
-      child: InkWell(
+      child: FluxPressable(
         onTap: retry,
         excludeFromSemantics: true,
         child: LayoutBuilder(
@@ -87,7 +88,7 @@ class ImagePlaceholder extends StatelessWidget {
       button: retry != null,
       onTap: retry,
       excludeSemantics: true,
-      child: Tooltip(
+      child: FluxTooltip(
         message: retry == null ? label : context.l10n.common_retry,
         excludeFromSemantics: true,
         child: content,

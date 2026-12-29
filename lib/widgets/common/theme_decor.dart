@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../theme/app_colors.dart';
 import '../../theme/scene/refresh/theme_refresh_painter.dart';
@@ -46,13 +47,15 @@ class ThemeDecor extends StatelessWidget {
     final builders = _builders[scene];
     final fallback = dial ? _dial : null;
     final refresh = builders?.refresh;
-    return UiDecor(
-      emptyIcon: builders?.emptyIcon,
-      loadingIndicator: builders?.loading ?? fallback,
-      refreshIndicator: refresh ?? fallback,
-      rotateRefreshOnOverpull: refresh == null,
-      expandedRefreshIndicator: refresh,
-      child: child,
+    return FluxSpinnerTheme(
+      builder: builders?.loading ?? fallback,
+      child: UiDecor(
+        emptyIcon: builders?.emptyIcon,
+        refreshIndicator: refresh ?? fallback,
+        rotateRefreshOnOverpull: refresh == null,
+        expandedRefreshIndicator: refresh,
+        child: child,
+      ),
     );
   }
 }

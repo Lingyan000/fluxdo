@@ -1,17 +1,18 @@
 import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/table_viewer_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 
-ThemeData _theme() {
-  const state = ThemeState(mode: ThemeMode.light, seedColor: Colors.blue);
+FluxThemeData _theme() {
+  const state = ThemeState(mode: FluxThemeMode.light, seedColor: FluxSwatches.blue);
   final resolved = ThemeResolver.resolve(
     spec: state.themeSpec,
     mode: state.mode,
@@ -48,7 +49,7 @@ void main() {
       var horizontalStarts = 0;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             theme: _theme(),
             scrollBehavior: const DesktopScrollInteractionBehavior(),
             home: NotificationListener<ScrollStartNotification>(
@@ -61,7 +62,7 @@ void main() {
                       node: table,
                       cellFactory: NodeFactory(compact: true),
                     )
-                  : Scaffold(
+                  : FluxScaffold(
                       body: SingleChildScrollView(
                         child: Column(
                           children: [

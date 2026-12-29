@@ -1,7 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../widgets/common/paper_texture.dart';
@@ -25,13 +25,13 @@ class ReaderRunningHeader extends StatelessWidget {
   static const double height = 34;
 
   static const _effectsDuration = Duration(milliseconds: 220);
-  static final _effectsCurve = M3eMotion.defaultEffects.curveFor(
+  static final _effectsCurve = FluxMotion.defaultEffects.curveFor(
     _effectsDuration,
   );
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final percent = (progress.clamp(0.0, 1.0) * 100).round();
     final reduced = _isReducedMotion(context);
 
@@ -77,7 +77,7 @@ class ReaderRunningHeader extends StatelessWidget {
   }
 }
 
-/// 轻触呼出的顶部浮层栏：使用平台自适应 [BackButton]、[TopBarIconScope] 与 [PageBackdrop]。
+/// 轻触呼出的顶部浮层栏：使用平台自适应 [AppBackButton]、[FluxBarActions] 与 [PageBackdrop]。
 class ReaderTopBar extends StatelessWidget {
   const ReaderTopBar({
     super.key,
@@ -96,20 +96,20 @@ class ReaderTopBar extends StatelessWidget {
 
   static const _spatialDuration = Duration(milliseconds: 300);
   static const _effectsDuration = Duration(milliseconds: 200);
-  static final _spatialCurve = M3eMotion.defaultSpatial.curveFor(
+  static final _spatialCurve = FluxMotion.defaultSpatial.curveFor(
     _spatialDuration,
   );
-  static final _effectsCurve = M3eMotion.defaultEffects.curveFor(
+  static final _effectsCurve = FluxMotion.defaultEffects.curveFor(
     _effectsDuration,
   );
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final topPadding = MediaQuery.paddingOf(context).top;
     final reduced = _isReducedMotion(context);
 
-    final barContent = TopBarIconScope(
+    final barContent = FluxBarActions(
       child: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(
@@ -123,7 +123,7 @@ class ReaderTopBar extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(4, topPadding + 4, 16, 8),
           child: Row(
             children: [
-              BackButton(
+              AppBackButton(
                 key: const ValueKey('reader_top_back'),
                 onPressed: onBack,
               ),
@@ -194,7 +194,7 @@ class ReaderTopBar extends StatelessWidget {
   }
 }
 
-/// 轻触呼出的底部玻璃胶囊（有目录时为「目录 | 排版」，无目录时仅「排版」）。
+/// 轻触呼出的底部操作胶囊（有目录时为「目录 | 排版」，无目录时仅「排版」）。
 class ReaderBottomCapsule extends StatelessWidget {
   const ReaderBottomCapsule({
     super.key,
@@ -213,16 +213,16 @@ class ReaderBottomCapsule extends StatelessWidget {
 
   static const _spatialDuration = Duration(milliseconds: 300);
   static const _effectsDuration = Duration(milliseconds: 200);
-  static final _spatialCurve = M3eMotion.defaultSpatial.curveFor(
+  static final _spatialCurve = FluxMotion.defaultSpatial.curveFor(
     _spatialDuration,
   );
-  static final _effectsCurve = M3eMotion.defaultEffects.curveFor(
+  static final _effectsCurve = FluxMotion.defaultEffects.curveFor(
     _effectsDuration,
   );
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
     final reduced = _isReducedMotion(context);
@@ -241,9 +241,9 @@ class ReaderBottomCapsule extends StatelessWidget {
             padding: EdgeInsets.only(bottom: bottomPadding + 16),
             child: Center(
               heightFactor: 1,
-              child: GlassSurfaceFrame(
+              child: FluxBlurSurface(
                 radius: 26,
-                recipe: GlassRecipe.navigation,
+                recipe: FluxBlurRecipe.navigation,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
@@ -304,7 +304,7 @@ class _CapsuleAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final iconColor = active
         ? context.emphasis.selected
         : theme.colorScheme.onSurface;
@@ -312,10 +312,10 @@ class _CapsuleAction extends StatelessWidget {
         ? context.emphasis.selected
         : theme.colorScheme.onSurface;
 
-    return M3eElasticPress(
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
+    return FluxElasticPress(
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
+        child: FluxPressable(
           borderRadius: context.shapes.borderRadius(999),
           onTap: onTap,
           child: Padding(

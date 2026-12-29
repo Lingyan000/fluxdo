@@ -165,7 +165,7 @@ class _GalleryPanelSurface extends StatelessWidget {
         rowHeight,
         context.shapes.borderRadius(radius),
       ),
-      child: _ViewerGlassPill(radius: radius, reveal: opacity, child: child),
+      child: ImageViewerPill(radius: radius, reveal: opacity, child: child),
     );
   }
 }
@@ -193,9 +193,9 @@ class _GalleryRevealClipper extends CustomClipper<ui.RSuperellipse> {
       curve: Curves.easeInOut,
     ).transform(t);
     final firstRow = math.min(size.height, rowHeight);
-    final width = ui.lerpDouble(kMinInteractiveDimension, size.width, spread)!;
+    final width = ui.lerpDouble(FluxSpacing.touchTarget, size.width, spread)!;
     final height = firstRow * spread + (size.height - firstRow) * unfold;
-    // 末段露出玻璃边缘的阴影。
+    // 末段露出面板边缘的阴影。
     final shadow =
         24 * const Interval(0.7, 1, curve: Curves.easeOut).transform(t);
     return radius.toRSuperellipse(

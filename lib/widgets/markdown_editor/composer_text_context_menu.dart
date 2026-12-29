@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import 'composer_anchored_panel.dart';
@@ -199,7 +200,7 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
   }
 
   List<ComposerToolAction> get _rootItems {
-    final labels = MaterialLocalizations.of(context);
+    final labels = WidgetsLocalizations.of(context);
     final history = composerHistoryActivators();
     final groups = <ComposerToolGroup, List<ComposerToolAction>>{};
     for (final action in widget.actions) {
@@ -319,26 +320,26 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
         ? items.indexWhere((item) => item.id == 'cut')
         : 0;
     final needsBack = !root && _path[depth - 1].anchor == null;
-    final colors = Theme.of(context).colorScheme;
-    final divider = Divider(
+    final colors = FluxTheme.of(context).colorScheme;
+    final divider = FluxDivider(
       height: 9,
       indent: 7,
       endIndent: 7,
       thickness: .8,
       color: colors.outlineVariant.withValues(alpha: .56),
     );
-    final style = TextButton.styleFrom(
+    final style = FluxButtonStyle.fixed(
       alignment: AlignmentDirectional.centerStart,
       minimumSize: const Size(0, 28),
-      visualDensity: VisualDensity.standard,
+      density: FluxDensity.touch,
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      target: FluxDensity.compact,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(7),
       ),
       foregroundColor: colors.onSurface,
-      disabledForegroundColor: Theme.of(context).disabledColor,
-      textStyle: Theme.of(context).textTheme.bodyMedium
+      disabledForegroundColor: FluxTheme.of(context).colors.disabled,
+      textStyle: FluxTheme.of(context).textTheme.bodyMedium
           ?.copyWith(fontSize: 13.5, height: 1.35, letterSpacing: 0),
     );
     return ComposerAnchoredSurface(
@@ -364,12 +365,13 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
               children: [
                 if (root) ...[_quickBar(items, historyCount), divider],
                 if (needsBack) ...[
-                  TextButton.icon(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     key: const ValueKey('composer-context-back'),
                     onPressed: _back,
                     style: style,
                     icon: AppIcon(AppIcons.chevronLeft, size: 17),
-                    label: Text(_path[depth - 1].item.label),
+                    child: Text(_path[depth - 1].item.label),
                   ),
                   divider,
                 ],
@@ -390,8 +392,7 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
   }
 
   Widget _quickBar(List<ComposerToolAction> items, int historyCount) {
-    final theme = Theme.of(context);
-    final tooltip = TooltipTheme.of(context);
+    final theme = FluxTheme.of(context);
     final formats = items
         .expand((item) => item.children)
         .where(
@@ -405,12 +406,12 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
       final highlighted = index != null && _path.isEmpty && _highlight == index;
       final active = item.active || highlighted;
       return Expanded(
-        child: IconButton(
+        child: FluxIconButton(
           key: ValueKey(
             'composer-context-${index == null ? 'quick-' : ''}${item.id}',
           ),
-          tooltip: '${item.label}${item.shortcut ?? ''}',
-          isSelected: item.active,
+          label: '${item.label}${item.shortcut ?? ''}',
+          selected: item.active,
           onPressed: item.enabled ? () => _run(item) : null,
           style: composerToolButtonStyle(context, active: active, compact: true)
               .copyWith(
@@ -425,7 +426,7 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
                 ),
                 foregroundColor: WidgetStatePropertyAll(
                   !item.enabled
-                      ? theme.disabledColor
+                      ? theme.colors.disabled
                       : active
                       ? context.emphasis.selected
                       : theme.colorScheme.onSurfaceVariant,
@@ -450,15 +451,9 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
           });
         }
       },
-      child: TooltipTheme(
-        data: tooltip.copyWith(
-          textStyle: theme.textTheme.bodySmall?.copyWith(
-            color:
-                tooltip.textStyle?.color ?? theme.colorScheme.onInverseSurface,
-          ),
-          preferBelow: false,
-          waitDuration: const Duration(milliseconds: 450),
-        ),
+      child: FluxTooltipTheme(
+        preferBelow: false,
+        waitDuration: const Duration(milliseconds: 450),
         child: Row(
           children: [
             for (final item in formats) button(item),
@@ -478,21 +473,22 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
     ComposerToolAction item,
     int depth,
     int index,
-    ButtonStyle style,
+    FluxButtonStyle style,
   ) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final open = depth < _path.length && _path[depth].index == index;
     final highlighted = depth == _path.length && index == _highlight;
     final accent = context.emphasis.selected;
-    final muted = !item.enabled ? theme.disabledColor : colors.onSurfaceVariant;
+    final muted = !item.enabled ? theme.colors.disabled : colors.onSurfaceVariant;
     final tint = item.active || highlighted || open ? accent : muted;
     return Builder(
       key: highlighted ? _highlightKey : null,
       builder: (row) => MouseRegion(
         onHover: (_) => _hover(row, depth, index, item),
         onExit: (_) => _hoverTimer?.cancel(),
-        child: TextButton(
+        child: FluxButton(
+          variant: FluxButtonVariant.plain,
           key: ValueKey('composer-context-${item.keyId}'),
           onPressed: item.enabled ? () => _open(item, row, depth, index) : null,
           style: style.copyWith(

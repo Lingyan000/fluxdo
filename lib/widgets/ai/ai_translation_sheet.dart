@@ -2,12 +2,11 @@ import 'dart:async';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/translation_engine.dart';
@@ -196,12 +195,12 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
     if (mounted) ToastService.showSuccess(S.current.common_copiedToClipboard);
   }
 
-  Widget _buildTranslationContent(ThemeData theme, AppLocalizations l10n) {
+  Widget _buildTranslationContent(FluxThemeData theme, AppLocalizations l10n) {
     if (_result.isEmpty && _streaming && _error == null) {
       return const Padding(
         key: ValueKey('loading'),
         padding: EdgeInsets.all(24),
-        child: Center(child: LoadingSpinner()),
+        child: Center(child: FluxSpinner()),
       );
     }
     if (_result.isEmpty && _error != null) {
@@ -213,7 +212,7 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
           Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(onPressed: _start, child: Text(l10n.common_retry)),
+            child: FluxButton(variant: FluxButtonVariant.plain, onPressed: _start, child: Text(l10n.common_retry)),
           ),
         ],
       );
@@ -223,13 +222,13 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_result.isNotEmpty)
-          SelectableText(_result.toString(), style: theme.textTheme.bodyMedium),
+          FluxSelectableText(_result.toString(), style: theme.textTheme.bodyMedium),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(onPressed: _start, child: Text(l10n.common_retry)),
+            child: FluxButton(variant: FluxButtonVariant.plain, onPressed: _start, child: Text(l10n.common_retry)),
           ),
         ],
       ],
@@ -238,7 +237,7 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final selected = _engine == TranslationEngine.ai
         ? ref.watch(aiTranslationSelectedModelProvider)
@@ -251,13 +250,13 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
           spacing: 10,
           runSpacing: 8,
           children: [
-            AppDropdown<TranslationEngine>(
+            FluxDropdown<TranslationEngine>(
               value: _engine,
               hint: l10n.ai_translationEngine,
               isDense: true,
               items: [
                 for (final engine in TranslationEngine.values)
-                  AppDropdownItem(
+                  FluxDropdownItem(
                     value: engine,
                     label: translationEngineLabel(engine),
                   ),
@@ -271,13 +270,13 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
                 _start();
               },
             ),
-            AppDropdown<String>(
+            FluxDropdown<String>(
               value: _target,
               hint: l10n.ai_translationTargetLanguage,
               isDense: true,
               items: [
                 for (final language in aiTranslationLanguages.entries)
-                  AppDropdownItem(
+                  FluxDropdownItem(
                     value: language.key,
                     label: language.value,
                   ),
@@ -313,15 +312,17 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             if (_streaming)
-              TextButton.icon(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _stop,
                 icon: AppIcon(AppIcons.stop),
-                label: Text(l10n.ai_stopGenerate),
+                child: Text(l10n.ai_stopGenerate),
               ),
-            TextButton.icon(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: _result.isEmpty ? null : _copy,
               icon: AppIcon(AppIcons.copy),
-              label: Text(l10n.common_copy),
+              child: Text(l10n.common_copy),
             ),
           ],
         ),

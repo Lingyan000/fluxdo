@@ -3,9 +3,11 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,7 +74,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final raw = File('test/fixtures/composer_mixed_media_draft.md')
           .readAsStringSync()
-          .replaceAll('upload://', 'upload://race${seed}');
+          .replaceAll('upload://', 'upload://race$seed');
       final pending = <(RequestOptions, RequestInterceptorHandler)>[];
       final mock = InterceptorsWrapper(
         onRequest: (options, handler) {
@@ -140,28 +142,27 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigator,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               scrollBehavior: const DesktopScrollInteractionBehavior(),
-              theme: ThemeData(
+              theme: FluxThemeData.standard(
                 platform: TargetPlatform.android,
-                pageTransitionsTheme: const PageTransitionsTheme(
+                extensions: [const AppRouteTransitions(
                   builders: {
                     TargetPlatform.android:
                         PredictiveBackCupertinoPageTransitionsBuilder(),
                   },
-                ),
+                )],
               ),
-              home: const Scaffold(body: SizedBox.expand()),
+              home: const FluxScaffold(body: SizedBox.expand()),
             ),
           ),
         ),
       );
       navigator.currentState!.push(
-        MaterialPageRoute<void>(
+        InteractionPageRoute<void>(
           builder: (_) => RepaintBoundary(
             key: const ValueKey('race-page'),
             child: CreateTopicPage(
@@ -177,8 +178,7 @@ void main() {
       var restored = false;
       for (var frame = 0; frame < 180; frame++) {
         var tappedRestoreThisFrame = false;
-        final restoreButton = find
-            .widgetWithText(FilledButton, S.current.common_restore)
+        final restoreButton = findFluxButton(FluxButtonVariant.tonal, S.current.common_restore)
             .hitTestable();
         if (!restored && restoreButton.evaluate().isNotEmpty) {
           await tester.tap(restoreButton);
@@ -266,8 +266,9 @@ void main() {
             final i = (y * image.width + x) * 4;
             if (bytes.getUint8(i) < 150 &&
                 bytes.getUint8(i + 1) < 150 &&
-                bytes.getUint8(i + 2) < 150)
+                bytes.getUint8(i + 2) < 150) {
               dark++;
+            }
           }
         }
         if (dark < 20 ||

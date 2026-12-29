@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
@@ -26,12 +28,37 @@ Future<void> showMorphingPreviewDialog(
       (sourceContext == null
           ? null
           : MorphingDialogAnchor.rectOf(sourceContext));
+  var opened = 0.0;
   try {
     return showAppGeneralDialog<void>(
       context: context,
+      predictiveBackStyle: anchor == null
+          ? PredictiveBackModalStyle.dialog
+          : PredictiveBackModalStyle.anchoredDialog,
       barrierDismissible: true,
       barrierLabel: S.current.common_closePreview,
-      // 使用应用统一的明暗主题遮罩和模糊偏好。
+      barrierColor: FluxSwatches.transparent,
+      barrierBuilder: (_, details, barrier) => AnimatedBuilder(
+        animation: details.animation,
+        child: barrier,
+        builder: (_, child) {
+          final animation = details.animation;
+          if (animation.status != AnimationStatus.reverse) {
+            opened = animation.value;
+          }
+          final progress = animation.status == AnimationStatus.reverse
+              ? opened *
+                    MorphingDialogShell.returnFraction(animation.value, opened)
+              : animation.value;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              FluxPreviewBackdrop(progress: progress),
+              child!,
+            ],
+          );
+        },
+      ),
       transitionDuration: reducedMotion
           ? Duration.zero
           : anchor == null

@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -25,7 +27,7 @@ import 'package:fluxdo/modules/metaverse/plugin/runtime/flutter_js_script_engine
 import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../support/material_ui_finders.dart';
+import '../../support/flux_ui_finders.dart';
 
 class _Delegate extends MetaversePluginHostDelegate {
   @override
@@ -244,27 +246,27 @@ fluxdo.on('increase',ctx=>ctx.setData('clicks','点击 '+(++clicks)));'''),
           session=DevelopmentSession(ref)..host=host..state='connected';
           ref.onDispose(session.dispose);return session;
         }),
-      ],child:TranslationProvider(child:MaterialApp(home:const MetaverseDevelopmentPage()))));
+      ],child:TranslationProvider(child:AppWindow(home:const MetaverseDevelopmentPage()))));
       await tester.pump();
       await tester.tap(find.text('预览页面'));
       await settleUntil(()=>find.text('动态标题').evaluate().isNotEmpty);
       await tester.pumpAndSettle();
       expect(find.text('初始化 1'),findsOneWidget);
-      await tester.tap(findMaterialTooltip('旧操作'));
+      await tester.tap(findFluxTooltip('旧操作'));
       await settleUntil(()=>find.text('点击 1').evaluate().isNotEmpty);
       host.updateDevelopmentUi(source.replaceAll('旧操作','新操作'));
       await tester.pumpAndSettle();
-      expect(findMaterialTooltip('新操作'),findsOneWidget);
+      expect(findFluxTooltip('新操作'),findsOneWidget);
       expect(find.text('初始化 1'),findsOneWidget);
-      await tester.tap(findMaterialTooltip('新操作'));
+      await tester.tap(findFluxTooltip('新操作'));
       await settleUntil(()=>find.text('点击 2').evaluate().isNotEmpty);
       session.restartRequired=true;
       session.diagnostic('等待重新确认');
       await tester.pumpAndSettle();
-      expect(findMaterialTooltip('新操作').hitTestable(),findsNothing);
+      expect(findFluxTooltip('新操作').hitTestable(),findsNothing);
       expect(find.text('点击 2'),findsOneWidget);
-      final backLabel = MaterialLocalizations.of(tester.element(find.text('动态标题'))).backButtonTooltip;
-      await tester.tap(findMaterialTooltip(backLabel));
+      final backLabel = ControlLocalizations.of(tester.element(find.text('动态标题'))).backButtonTooltip;
+      await tester.tap(findFluxTooltip(backLabel));
       await tester.pumpAndSettle();
       expect(find.text('预览页面'),findsOneWidget);
       expect(tester.takeException(),isNull);
@@ -303,8 +305,8 @@ fluxdo.on('increase',ctx=>ctx.setData('clicks','点击 '+(++clicks)));'''),
       await tester.pumpWidget(
         ProviderScope(
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(
+            child: AppWindow(
+              theme: FluxThemeData.standard(
                 brightness: brightness,
                 fontFamily: font == null ? null : 'PreviewCjk',
               ),
@@ -323,7 +325,7 @@ fluxdo.on('increase',ctx=>ctx.setData('clicks','点击 '+(++clicks)));'''),
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
-      expect(find.byType(TextField), findsOneWidget);
+      expect(findFluxEditableField(), findsOneWidget);
       if (Platform.environment['PLUGIN_DEV_SNAPSHOTS'] == '1') {
         await tester.runAsync(() async {
           final picture =
@@ -339,7 +341,7 @@ fluxdo.on('increase',ctx=>ctx.setData('clicks','点击 '+(++clicks)));'''),
       }
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       addTearDown(tester.view.resetViewInsets);
-      await tester.tap(find.byType(TextField));
+      await tester.tap(findFluxEditableField());
       await tester.pump();
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

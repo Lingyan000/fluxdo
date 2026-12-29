@@ -42,12 +42,18 @@ final aiTranslationTargetLanguageProvider = Provider<String>((ref) {
 String aiTranslationLanguageLabel(String code) =>
     aiTranslationLanguages[code] ?? code;
 
-String translationEngineLabel(TranslationEngine engine) => switch (engine) {
-  TranslationEngine.google => S.current.ai_translationGoogle,
-  TranslationEngine.bing => S.current.ai_translationBing,
-  TranslationEngine.bilibili => S.current.ai_translationBilibili,
-  TranslationEngine.ai => S.current.ai_translationAi,
-};
+String translationEngineLabel(
+  TranslationEngine engine, {
+  AppLocalizations? l10n,
+}) {
+  final labels = l10n ?? S.current;
+  return switch (engine) {
+    TranslationEngine.google => labels.ai_translationGoogle,
+    TranslationEngine.bing => labels.ai_translationBing,
+    TranslationEngine.bilibili => labels.ai_translationBilibili,
+    TranslationEngine.ai => labels.ai_translationAi,
+  };
+}
 
 final translationServiceProvider = Provider<TranslationService>((ref) {
   final service = TranslationService();

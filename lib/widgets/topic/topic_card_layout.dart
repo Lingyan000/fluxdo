@@ -2,7 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/search_result.dart';
@@ -45,7 +46,7 @@ import 'topic_card_appearance.dart';
 /// 相对时间是排版期快照,不随分钟自刷(widget 版每卡挂 Timer 自刷,
 /// 正是要消灭的常驻成本;列表刷新/数据换代即更新)。
 class TopicCardLayout {
-  TopicCardLayout._(this.key);
+  TopicCardLayout._(this.key, this.appearance);
 
   final String key;
 
@@ -80,7 +81,9 @@ class TopicCardLayout {
   /// build 期仍能正确判断是否需要外层圆角裁剪)。
   bool hasBand = false;
   double bandHeight = 0;
-  double cardHeight = 0; // 含底部 8px 卡间距
+  final TopicCardAppearance appearance;
+  double contentHeight = 0;
+  double get cardHeight => contentHeight + appearance.gap;
   Rect avatarRect = Rect.zero;
   Offset titleOffset = Offset.zero;
   Offset excerptOffset = Offset.zero;
@@ -93,8 +96,7 @@ class TopicCardLayout {
   Color? categoryDotColor;
   Rect categoryDotRect = Rect.zero;
 
-  Color bandColor = Colors.transparent;
-  Color cardColor = Colors.transparent;
+  Color bandColor = FluxSwatches.transparent;
   String? avatarUrl;
 
   /// 动画头像原件 URL(gif 全文件),仅动态头像开关开启且用户有动图时
@@ -330,10 +332,8 @@ class TopicCardLayout {
 
   /// 话题卡排版依赖的主题值指纹。
   ///
-  /// 不能用 `identityHashCode(theme)`:`Theme.of(context)` 的本地化缓存
-  /// 容量有限,其他页面创建局部 `ThemeData` 后可能把根主题挤出,导致返回
-  /// 内容相同但身份全新的对象,触发整屏话题卡无故重排。
-  static Object themeSignature(ThemeData theme) => (
+  /// 局部主题和插值帧可能产生内容相同的新实例。只比较影响排版的字段，避免整屏重排。
+  static Object themeSignature(FluxThemeData theme) => (
     theme.brightness,
     theme.colorScheme,
     theme.textTheme.bodyMedium,
@@ -342,6 +342,8 @@ class TopicCardLayout {
         : null,
     theme.textTheme.labelSmall,
     theme.cardTheme.color,
+    theme.colors.page,
+    theme.extension<ThemeStyle>()?.surfaces,
     theme.extension<ThemeStyle>()?.detail,
     theme.appColors.green,
   );
@@ -352,7 +354,7 @@ class TopicCardLayout {
     required String identity,
     required Topic topic,
     required double width, // 卡总宽(含 12px 内边距,不含页边距)
-    required ThemeData theme,
+    required FluxThemeData theme,
     required Category? category,
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
@@ -390,7 +392,10 @@ class TopicCardLayout {
       _cache[identity] = cached;
       return cached;
     }
-    final layout = TopicCardLayout._(identity).._stamp = stamp;
+    final layout = TopicCardLayout._(
+      identity,
+      TopicCardAppearance.of(theme, messageStyle: messageStyle),
+    ).._stamp = stamp;
     layout._resolveTimeStr = () =>
         TimeUtils.formatRelativeTime(topic.lastPostedAt);
 
@@ -462,7 +467,7 @@ class TopicCardLayout {
     required String identity,
     required SearchPost post,
     required double width,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required Category? category,
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
@@ -484,7 +489,8 @@ class TopicCardLayout {
       _cache[identity] = cached;
       return cached;
     }
-    final layout = TopicCardLayout._(identity).._stamp = stamp;
+    final layout = TopicCardLayout._(identity, TopicCardAppearance.of(theme))
+      .._stamp = stamp;
     layout._resolveTimeStr = () => TimeUtils.formatRelativeTime(post.createdAt);
 
     final topic = post.topic;
@@ -552,7 +558,7 @@ class TopicCardLayout {
   // ─────────────────────────────────────────────────────────────
 
   static List<(AppCustomIcon, Color)> _titleIcons(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required bool closed,
     required bool hasAcceptedAnswer,
     bool canHaveAnswer = false,
@@ -623,7 +629,7 @@ class TopicCardLayout {
 
   void _layoutCore({
     required double width,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required bool messageStyle,
     required List<(String, bool)> titleSegments,
     required List<(AppCustomIcon, Color)> titleIconSpecs,
@@ -676,7 +682,6 @@ class TopicCardLayout {
     final contentX = avatarCol ? hPad + colAvatarD + 10 : hPad;
     final contentW = avatarCol ? innerWidth - colAvatarD - 10 : innerWidth;
 
-    cardColor = theme.cardTheme.color ?? scheme.surface;
     // 原地重排(ensureWidth / refreshTime)前集中释放上一轮全部原生段落,
     // 防止旧 ui.Paragraph 滞留 Skia 堆。
     _disposeParagraphs();
@@ -1019,7 +1024,7 @@ class TopicCardLayout {
     }
 
     // ── 纵向装配 ─────────────────────────────────────────────
-    final vPad = topicVerticalPadding(editorial);
+    final vPad = appearance.verticalPadding;
     var y = bandHeight + vPad;
 
     if (messageStyle) {
@@ -1070,7 +1075,7 @@ class TopicCardLayout {
         avatarD,
         avatarD,
       );
-      cardHeight = bandHeight + vPad + rowH + vPad + 8;
+      contentHeight = bandHeight + vPad + rowH + vPad;
       // 私信卡分支不绘制 titleRightChips,若有预构建段落须及时释放
       for (final (_, p) in chipItems) {
         p?.dispose();
@@ -1246,7 +1251,7 @@ class TopicCardLayout {
       final contentBottom = avatarCol && avatarRect.bottom > y
           ? avatarRect.bottom
           : y;
-      cardHeight = contentBottom + vPad + 8;
+      contentHeight = contentBottom + vPad;
     }
 
     avatarUrl = avatarUrlValue;
@@ -1262,7 +1267,7 @@ class TopicCardLayout {
   double _placeUnread(
     ui.Paragraph? badge,
     bool unseen,
-    ColorScheme scheme,
+    FluxPalette scheme,
     double rightX,
     double top, {
     required DetailStyle detail,
@@ -1358,7 +1363,7 @@ class TopicCardLayout {
   }
 
   void _layoutStats(
-    ThemeData theme,
+    FluxThemeData theme,
     double availableWidth,
     bool isFullyRead, {
     required int views,

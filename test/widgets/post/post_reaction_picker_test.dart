@@ -1,7 +1,9 @@
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -75,16 +77,16 @@ class _ActionBarHarness {
         onPick?.call(id);
       },
       onShowReactionUsers: (_) {},
-      onShowMoreMenu: () {},
+      onShowMoreMenu: (_) {},
       onToggleReplies: () {},
     );
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(reduceMotion: reduceMotion),
           child: child!,
         ),
-        home: Scaffold(
+        home: FluxScaffold(
           body: scrollable
               ? SingleChildScrollView(
                   child: Column(
@@ -130,11 +132,11 @@ Future<ReactionPickerController> _openControllerPicker(
   addTearDown(controller.dispose);
   late BuildContext pickerContext;
   await tester.pumpWidget(
-    MaterialApp(
+    AppWindow(
       home: Builder(
         builder: (context) {
           pickerContext = context;
-          return const Scaffold();
+          return const FluxScaffold();
         },
       ),
     ),
@@ -144,7 +146,7 @@ Future<ReactionPickerController> _openControllerPicker(
     buttonRect: buttonRect,
     reactions: _reactionIds,
     currentUserReaction: null,
-    theme: Theme.of(pickerContext),
+    theme: FluxTheme.of(pickerContext),
     mode: ReactionPickerMode.touch,
   );
   await tester.pumpAndSettle();
@@ -159,7 +161,7 @@ void main() {
     // 向图片缓存注入内存图，手势测试不依赖网络、磁盘或原生解码器。
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    canvas.drawCircle(const Offset(14, 14), 12, Paint()..color = Colors.amber);
+    canvas.drawCircle(const Offset(14, 14), 12, Paint()..color = FluxSwatches.amber);
     final picture = recorder.endRecording();
     final image = picture.toImageSync(28, 28);
     picture.dispose();

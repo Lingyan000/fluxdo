@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:chat_bottom_container/listener_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -225,7 +226,8 @@ class _ComposerChromeScopeState extends State<ComposerChromeScope> {
           onPointerCancel: (_) => _down = null,
           onPointerHover: (event) {
             if (event.localPosition.dy <
-                    kToolbarHeight + MediaQuery.paddingOf(context).top ||
+                    FluxPageBar.standardHeight +
+                        MediaQuery.paddingOf(context).top ||
                 event.localPosition.dy > bounds.maxHeight - 72) {
               widget.controller.reveal();
             }
@@ -356,49 +358,41 @@ class ComposerAutoHideAppBar extends StatelessWidget
     implements PreferredSizeWidget {
   const ComposerAutoHideAppBar({super.key, required this.child});
 
-  static SystemUiOverlayStyle overlayStyle(Brightness brightness) =>
-      SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        systemStatusBarContrastEnforced: false,
-        statusBarBrightness: brightness,
-        statusBarIconBrightness: brightness == Brightness.dark
-            ? Brightness.light
-            : Brightness.dark,
-      );
-
   final PreferredSizeWidget child;
   @override
   Size get preferredSize => child.preferredSize;
   @override
-  Widget build(BuildContext context) =>
-      ComposerChromeVisibility(top: true, child: child);
+  Widget build(BuildContext context) {
+    // 编辑器自行避让可收起的顶栏，沿用普通滚动页的材质，正文滚入后才开启模糊。
+    final style = FluxBarTheme.of(context);
+    return ComposerChromeVisibility(
+      top: true,
+      child: FluxBarTheme(
+        data: style.copyWith(
+          backgroundMode: style.backgroundMode ?? FluxBarBackground.blur,
+        ),
+        child: child,
+      ),
+    );
+  }
 }
 
 /// 顶栏收起后保留窄幅渐变，让滚出画面的文字自然消失；内容没滚到顶栏下面时
 /// 遮罩淡出，静止的页面顶部保持干净。
 class ComposerTopFade extends StatelessWidget {
-  const ComposerTopFade({
-    super.key,
-    required this.height,
-    required this.statusBarHeight,
-  });
-  final double height;
-  // 从 Scaffold 外传入；body 内的 MediaQuery 已移除顶部安全区。
+  const ComposerTopFade({super.key, required this.statusBarHeight});
+  // 从 Scaffold 外传入，正文内的安全区已经重新计算。
   final double statusBarHeight;
   @override
   Widget build(BuildContext context) {
     final hidden = ComposerChromeScope.maybeOf(context)?.hidden ?? false;
-    final duration =
-        (MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context))
+    if (!hidden || statusBarHeight <= 0) return const SizedBox.shrink();
+    final duration = isReducedMotionEnabled(context)
         ? Duration.zero
         : const Duration(milliseconds: 180);
-    final scrim = TweenAnimationBuilder<double>(
-      tween: Tween(begin: height, end: hidden ? statusBarHeight + 24 : height),
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      builder: (context, value, _) =>
-          TopFadeScrim(height: value, solidHeight: statusBarHeight),
+    final scrim = TopFadeScrim(
+      height: statusBarHeight + 24,
+      solidHeight: statusBarHeight,
     );
     final scrolledUnder = ComposerChromeScope.scrolledUnderOf(context);
     if (scrolledUnder == null) return scrim;

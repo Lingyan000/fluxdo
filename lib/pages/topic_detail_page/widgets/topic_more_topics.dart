@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -45,9 +46,21 @@ class MoreTopicsSection extends ConsumerStatefulWidget {
   ConsumerState<MoreTopicsSection> createState() => _MoreTopicsSectionState();
 }
 
-class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection> {
-  /// null = 跟随数据自动选(相关话题优先);非 null = 用户手动切过
-  bool? _preferRelated;
+class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection>
+    with SingleTickerProviderStateMixin {
+  FluxTabController? _tabs;
+  bool _preferRelated = true;
+
+  void _onSelection() {
+    final related = _tabs!.index == 0;
+    if (_preferRelated != related) setState(() => _preferRelated = related);
+  }
+
+  @override
+  void dispose() {
+    _tabs?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -66,11 +79,10 @@ class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection> {
         : detail.suggestedTopics;
     if (related.isEmpty && suggested.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final hasTabs = related.isNotEmpty && suggested.isNotEmpty;
-    final showRelated =
-        related.isNotEmpty && (!hasTabs || (_preferRelated ?? true));
+    final showRelated = related.isNotEmpty && (!hasTabs || _preferRelated);
     final topics = showRelated ? related : suggested;
     final relatedLabel = isPrivateMessage
         ? l10n.topicDetail_relatedMessages
@@ -86,20 +98,21 @@ class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child: hasTabs
-              ? Row(
-                  children: [
-                    _MoreTopicsTab(
-                      label: l10n.topicDetail_relatedTopics,
-                      icon: AppIcons.assistant,
-                      selected: showRelated,
-                      onTap: () => setState(() => _preferRelated = true),
+              ? FluxTabBar.segmented(
+                  controller: _tabs ??= FluxTabController(
+                    length: 2,
+                    vsync: this,
+                  )..addListener(_onSelection),
+                  trackPadding: EdgeInsets.zero,
+                  tabs: [
+                    FluxTab(
+                      text: relatedLabel,
+                      icon: AppIcon(
+                        AppIcons.assistant,
+                        fill: showRelated ? 1 : 0,
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    _MoreTopicsTab(
-                      label: l10n.topicDetail_suggestedTopics,
-                      selected: !showRelated,
-                      onTap: () => setState(() => _preferRelated = false),
-                    ),
+                    FluxTab(text: l10n.topicDetail_suggestedTopics),
                   ],
                 )
               : Row(
@@ -170,60 +183,6 @@ class _MoreTopicsSectionState extends ConsumerState<MoreTopicsSection> {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// 分页签 pill
-class _MoreTopicsTab extends StatelessWidget {
-  const _MoreTopicsTab({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.icon,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final AppCustomIcon? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fg = selected
-        ? theme.colorScheme.onSecondaryContainer
-        : theme.colorScheme.onSurfaceVariant;
-    return Material(
-      color: selected
-          ? theme.colorScheme.secondaryContainer
-          : Colors.transparent,
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(16)),
-      child: InkWell(
-        onTap: selected ? null : onTap,
-        customBorder: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(16),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                AppIcon(icon!, size: 14, fill: selected ? 1 : 0, color: fg),
-                const SizedBox(width: 4),
-              ],
-              Text(
-                label,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: fg,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -300,7 +259,7 @@ class _MoreTopicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final density = resolveMoreTopicTileDensity(
       topic,
       category: category,
@@ -340,7 +299,7 @@ class _MoreTopicTile extends StatelessWidget {
       ],
     );
 
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
@@ -373,7 +332,7 @@ class _MoreTopicTile extends StatelessWidget {
     MoreTopicTileDensity density,
     Color metaColor,
   ) {
-    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+    final style = FluxTheme.of(context).textTheme.labelSmall?.copyWith(
       color: metaColor,
     );
     final stats = Text.rich(
@@ -453,14 +412,14 @@ class _BrowseMoreLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(6),
           ),
           child: Padding(

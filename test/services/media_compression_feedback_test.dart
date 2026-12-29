@@ -2,13 +2,18 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/media_transcoder/media_compressor.dart';
 import 'package:fluxdo/services/media_transcoder/media_transcoder.dart';
 import 'package:fluxdo/widgets/markdown_editor/media_upload_helper.dart';
 import 'package:fluxdo/widgets/markdown_editor/voice_recorder_sheet.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:record/record.dart';
+
 import '../helpers/app_icon_finder.dart';
 
 class _FakeAudioRecorder implements AudioRecorder {
@@ -65,9 +70,8 @@ class _FakeAudioRecorder implements AudioRecorder {
   @override
   Stream<Amplitude> onAmplitudeChanged(Duration interval) {
     amplitudeStreamCalls++;
-    return StreamController<Amplitude>(
-      onCancel: () => Future<void>.value(),
-    ).stream;
+    return StreamController<Amplitude>(onCancel: () => Future<void>.value())
+        .stream;
   }
 
   @override
@@ -78,6 +82,52 @@ class _FakeAudioRecorder implements AudioRecorder {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PreviewPlayer extends Fake implements AudioPlayer {
+  final _states = StreamController<PlayerState>.broadcast();
+  String? loaded;
+  bool disposed = false;
+
+  @override
+  bool playing = false;
+  @override
+  ProcessingState processingState = ProcessingState.ready;
+
+  @override
+  PlayerState get playerState => PlayerState(playing, processingState);
+
+  @override
+  Stream<PlayerState> get playerStateStream => _states.stream;
+
+  @override
+  Future<Duration?> setFilePath(
+    String filePath, {
+    Duration? initialPosition,
+    bool preload = true,
+    dynamic tag,
+  }) async {
+    loaded = filePath;
+    return const Duration(seconds: 1);
+  }
+
+  @override
+  Future<void> play() async {
+    playing = true;
+    _states.add(playerState);
+  }
+
+  @override
+  Future<void> pause() async {
+    playing = false;
+    _states.add(playerState);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    await _states.close();
+  }
 }
 
 class FakeTranscoder extends MediaTranscoder {
@@ -299,7 +349,7 @@ void main() {
 
     late BuildContext capturedContext;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Builder(
           builder: (context) {
             capturedContext = context;
@@ -348,16 +398,17 @@ void main() {
         name: 'origin.mp4',
         isAudio: false,
         loadMaxBytes: () async => 20000,
-        compressMedia: (
-          context, {
-          required path,
-          required isAudio,
-          required maxBytes,
-          voice = false,
-        }) {
-          if (!compressEntered.isCompleted) compressEntered.complete();
-          return compressCompleter.future;
-        },
+        compressMedia:
+            (
+              context, {
+              required path,
+              required isAudio,
+              required maxBytes,
+              voice = false,
+            }) {
+              if (!compressEntered.isCompleted) compressEntered.complete();
+              return compressCompleter.future;
+            },
       );
       await compressEntered.future;
     });
@@ -375,163 +426,219 @@ void main() {
     expect(original.existsSync(), isTrue);
   });
 
-  testWidgets('voice_recorder_sheet 在 _start() 挂起期关闭面板后放行，不残留 Timer/订阅/录音与临时文件', (
-    tester,
-  ) async {
-    Future<void> pumpUntil(bool Function() condition) async {
-      for (var i = 0; i < 100 && !condition(); i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump();
+  testWidgets(
+    'voice_recorder_sheet 在 _start() 挂起期关闭面板后放行，不残留 Timer/订阅/录音与临时文件',
+    (tester) async {
+      Future<void> pumpUntil(bool Function() condition) async {
+        for (var i = 0; i < 100 && !condition(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
       }
-    }
 
-    // 场景 A：权限检查挂起期间关闭面板，放行后不启动录音、不残留订阅/Timer 且释放 recorder
-    final permissionCompleter = Completer<bool>();
-    final permRecorder = _FakeAudioRecorder(
-      permissionCompleter: permissionCompleter,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: buildVoiceRecorderSheetForTest(
-            recorderFactory: () => permRecorder,
-            tempDirProvider: () async => dir,
+      // 场景 A：权限检查挂起期间关闭面板，放行后不启动录音、不残留订阅/Timer 且释放 recorder
+      final permissionCompleter = Completer<bool>();
+      final permRecorder = _FakeAudioRecorder(
+        permissionCompleter: permissionCompleter,
+      );
+      await tester.pumpWidget(
+        AppWindow(
+          builder: (context, child) => TranslationProvider(child: child!),
+          home: FluxScaffold(
+            body: buildVoiceRecorderSheetForTest(
+              recorderFactory: () => permRecorder,
+              tempDirProvider: () async => dir,
+            ),
           ),
         ),
-      ),
-    );
-    await tester.tap(findAppIcon(AppIcons.microphone));
-    await tester.pump();
-    expect(permRecorder.permissionEntered.isCompleted, isTrue);
+      );
+      await tester.tap(findAppIcon(AppIcons.microphone));
+      await tester.pump();
+      expect(permRecorder.permissionEntered.isCompleted, isTrue);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    permissionCompleter.complete(true);
-    await tester.pump();
-    await pumpUntil(() => permRecorder.disposedSignal.isCompleted);
-    expect(permRecorder.disposedSignal.isCompleted, isTrue);
-    expect(permRecorder.startedPath, isNull);
-    expect(permRecorder.amplitudeStreamCalls, 0);
-    expect(permRecorder.disposeCalls, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      permissionCompleter.complete(true);
+      await tester.pump();
+      await pumpUntil(() => permRecorder.disposedSignal.isCompleted);
+      expect(permRecorder.disposedSignal.isCompleted, isTrue);
+      expect(permRecorder.startedPath, isNull);
+      expect(permRecorder.amplitudeStreamCalls, 0);
+      expect(permRecorder.disposeCalls, 1);
 
-    // 场景 B：recorder.start() 挂起期间关闭面板，放行后立刻 stop + 删除临时文件 + dispose
-    final startCompleter = Completer<void>();
-    final recorder = _FakeAudioRecorder(startCompleter: startCompleter);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: buildVoiceRecorderSheetForTest(
-            recorderFactory: () => recorder,
-            tempDirProvider: () async => dir,
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(findAppIcon(AppIcons.microphone));
-    await tester.pump();
-    expect(recorder.startEntered.isCompleted, isTrue);
-    expect(recorder.startedPath, isNotNull);
-    expect(File(recorder.startedPath!).existsSync(), isTrue);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-
-    startCompleter.complete();
-    await tester.pump();
-    await pumpUntil(() => recorder.disposedSignal.isCompleted);
-    await tester.pump(const Duration(seconds: 2));
-
-    expect(recorder.disposedSignal.isCompleted, isTrue);
-    expect(recorder.amplitudeStreamCalls, 0);
-    expect(recorder.stopCalls, 1);
-    expect(recorder.disposeCalls, 1);
-    expect(File(recorder.startedPath!).existsSync(), isFalse);
-  });
-
-  testWidgets('真实 showModalBottomSheet 挂起 start() 点取消与路由 pop：反向退场动画中途放行不建订阅、停录并删文件', (
-    tester,
-  ) async {
-    Future<void> pumpUntil(bool Function() condition) async {
-      for (var i = 0; i < 100 && !condition(); i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump();
-      }
-    }
-
-    Future<void> runExitAnimationCase({required bool useNavigatorPop}) async {
-      final caseDir = dir.createTempSync('exit-case-');
+      // 场景 B：recorder.start() 挂起期间关闭面板，放行后立刻 stop + 删除临时文件 + dispose
       final startCompleter = Completer<void>();
       final recorder = _FakeAudioRecorder(startCompleter: startCompleter);
-      late Future<String?> sheetFuture;
-      late BuildContext hostContext;
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                hostContext = context;
-                return TextButton(
-                  onPressed: () {
-                    sheetFuture = showModalBottomSheet<String>(
-                      context: context,
-                      builder: (_) => buildVoiceRecorderSheetForTest(
-                        recorderFactory: () => recorder,
-                        tempDirProvider: () async => caseDir,
-                      ),
-                    );
-                  },
-                  child: const Text('OPEN_SHEET'),
-                );
-              },
+        AppWindow(
+          builder: (context, child) => TranslationProvider(child: child!),
+          home: FluxScaffold(
+            body: buildVoiceRecorderSheetForTest(
+              recorderFactory: () => recorder,
+              tempDirProvider: () async => dir,
             ),
           ),
         ),
       );
 
-      await tester.tap(find.text('OPEN_SHEET'));
-      await tester.pumpAndSettle();
-
-      // 启动录音并挂起在 recorder.start()
       await tester.tap(findAppIcon(AppIcons.microphone));
       await tester.pump();
       expect(recorder.startEntered.isCompleted, isTrue);
       expect(recorder.startedPath, isNotNull);
       expect(File(recorder.startedPath!).existsSync(), isTrue);
 
-      // 触发取消或路由 pop，进入反向退场动画（尚未 dispose）
-      if (useNavigatorPop) {
-        Navigator.of(hostContext).pop();
-      } else {
-        await tester.tap(find.text('取消'));
-      }
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
 
-      // 在反向退场动画中途放行 recorder.start()
       startCompleter.complete();
-      await tester.pumpAndSettle();
-      await pumpUntil(
-        () =>
-            recorder.disposedSignal.isCompleted &&
-            !File(recorder.startedPath!).existsSync(),
-      );
+      await tester.pump();
+      await pumpUntil(() => recorder.disposedSignal.isCompleted);
+      await tester.pump(const Duration(seconds: 2));
 
-      expect(await sheetFuture, isNull);
+      expect(recorder.disposedSignal.isCompleted, isTrue);
       expect(recorder.amplitudeStreamCalls, 0);
       expect(recorder.stopCalls, 1);
       expect(recorder.disposeCalls, 1);
       expect(File(recorder.startedPath!).existsSync(), isFalse);
+    },
+  );
+
+  testWidgets(
+    '真实 showInteractionBottomSheet 挂起 start() 点取消与路由 pop：反向退场动画中途放行不建订阅、停录并删文件',
+    (tester) async {
+      Future<void> pumpUntil(bool Function() condition) async {
+        for (var i = 0; i < 100 && !condition(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
+      }
+
+      Future<void> runExitAnimationCase({required bool useNavigatorPop}) async {
+        final caseDir = dir.createTempSync('exit-case-');
+        final startCompleter = Completer<void>();
+        final recorder = _FakeAudioRecorder(startCompleter: startCompleter);
+        late Future<String?> sheetFuture;
+        late BuildContext hostContext;
+
+        await tester.pumpWidget(
+          AppWindow(
+            builder: (context, child) => TranslationProvider(child: child!),
+            home: FluxScaffold(
+              body: Builder(
+                builder: (context) {
+                  hostContext = context;
+                  return FluxButton(
+                    variant: FluxButtonVariant.plain,
+                    onPressed: () {
+                      sheetFuture = showInteractionBottomSheet<String>(
+                        context: context,
+                        builder: (_) => buildVoiceRecorderSheetForTest(
+                          recorderFactory: () => recorder,
+                          tempDirProvider: () async => caseDir,
+                        ),
+                      );
+                    },
+                    child: const Text('OPEN_SHEET'),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('OPEN_SHEET'));
+        await tester.pumpAndSettle();
+
+        // 启动录音并挂起在 recorder.start()
+        await tester.tap(findAppIcon(AppIcons.microphone));
+        await tester.pump();
+        expect(recorder.startEntered.isCompleted, isTrue);
+        expect(recorder.startedPath, isNotNull);
+        expect(File(recorder.startedPath!).existsSync(), isTrue);
+
+        // 触发取消或路由 pop，进入反向退场动画（尚未 dispose）
+        if (useNavigatorPop) {
+          Navigator.of(hostContext).pop();
+        } else {
+          await tester.tap(
+            find.descendant(
+              of: find.byType(FluxSheetHeader),
+              matching: find.byType(FluxIconButton),
+            ),
+          );
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        // 在反向退场动画中途放行 recorder.start()
+        startCompleter.complete();
+        await tester.pumpAndSettle();
+        await pumpUntil(
+          () =>
+              recorder.disposedSignal.isCompleted &&
+              !File(recorder.startedPath!).existsSync(),
+        );
+
+        expect(await sheetFuture, isNull);
+        expect(recorder.amplitudeStreamCalls, 0);
+        expect(recorder.stopCalls, 1);
+        expect(recorder.disposeCalls, 1);
+        expect(File(recorder.startedPath!).existsSync(), isFalse);
+      }
+
+      await runExitAnimationCase(useNavigatorPop: false);
+      await runExitAnimationCase(useNavigatorPop: true);
+    },
+  );
+
+  testWidgets('首次试听立即显示暂停，重录后打开新录音', (tester) async {
+    final recorder = _FakeAudioRecorder();
+    final players = <_PreviewPlayer>[];
+    final dirs = [dir.createTempSync('a-'), dir.createTempSync('b-')];
+    await tester.pumpWidget(
+      AppWindow(
+        builder: (context, child) => TranslationProvider(child: child!),
+        home: FluxScaffold(
+          body: buildVoiceRecorderSheetForTest(
+            recorderFactory: () => recorder,
+            playerFactory: () {
+              final player = _PreviewPlayer();
+              players.add(player);
+              return player;
+            },
+            tempDirProvider: () async => dirs[players.length],
+          ),
+        ),
+      ),
+    );
+    Future<void> recordAndPlay() async {
+      await tester.tap(findAppIcon(AppIcons.microphone));
+      await tester.pump();
+      await tester.tap(findAppIcon(AppIcons.stop));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('试听'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂停试听'), findsOneWidget);
+      expect(players.last.loaded, recorder.startedPath);
     }
 
-    await runExitAnimationCase(useNavigatorPop: false);
-    await runExitAnimationCase(useNavigatorPop: true);
+    await recordAndPlay();
+    await tester.tap(find.text('暂停试听'));
+    await tester.pumpAndSettle();
+    expect(find.text('试听'), findsOneWidget);
+    await tester.tap(find.text('重录'));
+    await tester.pumpAndSettle();
+    expect(players.single.disposed, isTrue);
+    await recordAndPlay();
+    expect(players.length, 2);
+    expect(players.first.loaded, isNot(players.last.loaded));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(players.last.disposed, isTrue);
   });
 
   testWidgets('voice_recorder_sheet 保留录音文件所有权：未发送 dispose 删除文件，点击发送交付后保留文件', (
@@ -550,8 +657,9 @@ void main() {
     final undeliveredDir = dir.createTempSync('undelivered-');
     final undeliveredRecorder = _FakeAudioRecorder();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        builder: (context, child) => TranslationProvider(child: child!),
+        home: FluxScaffold(
           body: buildVoiceRecorderSheetForTest(
             recorderFactory: () => undeliveredRecorder,
             tempDirProvider: () async => undeliveredDir,
@@ -583,12 +691,14 @@ void main() {
     final deliveredRecorder = _FakeAudioRecorder();
     late Future<String?> sheetFuture;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        builder: (context, child) => TranslationProvider(child: child!),
+        home: FluxScaffold(
           body: Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () {
-                sheetFuture = showModalBottomSheet<String>(
+                sheetFuture = showInteractionBottomSheet<String>(
                   context: context,
                   builder: (_) => buildVoiceRecorderSheetForTest(
                     recorderFactory: () => deliveredRecorder,
@@ -620,9 +730,7 @@ void main() {
     expect(File(deliveredPath).existsSync(), isTrue);
   });
 
-  testWidgets('recorder.start() 先建档再抛错时清理磁盘残件，面板保持活跃且可重试录音成功', (
-    tester,
-  ) async {
+  testWidgets('recorder.start() 先建档再抛错时清理磁盘残件，面板保持活跃且可重试录音成功', (tester) async {
     Future<void> pumpUntil(bool Function() condition) async {
       for (var i = 0; i < 100 && !condition(); i++) {
         await tester.runAsync(
@@ -639,8 +747,9 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        builder: (context, child) => TranslationProvider(child: child!),
+        home: FluxScaffold(
           body: buildVoiceRecorderSheetForTest(
             recorderFactory: () => retryRecorder,
             tempDirProvider: () async =>

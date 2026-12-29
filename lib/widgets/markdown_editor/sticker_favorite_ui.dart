@@ -1,5 +1,6 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -52,7 +53,7 @@ class _CategoryPickerBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final categories = ref.watch(stickerFavoritesProvider);
     final notifier = ref.read(stickerFavoritesProvider.notifier);
     final current = notifier.categoryOf(item.url);
@@ -76,7 +77,7 @@ class _CategoryPickerBody extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final category in options)
-          ListTile(
+          FluxListRow(
             leading: AppIcon(
               category.isDefault ? AppIcons.star : AppIcons.folder,
               fill: category.id == current ? 1 : 0,
@@ -92,7 +93,7 @@ class _CategoryPickerBody extends ConsumerWidget {
             onTap: () =>
                 saveTo(category.id, stickerFavoriteCategoryLabel(category)),
           ),
-        ListTile(
+        FluxListRow(
           leading: AppIcon(AppIcons.add),
           title: Text(S.current.sticker_newCategory),
           onTap: () async {
@@ -152,24 +153,26 @@ class _CategoryNameDialogState extends State<_CategoryNameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FluxAlertDialog(
+      scrollable: true,
       title: Text(widget.title),
-      content: TextField(
+      content: FluxTextField(
         controller: _controller,
         autofocus: true,
         maxLength: 30,
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(hintText: S.current.sticker_categoryName),
+        decoration: FluxInputDecoration(hintText: S.current.sticker_categoryName),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: Text(S.current.common_cancel),
         ),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _controller,
-          builder: (context, value, _) => FilledButton(
+          builder: (context, value, _) => FluxButton(
             onPressed: value.text.trim().isEmpty ? null : _submit,
             child: Text(S.current.common_confirm),
           ),

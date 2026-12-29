@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -50,13 +51,13 @@ class AiShareImageWidget extends StatelessWidget {
     final bgColor = shareTheme.bgColor;
     final cardColor = shareTheme.cardColor;
 
-    final textColor = isDark ? Colors.white : Colors.black;
+    final textColor = isDark ? FluxSwatches.white : FluxSwatches.black;
     final secondaryTextColor = isDark
-        ? Colors.white.withValues(alpha: 0.6)
-        : Colors.black.withValues(alpha: 0.6);
+        ? FluxSwatches.white.withValues(alpha: 0.6)
+        : FluxSwatches.black.withValues(alpha: 0.6);
     final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.1)
-        : Colors.black.withValues(alpha: 0.1);
+        ? FluxSwatches.white.withValues(alpha: 0.1)
+        : FluxSwatches.black.withValues(alpha: 0.1);
 
     return RepaintBoundary(
       key: repaintBoundaryKey,

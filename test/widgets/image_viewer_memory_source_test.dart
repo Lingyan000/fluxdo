@@ -4,12 +4,15 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
@@ -24,8 +27,7 @@ import 'package:fluxdo/utils/share_utils.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:fluxdo/widgets/common/image_live_overlay.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
-import 'package:pro_image_editor/pro_image_editor.dart';
+import 'package:fluxdo/widgets/markdown_editor/app_image_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/preview_fonts.dart';
@@ -126,10 +128,10 @@ void main() {
           ocrModelStoreProvider.overrideWithValue(_UnavailableOcrModels()),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             navigatorObservers: [appRouteObserver, contentPageRouteObserver],
-            theme: ThemeData(
+            theme: FluxThemeData.standard(
               brightness: dark ? Brightness.dark : Brightness.light,
               fontFamily: 'MiSans',
             ),
@@ -141,8 +143,9 @@ void main() {
               ),
             ),
             home: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
+              builder: (context) => FluxScaffold(
+                body: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   child: const Text('查看图片'),
                   onPressed: () =>
                       open?.call(context) ??
@@ -510,12 +513,12 @@ void main() {
     await tester.tap(findAppIcon(AppIcons.moreVert));
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.current.imageUpload_editImage));
-    for (var i = 0; i < 100 && find.byType(ProImageEditor).evaluate().isEmpty; i++) {
+    for (var i = 0; i < 100 && find.byType(AppImageEditor).evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump(const Duration(milliseconds: 50));
     }
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(ProImageEditor), findsOneWidget);
+    expect(find.byType(AppImageEditor), findsOneWidget);
     expect(loads, 1);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
@@ -531,7 +534,7 @@ void main() {
     );
     expect(find.text(S.current.common_retry), findsOneWidget);
     expect(
-      tester.widget<IconButton>(findAppIconButton(AppIcons.download)).onPressed,
+      tester.widget<FluxIconButton>(findAppIconButton(AppIcons.download)).onPressed,
       isNull,
     );
     for (final icon in [
@@ -541,7 +544,7 @@ void main() {
       AppIcons.translate,
     ]) {
       expect(
-        tester.widget<IconButton>(findAppIconButton(icon)).onPressed,
+        tester.widget<FluxIconButton>(findAppIconButton(icon)).onPressed,
         isNull,
       );
     }

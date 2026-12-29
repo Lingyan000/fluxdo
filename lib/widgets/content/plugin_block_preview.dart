@@ -1,8 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show PluginBlockKind, PluginBlockNode;
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
@@ -28,7 +29,7 @@ class PluginBlockPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final attrs = node.attributes;
     final details = <String>[];
     final group = node.kind == PluginBlockKind.timezones
@@ -66,7 +67,7 @@ class PluginBlockPreview extends StatelessWidget {
             '${s.editor_policyVersion} $version',
         ]);
     }
-    return Material(
+    return FluxSurface(
       color: theme.colorScheme.surfaceContainerLow,
       borderRadius: context.shapes.borderRadius(12),
       child: Padding(

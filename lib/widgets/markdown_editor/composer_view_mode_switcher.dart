@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import 'composer_page_chrome.dart';
@@ -28,11 +28,11 @@ extension ComposerViewModeX on ComposerViewMode {
   };
 }
 
-ButtonStyle get _toolbarButtonStyle => IconButton.styleFrom(
+FluxButtonStyle get _toolbarButtonStyle => FluxButtonStyle.fixed(
   minimumSize: const Size(36, 32),
   maximumSize: const Size(36, 36),
   padding: EdgeInsets.zero,
-  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  target: FluxDensity.compact,
 );
 
 /// 固定图标入口，图标和提示说明可切换至的编辑模式。
@@ -45,8 +45,8 @@ class ComposerModeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final target = ComposerViewMode.switchTarget(rich: rich);
-    return IconButton(
-      tooltip: '${S.current.composerView_switch}: ${target.label}',
+    return FluxIconButton(
+      label: '${S.current.composerView_switch}: ${target.label}',
       onPressed: onPressed,
       style: _toolbarButtonStyle,
       icon: BlurReplaceSwitcher(
@@ -78,10 +78,10 @@ class ComposerPreviewButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = previewing ? Theme.of(context).colorScheme.primary : null;
+    final color = previewing ? FluxTheme.of(context).colorScheme.primary : null;
     if (inToolbar) {
-      return IconButton(
-        tooltip: labelFor(previewing),
+      return FluxIconButton(
+        label: labelFor(previewing),
         onPressed: onPressed,
         color: color,
         style: _toolbarButtonStyle,

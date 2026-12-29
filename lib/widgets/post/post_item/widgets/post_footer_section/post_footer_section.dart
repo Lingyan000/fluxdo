@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
@@ -12,6 +12,7 @@ import '../../../../../models/topic.dart';
 import '../../../../../modules/ldc_reward/ldc_reward.dart';
 import '../../../../../providers/discourse_providers.dart';
 import '../../../../../providers/preferences_provider.dart';
+import '../../../../../utils/adaptive_menu.dart';
 import '../../../../../utils/blocked_user_filter.dart';
 import '../../../../../utils/reaction_toggle.dart';
 import '../../../../../utils/share_utils.dart';
@@ -358,7 +359,6 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
     // 帖内构成归因:与 pHdr 配对,点名单帖固定成本的大头(操作栏/boost
     // 列表在 footer;监控关闭零开销)
     FrameJankMonitor.noteBuild('pFtr#${widget.post.postNumber}');
-    final theme = Theme.of(context);
     final currentUser = ref.read(currentUserProvider).value;
     final isOwnPost =
         currentUser != null && currentUser.username == widget.post.username;
@@ -411,7 +411,7 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
             onShowReactionUsers: (reactionId) =>
                 _showReactionUsers(context, reactionId: reactionId),
             onReply: widget.onReply == null ? null : () => widget.onReply!(),
-            onShowMoreMenu: () => _showMoreMenu(context, theme),
+            onShowMoreMenu: _showMoreMenu,
             onToggleReplies: _toggleReplies,
             onAddBoost: _openBoostInput,
             canBoost: _canBoost,

@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -20,7 +21,7 @@ Future<bool?> showIosCertInstallDialog(BuildContext context) {
   return showAppBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (_) => const _IosCertInstallSheet(),
   );
 }
@@ -92,10 +93,10 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
         children: [
@@ -141,7 +142,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
     );
   }
 
-  Widget _buildStepIndicator(ThemeData theme, AppLocalizations l10n) {
+  Widget _buildStepIndicator(FluxThemeData theme, AppLocalizations l10n) {
     final steps = [
       l10n.dohSettings_certStepDownload,
       l10n.dohSettings_certStepInstall,
@@ -222,7 +223,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
     );
   }
 
-  Widget _buildStepContent(ThemeData theme, AppLocalizations l10n) {
+  Widget _buildStepContent(FluxThemeData theme, AppLocalizations l10n) {
     switch (_currentStep) {
       case 0:
         return _buildStep0(theme, l10n);
@@ -236,7 +237,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
   }
 
   /// 步骤 1：下载描述文件
-  Widget _buildStep0(ThemeData theme, AppLocalizations l10n) {
+  Widget _buildStep0(FluxThemeData theme, AppLocalizations l10n) {
     return Column(
       key: const ValueKey(0),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -249,12 +250,12 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
-          child: FilledButton.icon(
+          child: FluxButton(
             onPressed: _installing || _regenerating ? null : _downloadProfile,
             icon: _installing
                 ? const _MiniSpinner()
                 : AppIcon(AppIcons.download, size: 18),
-            label: Text(
+            child: Text(
               _installing
                   ? l10n.dohSettings_certPreparing
                   : l10n.dohSettings_certDownloadProfile,
@@ -263,14 +264,15 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
         ),
         const SizedBox(height: 8),
         Center(
-          child: TextButton.icon(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _installing || _regenerating
                 ? null
                 : _regenerateAndDownload,
             icon: _regenerating
                 ? const _MiniSpinner()
                 : AppIcon(AppIcons.reload, size: 16),
-            label: Text(
+            child: Text(
               l10n.dohSettings_certRegenerate,
               style: TextStyle(
                 fontSize: 12,
@@ -284,7 +286,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
   }
 
   /// 步骤 2：安装描述文件
-  Widget _buildStep1(ThemeData theme, AppLocalizations l10n) {
+  Widget _buildStep1(FluxThemeData theme, AppLocalizations l10n) {
     return Column(
       key: const ValueKey(1),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -297,16 +299,17 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
-          child: FilledButton.icon(
+          child: FluxButton(
             onPressed: _openSettings,
             icon: AppIcon(AppIcons.settings, size: 18),
-            label: Text(l10n.dohSettings_certOpenSettings),
+            child: Text(l10n.dohSettings_certOpenSettings),
           ),
         ),
         const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
-          child: OutlinedButton(
+          child: FluxButton(
+            variant: FluxButtonVariant.outlined,
             onPressed: () => setState(() => _currentStep = 2),
             child: Text(l10n.dohSettings_certInstalledNext),
           ),
@@ -316,7 +319,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
   }
 
   /// 步骤 3：信任证书
-  Widget _buildStep2(ThemeData theme, AppLocalizations l10n) {
+  Widget _buildStep2(FluxThemeData theme, AppLocalizations l10n) {
     return Column(
       key: const ValueKey(2),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -329,16 +332,17 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
-          child: FilledButton.icon(
+          child: FluxButton(
             onPressed: _openSettings,
             icon: AppIcon(AppIcons.settings, size: 18),
-            label: Text(l10n.dohSettings_certOpenSettings),
+            child: Text(l10n.dohSettings_certOpenSettings),
           ),
         ),
         const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
-          child: FilledButton.tonal(
+          child: FluxButton(
+            variant: FluxButtonVariant.tonal,
             onPressed: _finish,
             child: Text(l10n.dohSettings_certAllDone),
           ),
@@ -348,7 +352,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
   }
 
   Widget _infoCard(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required AppIconSpec icon,
     required String text,
   }) {
@@ -387,7 +391,7 @@ class _MiniSpinner extends StatelessWidget {
     return const SizedBox(
       width: 16,
       height: 16,
-      child: CircularProgressIndicator(strokeWidth: 2),
+      child: FluxCircularProgress(size: 36, strokeWidth: 2),
     );
   }
 }

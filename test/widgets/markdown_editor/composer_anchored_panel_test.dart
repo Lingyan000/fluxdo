@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_anchored_panel.dart';
@@ -18,7 +21,7 @@ void main() {
     const panelKey = ValueKey('panel-content');
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: StatefulBuilder(
           builder: (context, setState) {
             update = setState;
@@ -105,8 +108,8 @@ void main() {
               height: 40,
               child: Builder(
                 key: anchorKey,
-                builder: (buttonContext) => IconButton(
-                  icon: const Icon(Icons.add),
+                builder: (buttonContext) => FluxIconButton(
+                  icon: const Icon(Symbols.add),
                   onPressed: () async {
                     final box = buttonContext.findRenderObject() as RenderBox;
                     chosen = await showComposerAnchoredPanel<int>(
@@ -117,7 +120,8 @@ void main() {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (var i = 0; i < 12; i++)
-                            TextButton(
+                            FluxButton(
+                              variant: FluxButtonVariant.plain,
                               onPressed: () => Navigator.of(menu).pop(i),
                               child: Text('Action $i'),
                             ),
@@ -132,7 +136,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(
-        MaterialApp(
+        AppWindow(
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
               disableAnimations: scenario == 'large-text',
@@ -141,7 +145,7 @@ void main() {
             ),
             child: child!,
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             resizeToAvoidBottomInset: false,
             body: scenario == 'nested'
                 ? Center(
@@ -151,7 +155,7 @@ void main() {
                       height: 300,
                       child: Navigator(
                         onGenerateRoute: (_) =>
-                            MaterialPageRoute<void>(builder: (_) => content()),
+                            InteractionPageRoute<void>(builder: (_) => content()),
                       ),
                     ),
                   )

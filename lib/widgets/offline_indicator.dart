@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,7 +19,7 @@ class OfflineIndicator extends ConsumerWidget {
     // 初始状态（无数据）视为已连接
     final isConnected = connAsync.value ?? true;
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     return AnimatedSize(
@@ -47,12 +48,12 @@ class OfflineIndicator extends ConsumerWidget {
                   SizedBox(
                     width: 28,
                     height: 28,
-                    child: IconButton(
+                    child: FluxIconButton(
                       onPressed: () => ConnectivityService().check(),
                       padding: EdgeInsets.zero,
                       iconSize: 16,
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      style: FluxButtonStyle.fixed(
+                        target: FluxDensity.compact,
                       ),
                       icon: AppIcon(
                         AppIcons.reload,

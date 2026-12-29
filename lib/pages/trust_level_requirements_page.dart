@@ -1,13 +1,15 @@
+import 'dart:math' as math;
+
 import '../theme/app_colors.dart';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../models/user.dart';
 import '../providers/core_providers.dart';
@@ -459,11 +461,10 @@ class _TrustLevelRequirementsPageState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     if (_isLoading && _useBrowser) {
       final requestId = _requestId;
-      return Scaffold(
-        appBar: AppBar(title: Text(context.l10n.trustLevel_appBarTitle)),
+      return FluxScaffold(
+        appBar: FluxPageBar(title: Text(context.l10n.trustLevel_appBarTitle)),
         body: SafeArea(
           child: BrowserDocumentLoader(
             key: ValueKey(requestId),
@@ -482,168 +483,196 @@ class _TrustLevelRequirementsPageState
       );
     }
 
-    return Scaffold(
+    return FluxScaffold(
       body: _isLoading
           ? const TrustLevelSkeleton()
           : _error != null
-          ? _buildError(theme)
+          ? ErrorView(
+              error: _error!,
+              stackTrace: _errorStack,
+              onRetry: _fetchData,
+            )
           : _data == null
-          ? _buildEmpty(theme)
-          : _data!.isEmptyState
-          ? _buildTrustLevelEmptyState(theme)
-          : M3eRefreshIndicator(
+          ? Center(child: Text(context.l10n.common_noData))
+          : FluxRefreshIndicator(
               onRefresh: _fetchData,
-              child: CustomScrollView(
-                slivers: [
-                  _buildAppBar(theme),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const SizedBox(height: 24),
-                          _buildCard(
-                            theme,
-                            title: context.l10n.trustLevel_activity,
-                            child: _buildRings(theme),
-                          ),
-                          const SizedBox(height: 16),
-                          _buildCard(
-                            theme,
-                            title: context.l10n.trustLevel_interaction,
-                            child: _buildBars(theme),
-                          ),
-                          const SizedBox(height: 16),
-                          _buildCard(
-                            theme,
-                            title: context.l10n.trustLevel_compliance,
-                            child: _buildCompliance(theme),
-                          ),
-                          const SizedBox(height: 24),
-                          _buildFooter(theme),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              child: TrustLevelProgressView(data: _data!),
             ),
     );
   }
+}
 
-  Widget _buildAppBar(ThemeData theme) {
-    final colorScheme = theme.colorScheme;
+/// 已加载的信任要求，展示区根据窗格宽度独立排版。
+class TrustLevelProgressView extends StatelessWidget {
+  const TrustLevelProgressView({super.key, required this.data});
 
-    // Badge colors logic
-    Color badgeBg;
-    Color badgeText;
-    switch (_data!.badgeType) {
-      case TlBadgeType.success:
-        badgeBg = context.appColors.green.withValues(alpha: 0.1);
-        badgeText = context.appColors.green;
-        break;
-      case TlBadgeType.danger:
-        badgeBg = context.appColors.red.withValues(alpha: 0.1);
-        badgeText = context.appColors.red;
-        break;
-      default:
-        badgeBg = context.appColors.orange.withValues(alpha: 0.1);
-        badgeText = context.appColors.orange;
-        break;
-    }
+  final TrustLevelData data;
 
-    return SliverAppBar.large(
-      title: Text(context.l10n.trustLevel_appBarTitle),
-      centerTitle: false,
-      expandedHeight: 200,
-      flexibleSpace: FlexibleSpaceBar(
-        background: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                colorScheme.surface,
-                colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+  @override
+  Widget build(BuildContext context) {
+    if (data.isEmptyState) return _buildTrustLevelEmptyState(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => CustomScrollView(
+        slivers: [
+          _buildAppBar(context, constraints.maxWidth),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 24),
+                  _buildCard(
+                    context,
+                    title: context.l10n.trustLevel_activity,
+                    child: _buildRings(context),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildCard(
+                    context,
+                    title: context.l10n.trustLevel_interaction,
+                    child: _buildBars(context),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildCard(
+                    context,
+                    title: context.l10n.trustLevel_compliance,
+                    child: _buildCompliance(context),
+                  ),
+                  const SizedBox(height: 24),
+                  _buildFooter(context),
+                ],
+              ),
             ),
           ),
-          child: Stack(
-            children: [
-              Positioned(
-                right: -20,
-                top: -20,
-                child: AppIcon(
-                  AppIcons.verifiedUser,
-                  size: 200,
-                  color: context.emphasis.accent.withValues(alpha: 0.05),
-                ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppBar(BuildContext context, double width) {
+    final theme = FluxTheme.of(context);
+    final colors = theme.colorScheme;
+    final accent = switch (data.badgeType) {
+      TlBadgeType.success => context.appColors.green,
+      TlBadgeType.danger => context.appColors.red,
+      TlBadgeType.warning => context.appColors.orange,
+    };
+    final subtitle = TextStyle(
+      fontSize: 14,
+      color: colors.secondary,
+      fontWeight: FontWeight.w500,
+    );
+    final title = TextStyle(
+      fontSize: 28,
+      fontWeight: FontWeight.w600,
+      color: colors.onSurface,
+      height: 1.2,
+    );
+    final badge = (theme.textTheme.labelSmall ?? theme.text.detail).copyWith(
+      color: accent,
+      fontWeight: FontWeight.w600,
+    );
+    final safe = MediaQuery.paddingOf(context);
+    final padding = EdgeInsets.fromLTRB(20 + safe.left, 0, 20 + safe.right, 20);
+    const badgePadding = EdgeInsets.symmetric(horizontal: 10, vertical: 4);
+
+    // 在滚动视口外按栏宽和实际字体换行测高，折叠过程中无需重新排版。
+    double textHeight(String value, TextStyle style, [double inset = 0]) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: value,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout(maxWidth: math.max(1, width - padding.horizontal - inset));
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    const toolbarHeight = 64.0;
+    final contentHeight =
+        textHeight(data.title, title) +
+        (data.subtitle.isEmpty ? 0 : textHeight(data.subtitle, subtitle) + 4) +
+        (data.badgeText.isEmpty
+            ? 0
+            : textHeight(data.badgeText, badge, badgePadding.horizontal) +
+                  badgePadding.vertical +
+                  8);
+
+    return FluxSliverBar.large(
+      title: Text(context.l10n.trustLevel_appBarTitle),
+      toolbarHeight: toolbarHeight,
+      expandedHeight: math.max(
+        200,
+        toolbarHeight + 8 + contentHeight + padding.vertical,
+      ),
+      background: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              colors.surface,
+              colors.surfaceContainerHighest.withValues(alpha: 0.5),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -20,
+              top: -20,
+              child: AppIcon(
+                AppIcons.verifiedUser,
+                size: 200,
+                color: context.emphasis.accent.withValues(alpha: 0.05),
               ),
-              Positioned(
-                left: 20 + MediaQuery.of(context).padding.left,
-                bottom: 20,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _data!.subtitle,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: colorScheme.secondary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _data!.title,
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w600,
-                        color: colorScheme.onSurface,
-                        height: 1.2,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (_data!.badgeText.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: ShapeDecoration(
-                          color: badgeBg,
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: context.shapes.borderRadius(20),
-                            side: BorderSide(
-                              color: badgeText.withValues(alpha: 0.2),
-                            ),
-                          ),
-                        ),
-                        child: Text(
-                          _data!.badgeText,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: badgeText,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                  ],
+            ),
+          ],
+        ),
+      ),
+      expandedContent: Padding(
+        padding: padding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (data.subtitle.isNotEmpty) ...[
+              Text(data.subtitle, style: subtitle),
+              const SizedBox(height: 4),
+            ],
+            Semantics(header: true, child: Text(data.title, style: title)),
+            if (data.badgeText.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: badgePadding,
+                decoration: ShapeDecoration(
+                  color: accent.withValues(alpha: 0.1),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(20),
+                    side: BorderSide(color: accent.withValues(alpha: 0.2)),
+                  ),
                 ),
+                child: Text(data.badgeText, style: badge),
               ),
             ],
-          ),
+          ],
         ),
       ),
     );
   }
 
   Widget _buildCard(
-    ThemeData theme, {
+    BuildContext context, {
     required String title,
     required Widget child,
   }) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     return Container(
       padding: const EdgeInsets.all(20),
@@ -685,33 +714,37 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildRings(ThemeData theme) {
+  Widget _buildRings(BuildContext context) {
+    final size = math.max(80.0, MediaQuery.textScalerOf(context).scale(16) * 5);
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Typically 3 rings in a row
-        final width = constraints.maxWidth / 3;
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: _data!.rings
-              .map(
-                (ring) =>
-                    SizedBox(width: width, child: _buildRingItem(theme, ring)),
-              )
-              .toList(),
+        if (data.rings.isEmpty) return const SizedBox.shrink();
+        final columns = (constraints.maxWidth / size).floor().clamp(
+          1,
+          data.rings.length,
+        );
+        final width = constraints.maxWidth / columns;
+        return Wrap(
+          alignment: WrapAlignment.center,
+          runSpacing: 16,
+          children: [
+            for (final ring in data.rings)
+              SizedBox(
+                width: width,
+                child: _buildRingItem(context, ring, math.min(width, size)),
+              ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildRingItem(ThemeData theme, TlRingData ring) {
+  Widget _buildRingItem(BuildContext context, TlRingData ring, double size) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final progress = ring.max > 0
         ? (ring.current / ring.max).clamp(0.0, 1.0)
         : 0.0;
-
-    // met -> #22c55e, unmet -> #f59e0b
-    // Increase size to match 88px ~ 80-90 logical pixels
     final color = ring.isMet
         ? context.appColors.green
         : context.appColors.orange;
@@ -721,32 +754,39 @@ class _TrustLevelRequirementsPageState
         Stack(
           alignment: Alignment.center,
           children: [
-            // M3eCircularProgress 自带 track,底轨+进度合一
-            M3eCircularProgress(
+            FluxCircularProgress(
               value: progress,
-              size: 80,
-              strokeWidth: 8,
+              size: size,
+              strokeWidth: size / 10,
               color: color,
               trackColor: colorScheme.secondaryContainer.withValues(alpha: 0.5),
             ),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${ring.current}',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: colorScheme.onSurface,
-                  ),
+            // 限制在圆环内侧，长数字整体缩放，避免分行或压到进度线。
+            SizedBox(
+              width: size * .66,
+              height: size * .5,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${ring.current}',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
+                    Text(
+                      '/${ring.max}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.outline,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  '/${ring.max}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.outline,
-                    fontSize: 10,
-                  ),
-                ),
-              ],
+              ),
             ),
           ],
         ),
@@ -763,13 +803,14 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildBars(ThemeData theme) {
+  Widget _buildBars(BuildContext context) {
     return Column(
-      children: _data!.bars.map((bar) => _buildBarItem(theme, bar)).toList(),
+      children: data.bars.map((bar) => _buildBarItem(context, bar)).toList(),
     );
   }
 
-  Widget _buildBarItem(ThemeData theme, TlBarData bar) {
+  Widget _buildBarItem(BuildContext context, TlBarData bar) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     final labelColor = bar.isMet
@@ -779,10 +820,11 @@ class _TrustLevelRequirementsPageState
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
             children: [
               Text(
                 bar.label,
@@ -848,16 +890,16 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildCompliance(ThemeData theme) {
+  Widget _buildCompliance(BuildContext context) {
     return Column(
       children: [
         Row(
-          children: _data!.quotas
+          children: data.quotas
               .map(
                 (quota) => Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: _buildQuotaCard(theme, quota),
+                    child: _buildQuotaCard(context, quota),
                   ),
                 ),
               )
@@ -865,12 +907,12 @@ class _TrustLevelRequirementsPageState
         ),
         const SizedBox(height: 12),
         Row(
-          children: _data!.vetos
+          children: data.vetos
               .map(
                 (veto) => Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: _buildVetoCard(theme, veto),
+                    child: _buildVetoCard(context, veto),
                   ),
                 ),
               )
@@ -880,7 +922,8 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildQuotaCard(ThemeData theme, TlQuotaData quota) {
+  Widget _buildQuotaCard(BuildContext context, TlQuotaData quota) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     // Met: default card style
@@ -911,19 +954,18 @@ class _TrustLevelRequirementsPageState
         ),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  quota.label,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.secondary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  overflow: TextOverflow.ellipsis,
+              Text(
+                quota.label,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.secondary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
               Text(
@@ -972,7 +1014,8 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildVetoCard(ThemeData theme, TlVetoData veto) {
+  Widget _buildVetoCard(BuildContext context, TlVetoData veto) {
+    final theme = FluxTheme.of(context);
     // If Met -> Green style
     // If Unmet -> Red style
 
@@ -1000,7 +1043,7 @@ class _TrustLevelRequirementsPageState
     }
 
     return Container(
-      height: 100,
+      constraints: const BoxConstraints(minHeight: 100),
       padding: const EdgeInsets.all(16),
       decoration: ShapeDecoration(
         color: bgColor,
@@ -1010,10 +1053,11 @@ class _TrustLevelRequirementsPageState
         ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
                 width: 32,
@@ -1037,19 +1081,19 @@ class _TrustLevelRequirementsPageState
               ),
             ],
           ),
-          const Spacer(),
+          const SizedBox(height: 4),
           Text(
             veto.label,
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurface,
+              color: theme.colorScheme.onSurface,
             ),
           ),
           Text(
             veto.desc,
             style: theme.textTheme.bodySmall?.copyWith(
               fontSize: 10,
-              color: Theme.of(context).colorScheme.secondary,
+              color: theme.colorScheme.secondary,
             ),
           ),
         ],
@@ -1057,26 +1101,27 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildFooter(ThemeData theme) {
-    final statusColor = _data!.isStatusMet
+  Widget _buildFooter(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final statusColor = data.isStatusMet
         ? context.appColors.green
         : context.appColors.red;
 
     return Column(
       children: [
-        const Divider(height: 32, thickness: 0.5),
-        if (_data!.footerHint.isNotEmpty)
+        const FluxDivider(height: 32, thickness: 0.5),
+        if (data.footerHint.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
-              _data!.footerHint,
+              data.footerHint,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.outline,
               ),
               textAlign: TextAlign.center,
             ),
           ),
-        if (_data!.statusText.isNotEmpty)
+        if (data.statusText.isNotEmpty)
           Container(
             padding: const EdgeInsets.all(16),
             decoration: ShapeDecoration(
@@ -1090,7 +1135,7 @@ class _TrustLevelRequirementsPageState
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 AppIcon(
-                  _data!.isStatusMet
+                  data.isStatusMet
                       ? AppIcons.checkCircle
                       : AppIcons.cancelCircle,
                   color: statusColor,
@@ -1099,7 +1144,7 @@ class _TrustLevelRequirementsPageState
                 const SizedBox(width: 12),
                 Flexible(
                   child: Text(
-                    _data!.statusText,
+                    data.statusText,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: statusColor,
                       fontWeight: FontWeight.w500,
@@ -1113,123 +1158,109 @@ class _TrustLevelRequirementsPageState
     );
   }
 
-  Widget _buildEmpty(ThemeData theme) {
-    return Center(child: Text(context.l10n.common_noData));
-  }
-
-  Widget _buildTrustLevelEmptyState(ThemeData theme) {
+  Widget _buildTrustLevelEmptyState(BuildContext context) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return M3eRefreshIndicator(
-      onRefresh: _fetchData,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverAppBar.large(
-            title: Text(context.l10n.trustLevel_appBarTitle),
-            centerTitle: false,
-          ),
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: ShapeDecoration(
-                      color: colorScheme.surfaceContainerLow,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(16),
-                        side: BorderSide(
-                          color: colorScheme.outlineVariant.withValues(
-                            alpha: 0.3,
-                          ),
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        FluxSliverBar.large(
+          title: Text(context.l10n.trustLevel_appBarTitle),
+        ),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: ShapeDecoration(
+                    color: colorScheme.surfaceContainerLow,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(16),
+                      side: BorderSide(
+                        color: colorScheme.outlineVariant.withValues(
+                          alpha: 0.3,
                         ),
                       ),
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 56,
-                          height: 56,
-                          decoration: ShapeDecoration(
-                            color: colorScheme.primaryContainer.withValues(
-                              alpha: 0.45,
-                            ),
-                            shape: context.shapes.circle(),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: ShapeDecoration(
+                          color: colorScheme.primaryContainer.withValues(
+                            alpha: 0.45,
                           ),
-                          child: AppIcon(
-                            AppIcons.star,
-                            color: context.emphasis.accent,
-                            size: 28,
-                          ),
+                          shape: context.shapes.circle(),
                         ),
-                        const SizedBox(height: 20),
+                        child: AppIcon(
+                          AppIcons.star,
+                          color: context.emphasis.accent,
+                          size: 28,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        data.title,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: colorScheme.onSurface,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      if (data.subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 12),
                         Text(
-                          _data!.title,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: colorScheme.onSurface,
+                          data.subtitle,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
                           ),
                           textAlign: TextAlign.center,
                         ),
-                        if (_data!.subtitle.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            _data!.subtitle,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                        if (_data!.footerHint.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            _data!.footerHint,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.outline,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                        if (_data!.fallbackRequirements.isNotEmpty) ...[
-                          const SizedBox(height: 24),
-                          _buildFallbackRequirementList(theme),
-                        ],
                       ],
-                    ),
+                      if (data.footerHint.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          data.footerHint,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.outline,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                      if (data.fallbackRequirements.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        _buildFallbackRequirementList(context),
+                      ],
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _buildError(ThemeData theme) {
-    return ErrorView(
-      error: _error!,
-      stackTrace: _errorStack,
-      onRetry: _fetchData,
-    );
-  }
-
-  Widget _buildFallbackRequirementList(ThemeData theme) {
+  Widget _buildFallbackRequirementList(BuildContext context) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
-    final currentLevel = _data!.currentLevel;
+    final currentLevel = data.currentLevel;
     final targetLevel = currentLevel == null ? null : currentLevel + 1;
     final title = targetLevel == null ? '可参考要求' : '升至信任级别 $targetLevel 的参考要求';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Divider(color: colorScheme.outlineVariant.withValues(alpha: 0.6)),
+        FluxDivider(color: colorScheme.outlineVariant.withValues(alpha: 0.6)),
         const SizedBox(height: 16),
         Text(
           title,
@@ -1248,8 +1279,8 @@ class _TrustLevelRequirementsPageState
         ),
         const SizedBox(height: 14),
         Column(
-          children: _data!.fallbackRequirements
-              .map((item) => _buildFallbackRequirementItem(theme, item))
+          children: data.fallbackRequirements
+              .map((item) => _buildFallbackRequirementItem(context, item))
               .toList(),
         ),
       ],
@@ -1257,9 +1288,10 @@ class _TrustLevelRequirementsPageState
   }
 
   Widget _buildFallbackRequirementItem(
-    ThemeData theme,
+    BuildContext context,
     TlFallbackRequirement item,
   ) {
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final isMet = item.isMet;
     final progress = item.progress;
@@ -1307,7 +1339,7 @@ class _TrustLevelRequirementsPageState
               ],
             ),
             const SizedBox(height: 10),
-            M3eLinearProgress(
+            FluxLinearProgress(
               value: progress,
               color: color,
               trackColor: colorScheme.secondaryContainer.withValues(alpha: 0.5),

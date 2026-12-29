@@ -3,17 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../../helpers/app_icon_finder.dart';
-import '../../support/material_ui_finders.dart';
+import '../../support/flux_ui_finders.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/metaverse_page.dart';
 import 'package:fluxdo/modules/metaverse/metaverse_registry.dart';
@@ -55,7 +57,7 @@ import 'package:fluxdo/theme/app_theme.dart';
 import 'package:rfw/rfw.dart';
 import 'package:rfw/formats.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 class _FixtureUser extends CurrentUserNotifier {
   @override
@@ -219,22 +221,22 @@ void main() {
     double scale = 1,
     bool reducedMotion = false,
     bool modal = false,
-    SegmentedCardMode? cardMode,
+    FluxListMode? cardMode,
     Widget? barActions,
     _FixtureCodeStore? pluginStore,
   }) {
-    const seed = Colors.indigo;
+    const seed = FluxSwatches.indigo;
     final baseTheme = buildAppTheme(
-      ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
+      buildSeedPalette(seedColor: seed, brightness: brightness),
       AppColors.material(brightness),
       UiShapes.standard,
-      const ThemeState(mode: ThemeMode.system, seedColor: seed),
+      const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
       fullscreenSwipeBack: false,
       pageBackground: false,
     );
     final theme = cardMode == null ? baseTheme : baseTheme.copyWith(extensions: [
-      ...baseTheme.extensions.values.where((value) => value is! SegmentedCardStyle),
-      SegmentedCardStyle(mode: cardMode),
+      ...baseTheme.extensions.values.where((value) => value is! FluxListGroupStyle),
+      FluxListGroupStyle(mode: cardMode),
     ]);
     return ProviderScope(
       overrides: [
@@ -260,7 +262,7 @@ void main() {
       child: RepaintBoundary(
         key: captureKey,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             debugShowCheckedModeBanner: false,
             theme: snapshots
@@ -324,10 +326,10 @@ void main() {
       for (var attempt = 0; attempt < 30; attempt++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump(const Duration(milliseconds: 100));
-        if (find.byType(AppSheetScaffold).evaluate().isNotEmpty) break;
+        if (find.byType(FluxSheetScaffold).evaluate().isNotEmpty) break;
       }
       await tester.pumpAndSettle();
-      expect(find.byType(AppSheetScaffold), findsOneWidget);
+      expect(find.byType(FluxSheetScaffold), findsOneWidget);
     }
     await waitForSheet();
     final l = context.l10n;
@@ -335,13 +337,13 @@ void main() {
     expect(store.written, isNull);
     // 同一文件的重复系统事件不会再叠加弹框。
     await activateFile();
-    await tester.tap(find.widgetWithText(TextButton, l.common_cancel));
+    await tester.tap(findFluxButton(FluxButtonVariant.plain, l.common_cancel));
     await tester.pumpAndSettle();
-    expect(find.byType(AppSheetScaffold), findsNothing);
+    expect(find.byType(FluxSheetScaffold), findsNothing);
     expect(store.loadIndex(), isEmpty);
     await activateFile();
     await waitForSheet();
-    await tester.tap(find.widgetWithText(FilledButton, l.metaverse_pluginInstall));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, l.metaverse_pluginInstall));
     final success = find.text(l.metaverse_pluginInstalled(manifest['name'] as String));
     for (var attempt = 0; attempt < 100 && success.evaluate().isEmpty; attempt++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -386,23 +388,24 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       bool? result;
-      await tester.pumpWidget(app(Builder(builder:(context)=>TextButton(
+      await tester.pumpWidget(app(Builder(builder:(context)=>FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed:() async {result=await showMetaverseConfirmation(context,'LD士多',{
           'title':'登录 LD士多','message':'使用 Linux DO 账号登录后，可收藏商品、领取优惠券并查看订单。请先阅读士多服务条款。',
           'confirmLabel':'使用 Linux DO 账号登录',
           'agreement':{'label':'《LD士多服务条款》','url':'https://ldcstore.com/docs/terms'},
         });},child:const Text('开始登录'))),brightness:brightness,scale:1.4));
       await tester.tap(find.text('开始登录'));await tester.pumpAndSettle();
-      final button=find.widgetWithText(FilledButton,'使用 Linux DO 账号登录');
-      expect(tester.widget<FilledButton>(button).onPressed,isNull);
-      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,false);
+      final button=findFluxButton(FluxButtonVariant.filled,'使用 Linux DO 账号登录');
+      expect(tester.widget<FluxButton>(button).onPressed,isNull);
+      expect(tester.widget<FluxCheckboxRow>(find.byType(FluxCheckboxRow)).value,false);
       await snapshot(tester,'consent-${brightness.name}');
-      await tester.ensureVisible(find.byType(CheckboxListTile));
-      await tester.tap(find.byType(CheckboxListTile));await tester.pump();
+      await tester.ensureVisible(find.byType(FluxCheckboxRow));
+      await tester.tap(find.byType(FluxCheckboxRow));await tester.pump();
       await tester.ensureVisible(button);await tester.tap(button);await tester.pumpAndSettle();
       expect(result,true);
       await tester.tap(find.text('开始登录'));await tester.pumpAndSettle();
-      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,false);
+      expect(tester.widget<FluxCheckboxRow>(find.byType(FluxCheckboxRow)).value,false);
       await tester.ensureVisible(find.text(S.current.common_cancel));
       await tester.tap(find.text(S.current.common_cancel));await tester.pumpAndSettle();
       expect(result,false);expect(tester.takeException(),isNull);
@@ -412,7 +415,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
       final manifest=MetaversePluginManifest.parse(jsonDecode(File('test/fixtures/metaverse/ld-store/plugin.json').readAsStringSync()));
       bool? approved;
-      await tester.pumpWidget(app(Builder(builder:(context)=>TextButton(onPressed:() async {
+      await tester.pumpWidget(app(Builder(builder:(context)=>FluxButton(variant: FluxButtonVariant.plain, onPressed:() async {
         approved=await showMetaverseConnectConfirmation(context,manifest,'tester',callback:Uri.parse('https://api.ldspro.qzz.io/api/auth/callback'));
       },child:const Text('授权'))),brightness:brightness,scale:1.4));
       await tester.tap(find.text('授权'));await tester.pumpAndSettle();
@@ -444,7 +447,7 @@ void main() {
       app(
         Builder(
           builder: (context) => Center(
-            child: FilledButton(
+            child: FluxButton(
               onPressed: () async {
                 final result = await showLdcPaymentSheet(
                   context,
@@ -472,12 +475,12 @@ void main() {
   testWidgets('首次设置密码须二次输入，保存后回到付款确认且不自动扣款', (tester) async {
     final payment = _Payment();
     await openPayment(tester, payment, needsPassword: true);
-    await tester.enterText(find.byType(TextField).first, '123456');
-    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.enterText(find.byType(FluxTextField).first, '123456');
+    await tester.enterText(find.byType(FluxTextField).last, '123456');
     await tester.pumpAndSettle();
     final save = find.text(
       tester
-          .element(find.byType(Scaffold).first)
+          .element(find.byType(FluxScaffold).first)
           .l10n
           .metaverse_nativePasswordSave,
     );
@@ -486,9 +489,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(payment.passwords, 1);
     expect(payment.payments, 0);
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(FluxTextField), findsOneWidget);
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       isEmpty,
     );
     expect(tester.takeException(), isNull);
@@ -500,21 +503,22 @@ void main() {
     expect(find.text('12.50 LDC'), findsOneWidget);
     expect(find.text('LD士多 · seller'), findsOneWidget);
     expect(payment.payments, 0);
-    final sheet = tester.widget<AppSheetScaffold>(find.byType(AppSheetScaffold));
-    expect(sheet.style, AppSheetStyle.card);
+    final sheet = tester.widget<FluxSheetScaffold>(find.byType(FluxSheetScaffold));
+    expect(sheet.style, FluxSheetVariant.card);
     expect(sheet.showDragHandle, isFalse);
-    expect(find.byType(PinInput), findsOneWidget);
+    expect(find.byType(FluxPinInput), findsOneWidget);
     await snapshot(tester, 'payment');
     await tester.drag(find.text('12.50 LDC'), const Offset(0, 400));
     await tester.pumpAndSettle();
-    expect(find.byType(PinInput), findsOneWidget);
+    expect(find.byType(FluxPinInput), findsOneWidget);
     expect(payment.payments, 0);
     await tester.tap(
-      findMaterialTooltip(
-        tester.element(find.byType(Scaffold).first).l10n.common_cancel,
+      findFluxTooltip(
+        tester.element(find.byType(FluxScaffold).first).l10n.common_cancel,
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byType(FluxPinInput), findsNothing);
     expect(payment.payments, 0);
     expect(payment.refreshes, 0);
   });
@@ -522,12 +526,12 @@ void main() {
   testWidgets('密码输入不提交，显式确认后只扣一次并回查原单', (tester) async {
     final payment = _Payment()..pending = Completer<void>();
     await openPayment(tester, payment);
-    await tester.enterText(find.byType(TextField), '123456');
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pump();
     expect(payment.payments, 0);
     final confirm = find.text(
       tester
-          .element(find.byType(Scaffold).first)
+          .element(find.byType(FluxScaffold).first)
           .l10n
           .metaverse_nativePayConfirm('12.50'),
     );
@@ -535,7 +539,7 @@ void main() {
     await tester.tap(confirm);
     await tester.pump();
     expect(payment.payments, 1);
-    final pin = tester.widget<PinInput>(find.byType(PinInput));
+    final pin = tester.widget<FluxPinInput>(find.byType(FluxPinInput));
     expect(pin.statusLabel, S.current.ldc_processingPayment);
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('•'), findsNWidgets(6));
@@ -543,20 +547,20 @@ void main() {
       expect(dot.findAncestorWidgetOfExactType<Opacity>()!.opacity, greaterThan(0));
     }
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       isEmpty,
     );
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byType(M3eSuccessIndicator), findsNothing);
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSuccessIndicator), findsNothing);
+    expect(find.byType(FluxSpinner), findsOneWidget);
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       isEmpty,
     );
     expect(
       tester
-          .widget<FilledButton>(
-            find.ancestor(of: confirm, matching: find.byType(FilledButton)),
+          .widget<FluxButton>(
+            find.ancestor(of: confirm, matching: findFluxButton(FluxButtonVariant.filled)),
           )
           .onPressed,
       isNull,
@@ -564,38 +568,38 @@ void main() {
     payment.pending!.complete();
     await tester.pumpAndSettle();
     expect(payment.refreshes, 1);
-    expect(find.byType(TextField), findsNothing);
-    expect(find.byType(M3eSuccessIndicator), findsOneWidget);
+    expect(find.byType(FluxTextField), findsNothing);
+    expect(find.byType(FluxSuccessIndicator), findsOneWidget);
     await snapshot(tester, 'payment-success');
     await tester.tap(
       find.text(
         tester
-            .element(find.byType(Scaffold).first)
+            .element(find.byType(FluxScaffold).first)
             .l10n
             .metaverse_nativePayViewOrder,
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(M3eSuccessIndicator), findsNothing);
+    expect(find.byType(FluxSuccessIndicator), findsNothing);
   });
 
   testWidgets('支付密码拒绝后展开输入，重新填写六位仍需确认', (tester) async {
     final payment = _Payment()..rejectPassword = true;
     await openPayment(tester, payment);
-    final l = tester.element(find.byType(Scaffold).first).l10n;
-    await tester.enterText(find.byType(TextField), '123456');
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pumpAndSettle();
     await tester.tap(find.text(l.metaverse_nativePayConfirm('12.50')));
     await tester.pumpAndSettle();
     expect(payment.payments, 1);
-    expect(find.byType(M3eSuccessIndicator), findsNothing);
+    expect(find.byType(FluxSuccessIndicator), findsNothing);
     expect(find.text('支付密码不正确'), findsOneWidget);
-    expect(tester.widget<PinInput>(find.byType(PinInput)).statusLabel, isNull);
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
-    await tester.enterText(find.byType(TextField), '123456');
+    expect(tester.widget<FluxPinInput>(find.byType(FluxPinInput)).statusLabel, isNull);
+    expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text, isEmpty);
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pumpAndSettle();
     expect(payment.payments, 1);
-    await tester.tap(findMaterialTooltip(l.common_cancel));
+    await tester.tap(findFluxTooltip(l.common_cancel));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -605,11 +609,11 @@ void main() {
       ..timeout = true
       ..refreshFails = true;
     await openPayment(tester, payment);
-    await tester.enterText(find.byType(TextField), '123456');
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pump();
     final confirm = find.text(
       tester
-          .element(find.byType(Scaffold).first)
+          .element(find.byType(FluxScaffold).first)
           .l10n
           .metaverse_nativePayConfirm('12.50'),
     );
@@ -617,11 +621,11 @@ void main() {
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(payment.payments, 1);
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(FluxTextField), findsNothing);
     expect(
       find.text(
         tester
-            .element(find.byType(Scaffold).first)
+            .element(find.byType(FluxScaffold).first)
             .l10n
             .metaverse_nativePayPending,
       ),
@@ -631,7 +635,7 @@ void main() {
     await tester.tap(
       find.text(
         tester
-            .element(find.byType(Scaffold).first)
+            .element(find.byType(FluxScaffold).first)
             .l10n
             .metaverse_nativePayCheck,
       ),
@@ -639,7 +643,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(payment.payments, 1);
     expect(payment.refreshes, 2);
-    expect(find.byType(M3eSuccessIndicator), findsOneWidget);
+    expect(find.byType(FluxSuccessIndicator), findsOneWidget);
   });
 
   testWidgets('超时后订单仍待支付时保留查单，成功态由服务端状态确认', (tester) async {
@@ -647,26 +651,26 @@ void main() {
       ..timeout = true
       ..status = 'pending';
     await openPayment(tester, payment);
-    final l = tester.element(find.byType(Scaffold).first).l10n;
-    await tester.enterText(find.byType(TextField), '123456');
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pump();
     await tester.tap(find.text(l.metaverse_nativePayConfirm('12.50')));
     await tester.pumpAndSettle();
-    expect(find.byType(M3eSuccessIndicator), findsNothing);
-    expect(find.byType(PinInput), findsNothing);
+    expect(find.byType(FluxSuccessIndicator), findsNothing);
+    expect(find.byType(FluxPinInput), findsNothing);
     expect(find.text(l.metaverse_nativePayPending), findsOneWidget);
     payment.status = 'completed';
     await tester.tap(find.text(l.metaverse_nativePayCheck));
     await tester.pumpAndSettle();
-    expect(find.byType(M3eSuccessIndicator), findsOneWidget);
+    expect(find.byType(FluxSuccessIndicator), findsOneWidget);
     expect(payment.payments, 1);
   });
 
   testWidgets('减少动态效果时直接完成，商户刷新失败保留收银台成功结果', (tester) async {
     final payment = _Payment()..refreshFails = true;
     await openPayment(tester, payment, reducedMotion: true);
-    final l = tester.element(find.byType(Scaffold).first).l10n;
-    await tester.enterText(find.byType(TextField), '123456');
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pump();
     await tester.tap(find.text(l.metaverse_nativePayConfirm('12.50')));
     await tester.pumpAndSettle();
@@ -721,7 +725,7 @@ void main() {
         await tester.tap(find.byKey(ValueKey('ldc-key-$digit')));
         await tester.pump();
       }
-      final input = tester.widget<TextField>(find.byType(TextField));
+      final input = tester.widget<FluxTextField>(find.byType(FluxTextField));
       expect(input.controller!.text, '123456');
       expect(input.keyboardType, TextInputType.none);
       expect(
@@ -749,16 +753,16 @@ void main() {
       TextInputType.none.toJson(),
     );
     expect(payment.payments, 0);
-    for (final input in tester.widgetList<TextField>(find.byType(TextField))) {
+    for (final input in tester.widgetList<FluxTextField>(find.byType(FluxTextField))) {
       expect(input.controller!.text, '123456');
     }
-    final l = tester.element(find.byType(Scaffold).first).l10n;
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
     await tester.tap(find.text(l.metaverse_nativePasswordSave));
     await tester.pumpAndSettle();
     expect(payment.passwords, 1);
     expect(payment.payments, 0);
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       isEmpty,
     );
     expect(tester.takeException(), isNull);
@@ -770,8 +774,8 @@ void main() {
       ..status = 'pending';
     Map<String, Object?>? result;
     await openPayment(tester, payment, onResult: (value) => result = value);
-    final l = tester.element(find.byType(Scaffold).first).l10n;
-    await tester.enterText(find.byType(TextField), '123456');
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pump();
     await tester.tap(find.text(l.metaverse_nativePayConfirm('12.50')));
     await tester.pumpAndSettle();
@@ -789,14 +793,14 @@ void main() {
       return opacity != null && opacity.opacity > 0;
     }).length;
     await openPayment(tester, _Payment());
-    await tester.enterText(find.byType(TextField), '1a23456789');
+    await tester.enterText(find.byType(FluxTextField), '1a23456789');
     await tester.pumpAndSettle();
-    final input = tester.widget<TextField>(find.byType(TextField));
+    final input = tester.widget<FluxTextField>(find.byType(FluxTextField));
     expect(input.controller!.text, '123456');
     expect(input.obscureText, isTrue);
     expect(visibleDots(), 6);
     expect(tester.getSemantics(find.byType(EditableText)).value, '••••••');
-    await tester.enterText(find.byType(TextField), '123');
+    await tester.enterText(find.byType(FluxTextField), '123');
     await tester.pumpAndSettle();
     expect(visibleDots(), 3);
     input.controller!.clear();
@@ -822,8 +826,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final shell = tester.widget<AppSheetScaffold>(
-        find.byType(AppSheetScaffold),
+      final shell = tester.widget<FluxSheetScaffold>(
+        find.byType(FluxSheetScaffold),
       );
       expect(shell.showDragHandle, width < 600);
       expect(shell.expandToFill, isTrue);
@@ -875,7 +879,7 @@ widget Thumbnail = Image(url: "https://images.example.org/product.png", width: 9
         ),
       );
       await tester.pumpAndSettle();
-      final retry = findMaterialTooltip(S.current.common_retry);
+      final retry = findFluxTooltip(S.current.common_retry);
       expect(retry, findsOneWidget);
       expect(
         find.bySemanticsLabel(S.current.common_imageUnavailable),
@@ -948,14 +952,14 @@ widget Thumbnail = Image(url: data.url, width: 96.0, height: 96.0);
       findsOneWidget,
     );
     expect(requests, 1);
-    expect(findMaterialTooltip(S.current.common_retry), findsNothing);
+    expect(findFluxTooltip(S.current.common_retry), findsNothing);
     content.update('url', 'https://images.example.org/bad.ico');
     await tester.pumpAndSettle();
     expect(
       find.byWidgetPredicate((widget) => widget is ScalableImageWidget),
       findsNothing,
     );
-    expect(findMaterialTooltip(S.current.common_retry), findsOneWidget);
+    expect(findFluxTooltip(S.current.common_retry), findsOneWidget);
     expect(requests, 2);
     expect(tester.takeException(), isNull);
   });
@@ -996,18 +1000,18 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
               tester.getCenter(findAppIcon(AppIcons.magnifier)).dy).abs(),
       lessThanOrEqualTo(2),
     );
-    await tester.enterText(find.byType(TextField), '卡密');
+    await tester.enterText(find.byType(FluxTextField), '卡密');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump();
-    expect(find.byType(InputFieldShell), findsOneWidget);
+    expect(find.byType(FluxInputShell), findsOneWidget);
     expect(events, ['change:卡密', 'submit:卡密']);
     expect(
       tester.getCenter(findAppIcon(AppIcons.magnifier)).dy,
       tester.getCenter(findAppIcon(AppIcons.close)).dy,
     );
     await tester.tap(
-      findMaterialTooltip(
-        tester.element(find.byType(Scaffold).first).l10n.common_clear,
+      findFluxTooltip(
+        tester.element(find.byType(FluxScaffold).first).l10n.common_clear,
       ),
     );
     await tester.pump();
@@ -1015,7 +1019,7 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
     content.update('query', '新查询');
     await tester.pump();
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text,
       '新查询',
     );
   });
@@ -1033,16 +1037,16 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
     await tester.pumpWidget(app(MetaversePluginPermissionsPage(pluginId: manifest.id),
       pluginStore: store, scale: 1.4));
     await tester.pumpAndSettle();
-    final l = tester.element(find.byType(Scaffold).first).l10n;
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
     expect(find.text(l.metaverse_managedPermissions), findsOneWidget);
     final identity = find.byKey(const ValueKey(MetaversePluginPermission.identity));
     await tester.tap(identity);
     await tester.pumpAndSettle();
-    expect(tester.widget<M3eSwitchListTile>(identity).value, isFalse);
+    expect(tester.widget<FluxSwitchRow>(identity).value, isFalse);
     expect(store.loadIndex().single.allows(MetaversePluginPermission.identity), isFalse);
     final network = find.byKey(const ValueKey(MetaversePluginPermission.network));
     await tester.ensureVisible(network);
-    expect(tester.widget(network), isA<ListTile>());
+    expect(tester.widget(network), isA<FluxListRow>());
     expect(find.text(l.metaverse_pluginInstall), findsNothing);
     await tester.drag(find.byType(ListView), const Offset(0, -600));
     await tester.pumpAndSettle();
@@ -1060,7 +1064,8 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
     await tester.pumpWidget(app(Builder(builder: (context) {
       final container = ProviderScope.containerOf(context);
       controller = container.read(metaversePluginsProvider.notifier);
-      return TextButton(
+      return FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () async {
           final service = MetaversePluginService(controller.byId(manifest.id)!);
           result = await service.reauthorize(context, container);
@@ -1070,12 +1075,12 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
     }), pluginStore: store));
     await tester.tap(find.text('授权入口'));
     await tester.pumpAndSettle();
-    final input = find.byType(TextField);
+    final input = find.byType(FluxTextField);
     await tester.enterText(input, 'fixture-token');
     const account = MetaversePluginPermission.serviceAccount;
     await controller.setPermission(manifest.id, account, false);
     await controller.setPermission(manifest.id, account, true);
-    await tester.tap(find.widgetWithText(FilledButton, tester.element(input).l10n.common_confirm));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled, tester.element(input).l10n.common_confirm));
     await tester.pumpAndSettle();
     expect(result, isFalse);
     expect(await store.readToken(manifest.id), isNull);
@@ -1094,7 +1099,8 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
       await tester.pumpWidget(
         app(
           Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () async =>
                   result = await showMetaversePluginInstallSheet(
                     context,
@@ -1109,9 +1115,9 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
       );
       await tester.tap(find.text('安装入口'));
       await tester.pumpAndSettle();
-      final l = tester.element(find.byType(Scaffold).first).l10n;
-      final update = find.widgetWithText(
-        FilledButton,
+      final l = tester.element(find.byType(FluxScaffold).first).l10n;
+      final update = findFluxButton(
+        FluxButtonVariant.filled,
         l.metaverse_pluginUpdate,
       );
       expect(update.hitTestable(), findsOneWidget);
@@ -1119,10 +1125,10 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
       if (width == 390) {
         final toggle = find.byKey(const ValueKey(identity));
         await tester.ensureVisible(toggle);
-        expect(tester.widget<M3eSwitchListTile>(toggle).value, isFalse);
+        expect(tester.widget<FluxSwitchRow>(toggle).value, isFalse);
         await tester.tap(toggle);
         await tester.pumpAndSettle();
-        expect(tester.widget<M3eSwitchListTile>(toggle).value, isTrue);
+        expect(tester.widget<FluxSwitchRow>(toggle).value, isTrue);
       }
       final list = find.byType(ListView);
       final controller = tester.widget<ListView>(list).controller!;
@@ -1169,14 +1175,14 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
       );
       await tester.pump();
       if (mode != 'loading') await tester.pumpAndSettle();
-      expect(find.byType(Card), findsOneWidget);
-      final l = tester.element(find.byType(Scaffold).first).l10n;
+      expect(find.byType(FluxCard), findsOneWidget);
+      final l = tester.element(find.byType(FluxScaffold).first).l10n;
       expect(find.text(l.reward_title), findsOneWidget);
       if (mode == 'data') await snapshot(tester, 'ldc-reward-merged');
       await tester.tap(find.text(l.reward_title));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.byType(TextField), findsNWidgets(2));
+      expect(find.byType(FluxAlertDialog), findsOneWidget);
+      expect(find.byType(FluxTextField), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     });
   }
@@ -1191,7 +1197,8 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
       await tester.pumpWidget(
         app(
           Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () async => result = await showMetaversePluginPicker(
                 context,
               ),
@@ -1203,14 +1210,14 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
       );
       await tester.tap(find.text('添加入口'));
       await tester.pumpAndSettle();
-      final l = tester.element(find.byType(Scaffold).first).l10n;
+      final l = tester.element(find.byType(FluxScaffold).first).l10n;
       expect(
         tester
-            .widget<AppSheetScaffold>(find.byType(AppSheetScaffold))
+            .widget<FluxSheetScaffold>(find.byType(FluxSheetScaffold))
             .showDragHandle,
         isTrue,
       );
-      expect(find.descendant(of: find.byType(AppSheetScaffold), matching: find.text('LD士多')), findsNothing);
+      expect(find.descendant(of: find.byType(FluxSheetScaffold), matching: find.text('LD士多')), findsNothing);
       await snapshot(tester, 'plugin-picker');
       if (choice == 'file') {
         await tester.ensureVisible(find.text(l.metaverse_importFile));
@@ -1224,20 +1231,20 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
         tester.view.viewInsets = const FakeViewPadding(bottom: 240);
         addTearDown(tester.view.resetViewInsets);
         await tester.enterText(
-          find.byType(TextField),
+          find.byType(FluxTextField),
           'http://example.com/plugin.json',
         );
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<FilledButton>(
-                find.widgetWithText(FilledButton, l.common_continue),
+              .widget<FluxButton>(
+                findFluxButton(FluxButtonVariant.filled, l.common_continue),
               )
               .onPressed,
           isNull,
         );
         await tester.enterText(
-          find.byType(TextField),
+          find.byType(FluxTextField),
           'https://example.com/plugin.json',
         );
         await tester.testTextInput.receiveAction(TextInputAction.go);
@@ -1386,14 +1393,15 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       var invoked = false;
-      await tester.pumpWidget(app(Builder(builder: (context) => TextButton(
-        onPressed: () => showAppDialog<void>(context: context, builder: (_) => Dialog(
+      await tester.pumpWidget(app(Builder(builder: (context) => FluxButton(
+        variant: FluxButtonVariant.plain,
+        onPressed: () => showAppDialog<void>(context: context, builder: (_) => FluxDialog(
           child: SizedBox(width: 560, height: 420, child: MetaversePluginPageFrame(
             title: '页面', modal: true,
             customTitle: const Text('一个较长的自定义标题', maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (var i = 0; i < 8; i++) IconButton(
-                tooltip: '操作 $i', icon: const Icon(Symbols.favorite_rounded),
+              for (var i = 0; i < 8; i++) FluxIconButton(
+                label: '操作 $i', icon: const Icon(Symbols.favorite_rounded),
                 onPressed: () => invoked = true,
               ),
             ]),
@@ -1403,14 +1411,14 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       )), scale: 1.4));
       await tester.tap(find.text('打开测试弹层'));
       await tester.pumpAndSettle();
-      final scroll = find.descendant(of: find.byType(AppSheetScaffold), matching: find.byWidgetPredicate(
+      final scroll = find.descendant(of: find.byType(FluxSheetScaffold), matching: find.byWidgetPredicate(
         (widget) => widget is SingleChildScrollView && widget.scrollDirection == Axis.horizontal,
       ));
-      expect(tester.getSize(scroll).width, lessThanOrEqualTo(tester.getSize(find.byType(AppSheetScaffold)).width / 2));
-      expect(findMaterialTooltip('操作 7').hitTestable(), findsNothing);
+      expect(tester.getSize(scroll).width, lessThanOrEqualTo(tester.getSize(find.byType(FluxSheetScaffold)).width / 2));
+      expect(findFluxTooltip('操作 7').hitTestable(), findsNothing);
       await tester.drag(scroll, const Offset(-500, 0));
       await tester.pumpAndSettle();
-      await tester.tap(findMaterialTooltip('操作 7').hitTestable());
+      await tester.tap(findFluxTooltip('操作 7').hitTestable());
       expect(invoked, isTrue);
       expect(tester.takeException(), isNull);
       await tester.tap(findAppIcon(AppIcons.close));
@@ -1463,8 +1471,8 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       await openPayment(tester, payment, biometrics: biometric);
       expect(payment.payments, 0);
       expect(authentications, 1);
-      final l = tester.element(find.byType(Scaffold).first).l10n;
-      final pay = find.widgetWithText(FilledButton, l.ldc_biometricPay);
+      final l = tester.element(find.byType(FluxScaffold).first).l10n;
+      final pay = findFluxButton(FluxButtonVariant.filled, l.ldc_biometricPay);
       final switchMode = find.byKey(
         const ValueKey('ldc-switch-authentication'),
       );
@@ -1479,12 +1487,12 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       );
       await tester.tap(switchMode);
       await tester.pumpAndSettle();
-      expect(find.byType(PinInput), findsOneWidget);
+      expect(find.byType(FluxPinInput), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('ldc-key-1')));
       await tester.pump();
       await tester.tap(switchMode);
       await tester.pumpAndSettle();
-      expect(find.byType(PinInput), findsNothing);
+      expect(find.byType(FluxPinInput), findsNothing);
       expect(authentications, 1);
       expect(payment.payments, 0);
       if (confirm) await snapshot(tester, 'payment-biometric');
@@ -1495,9 +1503,9 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       expect(payment.payments, confirm ? 1 : 0);
       expect(payment.refreshes, confirm ? 1 : 0);
       if (confirm) {
-        expect(find.byType(M3eSuccessIndicator), findsOneWidget);
+        expect(find.byType(FluxSuccessIndicator), findsOneWidget);
       } else {
-        expect(find.byType(PinInput), findsOneWidget);
+        expect(find.byType(FluxPinInput), findsOneWidget);
         expect(find.text(l.ldc_biometricFailed), findsOneWidget);
       }
     });
@@ -1522,13 +1530,13 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         },
       );
       await openPayment(tester, payment, biometrics: biometric);
-      final l = tester.element(find.byType(Scaffold).first).l10n;
+      final l = tester.element(find.byType(FluxScaffold).first).l10n;
       expect(
-        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        tester.widget<FluxCheckboxRow>(find.byType(FluxCheckboxRow)).value,
         isFalse,
       );
-      await tester.tap(find.byType(CheckboxListTile));
-      await tester.enterText(find.byType(TextField), '123456');
+      await tester.tap(find.byType(FluxCheckboxRow));
+      await tester.enterText(find.byType(FluxTextField), '123456');
       await tester.pump();
       final pay = find.text(l.metaverse_nativePayConfirm('12.50'));
       await tester.ensureVisible(pay);
@@ -1540,7 +1548,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       await tester.pumpAndSettle();
       expect(authentications, 1);
       expect(biometric.enabled, setupAllowed);
-      expect(find.byType(M3eSuccessIndicator), findsOneWidget);
+      expect(find.byType(FluxSuccessIndicator), findsOneWidget);
       expect(
         find.text(
           setupAllowed ? l.ldc_biometricEnabled : l.ldc_biometricSaveFailed,
@@ -1566,9 +1574,9 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       },
     );
     await openPayment(tester, payment, biometrics: biometric);
-    final l = tester.element(find.byType(Scaffold).first).l10n;
-    await tester.tap(find.byType(CheckboxListTile));
-    await tester.enterText(find.byType(TextField), '123456');
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
+    await tester.tap(find.byType(FluxCheckboxRow));
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pump();
     final pay = find.text(l.metaverse_nativePayConfirm('12.50'));
     await tester.ensureVisible(pay);
@@ -1578,7 +1586,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
     expect(payment.refreshes, 1);
     expect(authentications, 0);
     expect(biometric.enabled, isFalse);
-    expect(find.byType(M3eSuccessIndicator), findsOneWidget);
+    expect(find.byType(FluxSuccessIndicator), findsOneWidget);
   });
 
   testWidgets('窄屏大字体下内置键盘、付款和关闭入口可见', (tester) async {
@@ -1599,14 +1607,14 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       size: const Size(320, 640),
       scale: 1.6,
     );
-    await tester.enterText(find.byType(TextField), '123456');
+    await tester.enterText(find.byType(FluxTextField), '123456');
     await tester.pumpAndSettle();
-    final l = tester.element(find.byType(Scaffold).first).l10n;
+    final l = tester.element(find.byType(FluxScaffold).first).l10n;
     final pay = find.text(l.metaverse_nativePayConfirm('12.50'));
     await tester.ensureVisible(pay);
     await tester.pumpAndSettle();
     expect(pay.hitTestable(), findsOneWidget);
-    final cancel = findMaterialTooltip(l.common_cancel);
+    final cancel = findFluxTooltip(l.common_cancel);
     await tester.ensureVisible(cancel);
     await tester.pumpAndSettle();
     expect(cancel.hitTestable(), findsOneWidget);
@@ -1738,10 +1746,10 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       await tester.pumpWidget(app(RemoteWidget(runtime:runtime,widget:const FullyQualifiedWidgetName(metaversePluginLibraryName,'Product'),data:content),modal:true,title:'商品详情',brightness:brightness,reducedMotion:true));await tester.pumpAndSettle();
       final position=tester.state<ScrollableState>(find.byType(Scrollable).first).position;
       position.jumpTo(3000);await tester.pumpAndSettle();
-      expect(find.byType(SelectableText).evaluate().length,lessThan(20));
+      expect(find.byType(FluxSelectableText).evaluate().length,lessThan(20));
       final offset=position.pixels;rows.add(row(500));
       content.updateAll({'comments':rows,'productKeys':['loading','product','comments',...rows.map((r)=>r['key']!),'status','error']});await tester.pumpAndSettle();
-      expect(position.pixels,offset);expect(find.byType(SelectableText).evaluate().length,lessThan(20));
+      expect(position.pixels,offset);expect(find.byType(FluxSelectableText).evaluate().length,lessThan(20));
       expect(tester.getRect(find.text('立即兑换')).bottom,lessThan(810));
       await snapshot(tester,'product-comments-many-${brightness.name}');
       content.updateAll({'comments':<Object>[],'productKeys':['loading','product','comments','status','error'],'commentsMessage':'暂无评论'});await tester.pumpAndSettle();
@@ -1783,7 +1791,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         await tester.ensureVisible(find.text('商品评论'));
         await tester.pumpAndSettle();
         expect(find.byType(SkeletonBox), findsWidgets);
-        expect(find.byType(AppEmptyState), findsNothing);
+        expect(find.byType(FluxEmptyState), findsNothing);
         if (width == 390) await snapshot(tester, 'comments-loading-${brightness.name}');
 
         content.updateAll({'commentsInitialLoading': false, 'commentsLoading': false, 'commentsError': '评论暂时加载失败'});
@@ -1801,12 +1809,12 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(find.text('暂无评论'),150,scrollable:find.byType(Scrollable).first);
         await tester.pumpAndSettle();
-        expect(find.byType(AppEmptyState), findsOneWidget);
+        expect(find.byType(FluxEmptyState), findsOneWidget);
         expect(find.text('暂无评论'), findsOneWidget);
         expect(find.text('重新加载评论'), findsNothing);
         expect(find.text(S.current.common_retry), findsNothing);
-        final statsCard = find.ancestor(of: find.text('评论 / 回复'), matching: find.byType(Material)).first;
-        expect(tester.getTopLeft(find.byType(AppEmptyState)).dy - tester.getBottomLeft(statsCard).dy, greaterThanOrEqualTo(16));
+        final statsCard = find.ancestor(of: find.text('评论 / 回复'), matching: find.byType(FluxSurface)).first;
+        expect(tester.getTopLeft(find.byType(FluxEmptyState)).dy - tester.getBottomLeft(statsCard).dy, greaterThanOrEqualTo(16));
         expect(tester.getTopLeft(statsCard).dy - tester.getBottomLeft(find.text('商品评论')).dy, greaterThanOrEqualTo(16));
         await tester.ensureVisible(find.text('商品评论'));
         await tester.pumpAndSettle();
@@ -1820,7 +1828,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         expect(find.text('写评论'), findsNothing);
         expect(find.text('评分'), findsNothing);
         expect(find.text('该商品已关闭评论'), findsOneWidget);
-        expect(tester.getTopLeft(find.byType(AppEmptyState)).dy - tester.getBottomLeft(find.text('商品评论')).dy, greaterThanOrEqualTo(16));
+        expect(tester.getTopLeft(find.byType(FluxEmptyState)).dy - tester.getBottomLeft(find.text('商品评论')).dy, greaterThanOrEqualTo(16));
 
         content.updateAll({'commentsMessage': '', 'commentsMore': true, 'commentsLoading': true, 'comments': [
           {'id':'c1','author':'买家','handle':'@buyer','avatar':'','content':'说明清楚，兑换顺利。','time':'2026-11-24T12:00:00Z','rating':'','badge':'已购','moderation':'',
@@ -1828,16 +1836,16 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
           {'kind':'replies','id':'c1','repliesEmpty':true,'repliesError':'','repliesMore':false,'repliesLoading':false},
         ]});
         await tester.pump();
-        await tester.scrollUntilVisible(find.byType(LoadingSpinner),150,scrollable:find.byType(Scrollable).first);
+        await tester.scrollUntilVisible(find.byType(FluxSpinner),150,scrollable:find.byType(Scrollable).first);
         await tester.pump();
-        expect(find.byType(LoadingSpinner), findsOneWidget);
+        expect(find.byType(FluxSpinner), findsOneWidget);
         expect(find.byType(SkeletonBox), findsNothing);
         expect(find.text('更多评论'), findsNothing);
         expect(find.text('说明清楚，兑换顺利。'), findsOneWidget);
         expect(find.text('暂无可见回复'), findsOneWidget);
         content.updateAll({'commentsLoading': false, 'commentsError': '评论暂时加载失败'});
         await tester.pumpAndSettle();
-        expect(find.byType(LoadingSpinner), findsNothing);
+        expect(find.byType(FluxSpinner), findsNothing);
         expect(find.text('更多评论'), findsNothing);
         expect(find.text('重新加载评论'), findsOneWidget);
         expect(find.text('说明清楚，兑换顺利。'), findsOneWidget);
@@ -1869,12 +1877,12 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         final content = DynamicContent(initial);
         await tester.pumpWidget(app(RemoteWidget(runtime: runtime,
           widget: const FullyQualifiedWidgetName(metaversePluginLibraryName, 'Account'), data: content),
-          title: '我的士多', brightness: brightness, cardMode: SegmentedCardMode.outlined,
+          title: '我的士多', brightness: brightness, cardMode: FluxListMode.outlined,
           scale: width == 320 ? 1.6 : 1, reducedMotion: true));
         await tester.pumpAndSettle();
         void noEmptyRows() {
-          for (final tile in tester.widgetList<ListTile>(find.byType(ListTile))) {
-            expect((tile.title! as Text).data?.trim(), isNotEmpty);
+          for (final tile in tester.widgetList<FluxListRow>(find.byType(FluxListRow))) {
+            expect((tile.title as Text).data?.trim(), isNotEmpty);
           }
           expect(tester.takeException(), isNull);
         }
@@ -1920,15 +1928,15 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       final content = DynamicContent({...data, 'authorized': false});
       await tester.pumpWidget(app(RemoteWidget(runtime: runtime,
         widget: const FullyQualifiedWidgetName(metaversePluginLibraryName, 'Account'), data: content),
-        title: '我的士多', brightness: brightness, cardMode: SegmentedCardMode.outlined));
+        title: '我的士多', brightness: brightness, cardMode: FluxListMode.outlined));
       await tester.pumpAndSettle();
       void expectLast(String label) {
-        final row = tester.widget<SegmentedCardItem>(find.ancestor(
-          of: find.text(label), matching: find.byType(SegmentedCardItem),
+        final row = tester.widget<FluxListItem>(find.ancestor(
+          of: find.text(label), matching: find.byType(FluxListItem),
         ).first);
         expect(row.index, row.count - 1);
-        final material = find.ancestor(of: find.text(label), matching: find.byType(Material)).first;
-        final shape = tester.widget<Material>(material).shape! as RoundedSuperellipseBorder;
+        final material = find.ancestor(of: find.text(label), matching: find.byType(FluxSurface)).first;
+        final shape = tester.widget<FluxSurface>(material).shape! as RoundedSuperellipseBorder;
         final radius = shape.borderRadius.resolve(TextDirection.ltr);
         expect(radius.bottomLeft.x, greaterThan(0));
         expect(radius.bottomRight.x, greaterThan(0));
@@ -1973,12 +1981,12 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       await tester.pumpWidget(app(render('Market'), barActions:render('MarketActions'), brightness:brightness));
       await tester.runAsync(() async {
         for (final image in [avatarBytes, productBytes]) {
-          await precacheImage(ResizeImage(MemoryImage(image),width:1024,height:1024,policy:ResizeImagePolicy.fit), tester.element(find.byType(Scaffold)));
+          await precacheImage(ResizeImage(MemoryImage(image),width:1024,height:1024,policy:ResizeImagePolicy.fit), tester.element(find.byType(FluxScaffold)));
         }
       });
       await tester.pumpAndSettle();
       expect(requests,contains('/avatar.png'));
-      final account = findMaterialTooltip('我的士多');
+      final account = findFluxTooltip('我的士多');
       expect(find.descendant(of:account, matching:find.byType(Image)),findsOneWidget);
       expect(tester.widget<RawImage>(find.descendant(of:account,matching:find.byType(RawImage))).image,isNotNull);
       await tester.tap(account);expect(events.last,'account');
@@ -2063,17 +2071,17 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       content.updateAll({'chatError': '', 'chatReady': true, 'chatState': '洽谈中', 'canSend': true});
       await tester.pumpAndSettle();
       expect(find.text('还没有消息'), findsOneWidget);
-      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '发送')).onPressed, isNull);
+      expect(tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '发送')).onPressed, isNull);
       await snapshot(tester, 'chat-empty-${brightness.name}');
-      await tester.enterText(find.byType(TextField), '你好，想了解一下设备数量。');
+      await tester.enterText(find.byType(FluxTextField), '你好，想了解一下设备数量。');
       await tester.pumpAndSettle();
-      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '发送')).onPressed, isNotNull);
+      expect(tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '发送')).onPressed, isNotNull);
       await snapshot(tester, 'chat-compose-${brightness.name}');
-      await tester.tap(find.widgetWithText(FilledButton, '发送'));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled, '发送'));
       await tester.pump();
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
-      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '你好，想了解一下设备数量。');
-      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '发送')).onPressed, isNull);
+      expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).readOnly, isTrue);
+      expect(tester.widget<FluxTextField>(find.byType(FluxTextField)).controller!.text, '你好，想了解一下设备数量。');
+      expect(tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '发送')).onPressed, isNull);
       content.update('chatSending', false);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -2182,17 +2190,17 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
             final mine = find.ancestor(of: find.text('我看一下，稍后回复你。'), matching: find.byType(AnimatedAlign)).first;
             expect(tester.widget<AnimatedAlign>(theirs).alignment, Alignment.centerLeft);
             expect(tester.widget<AnimatedAlign>(mine).alignment, Alignment.centerRight);
-            expect(find.byType(InputFieldShell), findsOneWidget);
-            expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '发送')).onPressed, isNull);
+            expect(find.byType(FluxInputShell), findsOneWidget);
+            expect(tester.widget<FluxButton>(findFluxButton(FluxButtonVariant.filled, '发送')).onPressed, isNull);
           }
           if (width == 390) {
             await snapshot(tester, '${name.toLowerCase()}-${brightness.name}');
           }
           if (name == 'Chat') {
             tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-            await tester.enterText(find.byType(TextField), '想确认一下设备数量。\n谢谢！');
+            await tester.enterText(findFluxEditableField(), '想确认一下设备数量。\n谢谢！');
             await tester.pumpAndSettle();
-            final input = tester.getRect(find.byType(TextField));
+            final input = tester.getRect(findFluxEditableField());
             expect(input.bottom, lessThanOrEqualTo(544));
             expect(input.left, closeTo(16, 1));
             expect(tester.getRect(find.text('我看一下，稍后回复你。')).bottom, lessThan(input.top));
@@ -2202,7 +2210,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
             expect(tester.takeException(), isNull);
           }
           if (name == 'Product') {
-            final buy = find.widgetWithText(FilledButton, '登录后兑换');
+            final buy = findFluxButton(FluxButtonVariant.filled, '登录后兑换');
             expect(tester.getRect(buy).center.dx, greaterThan(width / 2));
             expect(tester.getRect(buy).right, closeTo(width - 16, 1));
             for (final failed in [false, true]) {
@@ -2234,7 +2242,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
             }
           }
           if (name == 'Review') {
-            final confirm = find.widgetWithText(FilledButton, '确认兑换');
+            final confirm = findFluxButton(FluxButtonVariant.filled, '确认兑换');
             expect(tester.getRect(confirm).left, closeTo(16, 1));
             expect(tester.getRect(confirm).right, closeTo(width - 16, 1));
           }
@@ -2326,8 +2334,8 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       if (['CommunityForm', 'ReplyForm', 'ReportDetail'].contains(name)) {
-        expect(find.byType(FilledButton).hitTestable(), findsOneWidget);
-        expect(tester.getBottomLeft(find.byType(FilledButton)).dy, lessThanOrEqualTo(696));
+        expect(findFluxButton(FluxButtonVariant.filled).hitTestable(), findsOneWidget);
+        expect(tester.getBottomLeft(findFluxButton(FluxButtonVariant.filled)).dy, lessThanOrEqualTo(696));
       }
       await snapshot(tester, 'community-$locale-$name');
       if (name == 'Product') {

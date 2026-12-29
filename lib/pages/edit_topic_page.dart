@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_submission_snapshot.dart';
 
 import '../widgets/markdown_editor/uploads/upload_task_labels.dart';
@@ -6,13 +8,10 @@ import '../widgets/markdown_editor/composer_header_actions.dart';
 import '../utils/platform_utils.dart';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo/widgets/common/error_view.dart';
-import 'package:fluxdo/widgets/common/top_fade_scrim.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_page_chrome.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_close_confirmation.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_switch_fade.dart';
@@ -74,14 +73,9 @@ class EditTopicPage extends ConsumerStatefulWidget {
 class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   final _formKey = GlobalKey<FormState>();
   final _chrome = ComposerChromeController();
+  bool get _hasPageMetadata => _canEditContent && !_isPrivateMessage;
   double get _topChromeInset =>
-      TopFadeScrim.barHeightFor(context) +
-      (PlatformUtils.isDesktop &&
-              MediaQuery.sizeOf(context).width <
-                  ComposerPageGrid.expandedWidth &&
-              !_isPrivateMessage
-          ? 56
-          : 0);
+      composerTopInset(context, hasMetadata: _hasPageMetadata);
 
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
@@ -480,8 +474,8 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
   Future<void> _submitChecked() async {
     if (_hasPendingUploads) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
+      FluxMessenger.of(context).show(
+        FluxMessage(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
       );
       return;
     }
@@ -635,12 +629,11 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     return true;
   }
 
-  Widget? _buildPageMetadata(
+  Widget _buildPageMetadata(
     List<Category> categories,
     bool canTagTopics,
     AsyncValue<List<String>> tagsAsync,
   ) {
-    if (_isPrivateMessage) return null;
     return ComposerMetaBar(
       category: _selectedCategory,
       categories: categories,
@@ -659,22 +652,13 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     final categoriesAsync = ref.watch(categoriesProvider);
     final tagsAsync = ref.watch(tagsProvider);
     final canTagTopics = ref.watch(canTagTopicsProvider).value ?? false;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 获取站点配置的最小长度
     final minTitleLength = _isPrivateMessage
         ? (ref.watch(minPmTitleLengthProvider).value ?? 2)
         : (ref.watch(minTopicTitleLengthProvider).value ?? 15);
 
-    final desktop = PlatformUtils.isDesktop;
-    // 顶栏与正文的布局网格
-    final grid = ComposerPageGrid.of(context);
-    final inlineProperties = desktop && grid.expanded;
-    final metadata = _buildPageMetadata(
-      categoriesAsync.value ?? const [],
-      canTagTopics,
-      tagsAsync,
-    );
     final richActive =
         _canEditContent &&
         ref.watch(preferencesProvider).useRichComposer &&
@@ -696,88 +680,42 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
         _editorKey.currentState?.closeEmojiPanel();
         _richKey.currentState?.closeEmojiPanel();
       },
-      child: Scaffold(
+      child: FluxScaffold(
         // 仅编辑话题属性时没有底部编辑工具栏，由 Scaffold 避让键盘。
         resizeToAvoidBottomInset: !_canEditContent,
-        // 顶栏渐隐(创建页同款):AppBar 纯透明只承载功能件,
-        // 遮罩由 body Stack 顶部的 TopFadeScrim 提供
         extendBodyBehindAppBar: true,
-        appBar: ComposerAutoHideAppBar(
-          child: AppBar(
-            centerTitle: false, // 同 create_topic_page：窄屏标题让位给右侧功能件
-            // 返回键与标题按网格定位（ComposerPageGrid）
-            automaticallyImplyLeading: false,
-            leading: grid.leading,
-            leadingWidth: grid.leadingWidth,
-            titleSpacing: grid.titleSpacing,
-            title: Row(
-              children: [
-                Flexible(
-                  child: ComposerBarTitle(
-                    child: Text(
-                      _isPrivateMessage
-                          ? context.l10n.editTopic_editPm
-                          : context.l10n.editTopic_editTopic,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-                if (inlineProperties && metadata != null) ...[
-                  const SizedBox(width: 20),
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 390),
-                      child: TextFieldTapRegion(child: metadata),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            bottom: desktop && !inlineProperties && metadata != null
-                ? PreferredSize(
-                    preferredSize: const Size.fromHeight(56),
-                    child: Padding(
-                      // 与标题、正文同一条左边
-                      padding: EdgeInsets.fromLTRB(
-                        grid.contentStart,
-                        0,
-                        grid.end,
-                        12,
-                      ),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextFieldTapRegion(child: metadata),
-                      ),
-                    ),
-                  )
+        appBar: buildComposerPageBar(
+          context,
+          scrolledUnder: _chrome.scrolledUnder,
+          title: Text(
+            _isPrivateMessage
+                ? context.l10n.editTopic_editPm
+                : context.l10n.editTopic_editTopic,
+            overflow: TextOverflow.ellipsis,
+          ),
+          metadata: PlatformUtils.isDesktop && _hasPageMetadata
+              ? _buildPageMetadata(
+                  categoriesAsync.value ?? const [],
+                  canTagTopics,
+                  tagsAsync,
+                )
+              : null,
+          actions: ComposerHeaderActions(
+            availableWidth:
+                MediaQuery.sizeOf(context).width -
+                MediaQuery.paddingOf(context).horizontal,
+            compact: true,
+            endInset: 0,
+            showPreview: _canEditContent,
+            submitLabel: context.l10n.common_save,
+            submitIcon: AppIcons.check,
+            onSubmit: (_isSubmitting || _isLoadingContent) ? null : _submit,
+            submitting: _isSubmitting,
+            previewing: _showPreview,
+            onTogglePreview:
+                !_isSubmitting && !_isLoadingContent && _canEditContent
+                ? _togglePreview
                 : null,
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            // 透明背景下 Material 推导不出状态栏图标亮暗(会给成浅色
-            // 图标,浅色主题下隐形),按主题显式指定
-            systemOverlayStyle: ComposerAutoHideAppBar.overlayStyle(
-              theme.brightness,
-            ),
-            actions: [
-              ComposerHeaderActions(
-                availableWidth:
-                    MediaQuery.sizeOf(context).width -
-                    MediaQuery.paddingOf(context).horizontal,
-                floating: true,
-                endInset: grid.end,
-                submitLabel: context.l10n.common_save,
-                submitIcon: AppIcons.check,
-                onSubmit: (_isSubmitting || _isLoadingContent) ? null : _submit,
-                submitting: _isSubmitting,
-                previewing: _showPreview,
-                onTogglePreview:
-                    !_isSubmitting && !_isLoadingContent && _canEditContent
-                    ? _togglePreview
-                    : null,
-              ),
-            ],
           ),
         ),
         body: Stack(
@@ -792,21 +730,19 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                       tagsAsync,
                       minTitleLength,
                     ),
-                    loading: () => const Center(child: LoadingSpinner()),
+                    loading: () => const Center(child: FluxSpinner()),
                     error: (err, stack) => ErrorView(
                       error: err,
                       stackTrace: stack,
                       onRetry: () => ref.invalidate(categoriesProvider),
                     ),
                   ),
-            // 顶栏渐隐:内容从透明 AppBar 下滚过,遮罩自上而下渐隐到
-            // 全透明(尾巴伸出 AppBar 下缘)
+            // 写作时收起顶栏，只保留状态栏下的窄幅遮罩。
             Positioned(
               top: 0,
               left: 0,
               right: 0,
               child: ComposerTopFade(
-                height: _topChromeInset + TopFadeScrim.tail,
                 statusBarHeight: MediaQuery.viewPaddingOf(context).top,
               ),
             ),
@@ -835,14 +771,14 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   }
 
   Widget _buildBody(
-    ThemeData theme,
+    FluxThemeData theme,
     List<Category> categories,
     bool canTagTopics,
     AsyncValue<List<String>> tagsAsync,
     int minTitleLength,
   ) {
     if (_isLoadingContent) {
-      return const Center(child: LoadingSpinner());
+      return const Center(child: FluxSpinner());
     }
 
     // 标题输入(编辑分支 header 与无权限分支共用)
@@ -851,12 +787,12 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       // 不占布局空间,标题为空或已达标时完全不出现
       return Stack(
         children: [
-          TextFormField(
+          FluxTextFormField(
             controller: _titleController,
             focusNode: titleFocusNode,
             autofocus: _pendingTitleFocusAfterSwitch,
             enabled: _canEditMetadata,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               hintText: context.l10n.createTopic_titleHint,
               hintStyle: TextStyle(
                 color: theme.colorScheme.onSurfaceVariant.withValues(
@@ -960,7 +896,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
             ),
 
           const SizedBox(height: 20),
-          Divider(
+          FluxDivider(
             height: 1,
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
           ),
@@ -968,10 +904,10 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       );
     }
 
-    // 滚动头部(编辑分支):透明 AppBar 避让 + 标题。写作流只留
+    // 首屏在顶栏下方显示标题输入。写作流只留
     // 标题+正文,分类/标签/字数在底部 ComposerMetaBar 常驻
     Widget buildComposerHeader({required FocusNode titleFocusNode}) {
-      // 首屏让出顶栏;渐隐遮罩只在内容滚到栏下时出现
+      // 首屏让出顶栏。
       final topInset = _topChromeInset;
       return ComposerReadingPadding(
         vertical: EdgeInsets.only(
@@ -1005,7 +941,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             20 + safePadding.left,
-            // 透明 AppBar 避让
+            // 属性表单避让页面顶栏。
             _topChromeInset + ComposerChromeScope.contentGap,
             20 + safePadding.right,
             16 + safePadding.bottom,
@@ -1189,7 +1125,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                           ),
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 24),
-                          child: Divider(height: 1),
+                          child: FluxDivider(height: 1),
                         ),
                         if (_contentController.text.isEmpty)
                           Text(
@@ -1201,7 +1137,9 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                         else
                           MarkdownBody(
                             data: _contentController.text,
-                            calendarController: ref.read(preferencesProvider).useRichComposer && !_richFallback
+                            calendarController:
+                                ref.read(preferencesProvider).useRichComposer &&
+                                    !_richFallback
                                 ? null
                                 : _contentController,
                             // 富文本通过图片菜单修改尺寸；直接改 raw 会使语义镜像失效。

@@ -1,12 +1,12 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/chat/chat_channel.dart';
@@ -15,6 +15,7 @@ import '../../providers/discourse_providers.dart';
 import '../../services/toast_service.dart';
 import '../../utils/url_helper.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
+import '../../widgets/common/error_view.dart';
 import '../../widgets/common/smart_avatar.dart';
 
 /// 新建会话:搜人多选;单选=1:1 私聊(自动复用旧会话),多选=群聊
@@ -53,7 +54,6 @@ Future<List<MentionUser>?> showUserPickerSheet(
     context: context,
     title: title,
     initialSize: 0.75,
-    minSize: 0.5,
     bodyBuilder: (sheetContext, scrollController) => _UserPickerBody(
       scrollController: scrollController,
       confirmLabel: confirmLabel,
@@ -77,9 +77,9 @@ class _UserPickerBody extends ConsumerStatefulWidget {
 class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
-  List<MentionUser> _results = [];
+  int _searchVersion = 0;
+  AsyncValue<List<MentionUser>>? _results;
   final List<MentionUser> _selected = [];
-  bool _searching = false;
 
   @override
   void dispose() {
@@ -88,32 +88,41 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
     super.dispose();
   }
 
-  void _onSearchChanged(String term) {
+  void _onSearchChanged(String term, {bool retry = false}) {
     _debounce?.cancel();
-    if (term.trim().isEmpty) {
-      setState(() => _results = []);
+    // 输入变化立即使旧请求失效，包括清空后重新输入同一个用户名。
+    final version = ++_searchVersion;
+    final query = term.trim();
+    if (retry && query.isNotEmpty) {
+      unawaited(_search(query, version));
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 300), () async {
-      setState(() => _searching = true);
-      try {
-        final service = ref.read(discourseServiceProvider);
-        final result = await service.searchUsers(
-          term: term.trim(),
-          includeGroups: false,
-          limit: 10,
-        );
-        if (mounted) {
-          setState(() {
-            _results = result.users;
-            _searching = false;
-          });
-        }
-      } catch (_) {
-        if (mounted) setState(() => _searching = false);
-      }
-    });
+    if (_results != null) setState(() => _results = null);
+    if (query.isEmpty) return;
+    _debounce = Timer(
+      const Duration(milliseconds: 300),
+      () => _search(query, version),
+    );
   }
+
+  Future<void> _search(String query, int version) async {
+    setState(() => _results = const AsyncLoading());
+    final results = await AsyncValue.guard(() async {
+      final response = await ref
+          .read(discourseServiceProvider)
+          .searchUsers(
+            term: query,
+            includeGroups: false,
+            throwOnError: true,
+            limit: 10,
+          );
+      return response.users;
+    });
+    if (!mounted || version != _searchVersion) return;
+    setState(() => _results = results);
+  }
+
+  void _retry() => _onSearchChanged(_searchController.text, retry: true);
 
   void _toggle(MentionUser user) {
     setState(() {
@@ -133,7 +142,7 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       children: [
         // 搜索框 + 创建按钮
@@ -142,11 +151,11 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
           child: Row(
             children: [
               Expanded(
-                child: TextField(
+                child: FluxTextField(
                   controller: _searchController,
                   autofocus: true,
                   onChanged: _onSearchChanged,
-                  decoration: InputDecoration(
+                  decoration: FluxInputDecoration(
                     hintText: context.l10n.chat_searchUserHint,
                     hintStyle: TextStyle(
                       color: theme.colorScheme.onSurfaceVariant.withValues(
@@ -158,15 +167,15 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
                     filled: true,
                     fillColor: theme.colorScheme.surfaceContainerHighest
                         .withValues(alpha: 0.4),
-                    border: OutlineInputBorder(
+                    border: FluxOutlineBorder(
                       borderRadius: context.shapes.borderRadius(20),
                       borderSide: BorderSide.none,
                     ),
-                    enabledBorder: OutlineInputBorder(
+                    enabledBorder: FluxOutlineBorder(
                       borderRadius: context.shapes.borderRadius(20),
                       borderSide: BorderSide.none,
                     ),
-                    focusedBorder: OutlineInputBorder(
+                    focusedBorder: FluxOutlineBorder(
                       borderRadius: context.shapes.borderRadius(20),
                       borderSide: BorderSide.none,
                     ),
@@ -178,7 +187,7 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
                 ),
               ),
               const SizedBox(width: 10),
-              FilledButton(
+              FluxButton(
                 onPressed: _selected.isEmpty ? null : _confirm,
                 child: Text(widget.confirmLabel(_selected.length)),
               ),
@@ -196,7 +205,7 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
                 for (final user in _selected)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: InputChip(
+                    child: FluxInputChip(
                       avatar: SmartAvatar(
                         imageUrl: _avatarUrl(user),
                         radius: 10,
@@ -210,28 +219,61 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
             ),
           ),
         const SizedBox(height: 4),
-        // 搜索结果
-        Expanded(
-          child: _searching
-              ? const Center(child: LoadingSpinner())
-              : ListView.builder(
-                  controller: widget.scrollController,
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-                  itemCount: _results.length,
-                  itemBuilder: (context, index) {
-                    final user = _results[index];
-                    final selected = _selected.any(
-                      (u) => u.username == user.username,
-                    );
-                    return _UserResultTile(
-                      user: user,
-                      selected: selected,
-                      onTap: () => _toggle(user),
-                    );
-                  },
-                ),
-        ),
+        Expanded(child: LayoutBuilder(builder: _buildResults)),
       ],
+    );
+  }
+
+  Widget _buildResults(BuildContext context, BoxConstraints bounds) {
+    final l10n = context.l10n;
+    final results = _results;
+    final users = results?.value;
+    if (users != null && users.isNotEmpty) {
+      return ListView.builder(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+        itemCount: users.length,
+        itemBuilder: (context, index) {
+          final user = users[index];
+          return _UserResultTile(
+            user: user,
+            selected: _selected.any((u) => u.username == user.username),
+            onTap: () => _toggle(user),
+          );
+        },
+      );
+    }
+
+    // 键盘和已选用户会压缩列表，优先保证提示与重试操作可见。
+    final compact = bounds.maxHeight < FluxSpacing.touchTarget * 5;
+    return FluxSheetPlaceholder(
+      controller: widget.scrollController,
+      child: switch (results) {
+        null => const SizedBox.shrink(),
+        AsyncLoading() => const FluxSpinner(),
+        AsyncData() => FluxEmptyState(
+          icon: compact
+              ? const SizedBox.shrink()
+              : AppEmptyIcon(AppIcons.searchEmpty),
+          title: l10n.mention_noUserFound,
+          message: l10n.chat_userSearchNoMatchHint,
+        ),
+        AsyncError(:final error) when compact => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: FluxSpacing.medium),
+          child: InlineErrorView(
+            error: error,
+            message: l10n.chat_userSearchFailed,
+            onRetry: _retry,
+            compact: true,
+          ),
+        ),
+        AsyncError() => FluxEmptyState(
+          icon: AppIcon(AppIcons.cloudOff),
+          title: l10n.chat_userSearchFailed,
+          message: l10n.common_checkNetworkRetry,
+          action: FluxButton(onPressed: _retry, child: Text(l10n.common_retry)),
+        ),
+      },
     );
   }
 
@@ -256,11 +298,11 @@ class _UserResultTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final avatarUrl = _UserPickerBodyState._avatarUrl(user);
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
       ),
       child: Padding(

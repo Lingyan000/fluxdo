@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user_group.dart';
@@ -15,7 +16,7 @@ class GroupAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final name = group.displayName.trim();
     return ExcludeSemantics(
       child: Container(
@@ -77,7 +78,7 @@ class GroupMembershipLabel extends StatelessWidget {
       ),
       _ => (AppIcons.topicClosed, context.l10n.group_invitationOnly),
     };
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

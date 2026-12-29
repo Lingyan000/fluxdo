@@ -1,9 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
@@ -93,7 +93,7 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
             (widget.currentTopicId == null &&
                 quote.topicId != null &&
                 QuoteNavigationScope.jumpFor(context, topicId) == null));
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final strings = context.l10n;
     final categoryColor = ColorUtils.category(
@@ -182,7 +182,7 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
                     if (canOpen)
                       Semantics(
                         button: true,
-                        child: InkWell(
+                        child: FluxPressable(
                           onTap: retry,
                           borderRadius: context.shapes.borderRadius(4),
                           child: Padding(
@@ -241,9 +241,9 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
                   button: true,
                   expanded: _expanded,
                   label: toggleLabel,
-                  child: Tooltip(
+                  child: FluxTooltip(
                     message: toggleLabel,
-                    child: InkWell(
+                    child: FluxPressable(
                       onTap: toggle,
                       borderRadius: context.shapes.borderRadius(6),
                       child: SizedBox(
@@ -251,7 +251,7 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
                         height: 22,
                         child: Center(
                           child: loading
-                              ? const LoadingSpinner(size: 13)
+                              ? const FluxSpinner(size: 13)
                               : AppIcon(
                                   _expanded
                                       ? AppIcons.chevronUp
@@ -298,7 +298,7 @@ class _QuoteSourceBodyState extends State<_QuoteSourceBody> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final signature = (
       widget.post,
       widget.topicId,

@@ -1,13 +1,15 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
 import '../../pages/bookmarks/bookmarks_models.dart';
 import '../../utils/platform_utils.dart';
 
-class BookmarksWorkspaceTabBar extends StatefulWidget {
+class BookmarksWorkspaceTabBar extends StatefulWidget
+    implements PreferredSizeWidget {
   const BookmarksWorkspaceTabBar({
     super.key,
     required this.activeTabId,
@@ -16,6 +18,7 @@ class BookmarksWorkspaceTabBar extends StatefulWidget {
     this.onBack,
     this.onSearchTap,
     this.isSearchMode = false,
+    this.bottom,
     required this.onBookmarksTap,
     required this.onTopicTap,
     required this.onTopicClose,
@@ -31,6 +34,12 @@ class BookmarksWorkspaceTabBar extends StatefulWidget {
   final VoidCallback? onBack;
   final VoidCallback? onSearchTap;
   final bool isSearchMode;
+  final PreferredSizeWidget? bottom;
+
+  @override
+  Size get preferredSize => Size.fromHeight(
+    FluxPageBar.standardHeight + (bottom?.preferredSize.height ?? 0),
+  );
   final VoidCallback onBookmarksTap;
   final ValueChanged<int> onTopicTap;
   final ValueChanged<int> onTopicClose;
@@ -113,72 +122,66 @@ class _BookmarksWorkspaceTabBarState extends State<BookmarksWorkspaceTabBar> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(color: colorScheme.surface),
-      child: SizedBox(
-        height: 48,
-        child: Row(
-          children: [
-            if (widget.onBack != null)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: IconButton(
-                  key: const ValueKey('bookmark-workspace-back-button'),
-                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: widget.onBack,
-                  icon: AppIcon(AppIcons.back),
-                ),
-              ),
-            Expanded(
-              child: Listener(
-                key: const ValueKey('bookmark-workspace-tabs-wheel-region'),
-                behavior: HitTestBehavior.opaque,
-                onPointerSignal: _handlePointerSignal,
-                child: ListView(
-                  controller: _scrollController,
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
-                    KeyedSubtree(
-                      key: _keyForTab(BookmarksWorkspaceState.bookmarksTabId),
-                      child: _WorkspaceTabButton(
-                        label: widget.bookmarksLabel,
-                        active:
-                            widget.activeTabId ==
-                            BookmarksWorkspaceState.bookmarksTabId,
-                        closable: false,
-                        onTap: widget.onBookmarksTap,
-                      ),
-                    ),
-                    for (final tab in widget.topicTabs)
-                      KeyedSubtree(
-                        key: _keyForTab(tab.tabId),
-                        child: _WorkspaceTabButton(
-                          label: tab.title,
-                          active: widget.activeTabId == tab.tabId,
-                          closable: true,
-                          onTap: () => widget.onTopicTap(tab.topicId),
-                          onClose: () => widget.onTopicClose(tab.topicId),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+    return FluxPageBar(
+      centerTitle: false,
+      automaticallyImplyLeading: false,
+      titleSpacing: 0,
+      leading: widget.onBack == null
+          ? null
+          : FluxIconButton(
+              key: const ValueKey('bookmark-workspace-back-button'),
+              label: ControlLocalizations.of(context).backButtonTooltip,
+              onPressed: widget.onBack,
+              icon: AppIcon(AppIcons.back),
             ),
-            if (!widget.isSearchMode && widget.onSearchTap != null)
-              IconButton(
-                key: const ValueKey('bookmark-workspace-search-button'),
-                tooltip: context.l10n.common_search,
-                visualDensity: VisualDensity.compact,
-                onPressed: widget.onSearchTap,
-                icon: AppIcon(AppIcons.magnifier),
+      title: SizedBox(
+        height: 48,
+        child: Listener(
+          key: const ValueKey('bookmark-workspace-tabs-wheel-region'),
+          behavior: HitTestBehavior.opaque,
+          onPointerSignal: _handlePointerSignal,
+          child: ListView(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            children: [
+              KeyedSubtree(
+                key: _keyForTab(BookmarksWorkspaceState.bookmarksTabId),
+                child: _WorkspaceTabButton(
+                  label: widget.bookmarksLabel,
+                  active:
+                      widget.activeTabId ==
+                      BookmarksWorkspaceState.bookmarksTabId,
+                  closable: false,
+                  onTap: widget.onBookmarksTap,
+                ),
               ),
-            if (!widget.isSearchMode) ...widget.trailing,
-          ],
+              for (final tab in widget.topicTabs)
+                KeyedSubtree(
+                  key: _keyForTab(tab.tabId),
+                  child: _WorkspaceTabButton(
+                    label: tab.title,
+                    active: widget.activeTabId == tab.tabId,
+                    closable: true,
+                    onTap: () => widget.onTopicTap(tab.topicId),
+                    onClose: () => widget.onTopicClose(tab.topicId),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
+      actions: [
+        if (!widget.isSearchMode && widget.onSearchTap != null)
+          FluxIconButton(
+            key: const ValueKey('bookmark-workspace-search-button'),
+            label: context.l10n.common_search,
+            onPressed: widget.onSearchTap,
+            icon: AppIcon(AppIcons.magnifier),
+          ),
+        if (!widget.isSearchMode) ...widget.trailing,
+      ],
+      bottom: widget.bottom,
     );
   }
 }
@@ -200,7 +203,7 @@ class _WorkspaceTabButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final backgroundColor = active
         ? colorScheme.secondaryContainer
         : colorScheme.surfaceContainerHighest.withValues(alpha: 0.6);
@@ -210,13 +213,13 @@ class _WorkspaceTabButton extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-      child: Material(
+      child: FluxSurface(
         color: backgroundColor,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(12),
           ),
           onTap: onTap,
@@ -244,9 +247,9 @@ class _WorkspaceTabButton extends StatelessWidget {
                 ),
                 if (closable) ...[
                   const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: context.l10n.common_close,
-                    visualDensity: VisualDensity.compact,
+                  FluxIconButton(
+                    label: context.l10n.common_close,
+                    density: FluxDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints.tightFor(
                       width: 28,

@@ -2,7 +2,8 @@ import '../../theme/app_colors.dart';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
@@ -24,7 +25,7 @@ Future<({AiProvider provider, AiModel model})?> showAiModelSelectSheet({
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (ctx) =>
         _AiModelSelectSheet(allModels: allModels, current: current, mode: mode),
   );
@@ -60,7 +61,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final favoriteKeys = ref.watch(favoriteAiModelKeysProvider);
     final favoriteModels = ref.watch(favoriteAiModelsProvider(widget.mode));
     final canReorderFavorites = _query.trim().isEmpty;
@@ -69,7 +70,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
     final visibleFavorites = _filterModels(favoriteModels);
     final sections = _buildSections(filtered, visibleFavorites);
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       showCloseButton: false,
       contentPadding: EdgeInsets.zero,
       maxHeightFactor: 0.85,
@@ -81,14 +82,14 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: InputFieldShell(
+            child: FluxInputShell(
               color: theme.colorScheme.surfaceContainerHigh,
-              child: TextField(
+              child: FluxTextField(
                 controller: _searchController,
                 autofocus: false,
                 onChanged: (value) => setState(() => _query = value),
                 textAlignVertical: TextAlignVertical.center,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: context.l10n.ai_modelSearchHint,
                   prefixIcon: AppIcon(
                     AppIcons.magnifier,
@@ -97,9 +98,9 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
                   ),
                   suffixIcon: _query.isEmpty
                       ? null
-                      : IconButton(
+                      : FluxIconButton(
                           icon: AppIcon(AppIcons.close, size: 18),
-                          visualDensity: VisualDensity.compact,
+                          density: FluxDensity.compact,
                           onPressed: () {
                             _searchController.clear();
                             setState(() => _query = '');
@@ -179,7 +180,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
     return sections;
   }
 
-  Widget _buildEmpty(ThemeData theme) {
+  Widget _buildEmpty(FluxThemeData theme) {
     return Padding(
       padding: const EdgeInsets.all(48),
       child: Column(
@@ -205,7 +206,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
   Widget _buildScrollableContent(
     List<_SectionData> sections,
     List<String> favoriteKeys,
-    ThemeData theme,
+    FluxThemeData theme,
     bool canReorderFavorites,
   ) {
     return CustomScrollView(
@@ -240,7 +241,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
   Widget _buildSectionHeaderSliver(
     _SectionData section,
     int index,
-    ThemeData theme,
+    FluxThemeData theme,
   ) {
     final showFavoriteSortHint = section.isFavorites && _query.trim().isEmpty;
     return SliverToBoxAdapter(
@@ -366,7 +367,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
   Widget _buildProviderDock(
     List<_SectionData> sections,
     List<String> favoriteKeys,
-    ThemeData theme,
+    FluxThemeData theme,
   ) {
     final currentKey = buildAiModelKey(
       widget.current.provider.id,
@@ -396,19 +397,19 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
                 ? theme.colorScheme.primary.withValues(
                     alpha: isDark ? 0.08 : 0.05,
                   )
-                : Colors.transparent;
-            return Material(
+                : FluxSwatches.transparent;
+            return FluxSurface(
               color: background,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(14),
               ),
-              child: InkWell(
+              child: FluxPressable(
                 onTap: () => _scrollController.scrollToIndex(
                   index,
                   preferPosition: AutoScrollPosition.begin,
                   duration: const Duration(milliseconds: 280),
                 ),
-                customBorder: RoundedSuperellipseBorder(
+                shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(14),
                 ),
                 child: Container(
@@ -501,17 +502,17 @@ class _ModelRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isCurrent =
         item.provider.id == current.provider.id &&
         item.model.id == current.model.id;
     final modelName = item.model.name ?? item.model.id;
     final isImageOut = item.model.output.contains(Modality.image);
 
-    return Material(
+    return FluxSurface(
       color: isCurrent
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
-          : Colors.transparent,
+          : FluxSwatches.transparent,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
       ),
@@ -520,9 +521,9 @@ class _ModelRow extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: InkWell(
+              child: FluxPressable(
                 onTap: () => Navigator.of(context).pop(item),
-                customBorder: RoundedSuperellipseBorder(
+                shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(10),
                 ),
                 child: Padding(
@@ -606,9 +607,9 @@ class _ModelRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            IconButton(
+            FluxIconButton(
               key: ValueKey('favorite_${item.provider.id}_${item.model.id}'),
-              tooltip: isFavorite
+              label: isFavorite
                   ? context.l10n.ai_modelFavoriteRemove
                   : context.l10n.ai_modelFavoriteAdd,
               onPressed: onToggleFavorite,

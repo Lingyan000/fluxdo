@@ -56,7 +56,6 @@ class _FontSlotSection extends ConsumerWidget {
     final l10n = context.l10n;
     final themeState = ref.watch(themeProvider);
     final service = ref.watch(fontDownloadProvider);
-    final cs = Theme.of(context).colorScheme;
     final isBody = slot == FontSlot.body;
     final choice = isBody ? themeState.bodyFont : themeState.monoFont;
     final suggestion = FontCatalog.byId(
@@ -82,35 +81,37 @@ class _FontSlotSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text(
-              isBody ? l10n.appearance_fontBody : l10n.appearance_fontMono,
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(color: cs.onSurfaceVariant),
-            ),
+          SettingsSectionHeader(
+            title: isBody ? l10n.appearance_fontBody : l10n.appearance_fontMono,
           ),
-          RadioListTile<String>(
-            value: FontChoice.follow,
-            title: Text(l10n.appearance_fontFollowTheme),
-            subtitle: Text(
-              suggestion == null
-                  ? l10n.appearance_fontThemeNone
-                  : l10n.appearance_fontThemeSuggests(
-                      _fontName(context, suggestion),
-                    ),
-            ),
+          const SizedBox(height: 8),
+          FluxListGroup(
+            children: [
+              FluxRadioRow<String>.choice(
+                contentPadding: _choicePadding,
+                value: FontChoice.follow,
+                title: Text(l10n.appearance_fontFollowTheme),
+                subtitle: Text(
+                  suggestion == null
+                      ? l10n.appearance_fontThemeNone
+                      : l10n.appearance_fontThemeSuggests(
+                          _fontName(context, suggestion),
+                        ),
+                ),
+              ),
+              FluxRadioRow<String>.choice(
+                contentPadding: _choicePadding,
+                value: FontChoice.system,
+                title: Text(
+                  isBody
+                      ? l10n.appearance_fontSystem
+                      : l10n.appearance_fontMonoSystem,
+                ),
+              ),
+              for (final entry in FontCatalog.ofSlot(slot))
+                _FontEntryTile(entry: entry, service: service),
+            ],
           ),
-          RadioListTile<String>(
-            value: FontChoice.system,
-            title: Text(
-              isBody
-                  ? l10n.appearance_fontSystem
-                  : l10n.appearance_fontMonoSystem,
-            ),
-          ),
-          for (final entry in FontCatalog.ofSlot(slot))
-            _FontEntryTile(entry: entry, service: service),
         ],
       ),
     );
@@ -126,34 +127,35 @@ class _FontEntryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final state = service.stateOf(entry);
     final failed = state is FontFailed && state.reason != FontFailure.cancelled;
 
     final Widget action = switch (state) {
-      FontInstalled() => SwipeDismissiblePopupMenuButton<void>(
+      FontInstalled() => FluxMenuButton<void>(
         icon: AppIcon(AppIcons.moreVert),
         itemBuilder: (_) => [
-          PopupMenuItem(
+          FluxMenuItem(
             onTap: () => service.uninstall(entry),
             child: Text(l10n.appearance_fontDelete),
           ),
         ],
       ),
-      FontQueued() || FontDownloading() || FontVerifying() => IconButton(
-        tooltip: l10n.appearance_fontCancel,
+      FontQueued() || FontDownloading() || FontVerifying() => FluxIconButton(
+        label: l10n.appearance_fontCancel,
         onPressed: state is FontVerifying ? null : () => service.cancel(entry),
         icon: SizedBox(
           width: 22,
           height: 22,
-          child: CircularProgressIndicator(
+          child: FluxCircularProgress(
+            size: 36,
             strokeWidth: 2.5,
             value: state is FontDownloading ? state.progress : null,
           ),
         ),
       ),
-      _ => IconButton(
-        tooltip: failed
+      _ => FluxIconButton(
+        label: failed
             ? l10n.appearance_fontRetry
             : l10n.appearance_fontDownload,
         onPressed: () => service.install(entry),
@@ -164,7 +166,11 @@ class _FontEntryTile extends StatelessWidget {
       ),
     };
 
-    return RadioListTile<String>(
+    return FluxRadioRow<String>.choice(
+      contentPadding: const EdgeInsetsDirectional.only(
+        start: FluxSpacing.medium,
+        end: FluxSpacing.small,
+      ),
       value: entry.id,
       title: Text(
         _fontName(context, entry),
@@ -178,7 +184,6 @@ class _FontEntryTile extends StatelessWidget {
         style: failed ? TextStyle(color: cs.error) : null,
       ),
       secondary: action,
-      controlAffinity: ListTileControlAffinity.leading,
     );
   }
 }
@@ -202,11 +207,8 @@ class _FontSourceTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final service = ref.watch(fontDownloadProvider);
-    return ListTile(
-      leading: AppIcon(
-        AppIcons.cloudDownload,
-        color: context.emphasis.accent,
-      ),
+    return FluxListRow(
+      leading: AppIcon(AppIcons.cloudDownload, color: context.emphasis.accent),
       title: Text(context.l10n.appearance_fontSource),
       subtitle: Text(_fontSourceLabel(context, service.sourceKind)),
       trailing: AppIcon(AppIcons.chevronRight),
@@ -256,8 +258,8 @@ class _FontSourceSheetState extends ConsumerState<_FontSourceSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final service = ref.watch(fontDownloadProvider);
-    final cs = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final cs = FluxTheme.of(context).colorScheme;
+    final textTheme = FluxTheme.of(context).textTheme;
     String? latencyText(FontSourceKind kind) {
       if (!service.latencies.containsKey(kind)) return null;
       final latency = service.latencies[kind];
@@ -277,7 +279,12 @@ class _FontSourceSheetState extends ConsumerState<_FontSourceSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 12, 8),
+                padding: const EdgeInsets.fromLTRB(
+                  12 + FluxSpacing.medium,
+                  0,
+                  12,
+                  8,
+                ),
                 child: Row(
                   children: [
                     Expanded(
@@ -286,54 +293,62 @@ class _FontSourceSheetState extends ConsumerState<_FontSourceSheet> {
                         style: textTheme.titleLarge,
                       ),
                     ),
-                    TextButton.icon(
+                    FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: _testing ? null : _test,
                       icon: _testing
                           ? const SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: FluxCircularProgress(
+                                size: 36,
+                                strokeWidth: 2,
+                              ),
                             )
                           : AppIcon(AppIcons.speed),
-                      label: Text(l10n.appearance_fontSourceTest),
+                      child: Text(l10n.appearance_fontSourceTest),
                     ),
                   ],
                 ),
               ),
-              RadioGroup<FontSourceKind>(
-                groupValue: service.sourceKind,
-                onChanged: (kind) {
-                  if (kind != null) service.setSource(kind);
-                },
-                child: Column(
-                  children: [
-                    for (final kind in FontSourceKind.values)
-                      RadioListTile<FontSourceKind>(
-                        value: kind,
-                        title: Text(_fontSourceLabel(context, kind)),
-                        secondary: switch (latencyText(kind)) {
-                          final text? => Text(
-                            text,
-                            style: textTheme.labelMedium?.copyWith(
-                              color: service.latencies[kind] == null
-                                  ? cs.error
-                                  : cs.onSurfaceVariant,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: RadioGroup<FontSourceKind>(
+                  groupValue: service.sourceKind,
+                  onChanged: (kind) {
+                    if (kind != null) service.setSource(kind);
+                  },
+                  child: FluxListGroup(
+                    children: [
+                      for (final kind in FontSourceKind.values)
+                        FluxRadioRow<FontSourceKind>.choice(
+                          contentPadding: _choicePadding,
+                          value: kind,
+                          title: Text(_fontSourceLabel(context, kind)),
+                          secondary: switch (latencyText(kind)) {
+                            final text? => Text(
+                              text,
+                              style: textTheme.labelMedium?.copyWith(
+                                color: service.latencies[kind] == null
+                                    ? cs.error
+                                    : cs.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                          null => null,
-                        },
-                      ),
-                  ],
+                            null => null,
+                          },
+                        ),
+                    ],
+                  ),
                 ),
               ),
               if (service.sourceKind == FontSourceKind.custom)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
-                  child: TextField(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                  child: FluxTextField(
                     controller: _template,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: l10n.appearance_fontSourceCustom,
                       helperText: l10n.appearance_fontSourceCustomHint,
                       helperMaxLines: 2,

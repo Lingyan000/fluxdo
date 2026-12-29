@@ -451,7 +451,7 @@ abstract final class ShortcutSurfaceIds {
   static const editComposer = 'composer.edit';
   static const postFlag = 'post.flag';
   static const postDeleteConfirm = 'post.deleteConfirm';
-  static const imageLiftMenu = 'image.imageLiftMenu';
+  static const contextMenu = 'overlay.contextMenu';
 }
 
 abstract final class ShortcutSurfaceActionSets {
@@ -590,6 +590,8 @@ class ShortcutSurfaceRegistryNotifier
   }
 
   void unregister({required Object owner}) {
+    // 窗口关闭时，帧末的面板注销可能晚于 ProviderContainer 的销毁。
+    if (!mounted) return;
     final next = Map<Object, ShortcutSurfaceRegistration>.from(
       state.registrations,
     );

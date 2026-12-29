@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/cover_resize_image.dart';
@@ -30,7 +30,7 @@ class UserProfileCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final backdrop = RepaintBoundary(
       child: CustomPaint(
         painter: _ProfileCoverPainter(
@@ -53,7 +53,7 @@ class UserProfileCover extends StatelessWidget {
             ? constraints.maxWidth
             : mediaSize.width;
         final baseCoverHeight = math.max(
-          topInset + kToolbarHeight + 32.0,
+          topInset + FluxPageBar.standardHeight + 32.0,
           (logicalWidth / 3.0).clamp(112.0, 224.0),
         );
         final constraintHeight =

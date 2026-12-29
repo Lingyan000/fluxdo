@@ -1,9 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../helpers/markdown_worker.dart';
+
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/app_theme.dart' show AppThemeBridge;
+
+import '../../support/flux_ui_finders.dart';
+
 import 'package:flutter/rendering.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:flutter/services.dart';
@@ -133,12 +141,7 @@ Future<void> _pumpReply(
     final loaded = await PreloadedDataService().hydrateFromHtml(
       '<meta id="data-discourse-setup">'
       '<script id="data-preloaded" type="application/json">${jsonEncode({
-        'currentUser': {
-          'id': 1,
-          'username': 'tester',
-          'can_create_topic': canCreateTopic,
-          'can_invite_to_forum': canInvite,
-        },
+        'currentUser': {'id': 1, 'username': 'tester', 'can_create_topic': canCreateTopic, 'can_invite_to_forum': canInvite},
         'siteSettings': {'min_post_length': 1, 'max_post_length': 10000},
         'site': {'categories': [], 'top_tags': []},
       })}</script>',
@@ -156,24 +159,24 @@ Future<void> _pumpReply(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             brightness: dark ? Brightness.dark : Brightness.light,
             platform: desktop ? TargetPlatform.macOS : TargetPlatform.android,
           ),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
+            child: AppThemeBridge(child: child!),
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             body: entry != _ReplyEntry.embedded
                 ? Builder(
-                    builder: (context) => TextButton(
+                    builder: (context) => FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () => showReplySheet(
                         context: context,
                         topicId: 1,
@@ -208,7 +211,7 @@ Future<void> _pumpReply(
   // 草稿的本地存储读取需要让平台异步回调完成，再操作被遮罩覆盖的页头。
   for (
     var i = 0;
-    i < 20 && find.byType(CloseButton).hitTestable().evaluate().isEmpty;
+    i < 20 && find.byType(AppCloseButton).hitTestable().evaluate().isEmpty;
     i++
   ) {
     await tester.runAsync(
@@ -216,7 +219,7 @@ Future<void> _pumpReply(
     );
     await tester.pump(const Duration(milliseconds: 20));
   }
-  expect(find.byType(CloseButton).hitTestable(), findsOneWidget);
+  expect(find.byType(AppCloseButton).hitTestable(), findsOneWidget);
 }
 
 Future<void> _waitForRichDraft(WidgetTester tester, String text) async {
@@ -311,11 +314,11 @@ void main() {
     expect(body, findsNothing);
     final field = find.descendant(
       of: find.byType(MarkdownEditor),
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     expect(tester.getTopLeft(banner).dy, lessThan(tester.getTopLeft(field).dy));
     await tester.enterText(field, '正在写的内容');
-    final controller = tester.widget<TextField>(field).controller!;
+    final controller = tester.widget<FluxTextField>(field).controller!;
     controller.selection = const TextSelection.collapsed(offset: 2);
     await tester.pump();
     await tester.tap(preview);
@@ -349,8 +352,7 @@ void main() {
 
     await togglePreview();
     expect(find.byKey(const ValueKey('reply-preview')), findsOneWidget);
-    // 等待原生线程处理完预览，确保退出时没有遗留的渲染任务。
-    await tester.runAsync(() => DiscourseCookService().cook(controller.text));
+    await drainMarkdownWorker(tester);
     await togglePreview();
     expect(find.byType(MarkdownEditor), findsOneWidget);
     expect(controller.text, '正在写的内容');
@@ -502,7 +504,7 @@ void main() {
               .controller
               .text =
           '正文';
-      await tester.tap(find.byType(CloseButton));
+      await tester.tap(find.byType(AppCloseButton));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 70));
       expect(find.text('展开回复').hitTestable(), findsOneWidget);
@@ -539,7 +541,7 @@ void main() {
       find
           .descendant(
             of: find.byType(MarkdownEditor),
-            matching: find.byType(TextField),
+            matching: find.byType(FluxTextField),
           )
           .first,
       '抢先输入',
@@ -740,9 +742,9 @@ void main() {
       );
       final field = find.descendant(
         of: find.byType(MarkdownEditor),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
-      tester.widget<TextField>(field).controller!.text = '已经写好的内容';
+      tester.widget<FluxTextField>(field).controller!.text = '已经写好的内容';
       await tester.tap(find.byTooltip(S.current.post_switchReplyType));
       await tester.pumpAndSettle();
       await tester.tap(find.text(S.current.post_replyAsLinkedTopic));
@@ -787,7 +789,10 @@ void main() {
       findsNothing,
     );
     final title = find.byKey(const ValueKey('reply-composer-title-text'));
-    expect(tester.widget<Text>(title).data, S.current.post_replyToUser('m1chael'));
+    expect(
+      tester.widget<Text>(title).data,
+      S.current.post_replyToUser('m1chael'),
+    );
     await tester.tap(title);
     await tester.pumpAndSettle();
     expect(find.text(S.current.post_replyAsLinkedTopic), findsOneWidget);
@@ -828,7 +833,10 @@ void main() {
     await tester.pumpAndSettle();
   });
   for (final entry in [_ReplyEntry.modal, _ReplyEntry.quickReply]) {
-    testWidgets('回复弹框避开状态栏，画布延伸到手势区 $entry', (tester) async {
+    testWidgets('完整回复直接展开，键盘升起仍贴边，关闭整块下滑且底页保持原位 $entry', (tester) async {
+      tester.view.display.devicePixelRatio = 1;
+      tester.view.display.size = const Size(390, 760);
+      addTearDown(tester.view.display.reset);
       const safe = FakeViewPadding(top: 47, bottom: 24);
       tester.view.padding = safe;
       tester.view.viewPadding = safe;
@@ -838,13 +846,46 @@ void main() {
 
       final sheet = find.descendant(
         of: find.byType(ReplySheet),
-        matching: find.byType(Scaffold),
+        matching: find.byType(FluxScaffold),
       );
       final canvas = find.byKey(const ValueKey('composer-writing-canvas'));
       final toolbar = find.byKey(const ValueKey('composer-island-surface'));
-      expect(tester.getRect(sheet).top, closeTo(47 + (760 - 47) * .05, .1));
+      final page = find.ancestor(
+        of: find.text('展开回复'),
+        matching: find.byType(FluxScaffold),
+      );
+      final surface = find
+          .descendant(
+            of: find.byType(FluxSheetSurface),
+            matching: find.byType(FluxSurface),
+          )
+          .first;
+      final full = tester.getRect(sheet);
+      expect(full, const Rect.fromLTRB(0, 59, 390, 760));
+      expect(tester.getRect(surface), full);
       expect(tester.getRect(canvas).bottom, 760);
       expect(tester.getRect(toolbar).bottom, lessThanOrEqualTo(760 - 24));
+      final back = tester.getRect(page);
+      expect(back, const Rect.fromLTWH(0, 0, 390, 760));
+
+      tester.view.padding = const FakeViewPadding(top: 47);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface), full);
+      expect(tester.getRect(toolbar).bottom, closeTo(760 - 320, .1));
+      expect(tester.getRect(page), back);
+
+      await tester.tap(find.byType(AppCloseButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final closing = tester.getRect(surface);
+      expect(closing.left, 0);
+      expect(closing.size, full.size);
+      expect(closing.top, inExclusiveRange(full.top, full.bottom));
+      expect(tester.getRect(page), back);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReplySheet), findsNothing);
+      expect(tester.getRect(page).width, 390);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     });
@@ -853,9 +894,9 @@ void main() {
     await _pumpReply(tester);
     final field = find.descendant(
       of: find.byType(MarkdownEditor),
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
-    final controller = tester.widget<TextField>(field).controller!;
+    final controller = tester.widget<FluxTextField>(field).controller!;
     controller.text =
         '![first|320x240](upload://first.png)\n\n'
         '![second|640x480](upload://second.png)';
@@ -882,12 +923,13 @@ void main() {
     expect(tester.widget<MarkdownBody>(preview).data, controller.text);
     await tester.tap(find.byType(ComposerPreviewButton));
     await tester.pump();
-    expect(tester.widget<TextField>(field).controller, same(controller));
+    expect(tester.widget<FluxTextField>(field).controller, same(controller));
     expect(controller.text, contains('640x480, 50%'));
     await tester.tap(find.byType(ComposerPreviewButton));
     await tester.pump();
     expect(tester.widget<MarkdownBody>(preview).data, controller.text);
     await tester.pumpWidget(const SizedBox.shrink());
+    await drainMarkdownWorker(tester);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -935,7 +977,7 @@ void main() {
         expect(rect.right, lessThanOrEqualTo(width));
         final send = find.byKey(const ValueKey('composer-header-submit'));
         expect(tester.getSize(send), const Size(48, 48));
-        expect(tester.getSize(find.byType(CloseButton)), const Size(48, 48));
+        expect(tester.getSize(find.byType(AppCloseButton)), const Size(48, 48));
         final more = find.byKey(const ValueKey('composer-header-more'));
         if (more.evaluate().isNotEmpty &&
             find
@@ -1100,6 +1142,7 @@ void main() {
     expect(controller.text, 'desktop reply');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+    await drainMarkdownWorker(tester);
   });
 
   for (final (width, scale, dark) in [
@@ -1119,13 +1162,13 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       final header = find.byKey(const ValueKey('reply-composer-header'));
-      expect(tester.getSize(header).height, kToolbarHeight);
+      expect(tester.getSize(header).height, FluxPageBar.standardHeight);
       expect(find.byType(ComposerHeaderActions), findsOneWidget);
-      expect(find.byType(CloseButton), findsOneWidget);
+      expect(find.byType(AppCloseButton), findsOneWidget);
       final send = find.byKey(const ValueKey('composer-header-submit'));
       final more = find.byKey(const ValueKey('composer-header-more'));
       expect(tester.getSize(send), const Size(48, 48));
-      expect(find.byTooltip(S.current.common_send), findsOneWidget);
+      expect(findFluxTooltip(S.current.common_send), findsOneWidget);
       if (width < 480) expect(tester.getSize(more), const Size(44, 44));
       expect(width - tester.getRect(send).right, 16);
       final lastAction = more;
@@ -1137,7 +1180,7 @@ void main() {
 
       final field = find.descendant(
         of: find.byType(MarkdownEditor),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       if (width < 480) {
         await tester.showKeyboard(field);
@@ -1155,7 +1198,7 @@ void main() {
           find.byKey(const ValueKey('composer-header-review')),
           findsOneWidget,
         );
-        expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+        expect(tester.widget<FluxTextField>(field).focusNode!.hasFocus, isTrue);
         expect(
           tester.testTextInput.log.where(
             (call) => call.method == 'TextInput.hide',
@@ -1200,7 +1243,7 @@ void main() {
     );
     final textField = find.descendant(
       of: find.byType(MarkdownEditor),
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     await tester.showKeyboard(textField);
     await tester.pump(const Duration(milliseconds: 600));
@@ -1210,15 +1253,16 @@ void main() {
     tester.testTextInput.enterText('hello world');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    final controller = tester.widget<TextField>(textField).controller!;
+    final controller = tester.widget<FluxTextField>(textField).controller!;
     controller.selection = const TextSelection.collapsed(offset: 5);
     await tester.pump();
     await tester.tap(find.byType(ComposerPreviewButton));
-    await tester.pump();
+    // 转场期间保留编辑器子树，等弹簧结束后再验证它已离场。
+    await tester.pumpAndSettle();
     expect(find.byType(MarkdownEditor), findsNothing);
     expect(find.byKey(const ValueKey('reply-preview')), findsOneWidget);
     await tester.tap(find.byType(ComposerPreviewButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(
       tester.state<MarkdownEditorState>(find.byType(MarkdownEditor)),
       same(source),
@@ -1230,12 +1274,12 @@ void main() {
     await tester.tap(find.text(S.current.toolbar_undo));
     await tester.pumpAndSettle();
     expect(controller.text, 'hello');
-    await tester.tap(find.byType(ContentActionsButton));
-    await tester.pumpAndSettle();
+    expect(find.text(S.current.toolbar_redo), findsOneWidget);
     await tester.tap(find.text(S.current.toolbar_redo));
     await tester.pumpAndSettle();
     expect(controller.text, 'hello world');
     await tester.pumpWidget(const SizedBox.shrink());
+    await drainMarkdownWorker(tester);
     await tester.pump(const Duration(seconds: 1));
   });
   testWidgets('富文本失效时真实发送与预览按钮均停止消费旧镜像', (tester) async {
@@ -1307,7 +1351,7 @@ void main() {
       ),
     );
     editor.insertText('关闭前尚未 debounce 的最新正文');
-    await tester.tap(find.byType(CloseButton));
+    await tester.tap(find.byType(AppCloseButton));
     await tester.pump();
     // 测试根路由不能被 pop，强制卸载模拟路由最终移除。
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1333,7 +1377,7 @@ void main() {
     );
     final field = find.descendant(
       of: find.byType(MarkdownEditor),
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     await tester.enterText(field, '下拉前的正文');
     await tester.pumpAndSettle();
@@ -1371,11 +1415,12 @@ void main() {
     editor.sealHistory();
     await tester.pump();
     await tester.tap(find.byType(ComposerPreviewButton));
-    await tester.pump();
+    // 转场期间保留编辑器子树，等弹簧结束后再验证它已离场。
+    await tester.pumpAndSettle();
     expect(find.byType(RichComposerEditor), findsNothing);
     expect(find.byKey(const ValueKey('reply-preview')), findsOneWidget);
     await tester.tap(find.byType(ComposerPreviewButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(
       tester.state<RichComposerEditorState>(find.byType(RichComposerEditor)),
       same(host),
@@ -1393,15 +1438,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(docToMarkdown(editor.blocks).trim(), 'first');
     await tester.pumpWidget(const SizedBox.shrink());
+    await drainMarkdownWorker(tester);
     await tester.pump(const Duration(seconds: 1));
   });
   testWidgets('快捷面板搜索并执行格式，保持原正文选区', (tester) async {
     await _pumpReply(tester);
     final field = find.descendant(
       of: find.byType(MarkdownEditor),
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
-    final controller = tester.widget<TextField>(field).controller!;
+    final controller = tester.widget<FluxTextField>(field).controller!;
     await tester.showKeyboard(field);
     tester.testTextInput.enterText('hello');
     await tester.pump();
@@ -1416,12 +1462,14 @@ void main() {
     expect(find.text(S.current.composer_quickPanel), findsOneWidget);
     final search = find.byWidgetPredicate(
       (widget) =>
-          widget is TextField &&
+          widget is FluxTextField &&
           widget.decoration?.hintText == S.current.composer_searchTools,
     );
     await tester.enterText(search, S.current.toolPanel_bold);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, S.current.toolPanel_bold));
+    await tester.tap(
+      find.widgetWithText(FluxListRow, S.current.toolPanel_bold),
+    );
     await tester.pumpAndSettle();
     expect(controller.text, '**hello**');
     await tester.pumpWidget(const SizedBox.shrink());

@@ -4,13 +4,14 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/s.dart';
 import 'mini_app_dock_liquid_shape.dart';
-import 'mini_app_glass_backdrop.dart';
+import 'mini_app_backdrop.dart';
 
 /// 圆弧与全屏工具条共用一个可变形表面，拖动和转场均可即时接手。
 class MiniAppFullscreenDock extends StatefulWidget {
@@ -33,7 +34,7 @@ class MiniAppFullscreenDock extends StatefulWidget {
   final VoidCallback? onRotate;
   final ValueChanged<BuildContext> onMenu;
   final bool landscape;
-  final MiniAppGlassCapture? captureBackdrop;
+  final SurfaceCapture? captureBackdrop;
   final SurfaceRevision? revision;
   final bool textureBackdrop, samplingEnabled;
 
@@ -239,32 +240,27 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
     _scheduleHide();
   }
 
-  Widget _glassSurface(
+  Widget _blurSurface(
     ShapeBorder shape,
-    GlassRecipe recipe, {
+    FluxBlurRecipe recipe, {
     Widget? backdrop,
-    bool textureBackdrop = false,
     double readiness = 1,
   }) {
-    final tint = GlassRecipe.tintFor(Theme.of(context).colorScheme);
+    final tint = FluxTheme.of(context).colors.blurTint;
     return Stack(
       fit: StackFit.expand,
       children: [
         ?backdrop,
         // 材质始终在同一合成层；不能用 Opacity 隔离 BackdropFilter 的采样源。
-        GlassSurface(
-          key: const ValueKey('mini-app-dock-glass'),
-          textureBackdrop: textureBackdrop,
+        FluxBlurSurface.shaped(
+          key: const ValueKey('mini-app-dock-blur'),
           recipe: recipe,
           shape: shape,
-          opticalShape: context.shapes.isStandard
-              ? const StadiumBorder()
-              : shape,
-          drawFallbackBorder: false,
-          drawOpticalBorder: false,
+          drawBorder: false,
+          child: const SizedBox.expand(),
         ),
         if (backdrop != null)
-          // 首帧尚未到达时先用玻璃同一色罩色，避免清晰网页穿透。
+          // 首帧尚未到达时先用同一底色，避免清晰网页穿透。
           // 只淡出这层保护色，不对每次截图重新淡入，也不延迟菜单操作。
           DecoratedBox(
             key: const ValueKey('mini-app-dock-frame-cover'),
@@ -290,12 +286,11 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
   Widget build(BuildContext context) {
     final l = context.l10n;
     final media = MediaQuery.of(context);
-    final glass = GlassSettingsScope.of(context)
+    final blur = BlurSettingsScope.of(context)
         .allowsBlur(highContrast: media.highContrast);
     final texture =
-        glass &&
-        widget.textureBackdrop &&
-        GlassSurface.canFilterTexture(context);
+        blur &&
+        widget.textureBackdrop;
     return LayoutBuilder(
       builder: (context, constraints) {
         _area = constraints.biggest;
@@ -388,20 +383,20 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                           painter: _DockEdgePainter(
                             shape: shape,
                             progress: materialProgress,
-                            glass: glass,
+                            blur: blur,
                             active: _expanded || _dragging,
                             ink: _tone.value,
                           ),
                           foregroundPainter: _DockEdgePainter(
                             shape: shape,
                             progress: materialProgress,
-                            glass: glass,
+                            blur: blur,
                             active: _expanded || _dragging,
                             rim: true,
                             rimContrast: 1 - p,
                             ink: _tone.value,
                             dark:
-                                Theme.of(context).brightness == Brightness.dark,
+                                FluxTheme.of(context).brightness == Brightness.dark,
                           ),
                           child: ClipPath(
                             clipper: ShapeBorderClipper(shape: shape),
@@ -409,18 +404,18 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                               fit: StackFit.expand,
                               children: [
                                 if (widget.captureBackdrop != null)
-                                  MiniAppGlassBackdrop(
+                                  MiniAppBackdrop(
                                     capture: widget.captureBackdrop!,
                                     revision: widget.revision,
                                     enabled:
                                         widget.samplingEnabled &&
                                         !_pressed &&
                                         !_settle.isAnimating,
-                                    mode: !glass || materialProgress == 0
-                                        ? MiniAppGlassMode.colorOnly
+                                    mode: !blur || materialProgress == 0
+                                        ? MiniAppBackdropMode.colorOnly
                                         : texture
-                                        ? MiniAppGlassMode.texture
-                                        : MiniAppGlassMode.snapshot,
+                                        ? MiniAppBackdropMode.texture
+                                        : MiniAppBackdropMode.snapshot,
                                     captureBounds: materialProgress > 0
                                         ? Rect.fromLTWH(
                                             _right ? width - _menuWidth : 0,
@@ -433,13 +428,12 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                     builder: (_, backdrop, readiness) =>
                                         materialProgress == 0
                                         ? const SizedBox.expand()
-                                        : _glassSurface(
+                                        : _blurSurface(
                                             shape,
                                             p > 0
-                                                ? GlassRecipe.toolbar
-                                                : GlassRecipe.navigation,
-                                            textureBackdrop: texture,
-                                            backdrop: glass && !texture
+                                                ? FluxBlurRecipe.toolbar
+                                                : FluxBlurRecipe.navigation,
+                                            backdrop: blur && !texture
                                                 ? backdrop
                                                 : null,
                                             readiness: readiness,
@@ -447,12 +441,11 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                   ),
                                 if (widget.captureBackdrop == null &&
                                     materialProgress > 0)
-                                  _glassSurface(
+                                  _blurSurface(
                                     shape,
                                     p > 0
-                                        ? GlassRecipe.toolbar
-                                        : GlassRecipe.navigation,
-                                    textureBackdrop: texture,
+                                        ? FluxBlurRecipe.toolbar
+                                        : FluxBlurRecipe.navigation,
                                   ),
                                 if (p > 0)
                                   IgnorePointer(
@@ -476,8 +469,8 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                             alignment: _right
                                                 ? Alignment.centerRight
                                                 : Alignment.centerLeft,
-                                            child: Material(
-                                              type: MaterialType.transparency,
+                                            child: FluxSurface(
+                                              kind: FluxSurfaceKind.clear,
                                               child: Padding(
                                                 padding:
                                                     const EdgeInsets.symmetric(
@@ -487,11 +480,11 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                                   children: [
                                                     if (widget.onRotate != null)
                                                       Expanded(
-                                                        child: IconButton(
+                                                        child: FluxIconButton(
                                                           key: const ValueKey(
                                                             'mini-app-rotate',
                                                           ),
-                                                          tooltip:
+                                                          label:
                                                               widget.landscape
                                                               ? l.miniApp_portrait
                                                               : l.miniApp_landscape,
@@ -507,11 +500,11 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                                         ),
                                                       ),
                                                     Expanded(
-                                                      child: IconButton(
+                                                      child: FluxIconButton(
                                                         key: const ValueKey(
                                                           'mini-app-fullscreen-exit',
                                                         ),
-                                                        tooltip: l
+                                                        label: l
                                                             .miniApp_exitFullscreen,
                                                         onPressed:
                                                             widget.onExit,
@@ -525,12 +518,12 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                                     Expanded(
                                                       child: Builder(
                                                         builder: (anchor) =>
-                                                            IconButton(
+                                                            FluxIconButton(
                                                               key:
                                                                   const ValueKey(
                                                                     'mini-app-menu-button',
                                                                   ),
-                                                              tooltip: l
+                                                              label: l
                                                                   .miniApp_more,
                                                               onPressed: () {
                                                                 widget.onMenu(
@@ -671,7 +664,7 @@ class _DockEdgePainter extends CustomPainter {
   const _DockEdgePainter({
     required this.shape,
     required this.progress,
-    required this.glass,
+    required this.blur,
     required this.active,
     this.rim = false,
     this.dark = false,
@@ -682,7 +675,7 @@ class _DockEdgePainter extends CustomPainter {
   final double progress;
   final double rimContrast;
   final double ink;
-  final bool glass, active, rim, dark;
+  final bool blur, active, rim, dark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -695,7 +688,7 @@ class _DockEdgePainter extends CustomPainter {
     )!;
     if (rim) {
       // 只保留一层随背景明暗变化的柔和轮廓，不再叠黑白双描边。
-      final edge = Color.lerp(Colors.white, tint, rimContrast)!;
+      final edge = Color.lerp(FluxSwatches.white, tint, rimContrast)!;
       final strength = ui.lerpDouble(dark ? .20 : .55, .68, rimContrast)!;
       canvas.drawPath(
         path,
@@ -720,19 +713,19 @@ class _DockEdgePainter extends CustomPainter {
     }
     canvas.drawShadow(
       path,
-      Colors.black.withValues(alpha: .12 * (1 - ink)),
+      FluxSwatches.black.withValues(alpha: .12 * (1 - ink)),
       2,
       true,
     );
     if (p >= 1) return;
-    // 收拢后只画弧线，不持续对游戏做背景滤镜；展开才接入公共玻璃材质。
+    // 收拢后只画弧线，不持续对游戏做背景滤镜；展开才接入公共模糊材质。
     canvas.drawPath(
       path,
       Paint()
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: glass
+          colors: blur
               ? [
                   tint.withValues(alpha: .58),
                   tint.withValues(alpha: .28),
@@ -740,7 +733,7 @@ class _DockEdgePainter extends CustomPainter {
                 ]
               : [tint.withValues(alpha: .85), tint.withValues(alpha: .85)],
         ).createShader(Offset.zero & size)
-        ..color = Colors.white.withValues(alpha: 1 - p),
+        ..color = FluxSwatches.white.withValues(alpha: 1 - p),
     );
   }
 
@@ -750,7 +743,7 @@ class _DockEdgePainter extends CustomPainter {
       progress != oldDelegate.progress ||
       rimContrast != oldDelegate.rimContrast ||
       ink != oldDelegate.ink ||
-      glass != oldDelegate.glass ||
+      blur != oldDelegate.blur ||
       rim != oldDelegate.rim ||
       dark != oldDelegate.dark ||
       active != oldDelegate.active;

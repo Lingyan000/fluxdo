@@ -13,18 +13,16 @@ class SettingsDetailGuards {
   }
 }
 
-/// 跟随内栏导航器。窗口变窄后目录不可见，详情页恢复自己的搜索入口。
+/// 跟随内栏导航器，向详情页提供当前分类与草稿退出检查。
 class SettingsDetailScope extends InheritedWidget {
   const SettingsDetailScope({
     super.key,
     required this.guards,
-    required this.hasSidebarSearch,
     this.dialogCategory,
     required super.child,
   });
 
   final SettingsDetailGuards guards;
-  final bool hasSidebarSearch;
 
   /// 双栏弹窗的当前分类。搜索直达子页时，返回分类首页无需退出弹窗。
   final ({String name, VoidCallback open})? dialogCategory;
@@ -35,7 +33,6 @@ class SettingsDetailScope extends InheritedWidget {
   @override
   bool updateShouldNotify(SettingsDetailScope oldWidget) =>
       guards != oldWidget.guards ||
-      hasSidebarSearch != oldWidget.hasSidebarSearch ||
       dialogCategory != oldWidget.dialogCategory;
 }
 

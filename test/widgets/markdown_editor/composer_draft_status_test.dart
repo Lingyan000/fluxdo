@@ -1,7 +1,9 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/draft_controller.dart';
@@ -31,10 +33,9 @@ Future<void> _pump(
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
@@ -43,9 +44,9 @@ Future<void> _pump(
             ),
             child: child!,
           ),
-          home: Scaffold(
+          home: FluxScaffold(
             resizeToAvoidBottomInset: false,
-            appBar: AppBar(
+            appBar: FluxPageBar(
               title: const Text('回复话题'),
               actions: [
                 ComposerHeaderActions(
@@ -61,7 +62,7 @@ Future<void> _pump(
                 ),
               ],
             ),
-            body: TextField(focusNode: focus),
+            body: FluxTextField(focusNode: focus),
           ),
         ),
       ),
@@ -75,7 +76,7 @@ void main() {
     await _pump(tester, status, width: 320, scale: 2);
     var reloaded = false;
     final resolution = confirmComposerDraftOverwrite(
-      tester.element(find.byType(TextField)),
+      tester.element(find.byType(FluxTextField)),
       onReload: () async => reloaded = true,
     );
     await tester.pumpAndSettle();
@@ -91,7 +92,7 @@ void main() {
   testWidgets('覆盖云端需要明确选择，取消不会授权覆盖', (tester) async {
     final status = ValueNotifier(DraftSaveStatus.conflict);
     await _pump(tester, status, width: 320, scale: 2);
-    final context = tester.element(find.byType(TextField));
+    final context = tester.element(find.byType(FluxTextField));
     final cancel = confirmComposerDraftOverwrite(context);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
@@ -122,8 +123,8 @@ void main() {
         status.value = DraftSaveStatus.saving;
       },
     );
-    await tester.showKeyboard(find.byType(TextField));
-    final bodyRect = tester.getRect(find.byType(TextField));
+    await tester.showKeyboard(find.byType(FluxTextField));
+    final bodyRect = tester.getRect(find.byType(FluxTextField));
     final more = find.byKey(const ValueKey('composer-header-more'));
     final moreRect = tester.getRect(more);
     for (final value in [
@@ -134,7 +135,7 @@ void main() {
     ]) {
       status.value = value;
       await tester.pump(const Duration(milliseconds: 200));
-      expect(tester.getRect(find.byType(TextField)), bodyRect);
+      expect(tester.getRect(find.byType(FluxTextField)), bodyRect);
       expect(tester.getRect(more), moreRect);
       expect(find.text(S.current.composer_draftSaved), findsNothing);
       expect(
@@ -182,7 +183,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('composer-header-more')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(
-        find.byType(CircularProgressIndicator),
+        find.byType(FluxCircularProgress),
         reduced ? findsNothing : findsOneWidget,
       );
       status.value = DraftSaveStatus.error;

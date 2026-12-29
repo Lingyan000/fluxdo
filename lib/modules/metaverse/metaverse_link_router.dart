@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/theme_provider.dart';
@@ -216,10 +216,10 @@ class _LinkChooserState extends State<_LinkChooser> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SegmentedCardGroup(
+        FluxListGroup(
           children: [
             for (final match in widget.matches)
-              ListTile(
+              FluxListRow(
                 leading: match.service.buildIcon(context),
                 title: Text(match.service.title(context)),
                 subtitle: Text(match.service.pageTitle(context, match.page)),
@@ -228,7 +228,7 @@ class _LinkChooserState extends State<_LinkChooser> {
                   remember: remember,
                 )),
               ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.network),
               title: Text(context.l10n.metaverse_linkBrowser),
               onTap: () => Navigator.pop(context, (
@@ -239,7 +239,7 @@ class _LinkChooserState extends State<_LinkChooser> {
           ],
         ),
         const SizedBox(height: 12),
-        M3eSwitchListTile(
+        FluxSwitchRow(
           title: Text(context.l10n.metaverse_rememberLink),
           subtitle: Text(widget.host),
           value: remember,

@@ -2,15 +2,19 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
@@ -19,7 +23,6 @@ import 'package:fluxdo/services/ocr/ocr_model_store.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/image_live_overlay.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -189,13 +192,15 @@ Future<_StubOcrService> _openViewer(
         localOcrServiceProvider.overrideWithValue(service),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
+          builder: (context, child) => ImmersiveInsetsHoldScope(child: child!),
           navigatorKey: navigatorKey,
-          home: Scaffold(
+          home: FluxScaffold(
             body: Builder(
               builder: (context) {
                 sourceContext = context;
-                return TextButton(
+                return FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () {
                     if (gallery) {
                       ImageViewerPage.open(

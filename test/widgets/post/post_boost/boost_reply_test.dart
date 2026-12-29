@@ -1,7 +1,9 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -61,11 +63,10 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: PostFooterSection(
                 post: post,
                 topicId: 1,
@@ -101,14 +102,14 @@ void main() {
     tester.widget<BoostList>(find.byType(BoostList)).onAddBoost!();
     await tester.pumpAndSettle();
     const text = '12345678901234567';
-    await tester.enterText(find.byType(TextField), text);
+    await tester.enterText(find.byType(FluxTextField), text);
     await tester.pump();
     await tester.tap(
       find.ancestor(
         of: find.byWidgetPredicate(
           (w) => w is AppIcon && w.icon == AppIcons.reply,
         ),
-        matching: find.byType(IconButton),
+        matching: find.byType(FluxIconButton),
       ),
     );
     await tester.pumpAndSettle();

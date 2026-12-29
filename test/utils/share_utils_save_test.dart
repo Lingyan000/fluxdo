@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -179,9 +181,9 @@ void main() {
   testWidgets('原生通道缺失时携带真实文件内容进入备用面板，并持久化异常', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -211,9 +213,9 @@ void main() {
     nativeError = PlatformException(code: 'NO_PICKER');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -235,9 +237,9 @@ void main() {
     picker.error = PlatformException(code: 'SAVE_FAILED');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -305,9 +307,9 @@ void main() {
     nativeError = PlatformException(code: 'NO_PICKER', message: 'no saf picker');
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );
@@ -356,9 +358,9 @@ void main() {
   testWidgets('桌面保存仍将文件复制到用户选择的位置', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: const Scaffold(body: SizedBox.shrink()),
+          home: const FluxScaffold(body: SizedBox.shrink()),
         ),
       ),
     );

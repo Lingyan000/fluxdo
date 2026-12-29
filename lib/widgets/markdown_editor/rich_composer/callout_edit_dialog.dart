@@ -3,8 +3,8 @@
 library;
 
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../utils/dialog_utils.dart';
 
@@ -101,12 +101,12 @@ class _CalloutEditDialogState extends State<_CalloutEditDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     // 初值可能是清单外的自定义类型(如 [!whatever]):保留为候选
     final types = kCalloutTypes.contains(_type)
         ? kCalloutTypes
         : [_type, ...kCalloutTypes];
-    return AlertDialog(
+    return FluxAlertDialog(
       title: const Text('标注(Callout)'),
       content: SizedBox(
         width: 340,
@@ -120,32 +120,33 @@ class _CalloutEditDialogState extends State<_CalloutEditDialog> {
                 runSpacing: 6,
                 children: [
                   for (final t in types)
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: Text(t, style: const TextStyle(fontSize: 12)),
                       selected: _type == t,
-                      visualDensity: VisualDensity.compact,
+                      density: FluxDensity.compact,
                       onSelected: (_) => setState(() => _type = t),
                     ),
                 ],
               ),
               const SizedBox(height: 12),
-              TextField(
+              FluxTextField(
                 controller: _title,
                 maxLines: 1,
                 inputFormatters: [
                   FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
                 ],
-                decoration: const InputDecoration(
+                decoration: const FluxInputDecoration(
                   labelText: '标题(可空,默认按类型名)',
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 12),
-              M3eButtonGroup<int>(
+              FluxButtonGroup<int>.connected(
+                minTargetHeight: 0,
                 items: const [
-                  M3eButtonGroupItem(value: 0, label: Text('静态')),
-                  M3eButtonGroupItem(value: 1, label: Text('可折叠')),
-                  M3eButtonGroupItem(value: 2, label: Text('默认折叠')),
+                  FluxButtonGroupItem(value: 0, label: Text('静态')),
+                  FluxButtonGroupItem(value: 1, label: Text('可折叠')),
+                  FluxButtonGroupItem(value: 2, label: Text('默认折叠')),
                 ],
                 selected: switch (_foldable) {
                   null => 0,
@@ -163,7 +164,7 @@ class _CalloutEditDialogState extends State<_CalloutEditDialog> {
               const SizedBox(height: 4),
               Text(
                 '可折叠 = [!$_type]+ / 默认折叠 = [!$_type]-',
-                style: Theme.of(
+                style: FluxTheme.of(
                   context,
                 ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -172,11 +173,12 @@ class _CalloutEditDialogState extends State<_CalloutEditDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.of(context).pop(
             CalloutSpec(
               type: _type,

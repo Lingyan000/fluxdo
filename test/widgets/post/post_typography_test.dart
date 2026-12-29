@@ -1,5 +1,8 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/providers/message_bus_providers.dart';
@@ -11,7 +14,6 @@ import 'package:fluxdo/widgets/post/post_item/post_item.dart';
 import 'package:fluxdo/widgets/post/post_typography.dart';
 import 'package:fluxdo/widgets/post/small_action_item.dart' show PostTypes;
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _NoopMessageBusInit extends MessageBusInitNotifier {
@@ -42,7 +44,7 @@ void main() {
       child: content,
     );
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Center(
           child: ValueListenableBuilder<double>(
             valueListenable: width,
@@ -71,11 +73,10 @@ void main() {
   });
 
   testWidgets('字号缩放与行高按覆盖顺序生效，正文使用零字距和均分行高', (tester) async {
-    final theme = ThemeData(
-      useMaterial3: true,
+    final theme = FluxThemeData.standard(
       extensions: const [ThemeStyle(bodyLineHeight: 1.8)],
-      textTheme: TextTheme(
-        bodyMedium: Typography.material2021().englishLike.bodyMedium!.copyWith(
+      textTheme: FluxTypeScale(
+        bodyMedium: FluxThemeData.standard().textTheme.bodyMedium!.copyWith(
           leadingDistribution: TextLeadingDistribution.proportional,
         ),
       ),
@@ -84,7 +85,7 @@ void main() {
     late TextStyle scoped;
     late TextStyle overridden;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         theme: theme,
         home: FluxdoTypographyScope(
           spec: FluxdoTypographySpec.regular,
@@ -143,9 +144,9 @@ void main() {
           messageBusInitProvider.overrideWith(_NoopMessageBusInit.new),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(
+            home: FluxScaffold(
               body: PostTypographyScope(
                 horizontalInsets: 32,
                 child: SingleChildScrollView(

@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/app_theme.dart' show AppThemeBridge;
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -202,16 +207,16 @@ Future<void> _pumpApp(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
+          builder: (context, child) => AppThemeBridge(child: child!),
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.macOS : TargetPlatform.android,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7)),
           ),
-          home: Scaffold(resizeToAvoidBottomInset: false, body: child),
+          home: FluxScaffold(resizeToAvoidBottomInset: false, body: child),
         ),
       ),
     ),
@@ -245,7 +250,8 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               result = await showLocalDateEditDialog(context);
             },
@@ -257,17 +263,21 @@ void main() {
       await tester.pumpAndSettle();
 
       // 默认时区框应是 TimeUtils.localTimezone（合法 IANA，非中文名）
-      final tzField = find.widgetWithText(TextField, TimeUtils.localTimezone);
+      final tzField = find.byWidgetPredicate(
+      (widget) => widget is FluxTextField &&
+          widget.decoration?.labelText == S.current.editor_timezone,
+    );
       expect(tzField, findsOneWidget);
+    final tzCtrl = tester.widget<FluxTextField>(tzField).controller!;
+    expect(tzCtrl.text, TimeUtils.localTimezone);
 
       // 输入控制字符会被 formatter 过滤
       await tester.enterText(tzField, 'Asia/Shanghai"[]');
       await tester.pump();
-      final tzCtrl = tester.widget<TextField>(find.byType(TextField)).controller!;
-      expect(tzCtrl.text, 'Asia/Shanghai');
+        expect(tzCtrl.text, 'Asia/Shanghai');
 
       // 输入中文非法时区点应用：弹窗不得关闭且展示错误提示
-      await tester.enterText(find.byType(TextField), '中国标准时间');
+      await tester.enterText(tzField, '中国标准时间');
       await tester.pump();
       await tester.tap(find.text('应用'));
       await tester.pump();
@@ -275,7 +285,7 @@ void main() {
       expect(result, isNull);
 
       // 改为合法 IANA 时区后通过
-      await tester.enterText(find.byType(TextField), 'Asia/Tokyo');
+      await tester.enterText(tzField, 'Asia/Tokyo');
       await tester.pump();
       await tester.tap(find.text('应用'));
       await tester.pumpAndSettle();
@@ -295,7 +305,8 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               result = await showLocalDateEditDialog(context, initial: initial);
             },
@@ -307,7 +318,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 1. 1995 年早于 2000：点击日期按钮打开 DatePicker 不崩
-      await tester.tap(find.widgetWithText(OutlinedButton, '1995-05-01'));
+      await tester.tap(findFluxButton(FluxButtonVariant.outlined, '1995-05-01'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('取消').last);
@@ -315,7 +326,7 @@ void main() {
 
       // 2. 同日结束时间早于开始时间（08:00 < 9:30）：被拒绝并提示 editor_invalidDateRange
       await tester.enterText(
-        find.widgetWithText(TextField, '10:00'),
+        find.widgetWithText(FluxTextField, '10:00'),
         '08:00',
       );
       await tester.pump();
@@ -326,7 +337,7 @@ void main() {
 
       // 3. 结束日期早于开始日期（1995-04-30 < 1995-05-01）：同样被拒绝
       await tester.enterText(
-        find.widgetWithText(TextField, '1995-05-01'),
+        find.widgetWithText(FluxTextField, '1995-05-01'),
         '1995-04-30',
       );
       await tester.pump();
@@ -336,7 +347,7 @@ void main() {
 
       // 4. 恢复合法结束日期并点击「清除时间」（兼容 4 位 "9:30"）
       await tester.enterText(
-        find.widgetWithText(TextField, '1995-04-30'),
+        find.widgetWithText(FluxTextField, '1995-04-30'),
         '1995-05-02',
       );
       await tester.pump();
@@ -367,7 +378,8 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               spec = await showCalloutEditDialog(context);
             },
@@ -377,7 +389,7 @@ void main() {
       );
       await tester.tap(find.text('打开标注'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '标题A\r\n标题B');
+      await tester.enterText(find.byType(FluxTextField), '标题A\r\n标题B');
       await tester.pump();
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
@@ -390,7 +402,8 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               alt = await showComposerAltEditor(context, '旧行1\r\n旧行2');
             },
@@ -400,7 +413,7 @@ void main() {
       );
       await tester.tap(find.text('改Alt'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(
+      final field = tester.widget<FluxTextField>(
         find.byKey(const ValueKey('composer-image-alt-input')),
       );
       expect(field.controller!.text, '旧行1 旧行2');
@@ -700,7 +713,7 @@ void main() {
       // 点击代码块正文 InkWell 进入编辑态（不失焦）
       final codeInkWell = find.descendant(
         of: find.byType(EditorCodeBlock),
-        matching: find.byType(InkWell),
+        matching: find.byType(FluxPressable),
       );
       expect(codeInkWell, findsWidgets);
       await tester.tap(codeInkWell.last);
@@ -709,7 +722,7 @@ void main() {
 
       final codeFields = find.descendant(
         of: find.byType(EditorCodeBlock),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       expect(codeFields, findsAtLeastNWidgets(1));
       await tester.enterText(codeFields.last, 'newCodeSaved()');
@@ -726,7 +739,7 @@ void main() {
       await tester.pump();
       final codeFields2 = find.descendant(
         of: find.byType(EditorCodeBlock),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       await tester.enterText(codeFields2.last, 'beforeSwitchCode()');
       await tester.pump();
@@ -744,7 +757,7 @@ void main() {
       await tester.pump();
       final codeFields3 = find.descendant(
         of: find.byType(EditorCodeBlock),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       await tester.enterText(codeFields3.last, 'onCloseSaved()');
       await tester.pump();

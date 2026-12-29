@@ -24,6 +24,7 @@ String get l10nStampPath =>
 
 const l10nRequiredOutputs = <String>[
   'lib/l10n/slang/strings.g.dart',
+  'packages/common_ui/lib/src/control_labels.g.dart',
   'lib/l10n/generated/app_localizations_compat.g.dart',
   'lib/settings/settings_catalog.g.dart',
 ];
@@ -51,6 +52,7 @@ String _buildL10nStamp() {
   final tracked = <File>[
     File('slang.yaml'),
     File('tool/gen_l10n.dart'),
+    File('tool/gen_control_labels.dart'),
     File('tool/gen_slang_compat.dart'),
     File('tool/gen_settings.dart'),
     File('lib/settings/settings.json'),

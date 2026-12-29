@@ -6,12 +6,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart' hide Cookie;
-import 'package:material_ui/material_ui.dart';
 
 void require(bool value, String message) {
   if (!value) throw StateError(message);
@@ -207,8 +209,8 @@ Future<void> main() async {
   if (window.arguments.isNotEmpty) return runChild(window);
   await window.show();
   runApp(
-    const MaterialApp(
-      home: Scaffold(body: Center(child: Text('Linux WebView validation'))),
+    const AppWindow(
+      home: FluxScaffold(body: Center(child: Text('Linux WebView validation'))),
     ),
   );
   final checks = <String>[];
@@ -388,8 +390,8 @@ Future<void> main() async {
     final blockedNavigation = Completer<void>();
     WebViewController? visibleController;
     runApp(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: WebView(
             key: viewport,
             config: WebViewConfig(
@@ -578,8 +580,8 @@ addEventListener('wheel', event => { window.wheel = [event.deltaX, event.deltaY]
     await Future<void>.delayed(const Duration(milliseconds: 200));
     final restored = Completer<WebViewController>();
     runApp(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: WebView(
             config: WebViewConfig(
               keepAlive: retained,

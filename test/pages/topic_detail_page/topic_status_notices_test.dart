@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -7,7 +8,7 @@ import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_status_notices.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
 
 TopicDetail _detail({Map<String, dynamic> fields = const {}}) =>
     TopicDetail.fromJson({
@@ -44,13 +45,12 @@ Widget _app(
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
         locale: Locale(locale.languageCode, locale.countryCode),
         supportedLocales: AppLocaleUtils.supportedLocales,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: ThemeData(brightness: brightness),
-        home: Scaffold(
+        theme: FluxThemeData.standard(brightness: brightness),
+        home: FluxScaffold(
           body: MediaQuery(
             data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
             child: SingleChildScrollView(
@@ -151,7 +151,7 @@ void main() {
       },
     ]) {
       await tester.pumpWidget(_app(_detail(fields: fields)));
-      expect(find.byType(SegmentedCardGroup), findsNothing);
+      expect(find.byType(FluxListGroup), findsNothing);
     }
   });
 
@@ -169,7 +169,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(SegmentedCardGroup), findsNothing);
+    expect(find.byType(FluxListGroup), findsNothing);
   });
 
   test('兼容缺少字段的数据，解析 UTC 和保留时长并支持复制与清除', () {
@@ -191,7 +191,7 @@ void main() {
 
   testWidgets('无提示时不保留卡片或间距', (tester) async {
     await tester.pumpWidget(_app(_detail()));
-    expect(find.byType(SegmentedCardGroup), findsNothing);
+    expect(find.byType(FluxListGroup), findsNothing);
     expect(tester.getSize(find.byType(TopicStatusNotices)).height, 0);
   });
 
@@ -215,7 +215,7 @@ void main() {
     expect(find.textContaining('两次发帖'), findsNothing);
     expect(find.textContaining('自动删除'), findsOneWidget);
     await tester.pumpWidget(_app(detail.copyWith(clearTopicTimer: true)));
-    expect(find.byType(SegmentedCardGroup), findsNothing);
+    expect(find.byType(FluxListGroup), findsNothing);
   });
 
   testWidgets('忽略其他定时任务、未设置执行时间和无效时长', (tester) async {
@@ -226,7 +226,7 @@ void main() {
       {..._timer, 'duration_minutes': -1},
     ]) {
       await tester.pumpWidget(_app(_detail(fields: {'topic_timer': timer})));
-      expect(find.byType(SegmentedCardGroup), findsNothing);
+      expect(find.byType(FluxListGroup), findsNothing);
     }
   });
 
@@ -271,7 +271,7 @@ void main() {
             textScale: 2,
           ),
         );
-        expect(find.byType(SegmentedCardGroup), findsOneWidget);
+        expect(find.byType(FluxListGroup), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
     }

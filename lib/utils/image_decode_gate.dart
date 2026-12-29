@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../services/image_stream_lifecycle.dart';
 import '../services/app_logger.dart';

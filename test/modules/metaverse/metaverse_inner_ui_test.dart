@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +14,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_page.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:rfw/formats.dart';
 import 'package:rfw/rfw.dart';
 
@@ -58,13 +61,13 @@ void main() {
     );
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           debugShowCheckedModeBanner: false,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             fontFamily: screenshots ? 'MiSans' : null,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: Colors.indigo,
+            colorScheme: buildSeedPalette(
+              seedColor: FluxSwatches.indigo,
               brightness: dark ? Brightness.dark : Brightness.light,
             ),
             extensions: const [UiShapes.standard],
@@ -89,8 +92,8 @@ void main() {
                 title: '商品详情', modal: true, child: RemoteWidget(
                   runtime: runtime, widget: const FullyQualifiedWidgetName(metaversePluginLibraryName, 'Test'), data: data,
                 ),
-              ) : Scaffold(
-                backgroundColor: background == null ? null : Colors.transparent,
+              ) : FluxScaffold(
+                backgroundColor: background == null ? null : FluxSwatches.transparent,
                 body: RemoteWidget(
                   runtime: runtime,
                   widget: const FullyQualifiedWidgetName(
@@ -177,7 +180,7 @@ void main() {
       tester,
       '''PageLayout(children:[Label(text:"正文")],footer:switch data.visible {
       true:Button(label:"确认"),default:SizedBoxShrink()})''',
-      background: Colors.teal,
+      background: FluxSwatches.teal,
     );
     final pixels = await tester.runAsync(() async {
       final image = await tester
@@ -215,7 +218,7 @@ void main() {
       expect(pixels!.buffer.asUint8List(above, 4), pixels.buffer.asUint8List(bottom, 4));
       await snapshot(tester, 'sheet-bottom-${dark ? 'dark' : 'light'}');
       await show(tester, 'Align(alignment:{x:0.0,y:1.0},child:Button(label:"原始页面"))', modal:true, dark:dark);
-      expect(tester.getRect(find.byType(FilledButton)).bottom, lessThanOrEqualTo(844 - 34));
+      expect(tester.getRect(findFluxButton(FluxButtonVariant.filled)).bottom, lessThanOrEqualTo(844 - 34));
       // 页面组件切回原始布局后，外壳重新提供安全间距。
       expect(tester.takeException(), isNull);
       tester.view.padding = FakeViewPadding.zero;
@@ -310,7 +313,7 @@ void main() {
       expect(find.text('保存未完成'), findsOneWidget);
       expect(find.text('重试').hitTestable(), findsOneWidget);
       expect(find.text('清空').hitTestable(), findsOneWidget);
-      expect(find.byType(InputFieldShell), findsOneWidget);
+      expect(find.byType(FluxInputShell), findsOneWidget);
       expect(tester.takeException(), isNull);
       await snapshot(tester, 'notes-error-${dark ? 'dark' : 'light'}');
       data.updateAll({'status': '已自动保存', 'failed': false});

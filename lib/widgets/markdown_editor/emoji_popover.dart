@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 
 
@@ -235,7 +236,7 @@ class EmojiPopoverController with ChangeNotifier, WidgetsBindingObserver {
         ? anchorRect.top - _kPopoverMargin - height
         : anchorRect.bottom + _kPopoverMargin;
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Positioned(
       left: left,
@@ -268,7 +269,7 @@ class EmojiPopoverController with ChangeNotifier, WidgetsBindingObserver {
                   color: theme.colorScheme.surface,
                   shadows: [
                     BoxShadow(
-                      color: Colors.black.withValues(
+                      color: FluxSwatches.black.withValues(
                         alpha: isDark ? 0.45 : 0.14,
                       ),
                       blurRadius: 32,
@@ -276,7 +277,7 @@ class EmojiPopoverController with ChangeNotifier, WidgetsBindingObserver {
                       offset: const Offset(0, 12),
                     ),
                     BoxShadow(
-                      color: Colors.black.withValues(
+                      color: FluxSwatches.black.withValues(
                         alpha: isDark ? 0.30 : 0.08,
                       ),
                       blurRadius: 8,
@@ -300,7 +301,7 @@ class EmojiPopoverController with ChangeNotifier, WidgetsBindingObserver {
                   ),
                 ),
                 // Overlay 里没有 Material 祖先,面板内 InkWell 需要
-                child: Material(type: MaterialType.transparency, child: panel),
+                child: FluxSurface(kind: FluxSurfaceKind.clear, child: panel),
               ),
             ),
           ),

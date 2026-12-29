@@ -1,7 +1,10 @@
 /// ComposerMetaBar 底部属性条:pills 渲染形态与禁用态。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import '../../support/flux_ui_finders.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
@@ -11,12 +14,11 @@ import 'package:fluxdo/utils/platform_utils.dart';
 
 Widget _wrap(Widget child) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       locale: const Locale('zh'),
       navigatorKey: navigatorKey,
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: AppLocaleUtils.supportedLocales,
-      home: Scaffold(body: Center(child: child)),
+      home: FluxScaffold(body: Center(child: child)),
     ),
   );
 }
@@ -29,6 +31,52 @@ Category _cat({int minTags = 0}) => Category.fromJson({
 });
 
 void main() {
+  for (final desktop in [false, true]) {
+    testWidgets('提交后提示剩余数量，改为无需标签的分类后恢复选中值 desktop=$desktop', (tester) async {
+      PlatformUtils.debugDesktopOverride = desktop;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      Widget bar({int min = 3, double width = 320, bool showTags = true}) =>
+          _wrap(
+            SizedBox(
+              width: width,
+              child: ComposerMetaBar(
+                category: _cat(minTags: min),
+                categories: const [],
+                onCategorySelected: (_) {},
+                selectedTags: const ['flutter'],
+                allTags: const ['flutter'],
+                onTagsChanged: (_) {},
+                floating: desktop,
+                showTags: showTags,
+                showValidation: true,
+              ),
+            ),
+          );
+      await tester.pumpWidget(bar());
+      final error = S.current.topic_remainingTags(2);
+      expect(find.text(error), findsOneWidget);
+      expect(
+        findFluxTooltip('$error · ${S.current.tag_tabTags}: #flutter'),
+        findsOneWidget,
+      );
+      if (!desktop) {
+        await tester.pumpWidget(bar(width: 152));
+        expect(find.text('1/3'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp(RegExp.escape(error))),
+          findsOneWidget,
+        );
+      }
+      await tester.pumpWidget(bar(showTags: false));
+      expect(find.text(S.current.createTopic_tagsUnavailable), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-tags-chip')), findsNothing);
+      await tester.pumpWidget(bar(min: 1));
+      expect(find.text(error), findsNothing);
+      expect(find.text(desktop ? '#flutter' : 'flutter'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final width in [152.0, 280.0]) {
     testWidgets('手机胶囊适配剩余宽度，标签完整值可查看 width=$width', (tester) async {
       PlatformUtils.debugDesktopOverride = false;
@@ -56,7 +104,7 @@ void main() {
       expect(tester.getSize(tags).width, greaterThanOrEqualTo(48));
       expect(tester.getRect(tags).left - tester.getRect(category).right, 6);
       expect(
-        find.byTooltip('${S.current.tag_tabTags}: #flutter #design #体验'),
+        findFluxTooltip('${S.current.tag_tabTags}: #flutter #design #体验'),
         findsOneWidget,
       );
       expect(find.text(width < 200 ? '3' : 'flutter'), findsOneWidget);

@@ -1,4 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
 
@@ -12,8 +15,8 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: Center(
               child: SizedBox(
                 height: 700,
@@ -29,20 +32,20 @@ void main() {
                   destinations: const [
                     AdaptiveDestination(
                       id: 'home',
-                      icon: Icon(Icons.home_outlined),
-                      selectedIcon: Icon(Icons.home),
+                      icon: Icon(Symbols.home),
+                      selectedIcon: Icon(Symbols.home),
                       label: 'Home',
                     ),
                     AdaptiveDestination(
                       id: 'profile',
-                      icon: Icon(Icons.person_outline),
-                      selectedIcon: Icon(Icons.person),
+                      icon: Icon(Symbols.person_outline),
+                      selectedIcon: Icon(Symbols.person),
                       label: 'Profile',
                     ),
                     AdaptiveDestination(
                       id: 'bookmarks',
-                      icon: Icon(Icons.bookmark_outline),
-                      selectedIcon: Icon(Icons.bookmark),
+                      icon: Icon(Symbols.bookmark),
+                      selectedIcon: Icon(Symbols.bookmark),
                       label: 'Bookmarks',
                     ),
                   ],

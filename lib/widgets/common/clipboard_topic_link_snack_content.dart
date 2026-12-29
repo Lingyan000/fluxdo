@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 class ClipboardTopicLinkSnackContent extends StatelessWidget {
@@ -18,7 +19,7 @@ class ClipboardTopicLinkSnackContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final borderRadius = context.shapes.borderRadius(8);
@@ -31,7 +32,7 @@ class ClipboardTopicLinkSnackContent extends StatelessWidget {
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
-        child: Material(
+        child: FluxSurface(
           color: backgroundColor,
           elevation: 8,
           shadowColor: colorScheme.shadow.withValues(
@@ -85,21 +86,22 @@ class ClipboardTopicLinkSnackContent extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: onOpen,
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       minimumSize: const Size(56, 48),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     child: Text(actionLabel),
                   ),
-                  IconButton(
+                  FluxIconButton(
                     onPressed: onDismiss,
-                    tooltip: MaterialLocalizations.of(context)
+                    label: ControlLocalizations.of(context)
                         .closeButtonTooltip,
                     icon: AppIcon(AppIcons.close),
                     iconSize: 20,
-                    style: IconButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       foregroundColor: colorScheme.onSurfaceVariant,
                       minimumSize: const Size(48, 48),
                     ),

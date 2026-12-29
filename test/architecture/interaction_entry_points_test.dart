@@ -9,7 +9,7 @@ void main() {
     final rawEntry = RegExp(
       r'\b(MaterialPageRoute|CupertinoPageRoute|PageRouteBuilder|DialogRoute|'
       r'RawDialogRoute|ModalBottomSheetRoute|showDialog|showGeneralDialog|'
-      r'showModalBottomSheet)\s*(?:<[^;{}()]*>)?\s*\(',
+      r'showModalBottomSheet|DraggableScrollableSheet)\s*(?:<[^;{}()]*>)?\s*\(',
     );
     final comments = RegExp(r'//[^\n]*|/\*[\s\S]*?\*/');
     final violations = <String>[];
@@ -39,8 +39,9 @@ void main() {
       isEmpty,
       reason:
           '使用 InteractionPageRoute / InteractionPageRouteBuilder / '
-          'showInteractionDialog 或 showAppDialog / showAppBottomSheet，'
-          '避免新页面重新引入关闭动画阻塞输入。',
+          'showInteractionDialog 或 showAppDialog / showAppBottomSheet。'
+          '可变高度面板使用 FluxResizableSheet 或 AppBottomSheet.showDraggable，'
+          '由同一层处理键盘、拖动和关闭。',
     );
   });
 }

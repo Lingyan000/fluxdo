@@ -1,8 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../../l10n/s.dart';
@@ -44,7 +43,9 @@ void showNestedThreadSheet({
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    enableDrag: false,
+    backgroundColor: FluxSwatches.transparent,
     builder: (context) => QuoteNavigationScope(
       topicId: topicId,
       onJump: (number) {
@@ -208,7 +209,7 @@ class _NestedThreadSheetContentState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final post = widget.node.post;
     final blockedUsernames = ref.watch(
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
@@ -218,134 +219,121 @@ class _NestedThreadSheetContentState
       blockedUsernames,
     );
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.7,
-      minChildSize: 0.4,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) {
-        return AppSheetScaffold(
-          expandToFill: true,
-          showTitleDivider: true,
-          contentPadding: EdgeInsets.zero,
-          titleWidget: Text(
-            '@${post.username} · ${context.l10n.nested_continueThread}',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-          child: NestedReadingScope(
-            controller: _viewport,
-            session: _session,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification is ScrollStartNotification) {
-                  _readingAnchor?.cancel();
-                }
-                if (notification is ScrollStartNotification &&
-                    notification.dragDetails != null) {
-                  _interacted = true;
-                }
-                _viewport.scheduleSample();
-                if (_hasMore &&
-                    !_isLoadingMore &&
-                    !_loadMoreFailed &&
-                    notification.metrics.pixels >=
-                        notification.metrics.maxScrollExtent - 300) {
-                  _loadChildren();
-                }
-                return false;
-              },
-              child: PositionedStreamList(
-                key: _viewport.viewportKey,
-                scrollController: scrollController,
-                listController: _listController,
-                positionKey: widget.node.post.id,
-                initialIndex: null,
-                cacheExtent: 300,
-                physics: const ScrollPhysics(),
-                itemKeys: [
-                  for (final child in children) 'post-${child.post.id}',
-                  if (_hasMore || _isLoadingMore || _loadMoreFailed)
-                    'load-more',
-                  'bottom-inset',
-                ],
-                itemBuilder: (context, i) {
-                  if (i < children.length) {
-                    return NestedPostCard(
-                      key: ValueKey(children[i].post.id),
-                      node: children[i],
-                      rootPostNumber:
-                          widget.rootPostNumber ?? widget.node.post.postNumber,
-                      topicId: widget.topicId,
-                      detail: widget.detail,
-                      params: widget.params,
-                      depth: 0,
-                      maxDepth: widget.maxDepth,
-                      isLastChild: i == children.length - 1 && !_hasMore,
-                      isLoggedIn: widget.isLoggedIn,
-                      blockedUsernames: blockedUsernames,
-                      onReply: widget.onReply,
-                      onEdit: widget.onEdit,
-                      onRefreshPost: widget.onRefreshPost,
-                      onJumpToPost: widget.onJumpToPost,
-                      onSolutionChanged: widget.onSolutionChanged,
-                      onQuoteSelection: widget.onQuoteSelection,
-                      expansionState: _expansionState,
-                    );
-                  }
-                  if (i == children.length &&
-                      (_hasMore || _isLoadingMore || _loadMoreFailed)) {
-                    if (_loadMoreFailed) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        child: Center(
-                          child: GestureDetector(
-                            onTap: _loadChildren,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AppIcon(
-                                  AppIcons.reload,
-                                  size: 16,
-                                  color: context.emphasis.accent,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  context.l10n.topicDetail_loadFailedTapRetry,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: context.emphasis.accent,
-                                  ),
-                                ),
-                              ],
+    return FluxResizableSheet.scrollable(
+      initialSize: 0.7,
+      showTitleDivider: true,
+      title: Text(
+        '@${post.username} · ${context.l10n.nested_continueThread}',
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+        overflow: TextOverflow.ellipsis,
+      ),
+      builder: (context, scrollController) => NestedReadingScope(
+        controller: _viewport,
+        session: _session,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification is ScrollStartNotification) {
+              _readingAnchor?.cancel();
+            }
+            if (notification is ScrollStartNotification &&
+                notification.dragDetails != null) {
+              _interacted = true;
+            }
+            _viewport.scheduleSample();
+            if (_hasMore &&
+                !_isLoadingMore &&
+                !_loadMoreFailed &&
+                notification.metrics.pixels >=
+                    notification.metrics.maxScrollExtent - 300) {
+              _loadChildren();
+            }
+            return false;
+          },
+          child: PositionedStreamList(
+            key: _viewport.viewportKey,
+            scrollController: scrollController,
+            listController: _listController,
+            positionKey: widget.node.post.id,
+            initialIndex: null,
+            cacheExtent: 300,
+            physics: const ScrollPhysics(),
+            itemKeys: [
+              for (final child in children) 'post-${child.post.id}',
+              if (_hasMore || _isLoadingMore || _loadMoreFailed) 'load-more',
+              'bottom-inset',
+            ],
+            itemBuilder: (context, i) {
+              if (i < children.length) {
+                return NestedPostCard(
+                  key: ValueKey(children[i].post.id),
+                  node: children[i],
+                  rootPostNumber:
+                      widget.rootPostNumber ?? widget.node.post.postNumber,
+                  topicId: widget.topicId,
+                  detail: widget.detail,
+                  params: widget.params,
+                  depth: 0,
+                  maxDepth: widget.maxDepth,
+                  isLastChild: i == children.length - 1 && !_hasMore,
+                  isLoggedIn: widget.isLoggedIn,
+                  blockedUsernames: blockedUsernames,
+                  onReply: widget.onReply,
+                  onEdit: widget.onEdit,
+                  onRefreshPost: widget.onRefreshPost,
+                  onJumpToPost: widget.onJumpToPost,
+                  onSolutionChanged: widget.onSolutionChanged,
+                  onQuoteSelection: widget.onQuoteSelection,
+                  expansionState: _expansionState,
+                );
+              }
+              if (i == children.length &&
+                  (_hasMore || _isLoadingMore || _loadMoreFailed)) {
+                if (_loadMoreFailed) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Center(
+                      child: GestureDetector(
+                        onTap: _loadChildren,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppIcon(
+                              AppIcons.reload,
+                              size: 16,
+                              color: context.emphasis.accent,
                             ),
-                          ),
+                            const SizedBox(width: 6),
+                            Text(
+                              context.l10n.topicDetail_loadFailedTapRetry,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: context.emphasis.accent,
+                              ),
+                            ),
+                          ],
                         ),
-                      );
-                    }
-                    if (!_isLoadingMore) {
-                      return const SizedBox.shrink();
-                    }
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
                       ),
-                      child: Center(child: LoadingSpinner(size: 20)),
-                    );
-                  }
-                  return const SizedBox(height: 32);
-                },
-              ),
-            ),
+                    ),
+                  );
+                }
+                if (!_isLoadingMore) {
+                  return const SizedBox.shrink();
+                }
+                return const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Center(child: FluxSpinner(size: 20)),
+                );
+              }
+              return const SizedBox(height: 32);
+            },
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

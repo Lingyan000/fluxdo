@@ -1,6 +1,5 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/adaptive_menu.dart';
@@ -17,7 +16,7 @@ class MiniAppMenuContent<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     Widget heading(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
@@ -29,11 +28,11 @@ class MiniAppMenuContent<T> extends StatelessWidget {
       ),
     );
     Widget tile(AdaptiveMenuItem<T> item, {bool prominent = false}) =>
-        SegmentedCardItem(
+        FluxListItem(
           index: 0,
           count: 1,
           outerRadius: prominent ? 24 : 18,
-          child: InkWell(
+          child: FluxListAction(
             onTap: () => Navigator.pop(context, item.value),
             child: Padding(
               padding: EdgeInsets.all(prominent ? 16 : 12),
@@ -133,11 +132,11 @@ class MiniAppMenuContent<T> extends StatelessWidget {
                     SizedBox(
                       width:
                           (constraints.maxWidth - (columns - 1) * 6) / columns,
-                      child: SegmentedCardItem(
+                      child: FluxListItem(
                         index: 0,
                         count: 1,
                         outerRadius: 22,
-                        child: InkWell(
+                        child: FluxListAction(
                           onTap: () => Navigator.pop(context, item.value),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(

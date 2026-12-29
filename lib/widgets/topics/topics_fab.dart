@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show MatrixUtils, RenderStack;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,13 +10,14 @@ import '../../models/shortcut_binding.dart';
 import '../../providers/shortcut_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../utils/responsive.dart';
-import '../../pages/topics_page.dart' show barVisibilityProvider;
+import '../../pages/topics_page.dart'
+    show barVisibilityProvider, refreshHomeTopics;
+import '../layout/bottom_nav_clearance.dart';
 
-/// 首页固定创作入口与独立刷新工具。菜单不使用遮罩或背景模糊。
+/// 首页快捷刷新位于创作按钮上方，访客只显示独立刷新按钮。
 class TopicsFab extends ConsumerStatefulWidget {
   const TopicsFab({
     super.key,
-    required this.onRefresh,
     required this.onCreateTopic,
     required this.onOpenDrafts,
     this.onPrepareCreateTopic,
@@ -25,7 +25,6 @@ class TopicsFab extends ConsumerStatefulWidget {
     this.isActive = true,
   });
 
-  final VoidCallback onRefresh;
   final VoidCallback onCreateTopic;
   final VoidCallback onOpenDrafts;
 
@@ -38,29 +37,20 @@ class TopicsFab extends ConsumerStatefulWidget {
   ConsumerState<TopicsFab> createState() => _TopicsFabState();
 }
 
-class _TopicsFabState extends ConsumerState<TopicsFab>
-    with TickerProviderStateMixin {
+class _TopicsFabState extends ConsumerState<TopicsFab> {
   final _portal = OverlayPortalController();
   final _tapGroup = Object();
   final _triggerFocus = FocusNode();
   final _menuFocus = FocusNode();
-  late final AnimationController _appearanceScale;
-  late final AnimationController _appearanceAlpha;
-  late final Listenable _appearance;
   bool _present = false;
   bool _reduceMotion = false;
   bool _closeQueued = false;
-  bool _hiddenWhileTickerMuted = false;
   double _scrollVisibility = 1;
   late final ShortcutSurfaceBinding _shortcutSurface;
 
   @override
   void initState() {
     super.initState();
-    // 访客没有主 FAB，也要在挂载阶段初始化，不能在 dispose 首次创建 ticker。
-    _appearanceScale = AnimationController.unbounded(vsync: this);
-    _appearanceAlpha = AnimationController.unbounded(vsync: this);
-    _appearance = Listenable.merge([_appearanceScale, _appearanceAlpha]);
     _shortcutSurface = ShortcutSurfaceBinding(
       ref: ref,
       id: 'home.fabMenu',
@@ -71,50 +61,6 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
 
   LocalHistoryEntry? _history;
   bool _expanded = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAppearance();
-  }
-
-  @override
-  void didUpdateWidget(covariant TopicsFab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncAppearance();
-  }
-
-  void _syncAppearance() {
-    // isCurrentOf 会在 push/pop 时通知，普通重建和滚动不会重播入场。
-    final routeVisible = ModalRoute.isCurrentOf(context) ?? true;
-    final present = widget.isActive && routeVisible;
-    final reduceMotion = isReducedMotionEnabled(context);
-    // IndexedStack 非活跃 tab 会禁用 ticker，反向动画无法推进。
-    // 回来时从零入场，不能沿用冻结在 1 的旧进度而跳过 Appearing。
-    if (!present && !TickerMode.valuesOf(context).enabled) {
-      _hiddenWhileTickerMuted = true;
-    }
-    if (present && _hiddenWhileTickerMuted) {
-      _hiddenWhileTickerMuted = false;
-      _appearanceScale.value = 0;
-      _appearanceAlpha.value = 0;
-    }
-    if (present != _present || reduceMotion != _reduceMotion) {
-      _present = present;
-      _reduceMotion = reduceMotion;
-      final target = present ? 1.0 : 0.0;
-      if (reduceMotion) {
-        _appearanceScale.value = target;
-        _appearanceAlpha.value = target;
-      } else {
-        M3eMotion.fastSpatial.animateTo(_appearanceScale, target);
-        M3eMotion.fastEffects.animateTo(_appearanceAlpha, target);
-      }
-    }
-    if ((!present || !widget.canCreate) && _portal.isShowing) {
-      _queueHiddenMenuClose();
-    }
-  }
 
   void _queueHiddenMenuClose() {
     if (_closeQueued) return;
@@ -137,8 +83,6 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
     _history = null;
     history?.remove();
     _shortcutSurface.disposeDeferred();
-    _appearanceScale.dispose();
-    _appearanceAlpha.dispose();
     _triggerFocus.dispose();
     _menuFocus.dispose();
     super.dispose();
@@ -206,9 +150,6 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
     final hideBarOnScroll = ref.watch(
       preferencesProvider.select((p) => p.hideBarOnScroll),
     );
-    final showRefresh = ref.watch(
-      preferencesProvider.select((p) => p.homeRefreshButton),
-    );
     // 与底栏使用相同规则和同一逐帧进度，不再叠加延迟动画。
     // 宽屏使用 NavigationRail，没有滚动隐藏的底栏，FAB 保持可见。
     final visibility =
@@ -216,130 +157,135 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
             (hideBarOnScroll || barVisibility == 0)
         ? barVisibility
         : 1.0;
+    _present = widget.isActive && (ModalRoute.isCurrentOf(context) ?? true);
+    _reduceMotion = isReducedMotionEnabled(context);
     _scrollVisibility = visibility;
-    if (_portal.isShowing && visibility < 1) _queueHiddenMenuClose();
-    final media = MediaQuery.of(context);
-    final barHeight = (media.padding.bottom - media.viewPadding.bottom).clamp(
-      0.0,
-      double.infinity,
+    if (_portal.isShowing &&
+        (!_present || !widget.canCreate || visibility < 1)) {
+      _queueHiddenMenuClose();
+    }
+    final showRefresh = ref.watch(
+      preferencesProvider.select((p) => p.homeRefreshButton),
     );
-    final refreshCovered = widget.canCreate && _portal.isShowing;
-    final refreshStyle = IconButton.styleFrom(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-      minimumSize: const Size.square(48),
-    );
+    if (!widget.canCreate && !showRefresh) return const SizedBox.shrink();
 
-    final controls = TapRegion(
-      groupId: _tapGroup,
-      onTapOutside: (_) {
-        if (_expanded) _close(restoreFocus: false);
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          // 展开时由菜单占据辅助按钮区域，保留槽位避免主按钮跳动。
-          if (showRefresh)
-            ExcludeFocus(
-              excluding: refreshCovered,
-              child: ExcludeSemantics(
-                excluding: refreshCovered,
-                child: IgnorePointer(
-                  ignoring: refreshCovered,
-                  child: Opacity(
-                    opacity: refreshCovered ? 0 : 1,
-                    child: SizedBox(
-                      width: 56,
-                      height: 48,
-                      child: Center(
-                        child: _appear(
-                          id: 'refresh',
-                          visibility: visibility,
-                          child: IconButton.filledTonal(
-                            key: const ValueKey('topics-refresh'),
-                            tooltip: context.l10n.common_refresh,
-                            style:
-                                IconButtonTheme.of(context).style
-                                    ?.merge(refreshStyle) ??
-                                refreshStyle,
-                            onPressed: widget.onRefresh,
-                            icon: AppIcon(AppIcons.reload),
-                          ),
-                        ),
+    final extraHeight = widget.canCreate && showRefresh
+        ? BottomNavClearance.quickRefreshHeight
+        : 0.0;
+    return BottomNavClearance(
+      mediaQuery: MediaQuery.of(context),
+      active: widget.isActive,
+      extraHeight: extraHeight,
+      visibility: visibility,
+      child: widget.canCreate
+          ? _creationControls(context, extraHeight)
+          : Center(child: _refreshButton(context)),
+    );
+  }
+
+  Widget _creationControls(BuildContext context, double extraHeight) {
+    // 刷新退出时保持占位，展开菜单不会移动主按钮。
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: extraHeight),
+          child: TapRegion(
+            groupId: _tapGroup,
+            consumeOutsideTaps: _expanded,
+            onTapOutside: (_) {
+              if (_expanded) _close(restoreFocus: false);
+            },
+            child: OverlayPortal.overlayChildLayoutBuilder(
+              controller: _portal,
+              overlayChildBuilder: _buildMenu,
+              child: FluxFabMenuButton(
+                key: const ValueKey('topics-create-menu'),
+                expanded: _expanded,
+                focusNode: _triggerFocus,
+                tooltip: _expanded
+                    ? context.l10n.common_close
+                    : context.l10n.topicsScreen_createTopic,
+                icon: AppIcon(AppIcons.add),
+                closeIcon: AppIcon(AppIcons.close),
+                onPressed: _toggle,
+              ),
+            ),
+          ),
+        ),
+        if (extraHeight > 0)
+          Positioned(
+            left: 0,
+            top: 0,
+            right: 0,
+            child: Center(child: _refreshButton(context)),
+          ),
+      ],
+    );
+  }
+
+  Widget _refreshButton(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final color = theme.colors.panelHigh;
+    final radius = theme.shapes.borderRadius(FluxShapes.fullThreshold);
+    final visible = !_portal.isShowing;
+    final label = context.l10n.common_refresh;
+    return ExcludeFocus(
+      excluding: !visible,
+      child: ExcludeSemantics(
+        excluding: !visible,
+        child: IgnorePointer(
+          ignoring: !visible,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: visible ? 1.0 : 0.0),
+            duration: _reduceMotion
+                ? Duration.zero
+                : Duration(milliseconds: visible ? 180 : 100),
+            curve: Curves.easeOutCubic,
+            builder: (context, t, child) {
+              if (t == 0) return const SizedBox.shrink();
+              return Opacity(
+                opacity: t,
+                child: Transform.scale(
+                  scale: t,
+                  alignment: Alignment.bottomCenter,
+                  child: child,
+                ),
+              );
+            },
+            child: FluxTooltip(
+              message: label,
+              excludeFromSemantics: true,
+              child: FluxPressable(
+                key: const ValueKey('topics-refresh'),
+                semanticLabel: label,
+                onTap: () => refreshHomeTopics(ref),
+                borderRadius: radius,
+                minimumTarget: BottomNavClearance.refreshTarget,
+                child: SizedBox.square(
+                  dimension: BottomNavClearance.refreshDiameter,
+                  child: FluxSurface(
+                    elevation: theme.floatingActionButtonTheme.elevation ?? 0,
+                    shape: FluxEdgeBorder.resolve(
+                      context,
+                      borderRadius: radius,
+                      surface: color,
+                    ),
+                    color: color,
+                    child: Center(
+                      child: AppIcon(
+                        AppIcons.reload,
+                        size: 21,
+                        color: theme.colors.foreground,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          if (widget.canCreate) ...[
-            if (showRefresh) const SizedBox(height: 12),
-            OverlayPortal.overlayChildLayoutBuilder(
-              controller: _portal,
-              overlayChildBuilder: _buildMenu,
-              child: SizedBox(
-                width: 56,
-                height: 56,
-                child: Center(
-                  child: _appear(
-                    id: 'create',
-                    visibility: visibility,
-                    child: M3eFabMenuButton(
-                      key: const ValueKey('topics-create-menu'),
-                      expanded: _expanded,
-                      focusNode: _triggerFocus,
-                      tooltip: _expanded
-                          ? context.l10n.common_close
-                          : context.l10n.topicsScreen_createTopic,
-                      icon: AppIcon(AppIcons.add),
-                      closeIcon: AppIcon(AppIcons.close),
-                      onPressed: _toggle,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-    // 隐藏/退场开始就停用点击、键盘和无障碍，避免透明按钮抢焦点。
-    final interactive = _present && visibility == 1;
-    // 平移必须在命中测试包装层之外，避免抬高后的刷新落在旧布局边界外。
-    return Transform.translate(
-      offset: Offset(0, -barHeight * visibility),
-      child: IgnorePointer(
-        ignoring: !interactive,
-        child: ExcludeFocus(
-          excluding: !interactive,
-          child: ExcludeSemantics(excluding: !interactive, child: controls),
+          ),
         ),
       ),
-    );
-  }
-
-  Widget _appear({
-    required String id,
-    required double visibility,
-    required Widget child,
-  }) {
-    return AnimatedBuilder(
-      animation: _appearance,
-      child: child,
-      builder: (context, child) {
-        final opacity = _appearanceAlpha.value.clamp(0.0, 1.0) * visibility;
-        final scale = (0.2 + 0.8 * _appearanceScale.value) * visibility;
-        return Opacity(
-          key: ValueKey('topics-$id-appearance-opacity'),
-          opacity: opacity,
-          child: Transform.scale(
-            key: ValueKey('topics-$id-appearance-scale'),
-            scale: _reduceMotion ? 1 : scale,
-            alignment: Alignment.center,
-            child: child,
-          ),
-        );
-      },
     );
   }
 
@@ -384,25 +330,23 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                       maxWidth: availableWidth.clamp(0.0, 320.0),
                       maxHeight: availableHeight.clamp(0.0, media.size.height),
                     ),
-                    child: SingleChildScrollView(
-                      reverse: true,
-                      child: M3eFabMenuItems(
-                        expanded: _expanded,
-                        onDismissed: _onMenuDismissed,
-                        iconAlignment: IconAlignment.end,
-                        items: [
-                          M3eFabMenuItem(
-                            label: Text(context.l10n.topicsScreen_myDrafts),
-                            icon: AppIcon(AppIcons.draft, size: 24),
-                            onPressed: () => _select(widget.onOpenDrafts),
-                          ),
-                          M3eFabMenuItem(
-                            label: Text(context.l10n.topicsScreen_createTopic),
-                            icon: AppIcon(AppIcons.compose, size: 24),
-                            onPressed: () => _select(widget.onCreateTopic),
-                          ),
-                        ],
-                      ),
+                    child: FluxFabMenuItems(
+                      expanded: _expanded,
+                      onDismissed: _onMenuDismissed,
+                      minWidth: 154,
+                      iconAlignment: FluxIconAlignment.end,
+                      items: [
+                        FluxFabMenuItem(
+                          label: Text(context.l10n.topicsScreen_myDrafts),
+                          icon: AppIcon(AppIcons.draft, size: 24),
+                          onPressed: () => _select(widget.onOpenDrafts),
+                        ),
+                        FluxFabMenuItem(
+                          label: Text(context.l10n.topicsScreen_createTopic),
+                          icon: AppIcon(AppIcons.compose, size: 24),
+                          onPressed: () => _select(widget.onCreateTopic),
+                        ),
+                      ],
                     ),
                   ),
                 ),

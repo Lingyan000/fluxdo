@@ -39,8 +39,8 @@
   "dataManagement_clearAndLogout": "清除并退出登录",
   "dataManagement_clearCookieContent": "清除 Cookie 后需要重新登录，确定要继续吗？",
   "dataManagement_clearCookieTitle": "清除 Cookie 缓存",
-  "dataManagement_clearOnExit": "退出时清除图片缓存",
-  "dataManagement_clearOnExitDesc": "下次启动时自动清除图片缓存",
+  "dataManagement_clearOnExit": "启动时清除图片缓存",
+  "dataManagement_clearOnExitDesc": "再次查看图片时可能需要重新下载。",
   "dataManagement_clearSelected": "清理所选 ({size})",
   "@dataManagement_clearSelected": {
     "placeholders": {

@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/providers/app_icon_provider.dart';
 import 'package:fluxdo/widgets/preheat_logo.dart';
@@ -14,8 +16,8 @@ void main() {
 
         Future<void> pumpLogo({required bool reduceMotion}) =>
             tester.pumpWidget(
-              MaterialApp(
-                theme: ThemeData(brightness: brightness),
+              AppWindow(
+                theme: FluxThemeData.standard(brightness: brightness),
                 home: MediaQuery(
                   data: MediaQueryData(disableAnimations: reduceMotion),
                   child: Center(

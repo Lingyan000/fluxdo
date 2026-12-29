@@ -1,7 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../constants.dart';
@@ -25,17 +25,14 @@ import 'fingerprint_preset_dialog.dart';
 import 'doh_settings_card.dart';
 import 'http_proxy_card.dart';
 import 'network_connection_overview.dart';
+import 'network_status_banner.dart';
 import 'webview_channel_card.dart';
 
-/// 网络状态卡片
-///
-/// 显示当前生效的网络栈与出站路径。点击状态卡可查看拓扑，
-/// 启动失败、自动降级等异常就地给出原因与恢复入口。
+/// 运行状态与恢复入口独立于连接设置，打开连接详情不改变列表或滚动位置。
 class EngineCard extends StatelessWidget {
-  const EngineCard({super.key, this.highlightNodeId});
+  const EngineCard({super.key, this.onLocate});
 
-  /// 设置搜索命中拓扑内某个具体配置块（`dns` / `webview` / `core` / `outbound`）时高亮对应节点。
-  final String? highlightNodeId;
+  final ValueChanged<String>? onLocate;
 
   @override
   Widget build(BuildContext context) {
@@ -45,13 +42,8 @@ class EngineCard extends StatelessWidget {
 
     return AnimatedBuilder(
       animation: Listenable.merge([
-        settings.notifier,
-        settings.isApplying,
-        NetCoreService.instance.statusNotifier,
-        ProxySettingsService.instance.notifier,
-        webview.notifier,
-        webview.effectiveNotifier,
-        fallback,
+        ..._connectionChanges(),
+        webview.sessionFallbackNotifier,
         NetworkHealthMonitor.instance,
         CfChannelTraceProbe.instance.protocolMismatchNotifier,
         CfChannelTraceProbe.instance.exitIpMismatchNotifier,
@@ -80,18 +72,14 @@ class EngineCard extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _ConnectionOverview(
-              status: NetCoreService.instance.status,
-              applying: settings.isApplying.value || settings.pendingStart,
-              highlightNodeId: highlightNodeId,
-            ),
+            _buildStatus(context, onLocate),
             if (startFailed ||
                 autoFellBack ||
                 webview.sessionFallbackEnabled ||
                 showProtocolMismatch ||
                 showExitIpMismatch) ...[
               const SizedBox(height: 3),
-              SegmentedCardGroup(
+              FluxListGroup(
                 children: [
                   if (startFailed)
                     _StartFailedRow(running: settings.coreService.isRunning),
@@ -113,112 +101,178 @@ class EngineCard extends StatelessWidget {
   }
 }
 
-/// 每次服务通知都传入完整快照，避免状态卡保留旧的生效信息。
-class _ConnectionOverview extends StatelessWidget {
-  const _ConnectionOverview({
-    required this.status,
-    required this.applying,
-    this.highlightNodeId,
-  });
+/// 连接详情面板独立监听连接变化。只有展示请求结果的区域需要订阅网络监测。
+List<Listenable> _connectionChanges() {
+  final settings = NetworkSettingsService.instance;
+  final webview = WebViewAdapterSettingsService.instance;
+  return [
+    settings.notifier,
+    settings.isApplying,
+    NetCoreService.instance.statusNotifier,
+    ProxySettingsService.instance.notifier,
+    webview.notifier,
+    webview.effectiveNotifier,
+    CoreFallbackService.instance,
+  ];
+}
 
-  final NetCoreStatus status;
-  final bool applying;
-  final String? highlightNodeId;
+/// 每次通知都按同一规则读取实际路径，避免将已保存的代理误报为备用连接的出口。
+class _ConnectionSnapshot {
+  _ConnectionSnapshot(this.l10n);
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final service = NetworkSettingsService.instance;
+  final AppLocalizations l10n;
+  final status = NetCoreService.instance.status;
+  final service = NetworkSettingsService.instance;
+  final effective = resolveEffectiveAdapter();
+  final proxy = ProxySettingsService.instance.current;
+  final compatibility = WebViewAdapterSettingsService.instance.effectiveEnabled;
+
+  bool get applying => service.isApplying.value || service.pendingStart;
+  bool get fallback => effective.reason == AdapterReason.fallback;
+  ConnectionPhase get phase => applying
+      ? ConnectionPhase.applying
+      : fallback
+      ? ConnectionPhase.fallback
+      : effective.reason == AdapterReason.coreWarmingUp
+      ? ConnectionPhase.warming
+      : ConnectionPhase.running;
+
+  String get dns {
     final settings = service.current;
-    final effective = resolveEffectiveAdapter();
-    final fallback = effective.reason == AdapterReason.fallback;
-    final health = NetworkHealthMonitor.instance;
-    final observed =
-        health.problem ?? health.forOrigin(Uri.parse(AppConstants.baseUrl));
-    final webview = WebViewAdapterSettingsService.instance;
     final useDoh =
-        (!fallback || (webview.effectiveEnabled && status.webViewMitm)) &&
+        (!fallback || (compatibility && status.webViewMitm)) &&
         settings.dohEnabled;
+    if (!useDoh) return l10n.networkStatus_dnsSystem;
     final server = service.servers
         .where((server) => server.url == settings.selectedServerUrl)
         .firstOrNull;
-    final dns = useDoh
-        ? '${server?.name ?? Uri.tryParse(settings.selectedServerUrl)?.host ?? "DoH"} · DoH'
-        : l10n.networkStatus_dnsSystem;
-    // 应急适配器不使用应用代理；其出口由系统决定，不能沿用核心的标签。
-    final proxy = ProxySettingsService.instance.current;
-    final proxyActive = proxy.isValid;
-    final coreOutbound = proxyActive
-        ? l10n.networkStatus_proxyApp
-        : status.systemProxy
-        ? l10n.networkStatus_systemRules
-        : l10n.networkStatus_direct;
+    return '${server?.name ?? Uri.tryParse(settings.selectedServerUrl)?.host ?? "DoH"} · DoH';
+  }
 
-    final webViewViaCore =
-        status.running &&
-        (status.webViewMitm || service.webViewSiteTunnelActive);
-    final webViewRouteLabel = webview.effectiveEnabled
-        ? (webViewViaCore
-              ? l10n.networkStatus_webViewCompatViaCore
-              : l10n.networkStatus_webViewCompatSystem)
-        : status.running && status.webViewMitm
-        ? l10n.networkStatus_webViewAllViaCore
-        : status.running && service.webViewSiteTunnelActive
-        ? l10n.networkStatus_webViewSiteTunnel
-        : l10n.networkStatus_systemNetwork;
+  String get coreOutbound => proxy.isValid
+      ? l10n.networkStatus_proxyApp
+      : status.systemProxy
+      ? l10n.networkStatus_systemRules
+      : l10n.networkStatus_direct;
+  String get outbound =>
+      fallback ? l10n.networkStatus_systemNetwork : coreOutbound;
+  bool get webViewViaCore =>
+      status.running && (status.webViewMitm || service.webViewSiteTunnelActive);
+  String get webViewRoute => compatibility
+      ? (webViewViaCore
+            ? l10n.networkStatus_webViewCompatViaCore
+            : l10n.networkStatus_webViewCompatSystem)
+      : status.running && status.webViewMitm
+      ? l10n.networkStatus_webViewAllViaCore
+      : status.running && service.webViewSiteTunnelActive
+      ? l10n.networkStatus_webViewSiteTunnel
+      : l10n.networkStatus_systemNetwork;
 
-    final template = _connectionTemplate(context, status);
-
-    return NetworkConnectionOverview(
-      phase: applying
-          ? ConnectionPhase.applying
-          : fallback
-          ? ConnectionPhase.fallback
-          : effective.reason == AdapterReason.coreWarmingUp
-          ? ConnectionPhase.warming
-          : ConnectionPhase.running,
-      engine: getAdapterDisplayName(effective.type),
-      connectivitySummary: applying || fallback || observed == null
-          ? null
-          : observed.failures > 0
-          ? l10n.networkStatus_recentFailure(observed.host, observed.failures)
-          : observed.responded
-          ? l10n.networkStatus_recentResponse(observed.host)
-          : null,
-      connectivityFailed: observed != null && observed.failures > 0,
-      dns: dns,
-      outbound: fallback ? l10n.networkStatus_systemNetwork : coreOutbound,
-      proxyLabel: proxyActive
-          ? proxy.protocol.displayName
-          : l10n.networkMap_bypassed,
-      siteTunnelTile: NetworkSettingsService.supportsWebViewSiteTunnel
-          ? const WebViewSiteTunnelTile()
-          : null,
-      webViewOutbound: coreOutbound,
-      compatibility: webview.effectiveEnabled,
-      webViewViaCore: webViewViaCore,
-      webViewRouteLabel: webViewRouteLabel,
-      highlightedNodeId: highlightNodeId,
-      onRestart: service.restartProxy,
-      templateName: template.name,
-      templateDetail: template.detail,
-      onTemplate: () => _selectTemplate(context),
-      onDns: () => _showNodeSettings(
-        context,
-        l10n.networkSettings_dnsTitle,
-        const DohSettingsCard(),
-      ),
-      onProxy: () => _showNodeSettings(
-        context,
-        l10n.networkStatus_proxyApp,
-        const HttpProxyCard(),
-      ),
-      onCompatibility: () => showWebViewChannelSettings(context),
-    );
+  ({String? summary, bool failed}) get connectivity {
+    final health = NetworkHealthMonitor.instance;
+    final observed =
+        health.problem ?? health.forOrigin(Uri.parse(AppConstants.baseUrl));
+    final failed = observed != null && observed.failures > 0;
+    final summary = applying || fallback || observed == null
+        ? null
+        : failed
+        ? l10n.networkStatus_recentFailure(observed.host, observed.failures)
+        : observed.responded
+        ? l10n.networkStatus_recentResponse(observed.host)
+        : null;
+    return (summary: summary, failed: failed);
   }
 }
 
-/// 高级设置中的独立入口与拓扑节点共用模板名称和选择流程。
+Widget _buildStatus(BuildContext context, ValueChanged<String>? onLocate) {
+  final l = context.l10n;
+  final snapshot = _ConnectionSnapshot(l);
+  final connectivity = snapshot.connectivity;
+  // 备用连接使用系统 DNS，WebView 仍可能单独使用核心的 DoH。
+  final dns = snapshot.fallback ? l.networkStatus_dnsSystem : snapshot.dns;
+  return NetworkStatusBanner(
+    title: snapshot.phase.label(l),
+    dotColor: snapshot.phase.dotColor(context),
+    summary: snapshot.fallback && !snapshot.applying
+        ? '$dns · ${snapshot.outbound}'
+        : null,
+    connectivity: connectivity.summary,
+    failed: connectivity.failed,
+    actions: Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          style: FluxButtonStyle.fixed(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
+          onPressed: snapshot.applying
+              ? null
+              : () async {
+                  final id = await _showConnectionDetails(context);
+                  if (context.mounted && id != null) onLocate?.call(id);
+                },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: Text(l.networkMap_title)),
+              AppIcon(AppIcons.chevronRight, size: 16),
+            ],
+          ),
+        ),
+        if (connectivity.failed || snapshot.fallback)
+          FluxIconButton(
+            label: l.networkStatus_restart,
+            onPressed: snapshot.applying ? null : snapshot.service.restartProxy,
+            icon: AppIcon(AppIcons.reload, size: 20),
+          ),
+      ],
+    ),
+  );
+}
+
+Future<String?> _showConnectionDetails(BuildContext context) =>
+    SettingsPresentation.showPanel<String>(
+      context: context,
+      title: context.l10n.networkMap_title,
+      scrollBuilder: (_, topInset) => SingleChildScrollView(
+        padding: EdgeInsets.only(top: topInset),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([
+            ..._connectionChanges(),
+            NetworkHealthMonitor.instance,
+          ]),
+          builder: (context, _) {
+            final snapshot = _ConnectionSnapshot(context.l10n);
+            final connectivity = snapshot.connectivity;
+            final template = _connectionTemplate(context, snapshot.status);
+            return NetworkConnectionOverview(
+              phase: snapshot.phase,
+              engine: getAdapterDisplayName(snapshot.effective.type),
+              connectivitySummary: connectivity.summary,
+              connectivityFailed: connectivity.failed,
+              dns: snapshot.dns,
+              outbound: snapshot.outbound,
+              webViewOutbound: snapshot.coreOutbound,
+              compatibility: snapshot.compatibility,
+              webViewViaCore: snapshot.webViewViaCore,
+              webViewRouteLabel: snapshot.webViewRoute,
+              onRestart: snapshot.service.restartProxy,
+              templateName: template.name,
+              templateDetail: template.detail,
+              onTemplate: () => _selectTemplate(context),
+              onDns: () => Navigator.of(context).pop(DohSettingsCard.settingId),
+              onProxy: () => Navigator.of(context).pop(HttpProxyCard.settingId),
+              onCompatibility: () =>
+                  Navigator.of(context).pop(WebViewCompatibilityTile.settingId),
+            );
+          },
+        ),
+      ),
+    );
+
+/// 高级设置中的独立入口与连接详情节点共用模板名称和选择流程。
 class ConnectionTemplateTile extends StatelessWidget {
   const ConnectionTemplateTile({super.key});
 
@@ -315,18 +369,23 @@ class _StartFailedRow extends StatelessWidget {
       message: message,
       actions: [
         if (error != null)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => showAppDialog<void>(
               context: context,
-              builder: (dialogContext) => AlertDialog(
+              builder: (dialogContext) => FluxAlertDialog(
                 title: Text(message),
-                content: SingleChildScrollView(child: SelectableText(error)),
+                content: SingleChildScrollView(
+                  child: FluxSelectableText(error),
+                ),
                 actions: [
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => Navigator.pop(dialogContext),
                     child: Text(l10n.common_close),
                   ),
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => _copy(error),
                     child: Text(l10n.common_copy),
                   ),
@@ -335,7 +394,8 @@ class _StartFailedRow extends StatelessWidget {
             ),
             child: Text(l10n.common_details),
           ),
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: settings.lastFailureFromVpn
               ? VpnAutoToggleService.instance.retrySwitch
               : settings.restartProxy,
@@ -387,11 +447,13 @@ class _FallbackRow extends StatelessWidget {
       message: l10n.networkAdapter_autoFallbackDesc,
       actions: [
         if (reason != null)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => _showReason(context, reason),
             child: Text(l10n.networkAdapter_viewReason),
           ),
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => _confirmReset(context, service),
           child: Text(l10n.networkAdapter_resetFallback),
         ),
@@ -402,20 +464,21 @@ class _FallbackRow extends StatelessWidget {
   Future<void> _showReason(BuildContext context, String reason) async {
     await showAppDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(dialogContext.l10n.networkAdapter_degradeReason),
         content: SingleChildScrollView(
-          child: SelectableText(
+          child: FluxSelectableText(
             reason,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
           ),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext),
             child: Text(dialogContext.l10n.common_close),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => _copy(reason),
             child: Text(dialogContext.l10n.common_copy),
           ),
@@ -430,15 +493,16 @@ class _FallbackRow extends StatelessWidget {
   ) async {
     final confirm = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(dialogContext.l10n.networkAdapter_resetFallback),
         content: Text(dialogContext.l10n.networkAdapter_resetFallbackDesc),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(dialogContext.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(dialogContext.l10n.common_reset),
           ),
@@ -463,7 +527,8 @@ class _SessionCompatRow extends StatelessWidget {
       icon: AppIcons.routeSplit,
       message: l10n.cf_sessionCompatEnabled,
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed:
               WebViewAdapterSettingsService.instance.disableSessionFallback,
           child: Text(l10n.cf_sessionCompatDisable),
@@ -483,15 +548,16 @@ class _ProtocolMismatchRow extends StatelessWidget {
     final l10n = context.l10n;
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(l10n.cf_protocolMismatchForceH3ConfirmTitle),
         content: Text(l10n.cf_protocolMismatchForceH3ConfirmDesc),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(l10n.cf_protocolMismatchForceH3Action),
           ),
@@ -512,7 +578,7 @@ class _ProtocolMismatchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final muted = FluxTheme.of(context).colorScheme.onSurfaceVariant;
     final supportsSiteTunnel = NetworkSettingsService.supportsWebViewSiteTunnel;
     return _NoticeRow(
       icon: AppIcons.swap,
@@ -522,13 +588,15 @@ class _ProtocolMismatchRow extends StatelessWidget {
       ),
       actions: [
         // 弱化备选：允许用户显式在无模板场景强制尝试 HTTP/3（带二次确认）
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: muted),
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          style: FluxButtonStyle.fixed(foregroundColor: muted),
           onPressed: () => _confirmForceHttp3(context),
           child: Text(l10n.cf_protocolMismatchForceH3Action),
         ),
         if (supportsSiteTunnel)
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: enableSiteTunnelFromNotice,
             child: Text(l10n.cf_protocolMismatchEnableAction),
           ),
@@ -546,7 +614,7 @@ class _ExitIpMismatchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final muted = FluxTheme.of(context).colorScheme.onSurfaceVariant;
     return _NoticeRow(
       icon: canRecommendSiteTunnel ? AppIcons.swap : AppIcons.routeSplit,
       message: canRecommendSiteTunnel
@@ -554,19 +622,22 @@ class _ExitIpMismatchRow extends StatelessWidget {
           : l10n.cf_exitIpMismatchHint,
       actions: [
         if (canRecommendSiteTunnel) ...[
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: muted),
+          FluxButton(
+            variant: FluxButtonVariant.plain,
+            style: FluxButtonStyle.fixed(foregroundColor: muted),
             onPressed: () async {
               await enableSessionCompatFromExitIpNotice(context: context);
             },
             child: Text(l10n.cf_exitIpMismatchEnableCompatAction),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: enableSiteTunnelFromNotice,
             child: Text(l10n.cf_exitIpMismatchEnableSiteTunnelAction),
           ),
         ] else
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () async {
               await enableSessionCompatFromExitIpNotice(context: context);
             },
@@ -593,7 +664,7 @@ class _NoticeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final accent = isError ? colors.error : colors.tertiary;
     return Padding(
@@ -639,14 +710,3 @@ void _copy(String text) {
   Clipboard.setData(ClipboardData(text: text));
   ToastService.showSuccess(S.current.common_copiedToClipboard);
 }
-
-/// 配置复用原有控件与保存流程；小屏底部面板，大屏居中面板。
-Future<void> _showNodeSettings(
-  BuildContext context,
-  String title,
-  Widget child,
-) => SettingsPresentation.showPanel<void>(
-  context: context,
-  title: title,
-  builder: (_) => SingleChildScrollView(child: child),
-);

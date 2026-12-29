@@ -1,3 +1,6 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/providers/draft_store_provider.dart';
 
 import '../helpers/memory_draft_store.dart';
@@ -8,7 +11,7 @@ import 'package:chat_bottom_container/listener_manager.dart';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +25,7 @@ import 'package:fluxdo/services/discourse_cook_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_block_hover.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_page_chrome.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_header_actions.dart';
 import 'package:fluxdo/services/draft_controller.dart';
@@ -34,6 +38,7 @@ import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
 import 'package:fluxdo/widgets/topic/topic_editor_helpers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo_render/editor.dart' show FluxdoEditor;
+
 import '../helpers/app_icon_finder.dart';
 
 void main() {
@@ -117,24 +122,27 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
                 builder: (context, child) => RepaintBoundary(
                   key: const ValueKey('app-menu-capture'),
                   child: child!,
                 ),
                 locale: const Locale('zh'),
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
                 supportedLocales: AppLocaleUtils.supportedLocales,
-                theme: ThemeData(
-                  inputDecorationTheme: const InputDecorationTheme(
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  brightness: desktop ? Brightness.dark : Brightness.light,
+                theme: FluxThemeData.standard(
+                  extensions: const [
+                    FluxInputStyle(
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                  ],
                   platform: desktop
                       ? TargetPlatform.macOS
                       : TargetPlatform.android,
-                  colorSchemeSeed: const Color(0xff4b73e6),
+                  colorScheme: buildSeedPalette(
+                    seedColor: const Color(0xff4b73e6),
+                    brightness: desktop ? Brightness.dark : Brightness.light,
+                  ),
                 ),
                 // 从首页进入创建页，让 AppBar 自行生成返回按钮。
                 initialRoute: '/create',
@@ -212,7 +220,7 @@ void main() {
               .top;
           expect(
             tailRect.top,
-            greaterThanOrEqualTo(statusBarHeight + kToolbarHeight),
+            greaterThanOrEqualTo(statusBarHeight + FluxPageBar.standardHeight),
           );
           expect(tailRect.bottom, lessThanOrEqualTo(toolbarTop));
           tester.view.viewInsets = const FakeViewPadding();
@@ -220,62 +228,105 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
         }
-        final appbar = find.byType(AppBar);
+        final appbar = find.byType(FluxPageBar);
         final publish = find.byKey(const ValueKey('composer-header-submit'));
-        // 顶栏按布局网格定位：右边距、返回键与标题胶囊的左缘
-        final grid = ComposerPageGrid.of(tester.element(appbar));
-        expect(width - tester.getRect(publish).right, grid.end);
+        final bar = tester.widget<FluxPageBar>(appbar);
+        final trigger = find.byKey(const ValueKey('composer-kind-trigger'));
+        final groups = find.descendant(
+          of: appbar,
+          matching: find.byType(FluxBarActionGroup),
+        );
+        expect(bar.automaticallyImplyLeading, isTrue);
+        expect(bar.leading, isNull);
+        expect(bar.backgroundColor?.a, isNot(0));
+        expect(groups, findsNWidgets(2));
         expect(
-          tester.getRect(find.byType(ComposerBarTitle)).left,
-          moreOrLessEquals(grid.titleStart),
-        );
-        if (grid.hasBack) {
-          expect(
-            tester.getRect(find.byType(ComposerBarBack)).left,
-            moreOrLessEquals(grid.backStart),
-          );
-        }
-        expect(tester.getSize(publish), const Size(48, 48));
-        final publishTooltip = find.ancestor(
-          of: publish,
-          matching: find.byType(Tooltip),
-        );
-        expect(publishTooltip, findsOneWidget);
-        expect(
-          tester.widget<Tooltip>(publishTooltip).message,
-          S.current.common_publish,
-        );
-        final chrome = ComposerChromeScope.maybeOf(tester.element(appbar))!;
-        chrome.hide();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-        expect(
-          tester.widget<TopFadeScrim>(find.byType(TopFadeScrim)).height,
-          statusBarHeight + 24,
-          reason: '收起后的渐变仍应覆盖完整状态栏和消散尾巴',
-        );
-        chrome.reveal();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-        final toolbar = tester.widget<NavigationToolbar>(
-          find.descendant(of: appbar, matching: find.byType(NavigationToolbar)),
-        );
-        expect(toolbar.middleSpacing, grid.titleSpacing);
-        expect(
-          find.descendant(of: appbar, matching: find.byType(BackButton)),
+          find.descendant(
+            of: groups.first,
+            matching: find.byType(AppBackButton),
+          ),
           findsOneWidget,
         );
         expect(
-          tester.getSize(find.byWidget(toolbar.leading!)).width,
-          grid.leadingWidth,
+          find.descendant(of: groups.last, matching: publish),
+          findsOneWidget,
         );
+        final leading = tester.getRect(groups.first);
+        final trailing = tester.getRect(groups.last);
+        final target = FluxTheme.of(tester.element(appbar)).density.minTarget;
+        expect(leading.left, FluxBarActionGroup.inset);
+        expect(width - trailing.right, FluxBarActionGroup.inset);
+        expect(leading.size, Size.square(target));
+        expect(trailing.height, target);
+        final title = tester.getRect(trigger);
+        const gap = FluxSpacing.small;
+        expect(title.left, closeTo(leading.right + gap, .01));
+        expect(title.right, lessThanOrEqualTo(trailing.left - gap));
+        final metadata = find.descendant(
+          of: appbar,
+          matching: find.byType(ComposerMetaBar),
+        );
+        expect(metadata, desktop ? findsOneWidget : findsNothing);
+        final inline =
+            desktop && width >= ComposerBlockHover.expandedControlWidth;
+        if (inline) {
+          final properties = tester.getRect(metadata);
+          expect(properties.left, greaterThan(title.right));
+          expect(properties.center.dy, closeTo(title.center.dy, .01));
+        }
+        if (desktop && !inline) {
+          expect(bar.bottom?.preferredSize.height, 56);
+          expect(
+            tester.getRect(metadata).top,
+            greaterThanOrEqualTo(title.bottom),
+          );
+        } else {
+          expect(bar.bottom, isNull);
+        }
+        if (!desktop) {
+          expect(find.byType(ComposerBarCapsule), findsNothing);
+          expect(tester.getSize(publish), const Size(48, 48));
+        }
+        final publishTooltip = find.ancestor(
+          of: publish,
+          matching: find.byType(FluxTooltip),
+        );
+        expect(publishTooltip, findsOneWidget);
+        expect(
+          tester.widget<FluxTooltip>(publishTooltip).message,
+          S.current.common_publish,
+        );
+        final chrome = ComposerChromeScope.maybeOf(tester.element(appbar))!;
+        final blur = find.descendant(
+          of: appbar,
+          matching: find.byType(BackdropFilter),
+        );
+        expect(bar.scrolledUnder, same(chrome.scrolledUnder));
+        expect(blur, findsNothing);
+        expect(find.byType(TopFadeScrim), findsNothing);
+        chrome.hide();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        if (statusBarHeight > 0) {
+          expect(
+            tester.widget<TopFadeScrim>(find.byType(TopFadeScrim)).height,
+            statusBarHeight + 24,
+            reason: '收起后的渐变仍应覆盖完整状态栏和消散尾巴',
+          );
+        } else {
+          expect(find.byType(TopFadeScrim), findsNothing);
+        }
+        chrome.reveal();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(TopFadeScrim), findsNothing);
         final more = find.byKey(const ValueKey('composer-header-more'));
         if (width < 480) {
           expect(tester.getSize(more), const Size(44, 44));
           expect(
             tester.getRect(publish).left,
             tester.getRect(more).right,
-            reason: '浮动胶囊内的更多与发布触区应相邻且不重叠',
+            reason: '操作组内的更多与发布触区应相邻且不重叠',
           );
           expect(findAppIcon(AppIcons.trash), findsNothing);
           await tester.tap(more);
@@ -304,10 +355,6 @@ void main() {
           }
         }
         expect(find.byType(ComposerTopicKindPicker), findsOneWidget);
-        expect(
-          find.descendant(of: appbar, matching: find.byType(ComposerMetaBar)),
-          desktop ? findsOneWidget : findsNothing,
-        );
         expect(find.byType(ComposerDesktopMetadata), findsNothing);
         expect(
           find.byKey(const ValueKey('composer-island-surface')),
@@ -360,7 +407,7 @@ void main() {
         final titleEditable = tester
             .state<EditableTextState>(
               find.descendant(
-                of: find.byType(TextFormField),
+                of: find.byType(FluxTextFormField),
                 matching: find.byType(EditableText),
               ),
             )
@@ -400,9 +447,8 @@ void main() {
           ),
           findsNothing,
         );
-        final trigger = find.byKey(const ValueKey('composer-kind-trigger'));
         final triggerButton = find
-            .ancestor(of: trigger, matching: find.byType(InkWell))
+            .ancestor(of: trigger, matching: find.byType(FluxPressable))
             .first;
         final titleLabel = find.byKey(const ValueKey('composer-title-label'));
         expect(
@@ -415,15 +461,12 @@ void main() {
               .descendant(of: titleLabel, matching: find.byType(RichText))
               .first,
         );
+        expect(kindLabel.text.style?.fontSize, FluxBarTheme.titleSize);
         expect(
-          kindLabel.text.style?.fontSize,
-          greaterThanOrEqualTo(18),
-          reason: '创建类型应保持页面标题的层级',
+          kindLabel.didExceedMaxLines,
+          isFalse,
+          reason: '320 宽的手机也应完整显示创建类型与切换图标',
         );
-        // 极窄屏沿用 AppBar 的标题省略，不再压缩默认间距。
-        if (width >= 390) {
-          expect(kindLabel.didExceedMaxLines, isFalse);
-        }
         expect(
           kindLabel.getBoxesForSelection(
             const TextSelection(baseOffset: 0, extentOffset: 1),
@@ -456,6 +499,11 @@ void main() {
               )
               .question,
           isTrue,
+        );
+        // 桌面收到触摸后返回键热区会变大，标题仍应紧跟返回键。
+        expect(
+          tester.getRect(trigger).left,
+          closeTo(tester.getRect(groups.first).right + gap, .01),
         );
         // 第二项选中时再次打开，也不能把菜单居中盖到当前入口上。
         await tester.tap(triggerButton);
@@ -494,14 +542,14 @@ void main() {
         final sourceTitle = tester
             .state<EditableTextState>(
               find.descendant(
-                of: find.byType(TextFormField),
+                of: find.byType(FluxTextFormField),
                 matching: find.byType(EditableText),
               ),
             )
             .renderEditable;
         final sourceField = find.byWidgetPredicate(
           (w) =>
-              w is TextField &&
+              w is FluxTextField &&
               w.decoration?.hintText == S.current.createTopic_contentHint,
         );
         final sourceBody = tester
@@ -530,7 +578,7 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 200));
           final bodyController = tester
-              .widget<TextField>(sourceField)
+              .widget<FluxTextField>(sourceField)
               .controller!;
           final longText = List.filled(40, '继续输入，草稿状态不能改变当前阅读位置。').join('\n');
           bodyController.value = TextEditingValue(
@@ -539,6 +587,18 @@ void main() {
           );
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 350));
+          await tester.pump();
+          final offsetAfterInput = sourceScroll.offset;
+          final actionsBeforeScroll = tester.getRect(groups.last);
+          const threshold = ComposerChromeScope.scrolledUnderExtent;
+          sourceScroll.jumpTo(threshold);
+          await tester.pump();
+          expect(blur, findsNothing, reason: '正文尚未滚入顶栏时保持实色');
+          sourceScroll.jumpTo(threshold + 1);
+          await tester.pump();
+          expect(blur, findsOneWidget);
+          expect(tester.getRect(groups.last), actionsBeforeScroll);
+          sourceScroll.jumpTo(offsetAfterInput);
           await tester.pump();
           for (final reading in [false, true]) {
             if (reading) {
@@ -591,7 +651,7 @@ void main() {
           );
           expect(
             island.top,
-            greaterThanOrEqualTo(statusBarHeight + kToolbarHeight),
+            greaterThanOrEqualTo(statusBarHeight + FluxPageBar.standardHeight),
           );
           expect(island.bottom, lessThanOrEqualTo(460));
           final toolsScroll = tester

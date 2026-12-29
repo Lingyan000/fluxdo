@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -74,7 +76,7 @@ void main() {
         var resumes = 0;
         await pumpApp(
           tester,
-          Scaffold(
+          FluxScaffold(
             resizeToAvoidBottomInset: false,
             body: Builder(
               builder: (context) => ComposerEditorLayout(
@@ -84,7 +86,7 @@ void main() {
                 },
                 bodyBuilder: (_, _, _) => SizedBox.expand(
                   key: const ValueKey('draft-viewport'),
-                  child: TextField(controller: text, focusNode: focus),
+                  child: FluxTextField(controller: text, focusNode: focus),
                 ),
                 toolbar: ComposerWorkbench(
                   toolsAnchor: anchor,
@@ -92,7 +94,7 @@ void main() {
                     ComposerToolAction(
                       id: 'bold',
                       label: '粗体',
-                      icon: const Icon(Icons.format_bold),
+                      icon: const Icon(Symbols.format_bold),
                       run: () {},
                     ),
                   ], anchor: anchor),
@@ -121,6 +123,15 @@ void main() {
         await tester.pump();
         await tester.pump();
         final first = tester.getRect(island);
+        final placeholder = find.descendant(
+          of: space,
+          matching: find.byType(ColoredBox),
+        );
+        expect(
+          tester.widget<ColoredBox>(placeholder).color,
+          FluxTheme.of(tester.element(island)).colors.blurTint,
+          reason: '系统键盘先移开时应露出面板底色',
+        );
         expect(first.top, lessThan(initialIsland.top));
         expect(
           first.bottom,
@@ -152,7 +163,25 @@ void main() {
             isEmpty,
             reason: '手指未松开时，即使拖到终点也保留反向控制权',
           );
+          // 原生键盘仍有控制权，但面板背景此时就应接管手势区。
+          final surface = find.byKey(const ValueKey('composer-island-surface'));
+          final toolbar = find.byKey(const ValueKey('composer-toolbar-region'));
+          final toolbarRect = tester.getRect(toolbar);
+          void checkDocked() {
+            expect(tester.getRect(surface).bottom, 760);
+            expect(tester.getSize(space).height, 0);
+            expect(tester.getRect(toolbar), toolbarRect);
+            expect(toolbarRect.bottom, lessThanOrEqualTo(760 - 20));
+            expect(tester.getRect(body), initialBody);
+          }
+
+          checkDocked();
           await gesture.up();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 120));
+          checkDocked();
+          await tester.pump(const Duration(milliseconds: 220));
+          checkDocked();
         }
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 450));
@@ -252,9 +281,9 @@ void main() {
                 disableAnimations: true,
                 textScaler: TextScaler.linear(size.width < 400 ? 3 : 1),
               ),
-              child: Scaffold(
+              child: FluxScaffold(
                 resizeToAvoidBottomInset: false,
-                appBar: AppBar(title: const Text('写作')),
+                appBar: FluxPageBar(title: const Text('写作')),
                 body: Builder(
                   builder: (context) => ComposerEditorLayout(
                     customPanelVisible: emoji,
@@ -268,7 +297,7 @@ void main() {
                           ComposerToolAction(
                             id: 'bold',
                             label: '粗体',
-                            icon: const Icon(Icons.format_bold),
+                            icon: const Icon(Symbols.format_bold),
                             run: () {},
                           ),
                         ], anchor: anchor);
@@ -279,7 +308,7 @@ void main() {
                     panel: emoji
                         ? const SizedBox(
                             height: 200,
-                            child: ColoredBox(color: Colors.blue),
+                            child: ColoredBox(color: FluxSwatches.blue),
                           )
                         : const ComposerKeyboardSpace(),
                   ),
@@ -299,7 +328,7 @@ void main() {
       expect(tester.getSize(space).height, 0);
       expect(
         tester.getRect(island).top,
-        greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
+        greaterThanOrEqualTo(tester.getRect(find.byType(FluxPageBar)).bottom),
       );
       expect(
         calls.any((call) => call.method == 'TextInput.hide'),
@@ -380,9 +409,9 @@ void main() {
       StatefulBuilder(
         builder: (context, setState) {
           rebuild = setState;
-          return Scaffold(
+          return FluxScaffold(
             resizeToAvoidBottomInset: false,
-            appBar: AppBar(title: const Text('创建话题')),
+            appBar: FluxPageBar(title: const Text('创建话题')),
             body: Builder(
               builder: (context) => ComposerEditorLayout(
                 customPanelVisible: emoji,
@@ -400,7 +429,7 @@ void main() {
                       ComposerToolAction(
                         id: 'bold',
                         label: '粗体',
-                        icon: const Icon(Icons.format_bold),
+                        icon: const Icon(Symbols.format_bold),
                         run: () {},
                       ),
                     ], anchor: anchor);
@@ -411,7 +440,7 @@ void main() {
                 panel: emoji
                     ? const SizedBox(
                         height: 300,
-                        child: ColoredBox(color: Colors.blue),
+                        child: ColoredBox(color: FluxSwatches.blue),
                       )
                     : ComposerKeyboardSpace(heldHeight: heldHeight),
               ),
@@ -425,7 +454,7 @@ void main() {
     final handle = find.byKey(const ValueKey('composer-tools-handle'));
     final island = find.byKey(const ValueKey('composer-workbench'));
     final space = find.byKey(const ValueKey('composer-keyboard-space'));
-    final appBarBottom = tester.getRect(find.byType(AppBar)).bottom;
+    final appBarBottom = tester.getRect(find.byType(FluxPageBar)).bottom;
 
     // 1) 从表情面板展开工具抽屉：即使残留 heldKeyboardHeight，底部绝不双倍占位。
     await tester.tap(handle);
@@ -485,7 +514,7 @@ void main() {
     final anchor = ComposerToolsAnchor();
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         resizeToAvoidBottomInset: false,
         body: Builder(
           builder: (context) => ComposerEditorLayout(
@@ -496,7 +525,7 @@ void main() {
                 ComposerToolAction(
                   id: 'bold',
                   label: '粗体',
-                  icon: const Icon(Icons.format_bold),
+                  icon: const Icon(Symbols.format_bold),
                   run: () {},
                 ),
               ], anchor: anchor),
@@ -648,9 +677,9 @@ void main() {
     final anchor = ComposerToolsAnchor();
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         resizeToAvoidBottomInset: false,
-        appBar: AppBar(title: const Text('创建话题')),
+        appBar: FluxPageBar(title: const Text('创建话题')),
         body: Builder(
           builder: (context) => ComposerEditorLayout(
             bodyBuilder: (_, _, _) => const SizedBox.expand(),
@@ -660,7 +689,7 @@ void main() {
                 ComposerToolAction(
                   id: 'bold',
                   label: '粗体',
-                  icon: const Icon(Icons.format_bold),
+                  icon: const Icon(Symbols.format_bold),
                   run: () {},
                 ),
               ], anchor: anchor),
@@ -677,7 +706,7 @@ void main() {
     final handle = find.byKey(const ValueKey('composer-tools-handle'));
     final island = find.byKey(const ValueKey('composer-workbench'));
     final space = find.byKey(const ValueKey('composer-keyboard-space'));
-    final appBarBottom = tester.getRect(find.byType(AppBar)).bottom;
+    final appBarBottom = tester.getRect(find.byType(FluxPageBar)).bottom;
 
     // 1) 从无键盘态(inset=0)按住顶部横杠向上拖超过展开阈值(progress > 0.16)，手指保持按下。
     final gesture = await tester.startGesture(tester.getCenter(handle));
@@ -758,7 +787,7 @@ void main() {
     final anchor = ComposerToolsAnchor();
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         resizeToAvoidBottomInset: false,
         body: Builder(
           builder: (context) => ComposerEditorLayout(
@@ -769,7 +798,7 @@ void main() {
                 ComposerToolAction(
                   id: 'bold',
                   label: '粗体',
-                  icon: const Icon(Icons.format_bold),
+                  icon: const Icon(Symbols.format_bold),
                   run: () {},
                 ),
               ], anchor: anchor),
@@ -867,7 +896,7 @@ void main() {
     final anchor = ComposerToolsAnchor();
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         resizeToAvoidBottomInset: false,
         body: Builder(
           builder: (context) => ComposerEditorLayout(
@@ -878,7 +907,7 @@ void main() {
                 ComposerToolAction(
                   id: 'bold',
                   label: '粗体',
-                  icon: const Icon(Icons.format_bold),
+                  icon: const Icon(Symbols.format_bold),
                   run: () {},
                 ),
               ], anchor: anchor),

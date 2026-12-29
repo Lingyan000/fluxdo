@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,14 +21,15 @@ class ShortcutSettingsPage extends ConsumerWidget {
     Future<void> resetAll() async {
       final confirmed = await showInteractionDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => FluxAlertDialog(
           title: Text(l10n.shortcuts_resetAll),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.pop(ctx, false),
               child: Text(l10n.common_cancel),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(l10n.common_confirm),
             ),

@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../services/preloaded_data_service.dart';
 import 'composer_shortcuts.dart' show composerDirectionActivator;
@@ -287,7 +287,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     _releaseImeKeepAlive();
     try {
       final viewId = View.maybeOf(context)?.viewId;
-      final brightness = Theme.of(context).brightness;
+      final brightness = FluxTheme.of(context).brightness;
       final connection = TextInput.attach(
         _imeKeepAliveClient,
         TextInputConfiguration(
@@ -536,13 +536,11 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                 animation: Listenable.merge([_anim, _stateVersion]),
                 builder: (context, child) {
                   if (_useScopedSlots) {
-                    return Transform.scale(
+                    return BlurFadeTransition.frame(
                       scale: 1.0,
-                      child: ImageFiltered(
-                        enabled: false,
-                        imageFilter: ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0),
-                        child: Opacity(opacity: 1.0, child: child),
-                      ),
+                      sigma: 0,
+                      opacity: 1,
+                      child: child!,
                     );
                   }
                   final p = _anim.value.clamp(0.0, 1.0);
@@ -566,18 +564,11 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                       : Curves.easeOut.transform(
                           (p / _kFallbackFadePortion).clamp(0.0, 1.0),
                         );
-                  return Transform.scale(
+                  return BlurFadeTransition.frame(
                     scale: scale,
-                    filterQuality: settling ? FilterQuality.medium : null,
-                    child: ImageFiltered(
-                      enabled: sigma > kBlurTransitionDisableThreshold,
-                      imageFilter: ui.ImageFilter.blur(
-                        sigmaX: sigma,
-                        sigmaY: sigma,
-                        tileMode: ui.TileMode.clamp,
-                      ),
-                      child: Opacity(opacity: opacity, child: child),
-                    ),
+                    sigma: sigma,
+                    opacity: opacity,
+                    child: child!,
                   );
                 },
                 child: ComposerTargetScope(
@@ -674,19 +665,12 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
           scale = 1.0 + (widget.exitTargetScale - 1.0) * exitT;
         }
 
-        return Transform.scale(
+        return BlurFadeTransition.frame(
           scale: scale,
           alignment: Alignment.topCenter,
-          filterQuality: scale != 1.0 ? FilterQuality.medium : null,
-          child: ImageFiltered(
-            enabled: sigma > kBlurTransitionDisableThreshold,
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: sigma,
-              sigmaY: sigma,
-              tileMode: ui.TileMode.clamp,
-            ),
-            child: Opacity(opacity: opacity, child: child),
-          ),
+          sigma: sigma,
+          opacity: opacity,
+          child: child!,
         );
       },
       child: rawSnapshot,
@@ -697,10 +681,10 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
 
   Widget _buildSlowProgressBar(BuildContext context) => IgnorePointer(
     child: ExcludeSemantics(
-      child: LinearProgressIndicator(
+      child: FluxLinearProgress(
         minHeight: 2,
-        backgroundColor: Colors.transparent,
-        color: Theme.of(context).colorScheme.primary,
+        trackColor: FluxSwatches.transparent,
+        color: FluxTheme.of(context).colorScheme.primary,
       ),
     ),
   );
@@ -906,19 +890,12 @@ class ComposerBodyTransitionContent extends StatelessWidget {
             ),
           );
         }
-        return Transform.scale(
+        return BlurFadeTransition.frame(
           scale: scale,
           alignment: Alignment.topCenter,
-          filterQuality: active ? FilterQuality.medium : null,
-          child: ImageFiltered(
-            enabled: sigma > kBlurTransitionDisableThreshold,
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: sigma,
-              sigmaY: sigma,
-              tileMode: ui.TileMode.clamp,
-            ),
-            child: Opacity(opacity: opacity, child: child),
-          ),
+          sigma: sigma,
+          opacity: opacity,
+          child: child!,
         );
       },
       child: toggle == null
@@ -950,24 +927,17 @@ class ComposerToolbarToolsTransition extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([scope._anim, scope._stateVersion]),
       builder: (context, child) {
-        if (!scope.isModeSwitchSettling || reduceMotion) {
-          return ImageFiltered(
-            enabled: false,
-            imageFilter: ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0),
-            child: Opacity(opacity: 1.0, child: child),
-          );
-        }
-        final p = scope._anim.value.clamp(0.0, 1.0);
-        final t = Curves.easeOut.transform((p / 0.6).clamp(0.0, 1.0));
-        final sigma = allowBlur ? (1.0 - t) * 2.0 : 0.0;
-        return ImageFiltered(
-          enabled: sigma > kBlurTransitionDisableThreshold,
-          imageFilter: ui.ImageFilter.blur(
-            sigmaX: sigma,
-            sigmaY: sigma,
-            tileMode: ui.TileMode.decal,
-          ),
-          child: Opacity(opacity: t, child: child),
+        final active = scope.isModeSwitchSettling && !reduceMotion;
+        final t = active
+            ? Curves.easeOut.transform(
+                (scope._anim.value / 0.6).clamp(0.0, 1.0),
+              )
+            : 1.0;
+        return BlurFadeTransition.frame(
+          sigma: allowBlur ? (1.0 - t) * 2.0 : 0.0,
+          opacity: t,
+          tileMode: ui.TileMode.decal,
+          child: child!,
         );
       },
       child: child,

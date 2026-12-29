@@ -2,9 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/forum_preferences/preference_actions.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -12,7 +16,6 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/settings/definitions/appearance_defs.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_upload_dialog.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -31,7 +34,7 @@ const _testPng1x1 = <int>[
 
 Widget _wrapApp(Widget child, {TextScaler? textScaler}) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
       builder: textScaler == null
           ? null
@@ -39,7 +42,7 @@ Widget _wrapApp(Widget child, {TextScaler? textScaler}) {
               data: MediaQuery.of(context).copyWith(textScaler: textScaler),
               child: inner!,
             ),
-      home: Scaffold(body: child),
+      home: FluxScaffold(body: child),
     ),
   );
 }
@@ -301,7 +304,7 @@ void main() {
       expect(scrollView.shrinkWrap, isFalse);
       expect(find.byType(Image), findsNWidgets(2));
       expect(findAppIcon(AppIcons.close), findsNWidgets(2));
-      expect(find.byType(Slider), findsOneWidget);
+      expect(find.byType(FluxSlider), findsOneWidget);
 
       final viewportSize = tester.getSize(scrollViewFinder);
       final tileSize = tester.getSize(find.byType(Image).first);
@@ -544,10 +547,10 @@ void main() {
         await tester.pumpWidget(
           _wrapApp(
             Builder(
-              builder: (ctx) => ElevatedButton(
+              builder: (ctx) => FluxButton(
                 onPressed: () {
                   unawaited(
-                    showDialog<ImageUploadResult>(
+                    showInteractionDialog<ImageUploadResult>(
                       context: ctx,
                       builder: (_) => ImageUploadDialog(
                         imagePath: photoFile.path,
@@ -570,7 +573,7 @@ void main() {
         await _waitForDecodedImage(tester, find.byType(Image));
 
         await tester.tap(
-          find.widgetWithText(FilledButton, S.current.common_upload),
+          findFluxButton(FluxButtonVariant.filled, S.current.common_upload),
         );
         await _pumpUntilCondition(
           tester,
@@ -625,10 +628,10 @@ void main() {
           await tester.pumpWidget(
             _wrapApp(
               Builder(
-                builder: (ctx) => ElevatedButton(
+                builder: (ctx) => FluxButton(
                   onPressed: () {
                     unawaited(
-                      showDialog<List<ImageUploadResult>>(
+                      showInteractionDialog<List<ImageUploadResult>>(
                         context: ctx,
                         builder: (_) => MultiImageUploadDialog(
                           imagePaths: paths,
@@ -684,21 +687,21 @@ void main() {
                 sawLastImage = true;
               }
             }
-            if (find.byType(Slider).evaluate().isNotEmpty && sawLastImage) {
+            if (find.byType(FluxSlider).evaluate().isNotEmpty && sawLastImage) {
               break;
             }
             await tester.drag(scrollableFinder, const Offset(0, -80));
             await tester.pump();
           }
-          await tester.ensureVisible(find.byType(Slider));
+          await tester.ensureVisible(find.byType(FluxSlider));
           await tester.pumpAndSettle();
 
           expect(sawLastImage, isTrue, reason: '低高度横屏应能顺滑滚动看到最后一张图片');
-          expect(find.byType(Slider), findsOneWidget);
+          expect(find.byType(FluxSlider), findsOneWidget);
           expect(
             tester
                 .getRect(scrollViewFinder)
-                .overlaps(tester.getRect(find.byType(Slider))),
+                .overlaps(tester.getRect(find.byType(FluxSlider))),
             isTrue,
           );
           await tester.ensureVisible(
@@ -714,8 +717,8 @@ void main() {
           // 点击提交并验证全部 9 张图按原 sourceIndex 完整返回。
           await tester.tap(
             find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(FilledButton),
+              of: find.byType(FluxAlertDialog),
+              matching: findFluxButton(FluxButtonVariant.filled),
             ),
           );
           await _pumpUntilCondition(
@@ -767,10 +770,10 @@ void main() {
           await tester.pumpWidget(
             _wrapApp(
               Builder(
-                builder: (ctx) => ElevatedButton(
+                builder: (ctx) => FluxButton(
                   onPressed: () {
                     unawaited(
-                      showDialog<List<ImageUploadResult>>(
+                      showInteractionDialog<List<ImageUploadResult>>(
                         context: ctx,
                         builder: (_) => MultiImageUploadDialog(
                           imagePaths: paths,
@@ -822,7 +825,7 @@ void main() {
                 sawLastImage = true;
               }
             }
-            if (find.byType(Slider).evaluate().isNotEmpty &&
+            if (find.byType(FluxSlider).evaluate().isNotEmpty &&
                 find
                     .byIcon(Symbols.photo_size_select_large_rounded)
                     .evaluate()
@@ -833,11 +836,11 @@ void main() {
             await tester.drag(scrollableFinder, const Offset(0, -100));
             await tester.pump();
           }
-          await tester.ensureVisible(find.byType(Slider));
+          await tester.ensureVisible(find.byType(FluxSlider));
           await tester.pumpAndSettle();
 
           expect(sawLastImage, isTrue);
-          final sliderFinder = find.byType(Slider);
+          final sliderFinder = find.byType(FluxSlider);
           expect(sliderFinder, findsOneWidget);
           expect(
             findAppIcon(AppIcons.imageSize),
@@ -852,8 +855,8 @@ void main() {
 
           await tester.tap(
             find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(FilledButton),
+              of: find.byType(FluxAlertDialog),
+              matching: findFluxButton(FluxButtonVariant.filled),
             ),
           );
           await _pumpUntilCondition(
@@ -1247,10 +1250,10 @@ void main() {
         await tester.pumpWidget(
           _wrapApp(
             Builder(
-              builder: (ctx) => ElevatedButton(
+              builder: (ctx) => FluxButton(
                 onPressed: () {
                   unawaited(
-                    showDialog<ImageUploadResult>(
+                    showInteractionDialog<ImageUploadResult>(
                       context: ctx,
                       builder: (_) => ImageUploadDialog(
                         imagePath: posterFile.path,
@@ -1276,7 +1279,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         await tester.tap(
-          find.widgetWithText(FilledButton, S.current.common_upload),
+          findFluxButton(FluxButtonVariant.filled, S.current.common_upload),
         );
         await _pumpUntilCondition(
           tester,

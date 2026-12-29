@@ -1,4 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+
+import '../../support/flux_ui_finders.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -41,10 +46,9 @@ void main() {
 
   Widget panelAt(double width, {bool visible = true, double maxHeight = 400}) {
     return TranslationProvider(
-      child: MaterialApp(
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      child: AppWindow(
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(
+        home: FluxScaffold(
           body: Align(
             alignment: Alignment.topRight,
             child: SizedBox(
@@ -73,10 +77,9 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          child: AppWindow(
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               floatingActionButton: TopicTocFab(
                 controller: toc,
                 onEntryTap: onEntryTap,
@@ -86,7 +89,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byTooltip('目录'));
+    await tester.tap(findFluxTooltip('目录'));
     await tester.pumpAndSettle();
   }
 
@@ -154,20 +157,21 @@ void main() {
     addTearDown(tester.view.reset);
     final selected = <TocEntry>[];
     await pumpFab(tester, selected.add);
-    final sheet = find.byType(BottomSheet);
+    final sheet = find.byType(FluxBottomSheet);
+    expect(find.byType(FluxResizableSheet), findsNothing);
     expect(tester.getSize(sheet).height, lessThan(812 * .5));
     final row = find
-        .ancestor(of: find.text('第一节'), matching: find.byType(InkWell))
+        .ancestor(of: find.text('第一节'), matching: find.byType(FluxPressable))
         .first;
     expect(
       tester.getSize(row).height,
-      greaterThanOrEqualTo(kMinInteractiveDimension),
+      greaterThanOrEqualTo(FluxSpacing.touchTarget),
     );
     await tester.tapAt(tester.getRect(row).centerRight - const Offset(6, 0));
     await tester.pumpAndSettle();
     expect(selected.single.text, '第一节');
     expect(sheet, findsNothing);
-    await tester.tap(find.byTooltip('目录'));
+    await tester.tap(findFluxTooltip('目录'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -178,29 +182,44 @@ void main() {
   testWidgets('长目录可上拉扩展，再打开时显示正在阅读的章节', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(375, 812);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    addTearDown(tester.view.display.reset);
     addTearDown(tester.view.reset);
     loadChapters(60);
     await pumpFab(tester, (_) {});
-    final sheet = find.byType(BottomSheet);
+    final sheet = find.byType(FluxBottomSheet);
+    final page = find.byType(FluxScaffold);
+    final original = tester.getRect(page);
+    expect(find.byType(FluxResizableSheet), findsOneWidget);
+    expect(find.byType(DraggableScrollableSheet), findsOneWidget);
     final initialHeight = tester.getSize(sheet).height;
     await tester.dragFrom(tester.getCenter(sheet), const Offset(0, -260));
     await tester.pumpAndSettle();
-    expect(tester.getSize(sheet).height, greaterThan(initialHeight + 80));
+    final expandedHeight = tester.getSize(sheet).height;
+    expect(expandedHeight, greaterThan(initialHeight + 80));
+    expect(tester.getRect(page), original);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(tester.getRect(page), original);
 
     final entry = toc.tocData!.flat[48];
     await toc.scrollToHeading(entry, const []);
-    await tester.tap(find.byTooltip('目录'));
+    await tester.tap(findFluxTooltip('目录'));
     await tester.pumpAndSettle();
     expect(find.text(entry.text).hitTestable(), findsOneWidget);
     final reopened = tester.getRect(sheet);
-    await tester.dragFrom(
-      reopened.topCenter + const Offset(0, 12),
-      const Offset(0, -150),
-    );
-    await tester.pumpAndSettle();
+    final grip = tester.getRect(find.byType(FluxSheetScaffold)).topCenter;
+    final drag = await tester.startGesture(grip + const Offset(0, 12));
+    await drag.moveBy(const Offset(0, -150));
+    await tester.pump();
     expect(tester.getSize(sheet).height, greaterThan(reopened.height + 80));
+    // 继续拖过两档中点，松手后应吸附到与正文上拉相同的高度。
+    await drag.moveBy(Offset(0, -(expandedHeight - initialHeight) * .25));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sheet).height, closeTo(expandedHeight, .01));
+    expect(find.text(entry.text).hitTestable(), findsOneWidget);
     final scroll = tester.state<ScrollableState>(
       find.descendant(of: sheet, matching: find.byType(Scrollable)),
     );
@@ -232,7 +251,7 @@ void main() {
     final selected = <TocEntry>[];
     await pumpFab(tester, selected.add);
     final label = find.text(entry.text);
-    expect(tester.getSize(label).height, greaterThan(kMinInteractiveDimension));
+    expect(tester.getSize(label).height, greaterThan(FluxSpacing.touchTarget));
     tester.view.physicalSize = const Size(812, 375);
     await tester.pumpAndSettle();
     expect(tester.getBottomLeft(label).dy, lessThanOrEqualTo(375 - 24));

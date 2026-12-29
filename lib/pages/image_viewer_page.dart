@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -16,7 +17,6 @@ import 'package:flutter/gestures.dart'
         kPrimaryButton,
         kTouchSlop;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
@@ -61,11 +61,12 @@ import '../widgets/common/fading_edge_scroll_view.dart';
 import '../widgets/common/hero_image.dart';
 import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/image_live_overlay.dart';
+import '../widgets/common/image_viewer_pill.dart';
 import '../widgets/markdown_editor/app_image_editor.dart';
 import '../widgets/post/image_reply_scope.dart';
 import '../utils/image_tool_bytes.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../l10n/s.dart';
 
@@ -268,7 +269,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     final route = InteractionPageRouteBuilder<String>(
       settings: RouteSettings(arguments: ImagePresentationRoute()),
       opaque: false,
-      barrierColor: Colors.transparent,
+      barrierColor: FluxSwatches.transparent,
       transitionDuration: const Duration(milliseconds: 250),
       reverseTransitionDuration: const Duration(milliseconds: 190),
       pageBuilder: (context, animation, secondaryAnimation) {
@@ -385,7 +386,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     final route = InteractionPageRouteBuilder<void>(
       settings: RouteSettings(arguments: ImagePresentationRoute()),
       opaque: false,
-      barrierColor: Colors.transparent,
+      barrierColor: FluxSwatches.transparent,
       transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: const Duration(milliseconds: 170),
       pageBuilder: (context, animation, secondaryAnimation) {
@@ -478,7 +479,10 @@ class _RouteFadeState extends State<_RouteFade> {
 
   @override
   Widget build(BuildContext context) {
-    final faded = FadeTransition(opacity: _opacity, child: widget.child);
+    final faded = ImageViewerFadeTransition(
+      opacity: _opacity,
+      child: widget.child,
+    );
     if (!widget.enableScale) return faded;
     return ScaleTransition(scale: _scale, child: faded);
   }
@@ -601,22 +605,23 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       children: [
         AppIcon(
           AppIcons.imageBroken,
-          color: Colors.white70,
+          color: FluxSwatches.white70,
           size: 48,
         ),
         const SizedBox(height: 12),
         Text(
           S.current.common_imageUnavailable,
-          style: const TextStyle(color: Colors.white70),
+          style: const TextStyle(color: FluxSwatches.white70),
         ),
         if (widget.imageLoader != null) ...[
           const SizedBox(height: 12),
-          TextButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             key: _memoryRetryKey,
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            style: FluxButtonStyle.fixed(foregroundColor: FluxSwatches.white),
             onPressed: _loadMemoryImage,
             icon: AppIcon(AppIcons.reload),
-            label: Text(S.current.common_retry),
+            child: Text(S.current.common_retry),
           ),
         ],
       ],
@@ -1028,7 +1033,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   Widget _wrapStatusBarStyle({required Widget child}) {
     const style = SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
+      statusBarColor: FluxSwatches.transparent,
       statusBarIconBrightness: Brightness.light,
       statusBarBrightness: Brightness.dark,
     );
@@ -1067,7 +1072,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   Color _slideBackground(Offset offset, Size pageSize) =>
-      Colors.black.withValues(alpha: _dismissOpacity(offset, pageSize));
+      FluxSwatches.black.withValues(alpha: _dismissOpacity(offset, pageSize));
 
   @override
   void initState() {
@@ -1882,9 +1887,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     return bytes;
   }
 
-  Future<Uint8List> _loadToolImage(String? url, CancelToken token) async =>
-      ImageToolBytes.png(await _loadOriginal(url, token));
-
   Future<Uint8List> _loadOcrImage(String? url, CancelToken token) async =>
       ImageToolBytes.ocrBytes(await _loadOriginal(url, token));
 
@@ -2073,7 +2075,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           ? _pendingReplyImage
           : null;
       if (edited == null) {
-        final bytes = await _loadToolImage(url, _toolCancellation);
+        final bytes = await _loadOriginal(url, _toolCancellation);
         if (!mounted) return;
         edited = await showAppImageEditor(context, bytes: bytes);
       }
@@ -2239,41 +2241,41 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           position & Size.zero,
           Offset.zero & overlayRenderObject.size,
         );
-        showSwipeDismissibleMenu<String>(
+        showFluxMenu<String>(
           context: context,
           position: relativeRect,
           items: [
             if (!_isEditing.value)
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 'edit',
                 child: _BytesMenuRow(
                   icon: AppIcons.compose,
                   label: S.current.imageUpload_editImage,
                 ),
               ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'recognize',
               child: _BytesMenuRow(
                 icon: AppIcons.scanText,
                 label: S.current.imageViewer_recognizeText,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'translate',
               child: _BytesMenuRow(
                 icon: AppIcons.translate,
                 label: S.current.imageViewer_translateImage,
               ),
             ),
-            const PopupMenuDivider(),
-            PopupMenuItem(
+            const FluxMenuDivider(),
+            FluxMenuItem(
               value: 'save',
               child: _BytesMenuRow(
                 icon: AppIcons.download,
                 label: ImageSaveUtils.actionLabel,
               ),
             ),
-            PopupMenuItem(
+            FluxMenuItem(
               value: 'copy',
               child: _BytesMenuRow(
                 icon: AppIcons.copy,
@@ -2282,7 +2284,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             ),
             // Linux 上 share_plus 不支持分享文件,隐藏该项
             if (ShareUtils.canShareFiles)
-              PopupMenuItem(
+              FluxMenuItem(
                 value: 'share',
                 child: _BytesMenuRow(
                   icon: AppIcons.share,
@@ -2319,7 +2321,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           padding: EdgeInsets.zero,
           children: [
             if (!_isEditing.value)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.compose),
                 title: Text(S.current.imageUpload_editImage),
                 subtitle: _currentImageMayBeAnimated
@@ -2330,7 +2332,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                   _editCurrentImage();
                 },
               ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.scanText),
               title: Text(S.current.imageViewer_recognizeText),
               onTap: () {
@@ -2338,7 +2340,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 _recognizeText();
               },
             ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.translate),
               title: Text(S.current.imageViewer_translateImage),
               onTap: () {
@@ -2346,7 +2348,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 _translateImage();
               },
             ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.download),
               title: Text(ImageSaveUtils.actionLabel),
               onTap: () {
@@ -2354,7 +2356,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 _saveMemoryImage();
               },
             ),
-            ListTile(
+            FluxListRow(
               leading: AppIcon(AppIcons.copy),
               title: Text(S.current.image_copyImage),
               onTap: () {
@@ -2363,7 +2365,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               },
             ),
             if (ShareUtils.canShareFiles)
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.share),
                 title: Text(S.current.common_shareImage),
                 onTap: () {
@@ -2786,7 +2788,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       decoration: BoxDecoration(
         color: const Color(0xFF17191F),
         border: Border(
-          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          bottom: BorderSide(color: FluxSwatches.white.withValues(alpha: 0.08)),
         ),
       ),
       child: Padding(
@@ -2806,7 +2808,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           vertical: 4,
                         ),
                         decoration: ShapeDecoration(
-                          color: Colors.white.withValues(alpha: 0.10),
+                          color: FluxSwatches.white.withValues(alpha: 0.10),
                           shape: RoundedSuperellipseBorder(
                             borderRadius: context.shapes.borderRadius(12),
                           ),
@@ -2815,7 +2817,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           '${currentIndex + 1} / $pageCount',
                           maxLines: 1,
                           style: const TextStyle(
-                            color: Colors.white,
+                            color: FluxSwatches.white,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -2828,7 +2830,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.88),
+                            color: FluxSwatches.white.withValues(alpha: 0.88),
                             fontSize: 13,
                             fontWeight: FontWeight.w500,
                           ),
@@ -2846,7 +2848,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                             '${naturalSize.width.round()} × ${naturalSize.height.round()}',
                             maxLines: 1,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.54),
+                              color: FluxSwatches.white.withValues(alpha: 0.54),
                               fontSize: 12,
                             ),
                           ),
@@ -2857,15 +2859,15 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 ),
               ),
               const SizedBox(width: 12),
-              Tooltip(
+              FluxTooltip(
                 message: '${l10n.common_close} (Esc)',
                 child: SizedBox.square(
                   dimension: 34,
-                  child: IconButton(
+                  child: FluxIconButton(
                     padding: EdgeInsets.zero,
                     onPressed: _handleEscapeAction,
-                    style: IconButton.styleFrom(
-                      hoverColor: Colors.white.withValues(alpha: 0.12),
+                    style: FluxButtonStyle.fixed(
+                      hoverColor: FluxSwatches.white.withValues(alpha: 0.12),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(10),
                       ),
@@ -2873,7 +2875,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     icon: AppIcon(
                       AppIcons.close,
                       size: 19,
-                      color: Colors.white,
+                      color: FluxSwatches.white,
                     ),
                   ),
                 ),
@@ -3066,7 +3068,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           decoration: BoxDecoration(
             color: const Color(0xFF17191F),
             border: Border(
-              top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+              top: BorderSide(color: FluxSwatches.white.withValues(alpha: 0.08)),
             ),
           ),
           child: Padding(
@@ -3147,7 +3149,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           _desktopBarButton(
                             context,
                             icon: AppIcons.moreVert,
-                            tooltip: MaterialLocalizations.of(
+                            tooltip: ControlLocalizations.of(
                               context,
                             ).moreButtonTooltip,
                             onTap: _imageToolsAvailable ? _showTools : null,
@@ -3234,7 +3236,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     BuildContext context,
     List<String> images,
   ) {
-    final materialL10n = MaterialLocalizations.of(context);
+    final navigationLabels = ControlLocalizations.of(context);
     final hasPrev = currentIndex > 0;
     final hasNext = currentIndex < images.length - 1;
     final stripWidth = images.length * _thumbExtent + 2 * _thumbInset;
@@ -3243,7 +3245,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       width: double.infinity,
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
+          bottom: BorderSide(color: FluxSwatches.white.withValues(alpha: 0.06)),
         ),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -3255,7 +3257,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               context,
               icon: AppIcons.chevronLeft,
               iconSize: 22,
-              tooltip: '${materialL10n.previousPageTooltip} (←)',
+              tooltip: '${navigationLabels.previousPageTooltip} (←)',
               onTap: hasPrev ? () => _goToPage(currentIndex - 1) : null,
             ),
             const SizedBox(width: 4),
@@ -3302,7 +3304,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               context,
               icon: AppIcons.chevronRight,
               iconSize: 22,
-              tooltip: '${materialL10n.nextPageTooltip} (→)',
+              tooltip: '${navigationLabels.nextPageTooltip} (→)',
               onTap: hasNext ? () => _goToPage(currentIndex + 1) : null,
             ),
           ],
@@ -3315,7 +3317,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     width: 1,
     height: 18,
     margin: const EdgeInsets.symmetric(horizontal: 6),
-    color: Colors.white.withValues(alpha: 0.14),
+    color: FluxSwatches.white.withValues(alpha: 0.14),
   );
 
   Widget _desktopBarButton(
@@ -3331,27 +3333,27 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     final enabled = !busy && onTap != null;
     final button = SizedBox.square(
       dimension: 36,
-      child: IconButton(
+      child: FluxIconButton(
         padding: EdgeInsets.zero,
         onPressed: enabled ? onTap : null,
-        style: IconButton.styleFrom(
+        style: FluxButtonStyle.fixed(
           backgroundColor: active
-              ? Colors.white.withValues(alpha: 0.18)
-              : Colors.transparent,
-          hoverColor: Colors.white.withValues(alpha: 0.12),
+              ? FluxSwatches.white.withValues(alpha: 0.18)
+              : FluxSwatches.transparent,
+          hoverColor: FluxSwatches.white.withValues(alpha: 0.12),
           shape: RoundedSuperellipseBorder(borderRadius: radius),
         ),
         icon: busy
-            ? const LoadingSpinner(size: 15, color: Colors.white)
+            ? const FluxSpinner(size: 15, color: FluxSwatches.white)
             : AppIcon(
                 icon,
                 fill: active ? 1 : 0,
                 size: iconSize,
-                color: Colors.white.withValues(alpha: enabled ? 1.0 : 0.28),
+                color: FluxSwatches.white.withValues(alpha: enabled ? 1.0 : 0.28),
               ),
       ),
     );
-    return tooltip != null ? Tooltip(message: tooltip, child: button) : button;
+    return tooltip != null ? FluxTooltip(message: tooltip, child: button) : button;
   }
 
   Widget _desktopTextPillButton(
@@ -3361,23 +3363,23 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     String? tooltip,
   }) {
     final radius = context.shapes.borderRadius(10);
-    final button = InkWell(
+    final button = FluxPressable(
       onTap: onTap,
       borderRadius: radius,
-      hoverColor: Colors.white.withValues(alpha: 0.12),
+      hoverColor: FluxSwatches.white.withValues(alpha: 0.12),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
         child: Text(
           label,
           style: const TextStyle(
-            color: Colors.white,
+            color: FluxSwatches.white,
             fontSize: 12,
             fontWeight: FontWeight.w600,
           ),
         ),
       ),
     );
-    return tooltip != null ? Tooltip(message: tooltip, child: button) : button;
+    return tooltip != null ? FluxTooltip(message: tooltip, child: button) : button;
   }
 
   LivePhotoSource? get _currentLivePhoto => !_usesMemory
@@ -3438,16 +3440,16 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   Widget _viewerScaffold({required Widget body, bool hasHero = false}) =>
-      Scaffold(
-        backgroundColor: Colors.transparent,
+      FluxScaffold(
+        backgroundColor: FluxSwatches.transparent,
         body: hasHero ? Overlay.wrap(child: body) : body,
       );
 
   Widget _buildHeroControls(bool inFlight) {
     // 页面内的工具栏随路由淡入淡出。飞行时前景挂到 Navigator 的 Overlay，
     // 继续用路由持有的工具栏曲线，保证中途换向时透明度连续。
-    final controls = Material(
-      type: MaterialType.transparency,
+    final controls = FluxSurface(
+      kind: FluxSurfaceKind.clear,
       child: _buildControls(),
     );
     final route = _route;
@@ -3457,12 +3459,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         kAlwaysCompleteAnimation;
     return RouteInputGate(
       route: route,
-      child: FadeTransition(
-        opacity: opacity,
-        child: isBlurTransitionEnabled(context)
-            ? _ViewerGlassScope.duringFade(opacity, controls)
-            : controls,
-      ),
+      child: ImageViewerFadeTransition(opacity: opacity, child: controls),
     );
   }
 
@@ -3554,9 +3551,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                         end: Alignment.bottomCenter,
                         stops: [0.0, statusBarMidStop, 1.0],
                         colors: [
-                          Colors.black.withValues(alpha: 0.52),
-                          Colors.black.withValues(alpha: 0.22),
-                          Colors.transparent,
+                          FluxSwatches.black.withValues(alpha: 0.52),
+                          FluxSwatches.black.withValues(alpha: 0.22),
+                          FluxSwatches.transparent,
                         ],
                       ),
                     ),
@@ -3592,10 +3589,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     ),
                   if (overlayActive)
                     Positioned(
-                      right: kMinInteractiveDimension,
-                      child: _ViewerGlassCircleButton(
+                      right: FluxSpacing.touchTarget,
+                      child: _ViewerCircleButton(
                         icon: AppIcons.moreVert,
-                        tooltip: MaterialLocalizations.of(context)
+                        tooltip: ControlLocalizations.of(context)
                             .moreButtonTooltip,
                         onTap: _showTools,
                       ),
@@ -3605,7 +3602,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     child: MouseRegion(
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
-                      child: _ViewerGlassCircleButton(
+                      child: _ViewerCircleButton(
                         icon: AppIcons.close,
                         tooltip: l10n.common_close,
                         onTap: _handleEscapeAction,
@@ -3616,7 +3613,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               ),
             ),
 
-            // 2. PC 端多图左右悬浮毛玻璃切图按钮
+            // 2. PC 端多图左右悬浮切图按钮
             if (PlatformUtils.isDesktop && pageCount > 1 && !overlayActive) ...[
               if (currentIndex > 0)
                 Positioned(
@@ -3627,7 +3624,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     child: MouseRegion(
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
-                      child: _ViewerGlassCircleButton(
+                      child: _ViewerCircleButton(
                         icon: AppIcons.chevronLeft,
                         size: 44,
                         iconSize: 26,
@@ -3645,7 +3642,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     child: MouseRegion(
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
-                      child: _ViewerGlassCircleButton(
+                      child: _ViewerCircleButton(
                         icon: AppIcons.chevronRight,
                         size: 44,
                         iconSize: 26,
@@ -3656,7 +3653,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 ),
             ],
 
-            // 3. 统一底部毛玻璃操作坞（覆盖模式激活时交由 ImageLiveOverlay 在同位置承接，绝不双层叠压）
+            // 3. 统一底部操作坞（覆盖模式激活时交由 ImageLiveOverlay 在同位置承接，绝不双层叠压）
             if (!overlayActive)
               Positioned(
                 left: padding.left + 16,
@@ -3675,11 +3672,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.88),
+                              color: FluxSwatches.white.withValues(alpha: 0.88),
                               fontSize: 12.5,
                               shadows: [
                                 Shadow(
-                                  color: Colors.black.withValues(alpha: 0.7),
+                                  color: FluxSwatches.black.withValues(alpha: 0.7),
                                   blurRadius: 6,
                                 ),
                               ],
@@ -3690,7 +3687,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     MouseRegion(
                       onEnter: (_) => _setPointerOnChrome(true),
                       onExit: (_) => _setPointerOnChrome(false),
-                      child: _ViewerGlassPill(
+                      child: ImageViewerPill(
                         radius: 24,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -3739,7 +3736,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                   _dockButton(
                                     AppIcons.moreVert,
                                     _imageToolsAvailable ? _showTools : null,
-                                    tooltip: MaterialLocalizations.of(
+                                    tooltip: ControlLocalizations.of(
                                       context,
                                     ).moreButtonTooltip,
                                   ),
@@ -3750,14 +3747,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                       margin: const EdgeInsets.symmetric(
                                         horizontal: 4,
                                       ),
-                                      color: Colors.white.withValues(alpha: 0.18),
+                                      color: FluxSwatches.white.withValues(alpha: 0.18),
                                     ),
                                     _dockButton(
                                       AppIcons.remove,
                                       () => _stepZoom(-0.5),
                                       iconSize: 18,
                                     ),
-                                    InkWell(
+                                    FluxPressable(
                                       onTap: _resetZoom,
                                       borderRadius: context.shapes.borderRadius(12),
                                       child: Padding(
@@ -3768,7 +3765,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                         child: Text(
                                           '${(_zoomScale.value * 100).round()}%',
                                           style: const TextStyle(
-                                            color: Colors.white,
+                                            color: FluxSwatches.white,
                                             fontSize: 12,
                                             fontWeight: FontWeight.w600,
                                           ),
@@ -3810,19 +3807,19 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }) {
     final button = SizedBox.square(
       dimension: 40,
-      child: IconButton(
+      child: FluxIconButton(
         padding: EdgeInsets.zero,
         onPressed: busy ? null : action,
         icon: busy
-            ? const LoadingSpinner(size: 16, color: Colors.white)
+            ? const FluxSpinner(size: 16, color: FluxSwatches.white)
             : AppIcon(
                 icon,
                 size: iconSize,
-                color: action == null ? Colors.white38 : Colors.white,
+                color: action == null ? FluxSwatches.white38 : FluxSwatches.white,
               ),
       ),
     );
-    return tooltip != null ? Tooltip(message: tooltip, child: button) : button;
+    return tooltip != null ? FluxTooltip(message: tooltip, child: button) : button;
   }
 
   bool get _currentImageMayBeAnimated {
@@ -3851,7 +3848,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       builder: (ctx) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.compose),
             title: Text(
               widget.onReply == null
@@ -3867,7 +3864,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               _editCurrentImage();
             },
           ),
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.scanText),
             title: Text(S.current.imageViewer_recognizeText),
             onTap: () {
@@ -3875,7 +3872,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               _recognizeText();
             },
           ),
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.translate),
             title: Text(S.current.imageViewer_translateImage),
             onTap: () {
@@ -3892,14 +3889,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   Widget _directTextSelectSetting() => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      const Divider(height: 1),
+      const FluxDivider(height: 1),
       Consumer(
         builder: (ctx, ref, _) {
           final enabled = ref.watch(
             preferencesProvider.select((p) => p.imageDirectTextSelect),
           );
-          return M3eSwitchListTile(
-            secondary: AppIcon(AppIcons.selectText),
+          return FluxSwitchRow(
+            leading: AppIcon(AppIcons.selectText),
             title: Text(S.current.imageViewer_directTextSelect),
             subtitle: Text(
               PlatformUtils.isDesktop
@@ -3934,12 +3931,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         ),
         child: Padding(
           padding: const EdgeInsets.all(10),
-          child: M3eCircularProgress(
+          child: FluxCircularProgress(
             value: value,
             size: 32,
             strokeWidth: 3,
-            color: Colors.white,
-            trackColor: Colors.white24,
+            color: FluxSwatches.white,
+            trackColor: FluxSwatches.white24,
           ),
         ),
       ),
@@ -4089,7 +4086,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
     }
 
     if (!_checked) {
-      return const Center(child: LoadingSpinner());
+      return const Center(child: FluxSpinner());
     }
 
     // 不是 SVG 也不是 AVIF，显示错误图标
@@ -4097,7 +4094,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
       child: AppIcon(
         AppIcons.imageBroken,
         size: 64,
-        color: Colors.white54,
+        color: FluxSwatches.white54,
       ),
     );
   }
@@ -4117,108 +4114,9 @@ class _BytesMenuRow extends StatelessWidget {
   }
 }
 
-class _ViewerGlassScope extends InheritedWidget {
-  _ViewerGlassScope({required this.isolated, required Widget child})
-    : super(
-        child: GlassCaptureHost(enabled: isolated, isolated: true, child: child),
-      );
-
-  final bool isolated;
-
-  // 整组淡入时，背景滤镜只能读到组内的阴影和渐变。复用这块采样，
-  // 不追随正在缩放的图片重放底页。与 FadeTransition 按相同方式取整，
-  // 在组恢复不透明的同一帧切回照片上的实时背景滤镜。
-  static Widget duringFade(Animation<double> opacity, Widget controls) {
-    final local = _ViewerGlassScope(isolated: true, child: controls);
-    final live = _ViewerGlassScope(isolated: false, child: controls);
-    return AnimatedBuilder(
-      animation: opacity,
-      builder: (_, _) =>
-          Color.getAlphaFromOpacity(opacity.value) < 255 ? local : live,
-    );
-  }
-
-  @override
-  bool updateShouldNotify(_ViewerGlassScope oldWidget) =>
-      isolated != oldWidget.isolated;
-}
-
-/// 查看器专用的深色通透毛玻璃胶囊：在纯白底和纯黑边上都具备柔和边缘光与层次感。
-class _ViewerGlassPill extends StatelessWidget {
-  const _ViewerGlassPill({required this.child, this.radius = 24, this.reveal});
-
-  final Widget child;
-  final double radius;
-  final Animation<double>? reveal;
-
-  static const _sigma = 18.0;
-  static final _blur = ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma);
-
-  @override
-  Widget build(BuildContext context) {
-    final borderRadius = context.shapes.borderRadius(radius);
-    final scope = context.dependOnInheritedWidgetOfExactType<_ViewerGlassScope>();
-    final isolated = scope?.isolated ?? false;
-    final shadow = ShapeDecoration(
-      shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
-      shadows: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.28),
-          blurRadius: 16,
-          offset: const Offset(0, 4),
-        ),
-      ],
-    );
-    final surface = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: const Color(0xFF26282E).withValues(alpha: 0.72),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: borderRadius,
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-        ),
-      ),
-      child: Material(type: MaterialType.transparency, child: child),
-    );
-    // 缩略图面板只淡入阴影和前景。把滤镜一起包进透明层，会在完全不透明
-    // 的一帧突然从层内采样切回大图，浅色图片上的玻璃底色会闪一下。
-    final opacity = reveal;
-    final glass = ClipRSuperellipse(
-      borderRadius: borderRadius,
-      child: BackdropFilter(
-        enabled: !isolated,
-        filter: _blur,
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            if (isolated)
-              const Positioned.fill(child: GlassBackdrop(blurSigma: _sigma)),
-            if (opacity == null)
-              surface
-            else
-              FadeTransition(opacity: opacity, child: surface),
-          ],
-        ),
-      ),
-    );
-    if (opacity == null) return DecoratedBox(decoration: shadow, child: glass);
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        Positioned.fill(
-          child: FadeTransition(
-            opacity: opacity,
-            child: DecoratedBox(decoration: shadow),
-          ),
-        ),
-        glass,
-      ],
-    );
-  }
-}
-
-/// 查看器圆形毛玻璃按钮（右上角关闭 / PC 左右切图箭头）。
-class _ViewerGlassCircleButton extends StatelessWidget {
-  const _ViewerGlassCircleButton({
+/// 查看器圆形按钮（右上角关闭 / PC 左右切图箭头）。
+class _ViewerCircleButton extends StatelessWidget {
+  const _ViewerCircleButton({
     required this.icon,
     required this.onTap,
     this.tooltip,
@@ -4235,27 +4133,27 @@ class _ViewerGlassCircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pill = SizedBox.square(
-      dimension: size < kMinInteractiveDimension ? kMinInteractiveDimension : size,
+      dimension: size < FluxSpacing.touchTarget ? FluxSpacing.touchTarget : size,
       child: Stack(
         alignment: Alignment.center,
         children: [
           IgnorePointer(
-            child: _ViewerGlassPill(
+            child: ImageViewerPill(
               radius: size / 2,
               child: SizedBox.square(dimension: size),
             ),
           ),
           Positioned.fill(
-            child: IconButton(
+            child: FluxIconButton(
               padding: EdgeInsets.zero,
               onPressed: onTap,
-              icon: AppIcon(icon, size: iconSize, color: Colors.white),
+              icon: AppIcon(icon, size: iconSize, color: FluxSwatches.white),
             ),
           ),
         ],
       ),
     );
-    return tooltip != null ? Tooltip(message: tooltip!, child: pill) : pill;
+    return tooltip != null ? FluxTooltip(message: tooltip!, child: pill) : pill;
   }
 }
 
@@ -4300,13 +4198,13 @@ class _ViewerThumbTileState extends State<_ViewerThumbTile> {
             width: widget.size,
             height: widget.size,
             decoration: ShapeDecoration(
-              color: Colors.white.withValues(alpha: 0.06),
+              color: FluxSwatches.white.withValues(alpha: 0.06),
               shape: RoundedSuperellipseBorder(
                 borderRadius: widget.borderRadius,
                 side: BorderSide(
                   color: widget.selected
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: _hovered ? 0.35 : 0.14),
+                      ? FluxSwatches.white
+                      : FluxSwatches.white.withValues(alpha: _hovered ? 0.35 : 0.14),
                   width: widget.selected ? 2 : 1,
                 ),
               ),
@@ -4331,7 +4229,7 @@ class _ViewerThumbTileState extends State<_ViewerThumbTile> {
                           child: AppIcon(
                             AppIcons.photo,
                             size: 18,
-                            color: Colors.white38,
+                            color: FluxSwatches.white38,
                           ),
                         ),
                       ),

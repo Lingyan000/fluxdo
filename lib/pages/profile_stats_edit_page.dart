@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,9 +13,9 @@ import '../providers/core_providers.dart';
 import '../providers/directory_providers.dart';
 import '../providers/profile_stats_provider.dart';
 import '../widgets/profile_stats_card.dart';
-
-import 'package:m3e_ui/m3e_ui.dart';
-
+import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_section_header.dart';
+import '../widgets/settings/settings_segment_row.dart';
 import '../l10n/s.dart';
 
 /// 统计卡片编辑页
@@ -39,20 +40,23 @@ class _ProfileStatsEditPageState extends ConsumerState<ProfileStatsEditPage> {
   Widget build(BuildContext context) {
     final config = ref.watch(profileStatsConfigProvider);
     final notifier = ref.read(profileStatsConfigProvider.notifier);
+    final inset = SettingsPresentation.pageInsetOf(context);
+    final gap = SettingsPresentation.groupGapOf(context);
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(S.current.profileStats_editTitle),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => notifier.update(const ProfileStatsConfig()),
             child: Text(S.current.common_reset),
           ),
         ],
       ),
-      body: ListView(
+      scrollBody: (topInset) => ListView(
         controller: _scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 48),
+        padding: EdgeInsets.fromLTRB(inset, 12 + topInset, inset, 48),
         children: [
           // 预览（可拖拽排序）
           _PreviewSection(
@@ -60,59 +64,35 @@ class _ProfileStatsEditPageState extends ConsumerState<ProfileStatsEditPage> {
             onReorder: notifier.reorderStats,
             scrollController: _scrollController,
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: gap),
 
           // 数据源
-          _SectionHeader(title: S.current.profileStats_dataSource),
+          SettingsSectionHeader(title: S.current.profileStats_dataSource),
           const SizedBox(height: 8),
           _DataSourceSelector(config: config),
-          const SizedBox(height: 24),
+          SizedBox(height: gap),
 
           // 统计项选择
-          _SectionHeader(
+          SettingsSectionHeader(
             title: S.current.profileStats_selectItems,
-            trailing: Text(
-              '${config.enabledStats.length}',
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+            trailing: Padding(
+              padding: const EdgeInsetsDirectional.only(
+                end: FluxSpacing.medium,
+              ),
+              child: Text(
+                '${config.enabledStats.length}',
+                style: FluxTheme.of(context).textTheme.labelMedium?.copyWith(
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ),
           const SizedBox(height: 8),
           _StatChipGrid(config: config),
-          const SizedBox(height: 24),
+          SizedBox(height: gap),
 
           // 布局设置
-          _SectionHeader(title: S.current.profileStats_layoutSettings),
-          const SizedBox(height: 8),
           _LayoutSettings(config: config),
-        ],
-      ),
-    );
-  }
-}
-
-/// 区块标题
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final Widget? trailing;
-  const _SectionHeader({required this.title, this.trailing});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        children: [
-          Text(
-            title,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (trailing != null) ...[const Spacer(), trailing!],
         ],
       ),
     );
@@ -150,8 +130,9 @@ class _PreviewSectionState extends ConsumerState<_PreviewSection> {
     if (old.config.dataSource != widget.config.dataSource) {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 300), () {
-        if (mounted)
+        if (mounted) {
           setState(() => _effectiveSource = widget.config.dataSource);
+        }
       });
     }
   }
@@ -178,21 +159,17 @@ class _PreviewSectionState extends ConsumerState<_PreviewSection> {
           scrollController: widget.scrollController,
         ),
         if (isLoading)
-          const Positioned(
-            right: 12,
-            bottom: 8,
-            child: LoadingSpinner(size: 16),
-          ),
+          const Positioned(right: 12, bottom: 8, child: FluxSpinner(size: 16)),
         if (hasError)
           Positioned(
             right: 8,
             bottom: 6,
-            child: Tooltip(
+            child: FluxTooltip(
               message: S.current.profileStats_loadError,
               child: AppIcon(
                 AppIcons.error,
                 size: 16,
-                color: Theme.of(context).colorScheme.error
+                color: FluxTheme.of(context).colorScheme.error
                     .withValues(alpha: 0.6),
               ),
             ),
@@ -262,16 +239,14 @@ class _DataSourceSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(profileStatsConfigProvider.notifier);
-    return Row(
+    return Wrap(
+      spacing: FluxSpacing.small,
       children: [
         for (final source in StatsDataSource.values)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(getDataSourceLabel(source)),
-              selected: config.dataSource == source,
-              onSelected: (_) => notifier.setDataSource(source),
-            ),
+          FluxChoiceChip(
+            label: Text(getDataSourceLabel(source)),
+            selected: config.dataSource == source,
+            onSelected: (_) => notifier.setDataSource(source),
           ),
       ],
     );
@@ -296,24 +271,22 @@ class _StatChipGrid extends ConsumerWidget {
       runSpacing: 8,
       children: [
         for (final stat in selected)
-          FilterChip(
+          FluxFilterChip(
             label: Text(getStatLabel(stat)),
             selected: true,
             onSelected: (_) => notifier.removeStat(stat),
             showCheckmark: false,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
+            density: FluxDensity.compact,
           ),
         for (final stat in unselected)
-          FilterChip(
+          FluxFilterChip(
             label: Text(getStatLabel(stat)),
             selected: false,
             onSelected: !isStatCompatible(stat, config.dataSource)
                 ? null
                 : (_) => notifier.addStat(stat),
             showCheckmark: false,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
+            density: FluxDensity.compact,
             tooltip: !isStatCompatible(stat, config.dataSource)
                 ? S.current.profileStats_incompatibleSource
                 : null,
@@ -330,78 +303,50 @@ class _LayoutSettings extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final notifier = ref.read(profileStatsConfigProvider.notifier);
 
-    return Card(
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
+    return FluxCard(
+      margin: EdgeInsets.zero,
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(20),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
           children: [
-            _SettingRow(
+            SettingsSegmentRow(
               label: S.current.profileStats_layoutMode,
-              child: M3eButtonGroup<StatsLayoutMode>(
+              child: FluxSegmentedControl<StatsLayoutMode>(
                 items: [
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: StatsLayoutMode.grid,
-                    icon: AppIcon(AppIcons.grid),
-                    label: Text(S.current.profileStats_layoutGrid),
+                    label: S.current.profileStats_layoutGrid,
                   ),
-                  M3eButtonGroupItem(
+                  FluxSegment(
                     value: StatsLayoutMode.scroll,
-                    icon: AppIcon(AppIcons.columns),
-                    label: Text(S.current.profileStats_layoutScroll),
+                    label: S.current.profileStats_layoutScroll,
                   ),
                 ],
                 selected: config.layoutMode,
-                onSelected: (mode) => notifier.setLayoutMode(mode),
+                onSelected: notifier.setLayoutMode,
               ),
             ),
-            if (config.layoutMode == StatsLayoutMode.grid) ...[
-              Divider(
-                height: 24,
-                thickness: 0.5,
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-              ),
-              _SettingRow(
+            if (config.layoutMode == StatsLayoutMode.grid)
+              SettingsSegmentRow(
                 label: S.current.profileStats_columnsPerRow,
-                child: M3eButtonGroup<int>(
+                child: FluxSegmentedControl<int>(
                   items: const [
-                    M3eButtonGroupItem(value: 2, label: Text('2')),
-                    M3eButtonGroupItem(value: 3, label: Text('3')),
-                    M3eButtonGroupItem(value: 4, label: Text('4')),
+                    FluxSegment(value: 2, label: '2'),
+                    FluxSegment(value: 3, label: '3'),
+                    FluxSegment(value: 4, label: '4'),
                   ],
                   selected: config.columnsPerRow,
-                  onSelected: (n) => notifier.setColumnsPerRow(n),
+                  onSelected: notifier.setColumnsPerRow,
                 ),
               ),
-            ],
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SettingRow extends StatelessWidget {
-  final String label;
-  final Widget child;
-  const _SettingRow({required this.label, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(fontWeight: FontWeight.w500),
-        ),
-        const SizedBox(width: 16),
-        // M3eButtonGroup 内部 Expanded 布局需要有界宽度,child 占满剩余
-        Expanded(child: child),
-      ],
     );
   }
 }

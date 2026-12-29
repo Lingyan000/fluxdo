@@ -4,8 +4,9 @@ import '../metaverse_plugin_permission.dart';
 import '../metaverse_plugin_store.dart';
 import 'metaverse_permission_list.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../services/toast_service.dart';
@@ -31,9 +32,9 @@ Future<PluginInstallChoice?> showMetaversePluginPicker(
   builder: (ctx) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      SegmentedCardGroup(
+      FluxListGroup(
         children: [
-          ListTile(
+          FluxListRow(
             leading: AppIcon(AppIcons.link, color: ctx.emphasis.accent),
             title: Text(ctx.l10n.metaverse_installFromUrl),
             trailing: AppIcon(AppIcons.chevronRight, size: 20),
@@ -48,7 +49,7 @@ Future<PluginInstallChoice?> showMetaversePluginPicker(
               }
             },
           ),
-          ListTile(
+          FluxListRow(
             leading: AppIcon(
               AppIcons.fileOpen,
               color: ctx.emphasis.accent,
@@ -93,10 +94,10 @@ class _PluginUrlInputState extends State<_PluginUrlInput> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => FluxAlertDialog(
     title: Text(context.l10n.metaverse_installFromUrl),
     scrollable: true,
-    content: TextField(
+    content: FluxTextField(
       controller: _controller,
       autofocus: true,
       autocorrect: false,
@@ -104,7 +105,7 @@ class _PluginUrlInputState extends State<_PluginUrlInput> {
       textInputAction: TextInputAction.go,
       onChanged: (_) => setState(() {}),
       onSubmitted: (_) => _submit(),
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         labelText: context.l10n.metaverse_pluginManifestUrl,
         hintText: 'https://example.com/plugin.json',
         errorText: _controller.text.isNotEmpty && !_valid
@@ -113,11 +114,12 @@ class _PluginUrlInputState extends State<_PluginUrlInput> {
       ),
     ),
     actions: [
-      TextButton(
+      FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () => Navigator.of(context).pop(),
         child: Text(context.l10n.common_cancel),
       ),
-      FilledButton(
+      FluxButton(
         onPressed: _valid ? _submit : null,
         child: Text(context.l10n.common_continue),
       ),
@@ -148,30 +150,28 @@ Future<Map<MetaversePluginPermission, bool>?> showMetaversePluginInstallSheet(
   return AppBottomSheet.showDraggable<Map<MetaversePluginPermission, bool>>(
     context: context,
     title: manifest.localizedName(context.l10n.localeName),
-    showCloseButton: true,
     initialSize: .82,
-    minSize: .45,
-    maxSize: .95,
     footer: Builder(
       builder: (ctx) => PageBackdrop(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           child: Row(
             children: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(ctx).pop(),
                 child: Text(ctx.l10n.common_cancel),
               ),
               const SizedBox(width: 16),
               Expanded(
-                child: FilledButton.icon(
+                child: FluxButton(
                   onPressed: () => Navigator.of(ctx).pop(Map.of(choices)),
                   icon: AppIcon(
                     isUpdate
                         ? AppIcons.update
                         : AppIcons.download,
                   ),
-                  label: Text(
+                  child: Text(
                     confirmLabel ?? (isUpdate
                         ? ctx.l10n.metaverse_pluginUpdate
                         : ctx.l10n.metaverse_pluginInstall),
@@ -183,8 +183,9 @@ Future<Map<MetaversePluginPermission, bool>?> showMetaversePluginInstallSheet(
         ),
       ),
     ),
-    bodyBuilder: (ctx, controller) => StatefulBuilder(
+    scrollBody: (ctx, controller, topInset) => StatefulBuilder(
       builder: (_, update) => _InstallReview(
+        topInset: topInset,
         manifest: manifest,
         iconAsset:
             package?.icons.resolve(manifest.icon) ??
@@ -215,6 +216,7 @@ Future<Map<MetaversePluginPermission, bool>?> showMetaversePluginInstallSheet(
 
 class _InstallReview extends StatelessWidget {
   const _InstallReview({
+    required this.topInset,
     required this.manifest,
     this.iconAsset,
     required this.controller,
@@ -232,17 +234,18 @@ class _InstallReview extends StatelessWidget {
   final MetaversePluginManifest manifest;
   final MetaversePluginIconAsset? iconAsset;
   final ScrollController controller;
+  final double topInset;
   final String? notice, fingerprint, publisherWarning;
   final bool publisherKnown;
   final List<String> changes;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l = context.l10n;
     return ListView(
       controller: controller,
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 20),
       children: [
         Row(
           children: [
@@ -259,8 +262,8 @@ class _InstallReview extends StatelessWidget {
               ),
             ),
             if (manifest.homepage case final String homepage)
-              IconButton(
-                tooltip: l.metaverse_pluginSource,
+              FluxIconButton(
+                label: l.metaverse_pluginSource,
                 onPressed: () => launchExternalLink(context, homepage),
                 icon: AppIcon(AppIcons.openInNew),
               ),
@@ -288,13 +291,13 @@ class _InstallReview extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         if (notice?.isNotEmpty == true || publisherKnown) ...[
-          SegmentedCardGroup(
+          FluxListGroup(
             color: PageBackgroundScope.contentColor(context, theme.colorScheme.surfaceContainerLow),
             children: [
               if (notice?.isNotEmpty == true)
-                ListTile(leading: AppIcon(AppIcons.about), title: Text(notice!)),
+                FluxListRow(leading: AppIcon(AppIcons.about), title: Text(notice!)),
               if (publisherKnown && fingerprint == null)
-                ListTile(leading: AppIcon(AppIcons.about),
+                FluxListRow(leading: AppIcon(AppIcons.about),
                   title: Text(l.metaverse_publisherUnsignedTitle),
                   subtitle: Text(l.metaverse_publisherUnsigned)),
               if (fingerprint case final fp?)
@@ -304,7 +307,7 @@ class _InstallReview extends StatelessWidget {
                   subtitle: Text(fp.length > 8 ? '${fp.substring(0, 4)}…${fp.substring(fp.length - 4)}' : fp),
                   children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      SelectableText(fp, style: theme.textTheme.bodySmall),
+                      FluxSelectableText(fp, style: theme.textTheme.bodySmall),
                       const SizedBox(height: 8),
                       Text(l.metaverse_signatureMeaning, style: theme.textTheme.bodySmall),
                     ]))],
@@ -334,14 +337,14 @@ class _ReviewNotice extends StatelessWidget {
   final Color color, foreground;
 
   @override
-  Widget build(BuildContext context) => SegmentedCardGroup(color: color, children: [
-    ListTile(
+  Widget build(BuildContext context) => FluxListGroup(color: color, children: [
+    FluxListRow(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      titleAlignment: ListTileTitleAlignment.top,
+      titleAlignment: FluxRowAlignment.top,
       leading: AppIcon(icon, color: foreground),
-      title: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: foreground)),
+      title: Text(title, style: FluxTheme.of(context).textTheme.titleSmall?.copyWith(color: foreground)),
       subtitle: Padding(padding: const EdgeInsets.only(top: 4),
-        child: Text(message, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: foreground))),
+        child: Text(message, style: FluxTheme.of(context).textTheme.bodyMedium?.copyWith(color: foreground))),
     ),
   ]);
 }
@@ -357,7 +360,8 @@ Future<String?> showMetaversePluginTokenDialog(
   var token = '';
   return showAppDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => FluxAlertDialog(
+      scrollable: true,
       title: Text(ctx.l10n.metaverse_pluginTokenTitle(manifest.localizedName(context.l10n.localeName))),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -365,17 +369,17 @@ Future<String?> showMetaversePluginTokenDialog(
         children: [
           Text(
             ctx.l10n.metaverse_pluginTokenNote((hosts ?? auth.hosts).join('、')),
-            style: Theme.of(ctx).textTheme.bodySmall
-                ?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+            style: FluxTheme.of(ctx).textTheme.bodySmall
+                ?.copyWith(color: FluxTheme.of(ctx).colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
-          TextField(
+          FluxTextField(
             onChanged: (value) => token = value,
             autofocus: true,
             obscureText: true,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: label ?? auth.label ?? ctx.l10n.metaverse_pluginTokenLabel,
-              border: OutlineInputBorder(
+              border: FluxOutlineBorder(
                 borderRadius: ctx.shapes.borderRadius(4),
               ),
               isDense: true,
@@ -388,19 +392,20 @@ Future<String?> showMetaversePluginTokenDialog(
                 onTap: () => launchExternalLink(ctx, helpUrl),
                 child: Text(
                   ctx.l10n.metaverse_pluginTokenHelp,
-                  style: Theme.of(ctx).textTheme.bodySmall
-                      ?.copyWith(color: Theme.of(ctx).colorScheme.primary),
+                  style: FluxTheme.of(ctx).textTheme.bodySmall
+                      ?.copyWith(color: FluxTheme.of(ctx).colorScheme.primary),
                 ),
               ),
             ),
         ],
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(ctx),
           child: Text(ctx.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.pop(ctx, token),
           child: Text(ctx.l10n.common_confirm),
         ),
@@ -416,15 +421,16 @@ Future<bool> showMetaversePluginRemoveDialog(
 ) async {
   final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => FluxAlertDialog(
       title: Text(ctx.l10n.common_remove),
       content: Text(ctx.l10n.metaverse_pluginRemoveConfirm(manifest.localizedName(context.l10n.localeName))),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(ctx, false),
           child: Text(ctx.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.pop(ctx, true),
           child: Text(ctx.l10n.common_remove),
         ),

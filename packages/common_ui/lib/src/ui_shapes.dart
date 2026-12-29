@@ -1,9 +1,9 @@
+import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
-/// 将统一的形状规则接入旧组件的主题扩展与主题插值。
+/// 宿主的圆角预设。无上下文的绘制代码也可使用当前快照。
 @immutable
-class UiShapes extends FluxShapes implements ThemeExtension<UiShapes> {
+class UiShapes extends FluxShapes implements FluxThemeExtension<UiShapes> {
   const UiShapes({super.scale, super.max});
 
   @override
@@ -37,5 +37,5 @@ class UiShapes extends FluxShapes implements ThemeExtension<UiShapes> {
 extension UiShapesContext on BuildContext {
   /// 当前主题的形状风格；未注入时为 [UiShapes.standard]。
   UiShapes get shapes =>
-      Theme.of(this).extension<UiShapes>() ?? UiShapes.standard;
+      FluxTheme.of(this).extension<UiShapes>() ?? UiShapes.standard;
 }

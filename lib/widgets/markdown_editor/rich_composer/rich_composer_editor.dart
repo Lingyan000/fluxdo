@@ -16,8 +16,6 @@ import 'package:app_icons/app_icons.dart';
 import 'package:chat_bottom_container/chat_bottom_container.dart';
 import 'package:common_ui/common_ui.dart'
     show
-        SwipeDismissiblePopupMenuButton,
-        UiEmphasisContext,
         UiShapesContext,
         showInteractionDialog;
 import 'package:flutter/foundation.dart'
@@ -25,8 +23,10 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     show Consumer, ProviderScope, ProviderSubscription;
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show
@@ -48,8 +48,6 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         TableNode,
         VideoNode;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../constants.dart';
 import '../../../l10n/s.dart';
@@ -159,7 +157,7 @@ LinkToolbarLayout computeLinkToolbarLayout({
   required Rect rangeGlobal,
   double barHeight = 40.0,
   double horizontalMargin = 12.0,
-  double topSafeInset = kToolbarHeight,
+  double topSafeInset = FluxPageBar.standardHeight,
 }) {
   final effectiveMargin = min(horizontalMargin, screenSize.width / 2);
   final minTop = max(8.0, viewPadding.top + 8.0);
@@ -458,17 +456,19 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         // lastRaw 相同也不能证明是同一篇文章，始终要求用户确认替换。
         final confirmed = await showInteractionDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
+          builder: (context) => FluxAlertDialog(
             title: Text(S.current.createTopic_restoreDraft),
             content: Text(
               '${S.current.createTopic_restoreDraftContent}\n${record.preview}',
             ),
             actions: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.pop(context, false),
                 child: Text(S.current.common_cancel),
               ),
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.pop(context, true),
                 child: Text(S.current.common_confirm),
               ),
@@ -511,13 +511,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         return const SizedBox.shrink();
       }
       final record = _recoveries.first;
-      return MaterialBanner(
+      return FluxBanner(
         content: Text(
           '${S.current.createTopic_restoreDraft} · ${TimeUtils.formatDetailTime(record.savedAt)}\n${record.preview}${_recoveryFailed ? '\n${S.current.common_failed}' : ''}',
         ),
         actions: [
           if (_recoveryFailed)
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: _recoveryBusy
                   ? null
                   : () async {
@@ -531,13 +532,15 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                     },
               child: Text(context.l10n.editor_copyPlainText),
             ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _recoveryBusy
                 ? null
                 : () => _applyRecovery(record, restore: false),
             child: Text(S.current.common_discard),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: _recoveryBusy
                 ? null
                 : () => _applyRecovery(record, restore: true),
@@ -2944,7 +2947,20 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         .where((block) => block.node is TableNode);
     if (tables.length != 1) return false;
     final table = tables.single.node as TableNode;
-    if (table.rows.isEmpty || table.columnCount <= 0) {
+    // 表格控件会把单元格内换行转为 <br>，第二行只有对齐分隔符。
+    // 以本次提交的网格为准，既允许粘贴扩表，也拦截异步转换丢行、多列。
+    final headerEnd = markdown.indexOf('\n');
+    if (headerEnd == -1) return false;
+    final dividerEnd = markdown.indexOf('\n', headerEnd + 1);
+    final divider = markdown.substring(
+      headerEnd + 1,
+      dividerEnd == -1 ? markdown.length : dividerEnd,
+    );
+    final columns = '|'.allMatches(divider).length - 1;
+    if (columns <= 0 ||
+        table.columnCount != columns ||
+        table.rows.length != '\n'.allMatches(markdown).length ||
+        table.rows.any((row) => row.length != columns)) {
       return false;
     }
     // 兼容粘贴 TSV/Markdown 扩表：原范围内单元格保留原 sourceId/alignment/isHeader，
@@ -2989,10 +3005,6 @@ class RichComposerEditorState extends State<RichComposerEditor> {
               ),
         ],
     ];
-    final nextColumnCount = table.rows.fold<int>(
-      table.columnCount,
-      (maxCol, row) => max(maxCol, row.length),
-    );
     try {
       editor.updateIslandNode(
         island.id,
@@ -3000,7 +3012,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           id: old.id,
           rows: mergedRows,
           rowSourceIds: mergedRowSourceIds,
-          columnCount: nextColumnCount,
+          columnCount: columns,
           hasHeader: old.hasHeader,
           textAlign: old.textAlign,
         ),
@@ -3115,7 +3127,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         if (info == null || !_linkCaretAlive(info)) {
           return const SizedBox.shrink();
         }
-        final scheme = Theme.of(toolbarContext).colorScheme;
+        final scheme = FluxTheme.of(toolbarContext).colorScheme;
         final href = info.href ?? '';
         final isOneboxInline = _isOneboxInlineCaret(info);
         final isAutoLink = !isOneboxInline && _isAutoLinkCaret(info);
@@ -3144,8 +3156,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           AppIconSpec icon,
           String tooltip,
           VoidCallback? onPressed,
-        ) => IconButton(
-          tooltip: tooltip,
+        ) => FluxIconButton(
+          label: tooltip,
           onPressed: onPressed,
           icon: AppIcon(icon, size: 19),
         );
@@ -3154,8 +3166,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           iconAction(AppIcons.compose, '编辑链接', _editLinkAtCaret),
           iconAction(AppIcons.copy, '复制链接', () {
             Clipboard.setData(ClipboardData(text: href));
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-              const SnackBar(
+            FluxMessenger.maybeOf(context)?.show(
+              const FluxMessage(
                 content: Text('链接已复制'),
                 duration: Duration(seconds: 1),
               ),
@@ -3166,7 +3178,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             iconAction(AppIcons.collapse, '移除预览', _demoteInlineOneboxAtCaret),
           if (showPreview)
             _loadingLinkPreview
-                ? Tooltip(
+                ? FluxTooltip(
                     message: '加载预览',
                     child: SizedBox(
                       width: 38,
@@ -3175,7 +3187,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                         child: SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(
+                          child: FluxCircularProgress(
+                            size: 36,
                             strokeWidth: 2,
                             color: scheme.primary,
                           ),
@@ -3203,15 +3216,16 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                   ),
                 if (canVisit)
                   showVisitLabel
-                      ? Tooltip(
+                      ? FluxTooltip(
                           message: '访问链接',
-                          child: TextButton.icon(
+                          child: FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: () =>
                                 launchContentLink(context, href),
-                            style: TextButton.styleFrom(
+                            style: FluxButtonStyle.fixed(
                               foregroundColor: scheme.primary,
                               minimumSize: const Size(38, 36),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              target: FluxDensity.compact,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                               ),
@@ -3221,7 +3235,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                               ),
                             ),
                             icon: AppIcon(AppIcons.openInNew, size: 16),
-                            label: ConstrainedBox(
+                            child: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 140),
                               child: Text(
                                 label,
@@ -3232,8 +3246,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                             ),
                           ),
                         )
-                      : IconButton(
-                          tooltip: '访问链接',
+                      : FluxIconButton(
+                          label: '访问链接',
                           onPressed: () =>
                               launchContentLink(context, href),
                           style: composerToolButtonStyle(toolbarContext)
@@ -3462,7 +3476,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       if (info == null || !_linkCaretAlive(info)) {
         return const SizedBox.shrink();
       }
-      final scheme = Theme.of(context).colorScheme;
+      final scheme = FluxTheme.of(context).colorScheme;
       final href = info.href ?? '';
       final isOneboxInline = _isOneboxInlineCaret(info);
       final isAutoLink = !isOneboxInline && _isAutoLinkCaret(info);
@@ -3490,13 +3504,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       final label = _formatLinkToolbarLabel(href);
 
       Widget btn(AppIconSpec icon, String tooltip, VoidCallback? onTap) =>
-          Tooltip(
+          FluxTooltip(
             message: tooltip,
             // 桌面 hover 即弹提示 + 条重定位时残影叠字:加等待窗
             waitDuration: const Duration(milliseconds: 600),
-            child: InkWell(
+            child: FluxPressable(
               onTap: onTap,
-              customBorder: RoundedSuperellipseBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               child: Padding(
@@ -3510,8 +3524,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         btn(AppIcons.compose, '编辑链接', _editLinkAtCaret),
         btn(AppIcons.copy, '复制链接', () {
           Clipboard.setData(ClipboardData(text: href));
-          ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
-            const SnackBar(
+          FluxMessenger.maybeOf(this.context)?.show(
+            const FluxMessage(
               content: Text('链接已复制'),
               duration: Duration(seconds: 1),
             ),
@@ -3522,7 +3536,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           btn(AppIcons.collapse, '移除预览', _demoteInlineOneboxAtCaret),
         if (showPreview)
           _loadingLinkPreview
-              ? Tooltip(
+              ? FluxTooltip(
                   message: '加载预览',
                   waitDuration: const Duration(milliseconds: 600),
                   child: Padding(
@@ -3530,7 +3544,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                     child: SizedBox(
                       width: 15,
                       height: 15,
-                      child: CircularProgressIndicator(
+                      child: FluxCircularProgress(
+                        size: 36,
                         strokeWidth: 2,
                         color: scheme.primary,
                       ),
@@ -3580,20 +3595,20 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                             width: 1,
                             height: 20,
                             color: scheme.outlineVariant.withValues(
-                              alpha: Theme.of(context).brightness ==
+                              alpha: FluxTheme.of(context).brightness ==
                                       Brightness.dark
                                   ? 0.68
                                   : 0.5,
                             ),
                           ),
                         if (canVisit)
-                          Tooltip(
+                          FluxTooltip(
                             message: '访问链接',
                             waitDuration: const Duration(milliseconds: 600),
-                            child: InkWell(
+                            child: FluxPressable(
                               onTap: () =>
                                   launchContentLink(this.context, href),
-                              customBorder: RoundedSuperellipseBorder(
+                              shape: RoundedSuperellipseBorder(
                                 borderRadius: context.shapes.borderRadius(8),
                               ),
                               child: Padding(
@@ -4359,7 +4374,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: LoadingSpinner(size: 24),
+          child: FluxSpinner(size: 24),
         ),
       );
     }
@@ -4686,7 +4701,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                                         ? null
                                                         : _switchToSource,
                                                     baseTextStyle:
-                                                        Theme.of(context)
+                                                        FluxTheme.of(context)
                                                             .textTheme
                                                             .bodyLarge
                                                             ?.copyWith(
@@ -4836,7 +4851,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           }
         },
         customPanelContainer: (panelType, data) {
-          final surface = Theme.of(context).colorScheme.surface;
+          final surface = FluxTheme.of(context).colorScheme.surface;
           // 表情面板意图保持中,无论容器报什么态都续显面板
           if (_intendedPanel != _RichPanelType.none &&
               panelType != ChatBottomPanelType.other) {
@@ -5083,20 +5098,20 @@ class _RichToolbarState extends State<_RichToolbar> {
     return '$label${composerShortcutHint(toolId) ?? ''}';
   }
 
-  Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
+  Widget _buildEmojiButton(FluxThemeData theme, {bool compact = false}) {
     final showKeyboard =
         widget.isEmojiPanelVisible && widget.emojiPopover == null;
-    final button = IconButton(
+    final button = FluxIconButton(
       icon: AppIcon(
         showKeyboard ? AppIcons.keyboard : AppIcons.smile,
         fill: widget.isEmojiPanelVisible ? 1 : 0,
         size: 20,
       ),
-      tooltip: showKeyboard
+      label: showKeyboard
           ? S.current.topicDetail_quickReplyKeyboard
           : S.current.emoji_tab,
       onPressed: widget.onToggleEmoji,
-      isSelected: widget.isEmojiPanelVisible,
+      selected: widget.isEmojiPanelVisible,
       style: composerToolButtonStyle(
         context,
         active: widget.isEmojiPanelVisible,
@@ -5114,7 +5129,7 @@ class _RichToolbarState extends State<_RichToolbar> {
           );
   }
 
-  Widget _buildToolsButton(ThemeData theme) => ComposerToolsToggle(
+  Widget _buildToolsButton(FluxThemeData theme) => ComposerToolsToggle(
     anchor: widget.toolsAnchor,
     active: widget.isToolsPanelVisible,
     compact: false,
@@ -5160,7 +5175,7 @@ class _RichToolbarState extends State<_RichToolbar> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     if (PlatformUtils.isDesktop &&
         ComposerDesktopViewport.maybeOf(context) != null) {
       return ValueListenableBuilder<EditorTableContext?>(
@@ -5198,9 +5213,9 @@ class _RichToolbarState extends State<_RichToolbar> {
                   ),
             history: [
               for (final redo in [false, true])
-                IconButton(
+                FluxIconButton(
                   focusNode: redo ? _desktopRedoFocus : _desktopUndoFocus,
-                  tooltip: _tip(
+                  label: _tip(
                     redo ? S.current.toolbar_redo : S.current.toolbar_undo,
                     redo ? 'redo' : 'undo',
                   ),
@@ -5265,7 +5280,7 @@ class _RichToolbarState extends State<_RichToolbar> {
         valueListenable: widget.tableContext,
         builder: (context, table, child) => table == null
             ? child!
-            : Tooltip(
+            : FluxTooltip(
                 message: context.l10n.editor.table_format_unavailable,
                 child: ExcludeFocus(
                   child: AbsorbPointer(
@@ -5345,7 +5360,7 @@ class _RichToolbarState extends State<_RichToolbar> {
                   child: SizedBox(
                     width: 15,
                     height: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: FluxCircularProgress(size: 36, strokeWidth: 2),
                   ),
                 ),
               if (widget.onToggleTools != null) ...[
@@ -5360,7 +5375,7 @@ class _RichToolbarState extends State<_RichToolbar> {
   }
 
   /// 依照用户偏好穿插固定工具和撤销、重做。旧标识在读取偏好时归一化。
-  List<Widget> _buildMiddleTools(ThemeData theme, {bool anchored = true}) {
+  List<Widget> _buildMiddleTools(FluxThemeData theme, {bool anchored = true}) {
     final ctx = widget.toolContext;
     final snap = RichToolSnapshot.fromEditor(widget.state);
     final ids = widget.visibleToolIds ?? richEditorTools.map((t) => t.richKey);
@@ -5388,7 +5403,7 @@ class _RichToolbarState extends State<_RichToolbar> {
       final options = tool
           .options(richMode: true)
           .where((option) => option.visible(context));
-      return SwipeDismissiblePopupMenuButton<RichEditorTool>(
+      return FluxMenuButton<RichEditorTool>(
         tooltip: _tip(tool.label, tool.id),
         requestFocus: PlatformUtils.isDesktop,
         padding: EdgeInsets.zero,
@@ -5401,10 +5416,10 @@ class _RichToolbarState extends State<_RichToolbar> {
             ? ComposerHeadingGlyph(label)
             : tool.leading(size: 19, active: active),
         itemBuilder: (context) {
-          final colors = Theme.of(context).colorScheme;
+          final colors = FluxTheme.of(context).colorScheme;
           return [
             for (final option in options)
-              PopupMenuItem<RichEditorTool>(
+              FluxMenuItem<RichEditorTool>(
                 value: option,
                 child: Row(
                   children: [
@@ -5451,16 +5466,16 @@ class _RichToolbarState extends State<_RichToolbar> {
       );
     }
     void exec() => tool.run(ctx);
-    return IconButton(
-      visualDensity: VisualDensity.standard,
-      isSelected: active,
+    return FluxIconButton(
+      density: FluxDensity.touch,
+      selected: active,
       icon: label != null
           ? ComposerHeadingGlyph(label)
           : tool.leading(size: 19, active: active),
       onPressed: !enabled
           ? null
           : (anchored ? exec : () => _desktopAction(exec)),
-      tooltip: _tip(tool.label, tool.id),
+      label: _tip(tool.label, tool.id),
       style: composerToolButtonStyle(
         context,
         active: active,
@@ -5476,8 +5491,8 @@ class _RichToolbarState extends State<_RichToolbar> {
     listenable: widget.state,
     builder: (context, _) {
       final enabled = redo ? actions.canRedo : actions.canUndo;
-      return IconButton(
-        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+      return FluxIconButton(
+        label: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
         icon: AppIcon(
           redo ? AppIcons.redoAction : AppIcons.undoAction,
           size: 19,
@@ -5520,26 +5535,28 @@ class _MarkdownInputDialogState extends State<_MarkdownInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FluxAlertDialog(
+      scrollable: true,
       title: Text(widget.title),
       content: SizedBox(
         width: 480,
-        child: TextField(
+        child: FluxTextField(
           controller: _controller,
           autofocus: true,
           maxLines: 10,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          decoration: const InputDecoration(
+          decoration: const FluxInputDecoration(
             hintText: '任意 Discourse markdown/bbcode…',
           ),
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.pop(context, _controller.text),
           child: Text(widget.confirmLabel),
         ),
@@ -5575,19 +5592,21 @@ class _SingleLineInputDialogState extends State<_SingleLineInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FluxAlertDialog(
+      scrollable: true,
       title: Text(widget.title),
-      content: TextField(
+      content: FluxTextField(
         controller: _controller,
         autofocus: true,
         onSubmitted: (v) => Navigator.pop(context, v),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.pop(context, _controller.text),
           child: const Text('应用'),
         ),

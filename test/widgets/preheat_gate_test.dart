@@ -1,4 +1,6 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart'
     show PlatformViewLayer, PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
@@ -17,7 +19,6 @@ import 'package:fluxdo/widgets/preheat_gate.dart';
 import 'package:fluxdo/widgets/common/cf_startup_verification.dart';
 import 'package:fluxdo/widgets/common/cf_verification_dialog.dart';
 import 'package:fluxdo/widgets/preheat_logo.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,7 +55,7 @@ class _CountPaint extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     onPaint();
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.blue);
+    canvas.drawRect(Offset.zero & size, Paint()..color = FluxSwatches.blue);
   }
 
   @override
@@ -114,7 +115,7 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: home ?? const PreheatGate(child: _HomeProbe()),
           ),
@@ -128,7 +129,7 @@ void main() {
   testWidgets('加载背景遮住网页时依然绘制原生视图，人工操作使用同一图层', (tester) async {
     final controller = _SurfaceController();
     final host = CfStartupVerificationHost()
-      ..loadingBackground = Colors.white
+      ..loadingBackground = FluxSwatches.white
       ..layoutViewport(const Size(300, 360), coveredTop: 140);
     addTearDown(host.dispose);
     await tester.pumpWidget(
@@ -327,7 +328,7 @@ void main() {
     );
     expect(find.text('FluxDO'), findsOneWidget);
     expect(find.byType(CfVerificationDialog), findsNothing);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(tester.element(browser), same(original));
     await tester.tapAt(full.topLeft + const Offset(20, 32));
     expect(controller.pointers, [const Offset(20, 32)]);
@@ -360,12 +361,12 @@ void main() {
         valueListenable: launching,
         builder: (_, value, _) => value
             ? const PreheatGate(child: _HomeProbe())
-            : const Scaffold(body: SizedBox.shrink()),
+            : const FluxScaffold(body: SizedBox.shrink()),
       ),
     );
     final cf = CfChallengeService();
     final result = cf.verifyPage(
-      context: tester.element(find.byType(Scaffold)),
+      context: tester.element(find.byType(FluxScaffold)),
       userInitiated: true,
     );
     await tester.pump();
@@ -409,7 +410,7 @@ void main() {
         valueListenable: launching,
         builder: (_, value, _) => value
             ? const PreheatGate(child: _HomeProbe())
-            : const Scaffold(body: SizedBox.shrink()),
+            : const FluxScaffold(body: SizedBox.shrink()),
       ),
     );
     final cf = CfChallengeService();

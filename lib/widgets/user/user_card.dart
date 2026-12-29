@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -63,7 +64,7 @@ bool canShowUserCardPreview(BuildContext context) {
 
 /// 显示用户卡片。两种形态对齐 Discourse 网页版：
 /// - 桌面端：锚定在头像旁的浮层（优先右侧，其次左/下/上）。
-/// - 移动端：顶部全宽停靠卡（docked），背景模糊作遮罩。
+/// - 移动端：顶部全宽停靠卡，使用主题遮罩。
 ///
 /// [anchorRect] 头像在屏幕坐标系中的矩形（桌面端浮层定位用）。
 /// [topicId]/[postNumber] 话题上下文，用于「基于话题的私信」（正文携带帖子链接）。
@@ -172,11 +173,11 @@ void showUserCard({
     );
     overlay.insert(entry);
   } else {
-    // 移动端：顶部全宽停靠卡 + 模糊遮罩（对应网页版移动端 card-cloak）。
+    // 移动端使用顶部全宽停靠卡。
     showAppGeneralDialog(
       context: context,
       barrierDismissible: true,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierLabel: ControlLocalizations.of(context).modalBarrierDismissLabel,
       transitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (dialogContext, _, _) => _DockedLayer(
         child: buildCard(() => Navigator.of(dialogContext).pop()),
@@ -673,7 +674,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final current = ref.watch(currentUserProvider.select((value) =>
       value.value?.id == _user?.id ? value.value : null));
     final user = current == null ? _user : _user?.copyWith(identity: current);
@@ -715,13 +716,13 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
         shadows: [
           // 桌面端无遮罩，靠更重的投影把卡片从背景中托起来
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
+            color: FluxSwatches.black.withValues(alpha: 0.28),
             blurRadius: 32,
             spreadRadius: 1,
             offset: const Offset(0, 12),
           ),
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
+            color: FluxSwatches.black.withValues(alpha: 0.14),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
@@ -794,8 +795,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
           : body,
     );
 
-    return Material(
-      color: Colors.transparent,
+    return FluxSurface(
+      color: FluxSwatches.transparent,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -814,7 +815,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   bool _hasBio(User user) => user.bio != null && user.bio!.trim().isNotEmpty;
 
   /// 大头像（带白色描边 + flair），点击进个人页
-  Widget _buildAvatar(ThemeData theme, User? user) {
+  Widget _buildAvatar(FluxThemeData theme, User? user) {
     // 与各调用方传入的 fallback 尺寸保持一致（144），保证 loading 前后 URL 相同、命中缓存不重载
     final avatarUrl = user?.getAvatarUrl(size: 144) ?? widget.avatarFallbackUrl;
     return GestureDetector(
@@ -838,7 +839,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   }
 
   /// 名称 / @username / 信任等级
-  Widget _buildIdentity(ThemeData theme, User? user, bool hasBg) {
+  Widget _buildIdentity(FluxThemeData theme, User? user, bool hasBg) {
     final displayName = (user?.name?.isNotEmpty ?? false)
         ? user!.name!
         : (widget.nameFallback?.isNotEmpty ?? false)
@@ -848,7 +849,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     // 背景图上给文字加阴影，保证可读
     final shadows = hasBg
         ? <Shadow>[
-            Shadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 6),
+            Shadow(color: FluxSwatches.black.withValues(alpha: 0.5), blurRadius: 6),
           ]
         : null;
 
@@ -924,7 +925,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
 
   /// 简介：高度随内容自适应，超过封顶高度时裁剪 + 底部渐隐
   /// （之前硬裁剪会把第 4 行拦腰切半截）。
-  Widget _buildBio(ThemeData theme, User user) {
+  Widget _buildBio(FluxThemeData theme, User user) {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: _ClampedFadeBox(
@@ -943,7 +944,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     );
   }
 
-  Widget _buildRestrictionBanner(ThemeData theme, User user) {
+  Widget _buildRestrictionBanner(FluxThemeData theme, User user) {
     final isSuspended = user.isSuspended;
     final color = isSuspended ? theme.colorScheme.error : context.appColors.orange;
     final label = isSuspended
@@ -990,7 +991,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   }
 
   /// 位置 / 网站（带图标，对齐网页 location-and-website 行）
-  Widget _buildLocationWebsite(ThemeData theme, User user) {
+  Widget _buildLocationWebsite(FluxThemeData theme, User user) {
     final items = <Widget>[];
     void add(AppIconSpec icon, String text) {
       items.add(
@@ -1033,7 +1034,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   }
 
   /// 最后发布 / 加入时间 / 阅读时间，标签+值 行内流式（对齐网页 metadata 行）
-  Widget _buildFacts(ThemeData theme, User user) {
+  Widget _buildFacts(FluxThemeData theme, User user) {
     final items = <Widget>[];
     if (user.lastPostedAt != null) {
       items.add(
@@ -1071,7 +1072,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   }
 
   /// 正在关注 / 粉丝 / 积分，标签+加粗值 行内流式
-  Widget _buildStatsRow(ThemeData theme, User user) {
+  Widget _buildStatsRow(FluxThemeData theme, User user) {
     final items = <Widget>[];
     if (user.totalFollowing != null) {
       items.add(
@@ -1114,7 +1115,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
 
   /// 标签（灰）+ 值 的行内项
   Widget _metaItem(
-    ThemeData theme,
+    FluxThemeData theme,
     String label,
     String value, {
     bool bold = false,
@@ -1142,7 +1143,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   }
 
   /// 加载中：正文骨架屏（头像/名称已用 Post 兜底秒显，仅正文待加载）
-  Widget _buildBodySkeleton(ThemeData theme) {
+  Widget _buildBodySkeleton(FluxThemeData theme) {
     return Skeleton(
       child: Padding(
         padding: const EdgeInsets.only(top: 12),
@@ -1162,7 +1163,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     );
   }
 
-  Widget _buildActions(ThemeData theme, User? user) {
+  Widget _buildActions(FluxThemeData theme, User? user) {
     final isLoggedIn = ref.watch(
       currentUserProvider.select((value) => value.value != null),
     );
@@ -1181,40 +1182,43 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     final primary = <Widget>[];
     if (canChat) {
       primary.add(
-        FilledButton.icon(
+        FluxButton(
           onPressed: _openChat,
           icon: AppIcon(AppIcons.chat, size: 18),
-          label: Text(S.current.userCard_chat),
+          child: Text(S.current.userCard_chat),
         ),
       );
     }
     if (canMessage) {
       primary.add(
         canChat
-            ? FilledButton.tonalIcon(
+            ? FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: _composeMessage,
                 icon: AppIcon(AppIcons.mail, size: 18),
-                label: Text(S.current.userProfile_message),
+                child: Text(S.current.userProfile_message),
               )
-            : FilledButton.icon(
+            : FluxButton(
                 onPressed: _composeMessage,
                 icon: AppIcon(AppIcons.mail, size: 18),
-                label: Text(S.current.userProfile_message),
+                child: Text(S.current.userProfile_message),
               ),
       );
     }
     if (canFollow) {
       primary.add(
         _isFollowed
-            ? OutlinedButton.icon(
+            ? FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: _followLoading ? null : _toggleFollow,
                 icon: AppIcon(AppIcons.followedUser, size: 18, fill: 1),
-                label: Text(S.current.userProfile_followed),
+                child: Text(S.current.userProfile_followed),
               )
-            : FilledButton.tonalIcon(
+            : FluxButton(
+                variant: FluxButtonVariant.tonal,
                 onPressed: _followLoading ? null : _toggleFollow,
                 icon: AppIcon(AppIcons.addUser, size: 18),
-                label: Text(S.current.userProfile_follow),
+                child: Text(S.current.userProfile_follow),
               ),
       );
     }
@@ -1241,16 +1245,17 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
       children: [
         for (final row in primaryRows) ...[row, const SizedBox(height: 8)],
         if (canFilter) ...[
-          OutlinedButton.icon(
+          FluxButton(
+            variant: FluxButtonVariant.outlined,
             onPressed: _toggleFilterPosts,
-            style: OutlinedButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               minimumSize: const Size.fromHeight(40),
             ),
             icon: AppIcon(
               isFiltering ? AppIcons.filterOff : AppIcons.filter,
               size: 18,
             ),
-            label: Text(
+            child: Text(
               isFiltering
                   ? S.current.userCard_cancelFilterPosts
                   : S.current.userCard_filterPosts(_topicPostCount),
@@ -1261,10 +1266,11 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: _openProfile,
                 icon: AppIcon(AppIcons.account, size: 18),
-                label: Text(S.current.userCard_viewProfile),
+                child: Text(S.current.userCard_viewProfile),
               ),
             ),
             if (canMute || canIgnore) ...[
@@ -1277,11 +1283,11 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     );
   }
 
-  Widget _buildMoreMenu(ThemeData theme, bool canMute, bool canIgnore) {
-    return SwipeDismissiblePopupMenuButton<String>(
+  Widget _buildMoreMenu(FluxThemeData theme, bool canMute, bool canIgnore) {
+    return FluxMenuButton<String>(
       tooltip: '',
       icon: AppIcon(AppIcons.moreHoriz),
-      style: IconButton.styleFrom(
+      style: FluxButtonStyle.fixed(
         side: BorderSide(
           color: theme.colorScheme.outline.withValues(alpha: 0.5),
         ),
@@ -1321,8 +1327,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
     );
   }
 
-  PopupMenuItem<String> _menuItem(String value, AppIconSpec icon, String label) {
-    return PopupMenuItem<String>(
+  FluxMenuItem<String> _menuItem(String value, AppIconSpec icon, String label) {
+    return FluxMenuItem<String>(
       value: value,
       child: Row(
         children: [
@@ -1391,7 +1397,7 @@ class _OverflowFadeState extends State<_OverflowFade> {
       shaderCallback: (rect) => LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: const [Colors.white, Colors.white, Colors.transparent],
+        colors: const [FluxSwatches.white, FluxSwatches.white, FluxSwatches.transparent],
         // 渐隐区间锚定可视窗口底部(rect 高是内容全高)
         stops: [
           0,

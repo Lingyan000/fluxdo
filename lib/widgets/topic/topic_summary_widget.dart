@@ -1,7 +1,8 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -45,7 +46,7 @@ class TopicSummaryWidget extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final AsyncValue<TopicSummary?> summaryAsync =
         summaryAsyncOverride ?? ref.watch(topicSummaryProvider(topicId));
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     // 使用 AnimatedSize 和 BlurReplaceSwitcher 优化状态切换动画
     return AnimatedSize(
@@ -89,7 +90,7 @@ class TopicSummaryWidget extends ConsumerWidget {
     );
   }
 
-  Widget _buildLoadingState(ThemeData theme) {
+  Widget _buildLoadingState(FluxThemeData theme) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: ShapeDecoration(
@@ -103,7 +104,8 @@ class TopicSummaryWidget extends ConsumerWidget {
           SizedBox(
             width: 16,
             height: 16,
-            child: CircularProgressIndicator(
+            child: FluxCircularProgress(
+              size: 36,
               strokeWidth: 2,
               color: theme.colorScheme.primary,
             ),
@@ -120,7 +122,7 @@ class TopicSummaryWidget extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState(ThemeData theme) {
+  Widget _buildEmptyState(FluxThemeData theme) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: ShapeDecoration(
@@ -150,7 +152,7 @@ class TopicSummaryWidget extends ConsumerWidget {
 
   Widget _buildSummaryContent(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     TopicSummary summary,
     WidgetRef ref,
   ) {
@@ -191,7 +193,8 @@ class TopicSummaryWidget extends ConsumerWidget {
                 SizedBox(
                   width: 12,
                   height: 12,
-                  child: CircularProgressIndicator(
+                  child: FluxCircularProgress(
+                    size: 36,
                     strokeWidth: 1.8,
                     color: theme.colorScheme.primary,
                   ),
@@ -280,14 +283,15 @@ class TopicSummaryWidget extends ConsumerWidget {
                 const Spacer(),
                 // 刷新按钮
                 if (summary.canRegenerate && summary.outdated)
-                  TextButton.icon(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: onRegenerate ?? () => _refreshSummary(ref),
                     icon: AppIcon(AppIcons.reload, size: 16),
-                    label: Text(S.current.common_refresh),
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 32),
                     ),
+                    child: Text(S.current.common_refresh),
                   ),
               ],
             ),
@@ -503,7 +507,7 @@ class _CollapsibleTopicSummaryState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final topicDetail = widget.topicDetail;
 
     // 🔑 关键控制逻辑：检查是否应该显示摘要按钮
@@ -543,9 +547,9 @@ class _CollapsibleTopicSummaryState
         Row(
           children: [
             // 摘要按钮
-            InkWell(
+            FluxPressable(
               onTap: _toggleExpand,
-              customBorder: RoundedSuperellipseBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
               ),
               child: Container(
@@ -597,7 +601,8 @@ class _CollapsibleTopicSummaryState
                       SizedBox(
                         width: 12,
                         height: 12,
-                        child: CircularProgressIndicator(
+                        child: FluxCircularProgress(
+                          size: 36,
                           strokeWidth: 2,
                           color: context.emphasis.accent,
                         ),

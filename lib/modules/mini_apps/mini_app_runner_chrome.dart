@@ -1,7 +1,7 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/adaptive_menu.dart';
@@ -47,52 +47,42 @@ class MiniAppRunnerToolbar extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l = context.l10n;
     final background = backgroundColor ?? theme.colorScheme.surface;
     final foreground = AdaptiveSurfaceColors.foreground(background);
-    final group = Color.alphaBlend(
-      foreground.withValues(alpha: .07),
-      background,
-    );
-    return AppBar(
+    return FluxPageBar(
       backgroundColor: background,
       foregroundColor: foreground,
-      surfaceTintColor: Colors.transparent,
+      surfaceTintColor: FluxSwatches.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       systemOverlayStyle: AdaptiveSurfaceColors.overlay(background, background),
       primary: primary,
       toolbarHeight: preferredSize.height,
-      leadingWidth: 48,
-      leading: Center(
-        child: IconButton(
-          onPressed: onBack,
-          key: const ValueKey('mini-app-close'),
-          tooltip: l.common_close,
-          icon: AppIcon(AppIcons.close),
-        ),
+      leading: FluxIconButton(
+        onPressed: onBack,
+        key: const ValueKey('mini-app-close'),
+        label: l.common_close,
+        icon: AppIcon(AppIcons.close),
       ),
-      titleSpacing: 0,
-      title: Tooltip(
+      title: FluxTooltip(
         message: l.miniApp_info,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onInfo,
           borderRadius: context.shapes.borderRadius(16),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 MiniAppIcon(app, size: 28),
                 const SizedBox(width: 8),
-                Expanded(
+                Flexible(
                   child: Text(
                     app.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: foreground,
-                    ),
                   ),
                 ),
               ],
@@ -101,66 +91,49 @@ class MiniAppRunnerToolbar extends StatelessWidget
         ),
       ),
       actions: [
-        Padding(
-          padding: const EdgeInsets.only(left: 8, right: 8),
-          child: Material(
-            color: group,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(9999),
-              side: BorderSide(color: foreground.withValues(alpha: .12)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (onRotate != null && onOpenPage == null)
-                  IconButton(
-                    key: const ValueKey('mini-app-rotate'),
-                    tooltip: landscape
-                        ? l.miniApp_portrait
-                        : l.miniApp_landscape,
-                    onPressed: onRotate,
-                    icon: AppIcon(AppIcons.rotateScreen, size: 22),
-                  ),
-                if (onOpenPage != null)
-                  IconButton(
-                    key: const ValueKey('mini-app-open-page'),
-                    tooltip: l.miniApp_openPage,
-                    onPressed: minimizeBusy ? null : onOpenPage,
-                    icon: AppIcon(AppIcons.expand, size: 22),
-                  )
-                else
-                  IconButton(
-                    key: const ValueKey('mini-app-fullscreen'),
-                    tooltip: l.miniApp_fullscreen,
-                    onPressed: onFullscreen,
-                    icon: AppIcon(AppIcons.expand, size: 24),
-                  ),
-                SizedBox(
-                  height: 18,
-                  child: VerticalDivider(
-                    width: 1,
-                    color: foreground.withValues(alpha: .16),
-                  ),
-                ),
-                Builder(
-                  builder: (buttonContext) => IconButton(
-                    key: const ValueKey('mini-app-menu-button'),
-                    tooltip: l.miniApp_more,
-                    onPressed: () => onMenu(buttonContext),
-                    icon: AppIcon(AppIcons.moreHoriz, size: 24),
-                  ),
-                ),
-                if (onMinimize != null)
-                  IconButton(
-                    key: const ValueKey('mini-app-minimize'),
-                    tooltip: l.miniApp_collapsePanel,
-                    onPressed: minimizeBusy ? null : onMinimize,
-                    icon: AppIcon(AppIcons.chevronDown),
-                  ),
-              ],
-            ),
+        if (onRotate != null && onOpenPage == null)
+          FluxIconButton(
+            key: const ValueKey('mini-app-rotate'),
+            label: landscape ? l.miniApp_portrait : l.miniApp_landscape,
+            onPressed: onRotate,
+            icon: AppIcon(AppIcons.rotateScreen, size: 22),
+          ),
+        if (onOpenPage != null)
+          FluxIconButton(
+            key: const ValueKey('mini-app-open-page'),
+            label: l.miniApp_openPage,
+            onPressed: minimizeBusy ? null : onOpenPage,
+            icon: AppIcon(AppIcons.expand, size: 22),
+          )
+        else
+          FluxIconButton(
+            key: const ValueKey('mini-app-fullscreen'),
+            label: l.miniApp_fullscreen,
+            onPressed: onFullscreen,
+            icon: AppIcon(AppIcons.expand, size: 24),
+          ),
+        SizedBox(
+          height: 18,
+          child: FluxDivider.vertical(
+            width: 1,
+            color: foreground.withValues(alpha: .16),
           ),
         ),
+        Builder(
+          builder: (buttonContext) => FluxIconButton(
+            key: const ValueKey('mini-app-menu-button'),
+            label: l.miniApp_more,
+            onPressed: () => onMenu(buttonContext),
+            icon: AppIcon(AppIcons.moreHoriz, size: 24),
+          ),
+        ),
+        if (onMinimize != null)
+          FluxIconButton(
+            key: const ValueKey('mini-app-minimize'),
+            label: l.miniApp_collapsePanel,
+            onPressed: minimizeBusy ? null : onMinimize,
+            icon: AppIcon(AppIcons.chevronDown),
+          ),
       ],
     );
   }
@@ -194,10 +167,6 @@ Future<MiniAppMenuAction?> showMiniAppMenu(
   bool canDetach = false,
   bool canMinimize = false,
   bool canRefresh = false,
-  bool blur = true,
-  ValueChanged<double>? onBlurSigmaChanged,
-  ValueListenable<bool>? blurReady,
-  bool filterBackdrop = true,
 }) {
   final l = context.l10n;
   final entries = <(MiniAppMenuAction, AppIconSpec, String)>[
@@ -250,15 +219,11 @@ Future<MiniAppMenuAction?> showMiniAppMenu(
   ];
   double? iconFill(MiniAppMenuAction action) =>
       action == MiniAppMenuAction.favorite
-          ? (details.app.favorited ? 1 : 0)
-          : null;
+      ? (details.app.favorited ? 1 : 0)
+      : null;
 
   return showAdaptiveMenu<MiniAppMenuAction>(
     context: context,
-    blur: blur,
-    onBlurSigmaChanged: onBlurSigmaChanged,
-    blurReady: blurReady,
-    filterBackdrop: filterBackdrop,
     anchorContext: anchorContext,
     title: details.app.name,
     mobileTitleWidget: MiniAppIdentity(app: details.app),

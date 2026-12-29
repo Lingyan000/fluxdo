@@ -8,7 +8,8 @@ import 'dart:io';
 import 'dart:ui' show AppExitType, ViewFocusEvent, ViewFocusState;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' show ServicesBinding;
@@ -53,7 +54,7 @@ Future<void> main() async {
   final environment = await WebViewEnvironment.create(
     settings: WebViewEnvironmentSettings(userDataFolder: folder.path),
   );
-  runApp(MaterialApp(home: _Smoke(environment: environment)));
+  runApp(AppWindow(home: _Smoke(environment: environment)));
 }
 
 class _Smoke extends StatefulWidget {
@@ -224,10 +225,10 @@ class _SmokeState extends State<_Smoke> with WidgetsBindingObserver {
       final density = MediaQuery.devicePixelRatioOf(context);
       Future<int?>? menu;
       if (step.isOdd) {
-        menu = showMenu<int>(
+        menu = showFluxMenu<int>(
           context: context,
           position: const RelativeRect.fromLTRB(300, 100, 20, 20),
-          items: const [PopupMenuItem(value: 1, child: Text('测试菜单'))],
+          items: const [FluxMenuItem(value: 1, child: Text('测试菜单'))],
         );
       } else {
         // 点击走插件真实指针链路，覆盖此前每次按下都重新设置尺寸的路径。
@@ -528,7 +529,7 @@ class _SmokeState extends State<_Smoke> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => FluxScaffold(
     body: _show
         ? TextureCaptureBoundary(
             key: _textureKey,

@@ -1,7 +1,12 @@
 {
   "@@locale": "zh",
+  "about_diagnostics": "性能诊断",
+  "about_madeWithFlutter": "使用 Flutter 构建",
+  "about_contributors": "贡献者",
+  "about_changeLogoShape": "切换 FluxDO 标志形状",
   "about_appLogs": "应用日志",
   "about_checkUpdate": "检查更新",
+  "about_checkingUpdate": "检查中",
   "about_checkBetaUpdates": "检查 Beta 更新",
   "about_checkUpdateError": "无法检查更新，请稍后重试。\n错误信息: {error}",
   "@about_checkUpdateError": {
@@ -19,7 +24,7 @@
   "about_developerModeEnabled": "已启用开发者模式",
   "about_feedback": "反馈问题",
   "about_info": "信息",
-  "about_latestVersion": "已是最新版本",
+  "about_latestVersion": "已是最新",
   "about_legalese": "非官方 Linux.do 客户端\n基于 Flutter & Material 3",
   "about_noUpdateContent": "当前版本: {version}\n您正在使用最新版本的 FluxDO，无需更新。",
   "@about_noUpdateContent": {
@@ -30,6 +35,9 @@
     }
   },
   "about_openSourceLicense": "开源许可",
+  "about_oneLicense": "1 项许可",
+  "about_licenseCount": "{count} 项许可",
+  "@about_licenseCount": { "placeholders": { "count": { "type": "int" } } },
   "about_sourceCode": "项目源码",
   "about_tapToDisableDeveloperMode": "点击关闭开发者模式",
   "about_title": "关于",

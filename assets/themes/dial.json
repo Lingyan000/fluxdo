@@ -12,8 +12,7 @@
     "inputs": "underline",
     "quote": "bar",
     "dataColors": "muted",
-    "shadows": false,
-    "glass": "frosted"
+    "shadows": false
   },
   "supportsPureBlack": true,
   "allowCustomAccent": true,

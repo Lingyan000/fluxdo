@@ -1,11 +1,14 @@
 import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -175,16 +178,15 @@ Future<void> _pumpHost(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
-            colorSchemeSeed: const Color(0xff315fe7),
+            colorScheme: buildSeedPalette(seedColor: const Color(0xff315fe7)),
           ),
-          home: Scaffold(resizeToAvoidBottomInset: false, body: child),
+          home: FluxScaffold(resizeToAvoidBottomInset: false, body: child),
         ),
       ),
     ),
@@ -687,7 +689,9 @@ void main() {
       // 裸 Tab 送焦点进入首个可操作按钮（「退出选中」）
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      expect(isFocusedFinder(find.byTooltip('退出选中')), isTrue);
+      expect(isFocusedFinder(find.byWidgetPredicate(
+          (widget) => widget is FluxIconButton && widget.label == '退出选中',
+        )), isTrue);
 
       // 按 → 跳过文本标签和禁用主按钮，直接落到「在后面输入」
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -823,10 +827,10 @@ void main() {
         isTrue,
       );
       expect(editor.selection!.isCollapsed, isFalse);
-      final boldBtn = tester.widget<IconButton>(
+      final boldBtn = tester.widget<FluxIconButton>(
         find.byKey(const ValueKey('selection-format-bold')),
       );
-      expect(boldBtn.isSelected, isTrue);
+      expect(boldBtn.selected, isTrue);
       expect((boldBtn.icon as AppIcon).fill, 1);
 
       // 点击「清除格式」：移除粗体
@@ -841,7 +845,7 @@ void main() {
         isFalse,
       );
 
-      final clearedBoldBtn = tester.widget<IconButton>(
+      final clearedBoldBtn = tester.widget<FluxIconButton>(
         find.byKey(const ValueKey('selection-format-bold')),
       );
       expect((clearedBoldBtn.icon as AppIcon).fill, 0);
@@ -968,7 +972,7 @@ void main() {
 
       // 绝不弹出 CalloutEditDialog
       expect(find.text('标注(Callout)'), findsNothing);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
 
       // 当前块已原地包装为 CalloutFrame(note)，光标落在首行 offset 0，可直接续打正文
       final calloutBlock = editor.blocks.first as TextBlock;
@@ -1126,11 +1130,11 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       await tester.tap(find.byTooltip(S.current.editor_calendarEdit));
       await tester.pumpAndSettle();
-      final input = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first;
-      expect(tester.widget<TextField>(input).controller!.text, 'Asia/Shanghai');
+      final input = find.descendant(of: find.byType(FluxAlertDialog), matching: find.byType(FluxTextField)).first;
+      expect(tester.widget<FluxTextField>(input).controller!.text, 'Asia/Shanghai');
       expect(find.text('编辑源码'), findsNothing);
       await tester.enterText(input, 'Asia/Tokyo');
       await tester.tap(find.text(S.current.common_confirm));
@@ -1213,7 +1217,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
       expect(find.byKey(kPreviewSourceTextFieldKey), findsOneWidget);
       expect(find.byKey(kPreviewSourceFrozenPreviewKey), findsOneWidget);
 
@@ -1314,7 +1318,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 日期对话框弹出，且原段落未被拆成两段
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(FluxAlertDialog), findsOneWidget);
       expect(editor.blocks.length, 1);
       expect((editor.blocks.first as TextBlock).content.text, '截止日期 ');
 
@@ -1528,7 +1532,7 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.byType(FluxAlertDialog), findsOneWidget);
         await tester.tap(find.text('取消'));
         await tester.pumpAndSettle();
 

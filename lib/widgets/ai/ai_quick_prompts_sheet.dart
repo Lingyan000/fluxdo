@@ -1,12 +1,13 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
-import '../common/app_bottom_sheet.dart';
+import '../common/app_context_menu.dart';
 
 /// 弹出"全部 preset"面板（更多 chip 的展开）
 ///
@@ -24,7 +25,7 @@ Future<void> showAiQuickPromptsSheet({
   return showAppBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (ctx) => _PromptPresetsSheet(type: type, onPick: onPick),
   );
 }
@@ -38,7 +39,7 @@ Future<void> showAiPresetDimensionSheet({
   return showAppBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     builder: (ctx) =>
         _DimensionConfigSheet(preset: preset, onConfirm: onConfirm),
   );
@@ -53,21 +54,22 @@ class _PromptPresetsSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final all = ref.watch(promptPresetsByTypeProvider(type));
     final builtIns = all.where((p) => p.builtIn).toList(growable: false);
     final customs = all.where((p) => !p.builtIn).toList(growable: false);
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       title: S.current.ai_quickPromptsTitle,
       showCloseButton: false,
       showTitleDivider: true,
       contentPadding: EdgeInsets.zero,
       maxHeightFactor: 0.75,
       actions: [
-        TextButton.icon(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           icon: AppIcon(AppIcons.tune, size: 16),
-          label: Text(S.current.ai_quickPromptsManage),
+          child: Text(S.current.ai_quickPromptsManage),
           onPressed: () {
             Navigator.of(context).pop();
             Navigator.of(context).push(
@@ -83,13 +85,21 @@ class _PromptPresetsSheet extends ConsumerWidget {
             if (builtIns.isNotEmpty) ...[
               _SectionHeader(text: S.current.ai_quickPromptsBuiltInSection),
               ...builtIns.map(
-                (p) => _PresetTile(preset: p, onPick: _onTilePick),
+                (p) => _PresetTile(
+                  key: ValueKey(p.id),
+                  preset: p,
+                  onPick: _onTilePick,
+                ),
               ),
             ],
             if (customs.isNotEmpty) ...[
               _SectionHeader(text: S.current.ai_quickPromptsCustomSection),
               ...customs.map(
-                (p) => _PresetTile(preset: p, onPick: _onTilePick),
+                (p) => _PresetTile(
+                  key: ValueKey(p.id),
+                  preset: p,
+                  onPick: _onTilePick,
+                ),
               ),
             ] else if (customs.isEmpty && builtIns.isNotEmpty) ...[
               _SectionHeader(text: S.current.ai_quickPromptsCustomSection),
@@ -130,7 +140,7 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Text(
@@ -146,91 +156,154 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _PresetTile extends ConsumerWidget {
-  const _PresetTile({required this.preset, required this.onPick});
+  const _PresetTile({super.key, required this.preset, required this.onPick});
 
   final PromptPreset preset;
   final void Function(BuildContext context, PromptPreset preset) onPick;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    return InkWell(
-      onTap: () => onPick(context, preset),
-      onLongPress: () => _showActions(context, ref),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              alignment: Alignment.center,
-              decoration: ShapeDecoration(
-                color: theme.colorScheme.surfaceContainerHigh,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(8),
+    final theme = FluxTheme.of(context);
+    void pick() => onPick(context, preset);
+    void togglePin() =>
+        ref.read(promptPresetListProvider.notifier).togglePin(preset.id);
+
+    final pinLabel = preset.pinned
+        ? S.current.ai_quickPromptsUnpin
+        : S.current.ai_quickPromptsPin;
+
+    return AppContextMenuSource(
+      previewBuilder: (context) => FluxContextMenuCard(
+        leading: _icon(context),
+        title: preset.name,
+        detail: preset.promptTemplate.trim(),
+      ),
+      onPreviewTap: pick,
+      actionsBuilder: () => [
+        FluxContextMenuAction(
+          icon: AppIcon(AppIcons.pin, fill: preset.pinned ? 1 : 0),
+          label: pinLabel,
+          onTap: togglePin,
+        ),
+        if (preset.builtIn)
+          FluxContextMenuAction(
+            icon: AppIcon(
+              preset.hidden ? AppIcons.preview : AppIcons.visibilityOff,
+            ),
+            label: preset.hidden
+                ? S.current.ai_quickPromptsUnhide
+                : S.current.ai_quickPromptsHide,
+            onTap: () {
+              final notifier = ref.read(promptPresetListProvider.notifier);
+              if (preset.hidden) {
+                notifier.unhide(preset.id);
+              } else {
+                notifier.hide(preset.id);
+              }
+            },
+          )
+        else ...[
+          FluxContextMenuAction(
+            icon: AppIcon(AppIcons.compose),
+            label: S.current.common_edit,
+            onTap: () => Navigator.of(context).push(
+              InteractionPageRoute(
+                builder: (_) => PromptPresetEditPage(preset: preset),
+              ),
+            ),
+          ),
+          FluxContextMenuAction(
+            icon: AppIcon(AppIcons.trash),
+            label: S.current.ai_quickPromptsDelete,
+            destructive: true,
+            onTap: () async {
+              final ok = await _confirmDelete(context, preset.name);
+              if (ok && context.mounted) {
+                await ref
+                    .read(promptPresetListProvider.notifier)
+                    .deletePreset(preset.id);
+              }
+            },
+          ),
+        ],
+      ],
+      child: FluxPressable(
+        onTap: pick,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              _icon(context),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      preset.name,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (preset.tags.isNotEmpty ||
+                        preset.aspectRatio != null) ...[
+                      const SizedBox(height: 2),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (preset.aspectRatio != null)
+                            _miniBadge(theme, preset.aspectRatio!),
+                          for (final t in preset.tags)
+                            _miniBadge(theme, t, dim: true),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              child: PresetIcon(
-                iconRaw: preset.iconRaw,
-                size: 20,
-                color: theme.colorScheme.onSurface,
+              FluxIconButton(
+                label: pinLabel,
+                icon: AppIcon(
+                  AppIcons.pin,
+                  fill: preset.pinned ? 1 : 0,
+                  size: 18,
+                  color: preset.pinned
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+                onPressed: togglePin,
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    preset.name,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  if (preset.tags.isNotEmpty || preset.aspectRatio != null) ...[
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: 4,
-                      runSpacing: 2,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (preset.aspectRatio != null)
-                          _miniBadge(theme, preset.aspectRatio!),
-                        for (final t in preset.tags)
-                          _miniBadge(theme, t, dim: true),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            IconButton(
-              tooltip: preset.pinned
-                  ? S.current.ai_quickPromptsUnpin
-                  : S.current.ai_quickPromptsPin,
-              icon: AppIcon(
-                AppIcons.pin,
-                fill: preset.pinned ? 1 : 0,
-                size: 18,
-                color: preset.pinned
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              onPressed: () {
-                ref
-                    .read(promptPresetListProvider.notifier)
-                    .togglePin(preset.id);
-              },
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _miniBadge(ThemeData theme, String text, {bool dim = false}) {
+  Widget _icon(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    return Container(
+      width: 36,
+      height: 36,
+      alignment: Alignment.center,
+      decoration: ShapeDecoration(
+        color: theme.colorScheme.surfaceContainerHigh,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(8),
+        ),
+      ),
+      child: PresetIcon(
+        iconRaw: preset.iconRaw,
+        size: 20,
+        color: theme.colorScheme.onSurface,
+      ),
+    );
+  }
+
+  Widget _miniBadge(FluxThemeData theme, String text, {bool dim = false}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: ShapeDecoration(
@@ -253,101 +326,22 @@ class _PresetTile extends ConsumerWidget {
     );
   }
 
-  Future<void> _showActions(BuildContext context, WidgetRef ref) async {
-    await AppBottomSheet.show<void>(
-      context: context,
-      contentPadding: EdgeInsets.zero,
-      builder: (ctx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: AppIcon(AppIcons.pin, fill: preset.pinned ? 1 : 0),
-              title: Text(
-                preset.pinned
-                    ? S.current.ai_quickPromptsUnpin
-                    : S.current.ai_quickPromptsPin,
-              ),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                ref
-                    .read(promptPresetListProvider.notifier)
-                    .togglePin(preset.id);
-              },
-            ),
-            if (!preset.builtIn)
-              ListTile(
-                leading: AppIcon(AppIcons.compose),
-                title: Text(S.current.common_edit),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  Navigator.of(context).push(
-                    InteractionPageRoute(
-                      builder: (_) => PromptPresetEditPage(preset: preset),
-                    ),
-                  );
-                },
-              ),
-            if (!preset.builtIn)
-              ListTile(
-                leading: AppIcon(
-                  AppIcons.trash,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                title: Text(
-                  S.current.ai_quickPromptsDelete,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final ok = await _confirmDelete(context, preset.name);
-                  if (ok) {
-                    await ref
-                        .read(promptPresetListProvider.notifier)
-                        .deletePreset(preset.id);
-                  }
-                },
-              ),
-            if (preset.builtIn)
-              ListTile(
-                leading: AppIcon(
-                  preset.hidden ? AppIcons.preview : AppIcons.visibilityOff,
-                ),
-                title: Text(
-                  preset.hidden
-                      ? S.current.ai_quickPromptsUnhide
-                      : S.current.ai_quickPromptsHide,
-                ),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  final notifier = ref.read(promptPresetListProvider.notifier);
-                  if (preset.hidden) {
-                    notifier.unhide(preset.id);
-                  } else {
-                    notifier.hide(preset.id);
-                  }
-                },
-              ),
-          ],
-        );
-      },
-    );
-  }
-
   Future<bool> _confirmDelete(BuildContext context, String name) async {
     final result = await showInteractionDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         content: Text(S.current.ai_quickPromptsDeleteConfirm(name)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(S.current.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              foregroundColor: FluxTheme.of(context).colorScheme.error,
             ),
             child: Text(S.current.ai_quickPromptsDelete),
           ),
@@ -380,10 +374,10 @@ class _DimensionConfigSheetState extends State<_DimensionConfigSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final dimensions = widget.preset.dimensions ?? const [];
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       title: widget.preset.name,
       showCloseButton: false,
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -392,12 +386,13 @@ class _DimensionConfigSheetState extends State<_DimensionConfigSheet> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(context).pop(),
               child: Text(S.current.common_cancel),
             ),
             const SizedBox(width: 8),
-            FilledButton(
+            FluxButton(
               onPressed: () {
                 Navigator.of(context).pop();
                 widget.onConfirm(_values);
@@ -425,7 +420,7 @@ class _DimensionConfigSheetState extends State<_DimensionConfigSheet> {
                 runSpacing: 8,
                 children: [
                   if (!dim.required)
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: const Text('—'),
                       selected: !_values.containsKey(dim.id),
                       onSelected: (_) {
@@ -433,7 +428,7 @@ class _DimensionConfigSheetState extends State<_DimensionConfigSheet> {
                       },
                     ),
                   for (final opt in dim.options)
-                    ChoiceChip(
+                    FluxChoiceChip(
                       label: Text(opt.label),
                       selected: _values[dim.id] == opt.value,
                       onSelected: (_) {

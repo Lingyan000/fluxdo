@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,7 +10,6 @@ import '../pages/webview_page.dart';
 import '../services/network/exceptions/oauth_exception.dart';
 import '../utils/number_utils.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import 'common/balance_card_action_button.dart';
@@ -76,13 +76,13 @@ class LdcBalanceCard extends ConsumerWidget {
         ? null
         : NumberUtils.formatSignedInt(dailyIncome);
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isRefreshing = isProcessing || ldcUserInfo.isLoading;
 
     if (inline) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
+      return FluxSurface(
+        color: FluxSwatches.transparent,
+        child: FluxPressable(
           onTap: () =>
               WebViewPage.open(context, _homeUrl, title: 'LINUX DO Credits'),
           child: Column(
@@ -161,7 +161,7 @@ class LdcBalanceCard extends ConsumerWidget {
                       ),
                     const SizedBox(width: 8),
                     if (isRefreshing)
-                      LoadingSpinner(size: 20, color: context.emphasis.accent)
+                      FluxSpinner(size: 20, color: context.emphasis.accent)
                     else
                       AppIcon(
                         AppIcons.chevronRight,
@@ -181,7 +181,7 @@ class LdcBalanceCard extends ConsumerWidget {
       return GestureDetector(
         onTap: () =>
             WebViewPage.open(context, _homeUrl, title: 'LINUX DO Credits'),
-        child: Card(
+        child: FluxCard(
           elevation: 0,
           color: theme.colorScheme.surfaceContainerLow,
           shape: RoundedSuperellipseBorder(
@@ -262,7 +262,7 @@ class LdcBalanceCard extends ConsumerWidget {
                   ),
                 if (isRefreshing) ...[
                   const SizedBox(width: 8),
-                  LoadingSpinner(size: 20, color: context.emphasis.accent),
+                  FluxSpinner(size: 20, color: context.emphasis.accent),
                 ],
               ],
             ),
@@ -274,7 +274,7 @@ class LdcBalanceCard extends ConsumerWidget {
     return GestureDetector(
       onTap: () =>
           WebViewPage.open(context, _homeUrl, title: 'LINUX DO Credits'),
-      child: Card(
+      child: FluxCard(
         elevation: 8,
         shadowColor: theme.colorScheme.primary.withValues(alpha: 0.3),
         shape: RoundedSuperellipseBorder(
@@ -301,7 +301,7 @@ class LdcBalanceCard extends ConsumerWidget {
                   child: AppIcon(
                     AppIcons.walletBalance,
                     size: 150,
-                    color: Colors.white.withValues(alpha: 0.1),
+                    color: FluxSwatches.white.withValues(alpha: 0.1),
                   ),
                 ),
                 Padding(
@@ -314,14 +314,14 @@ class LdcBalanceCard extends ConsumerWidget {
                           Container(
                             padding: const EdgeInsets.all(8),
                             decoration: ShapeDecoration(
-                              color: Colors.white.withValues(alpha: 0.2),
+                              color: FluxSwatches.white.withValues(alpha: 0.2),
                               shape: RoundedSuperellipseBorder(
                                 borderRadius: context.shapes.borderRadius(12),
                               ),
                             ),
                             child: AppIcon(
                               AppIcons.assistant,
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                               size: 20,
                             ),
                           ),
@@ -330,15 +330,15 @@ class LdcBalanceCard extends ConsumerWidget {
                             child: Text(
                               'LINUX DO Credits',
                               style: theme.textTheme.titleMedium?.copyWith(
-                                color: Colors.white.withValues(alpha: 0.9),
+                                color: FluxSwatches.white.withValues(alpha: 0.9),
                                 letterSpacing: 0.5,
                               ),
                             ),
                           ),
                           if (isRefreshing)
-                            const LoadingSpinner(
+                            const FluxSpinner(
                               size: 30,
-                              color: Colors.white70,
+                              color: FluxSwatches.white70,
                             )
                           else if (onDisable != null)
                             GestureDetector(
@@ -346,12 +346,12 @@ class LdcBalanceCard extends ConsumerWidget {
                               child: Container(
                                 padding: const EdgeInsets.all(6),
                                 decoration: ShapeDecoration(
-                                  color: Colors.white.withValues(alpha: 0.15),
+                                  color: FluxSwatches.white.withValues(alpha: 0.15),
                                   shape: context.shapes.circle(),
                                 ),
                                 child: AppIcon(
                                   AppIcons.power,
-                                  color: Colors.white.withValues(alpha: 0.7),
+                                  color: FluxSwatches.white.withValues(alpha: 0.7),
                                   size: 18,
                                 ),
                               ),
@@ -363,7 +363,7 @@ class LdcBalanceCard extends ConsumerWidget {
                         userInfo.availableBalance,
                         style: theme.textTheme.displaySmall?.copyWith(
                           fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                          color: FluxSwatches.white,
                           fontSize: 36,
                         ),
                       ),
@@ -375,7 +375,7 @@ class LdcBalanceCard extends ConsumerWidget {
                             vertical: 6,
                           ),
                           decoration: ShapeDecoration(
-                            color: Colors.black.withValues(alpha: 0.2),
+                            color: FluxSwatches.black.withValues(alpha: 0.2),
                             shape: RoundedSuperellipseBorder(
                               borderRadius: context.shapes.borderRadius(20),
                             ),
@@ -392,7 +392,7 @@ class LdcBalanceCard extends ConsumerWidget {
                               Text(
                                 S.current.ldc_dailyIncome(dailyIncomeText),
                                 style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.9),
+                                  color: FluxSwatches.white.withValues(alpha: 0.9),
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -420,7 +420,7 @@ class LdcBalanceCard extends ConsumerWidget {
   }
 
   Widget _buildErrorCard(BuildContext context, WidgetRef ref, Object error) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isExpired = error is OAuthExpiredException;
     final isCfChallenge = OAuthErrorPolicy.isCfChallenge(error);
     final errorTitle = isCfChallenge
@@ -451,8 +451,8 @@ class LdcBalanceCard extends ConsumerWidget {
           );
 
     if (inline) {
-      return Material(
-        color: Colors.transparent,
+      return FluxSurface(
+        color: FluxSwatches.transparent,
         child: Column(
           children: [
             Padding(
@@ -512,7 +512,7 @@ class LdcBalanceCard extends ConsumerWidget {
     }
 
     if (compact) {
-      return Card(
+      return FluxCard(
         elevation: 0,
         color: isExpired
             ? theme.colorScheme.errorContainer.withValues(alpha: 0.3)
@@ -581,7 +581,7 @@ class LdcBalanceCard extends ConsumerWidget {
     }
 
     // full 模式错误卡片
-    return Card(
+    return FluxCard(
       elevation: 8,
       shadowColor: isExpired
           ? theme.colorScheme.error.withValues(alpha: 0.3)
@@ -618,7 +618,7 @@ class LdcBalanceCard extends ConsumerWidget {
                       ? AppIcons.balanceLocked
                       : AppIcons.error,
                   size: 150,
-                  color: Colors.white.withValues(alpha: 0.1),
+                  color: FluxSwatches.white.withValues(alpha: 0.1),
                 ),
               ),
               Padding(
@@ -631,7 +631,7 @@ class LdcBalanceCard extends ConsumerWidget {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: ShapeDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
+                            color: FluxSwatches.white.withValues(alpha: 0.2),
                             shape: RoundedSuperellipseBorder(
                               borderRadius: context.shapes.borderRadius(12),
                             ),
@@ -642,7 +642,7 @@ class LdcBalanceCard extends ConsumerWidget {
                                 : isExpired
                                 ? AppIcons.balanceLocked
                                 : AppIcons.error,
-                            color: Colors.white,
+                            color: FluxSwatches.white,
                             size: 20,
                           ),
                         ),
@@ -651,7 +651,7 @@ class LdcBalanceCard extends ConsumerWidget {
                           child: Text(
                             'LINUX DO Credits',
                             style: theme.textTheme.titleMedium?.copyWith(
-                              color: Colors.white.withValues(alpha: 0.9),
+                              color: FluxSwatches.white.withValues(alpha: 0.9),
                               letterSpacing: 0.5,
                             ),
                           ),
@@ -662,12 +662,12 @@ class LdcBalanceCard extends ConsumerWidget {
                             child: Container(
                               padding: const EdgeInsets.all(6),
                               decoration: ShapeDecoration(
-                                color: Colors.white.withValues(alpha: 0.15),
+                                color: FluxSwatches.white.withValues(alpha: 0.15),
                                 shape: context.shapes.circle(),
                               ),
                               child: AppIcon(
                                 AppIcons.power,
-                                color: Colors.white.withValues(alpha: 0.7),
+                                color: FluxSwatches.white.withValues(alpha: 0.7),
                                 size: 18,
                               ),
                             ),
@@ -679,7 +679,7 @@ class LdcBalanceCard extends ConsumerWidget {
                       errorTitle,
                       style: theme.textTheme.displaySmall?.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                         fontSize: 28,
                       ),
                     ),
@@ -691,7 +691,7 @@ class LdcBalanceCard extends ConsumerWidget {
                           ? S.current.ldc_reAuthHint
                           : S.current.common_checkNetworkRetry,
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.7),
+                        color: FluxSwatches.white.withValues(alpha: 0.7),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -707,7 +707,7 @@ class LdcBalanceCard extends ConsumerWidget {
   }
 
   Widget _buildLoadingCard(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     if (inline) {
       return Column(
@@ -752,7 +752,7 @@ class LdcBalanceCard extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                LoadingSpinner(size: 20, color: theme.colorScheme.primary),
+                FluxSpinner(size: 20, color: theme.colorScheme.primary),
               ],
             ),
           ),
@@ -761,7 +761,7 @@ class LdcBalanceCard extends ConsumerWidget {
     }
 
     if (compact) {
-      return Card(
+      return FluxCard(
         elevation: 0,
         color: theme.colorScheme.surfaceContainerLow,
         shape: RoundedSuperellipseBorder(
@@ -795,7 +795,7 @@ class LdcBalanceCard extends ConsumerWidget {
                 ),
               ),
               const Spacer(),
-              LoadingSpinner(size: 16, color: theme.colorScheme.primary),
+              FluxSpinner(size: 16, color: theme.colorScheme.primary),
             ],
           ),
         ),
@@ -803,7 +803,7 @@ class LdcBalanceCard extends ConsumerWidget {
     }
 
     // full 模式
-    return Card(
+    return FluxCard(
       elevation: 8,
       shadowColor: theme.colorScheme.primary.withValues(alpha: 0.3),
       shape: RoundedSuperellipseBorder(
@@ -827,14 +827,14 @@ class LdcBalanceCard extends ConsumerWidget {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: ShapeDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
+                  color: FluxSwatches.white.withValues(alpha: 0.2),
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(12),
                   ),
                 ),
                 child: AppIcon(
                   AppIcons.assistant,
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                   size: 20,
                 ),
               ),
@@ -843,12 +843,12 @@ class LdcBalanceCard extends ConsumerWidget {
                 child: Text(
                   'LINUX DO Credits',
                   style: theme.textTheme.titleMedium?.copyWith(
-                    color: Colors.white.withValues(alpha: 0.9),
+                    color: FluxSwatches.white.withValues(alpha: 0.9),
                     letterSpacing: 0.5,
                   ),
                 ),
               ),
-              const LoadingSpinner(size: 16, color: Colors.white),
+              const FluxSpinner(size: 16, color: FluxSwatches.white),
             ],
           ),
         ),
@@ -863,10 +863,10 @@ class LdcBalanceCard extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         content,
-        Material(
+        FluxSurface(
           color: PageBackgroundScope.contentColor(
             context,
-            Theme.of(context).colorScheme.surfaceContainerLow,
+            FluxTheme.of(context).colorScheme.surfaceContainerLow,
           ),
           child: footer!,
         ),

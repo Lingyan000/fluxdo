@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import '../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +13,6 @@ import 'package:fluxdo/modules/mini_apps/mini_app_window_startup.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -45,7 +46,7 @@ void main() {
         container: container,
         child: const MainApp(
           windowTitle: '软块合成',
-          windowHome: Scaffold(body: Text('运行内容')),
+          windowHome: FluxScaffold(body: Text('运行内容')),
         ),
       ),
     );
@@ -53,11 +54,11 @@ void main() {
     final content = tester.element(find.text('运行内容'));
     expect(
       IconTheme.of(content).opticalSize,
-      Theme.of(content).iconTheme.opticalSize,
+      FluxTheme.of(content).iconTheme.opticalSize,
     );
     expect(titles, isNotEmpty);
     expect(titles.toSet(), {'软块合成'});
-    container.read(themeProvider.notifier).setThemeMode(ThemeMode.dark);
+    container.read(themeProvider.notifier).setThemeMode(FluxThemeMode.dark);
     await tester.pumpAndSettle();
     expect(titles.toSet(), {'软块合成'});
     expect(tester.takeException(), isNull);
@@ -73,21 +74,21 @@ void main() {
         onClose: () => closes++,
       ),
     );
-    expect(find.byType(LoadingSpinner), findsOneWidget);
-    expect(find.byType(CloseButton), findsOneWidget);
-    await tester.tap(find.byType(CloseButton));
+    expect(find.byType(FluxSpinner), findsOneWidget);
+    expect(find.byType(AppCloseButton), findsOneWidget);
+    await tester.tap(find.byType(AppCloseButton));
     expect(closes, 1);
     await tester.binding.handlePopRoute();
     expect(closes, 2);
     initialize.complete(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigatorKey,
-        home: const Scaffold(body: Text('完整运行页')),
+        home: const FluxScaffold(body: Text('完整运行页')),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('完整运行页'), findsOneWidget);
-    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(find.byType(FluxSpinner), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -106,18 +107,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(AppEmptyState), findsOneWidget);
+    expect(find.byType(FluxEmptyState), findsOneWidget);
     final errorIcon = tester.element(findAppIcon(AppIcons.error));
     expect(IconTheme.of(errorIcon).size, 48);
     expect(IconTheme.of(errorIcon).opticalSize, 24);
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(findFluxButton(FluxButtonVariant.filled));
     await tester.pump();
     expect(attempts, 2);
-    expect(find.byType(LoadingSpinner), findsOneWidget);
-    retry.complete(const MaterialApp(home: Text('已恢复')));
+    expect(find.byType(FluxSpinner), findsOneWidget);
+    retry.complete(const AppWindow(home: Text('已恢复')));
     await tester.pumpAndSettle();
     expect(find.text('已恢复'), findsOneWidget);
-    expect(find.byType(AppEmptyState), findsNothing);
+    expect(find.byType(FluxEmptyState), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -140,14 +141,14 @@ void main() {
     // 直接运行入口时显式重置测试帧时钟，避免沿用上一测试的动画时间。
     tester.binding.resetEpoch();
     await tester.pump();
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSpinner), findsOneWidget);
     await tester.pump(const Duration(seconds: 16));
     await tester.pumpAndSettle();
-    expect(find.byType(AppEmptyState), findsOneWidget);
+    expect(find.byType(FluxEmptyState), findsOneWidget);
     launch.complete('late-session');
     await tester.pumpAndSettle();
     expect(
-      find.byType(AppEmptyState),
+      find.byType(FluxEmptyState),
       findsOneWidget,
       reason: '迟到的启动响应不能覆盖失败状态',
     );

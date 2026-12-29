@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/topic_list/filter_provider.dart';
@@ -23,7 +24,7 @@ class TopicListUpdateBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final label = switch (filter) {
       TopicListFilter.unread => context.l10n.topics_viewUnreadTopics(count),
       TopicListFilter.newTopics when !newNewView =>
@@ -32,13 +33,13 @@ class TopicListUpdateBanner extends StatelessWidget {
     };
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      child: Material(
+      child: FluxSurface(
         color: colors.primaryContainer.withValues(alpha: 0.2),
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
-        child: InkWell(
-          customBorder: RoundedSuperellipseBorder(
+        child: FluxPressable(
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(8),
           ),
           onTap: loading ? null : onTap,
@@ -49,7 +50,8 @@ class TopicListUpdateBanner extends StatelessWidget {
                   ? SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(
+                      child: FluxCircularProgress(
+                        size: 36,
                         strokeWidth: 2,
                         color: context.emphasis.accent,
                       ),

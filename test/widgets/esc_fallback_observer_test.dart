@@ -1,13 +1,15 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/settings_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/widgets/esc_fallback_observer.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestPopupRoute extends PopupRoute<void> {
@@ -55,14 +57,14 @@ class _NestedNavigatorHostState extends State<_NestedNavigatorHost> {
   @override
   Widget build(BuildContext context) {
     if (!showNested) {
-      return const Scaffold(body: Text('host-only'));
+      return const FluxScaffold(body: Text('host-only'));
     }
-    return Scaffold(
+    return FluxScaffold(
       body: Navigator(
         key: widget.nestedNavKey,
         observers: [widget.nestedObserver],
         onGenerateRoute: (_) => InteractionPageRoute(
-          builder: (_) => const Scaffold(body: Text('nested-root')),
+          builder: (_) => const FluxScaffold(body: Text('nested-root')),
         ),
       ),
     );
@@ -86,7 +88,7 @@ void main() {
     final hostKey = GlobalKey<_NestedNavigatorHostState>();
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: _NestedNavigatorHost(
           key: hostKey,
           nestedObserver: nestedObserver,
@@ -98,7 +100,7 @@ void main() {
 
     final nestedNav = nestedNavKey.currentState!;
     final pageRoute = InteractionPageRoute<void>(
-      builder: (_) => const Scaffold(body: Text('nested-child')),
+      builder: (_) => const FluxScaffold(body: Text('nested-child')),
     );
     final popupRoute = _TestPopupRoute();
     nestedNav.push(pageRoute);
@@ -129,21 +131,21 @@ void main() {
     final nestedNavKey = GlobalKey<NavigatorState>();
 
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: rootNavKey,
         navigatorObservers: [rootObserver],
-        home: const Scaffold(body: Text('root')),
+        home: const FluxScaffold(body: Text('root')),
       ),
     );
     await tester.pumpAndSettle();
 
     final hostPageRoute = InteractionPageRoute<void>(
-      builder: (_) => Scaffold(
+      builder: (_) => FluxScaffold(
         body: Navigator(
           key: nestedNavKey,
           observers: [nestedObserver],
           onGenerateRoute: (_) => InteractionPageRoute(
-            builder: (_) => const Scaffold(body: Text('nested-root')),
+            builder: (_) => const FluxScaffold(body: Text('nested-root')),
           ),
         ),
       ),
@@ -152,7 +154,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final nestedChildRoute = InteractionPageRoute<void>(
-      builder: (_) => const Scaffold(body: Text('nested-child')),
+      builder: (_) => const FluxScaffold(body: Text('nested-child')),
     );
     nestedNavKey.currentState!.push(nestedChildRoute);
     await tester.pumpAndSettle();
@@ -187,10 +189,10 @@ void main() {
 
     const seed = Color(0xFFB9532F);
     final theme = buildAppTheme(
-      ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light),
+      buildSeedPalette(seedColor: seed, brightness: Brightness.light),
       AppColors.material(Brightness.light),
       UiShapes.standard,
-      const ThemeState(mode: ThemeMode.light, seedColor: seed),
+      const ThemeState(mode: FluxThemeMode.light, seedColor: seed),
       fullscreenSwipeBack: false,
       pageBackground: false,
       pageTransitionStyle: PageTransitionStyle.none,
@@ -200,9 +202,8 @@ void main() {
     Widget buildHost({required bool parentActive}) => UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           theme: theme,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: SettingsPage(
             embeddedMode: true,
@@ -245,7 +246,7 @@ void main() {
 
     // 宽屏内栏 push 子页并验证 ESC 兜底指向它
     final subRoute1 = InteractionPageRoute<void>(
-      builder: (_) => const Scaffold(body: Text('detail-1')),
+      builder: (_) => const FluxScaffold(body: Text('detail-1')),
     );
     tester.state<NavigatorState>(detailNavFinder).push(subRoute1);
     await pumpFrames();
@@ -265,7 +266,7 @@ void main() {
     expect(detailNavFinder, findsOneWidget);
 
     final subRoute2 = InteractionPageRoute<void>(
-      builder: (_) => const Scaffold(body: Text('detail-2')),
+      builder: (_) => const FluxScaffold(body: Text('detail-2')),
     );
     tester.state<NavigatorState>(detailNavFinder).push(subRoute2);
     await pumpFrames();

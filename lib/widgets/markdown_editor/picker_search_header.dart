@@ -1,5 +1,5 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../l10n/s.dart';
@@ -26,7 +26,7 @@ class PickerSearchSheetHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       decoration: BoxDecoration(
@@ -40,18 +40,18 @@ class PickerSearchSheetHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: InputFieldShell(
+            child: FluxInputShell(
               height: 44,
               color: theme.colorScheme.surfaceContainerHighest.withValues(
                 alpha: 0.5,
               ),
               radius: 12,
-              child: TextField(
+              child: FluxTextField(
                 controller: controller,
                 focusNode: focusNode,
                 textAlignVertical: TextAlignVertical.center,
                 style: const TextStyle(fontSize: 16),
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: hintText,
                   hintStyle: TextStyle(
                     color: theme.colorScheme.onSurfaceVariant,
@@ -64,7 +64,7 @@ class PickerSearchSheetHeader extends StatelessWidget {
                     color: theme.colorScheme.onSurface,
                   ),
                   suffixIcon: showClear
-                      ? IconButton(
+                      ? FluxIconButton(
                           icon: AppIcon(AppIcons.cancelCircle, size: 18),
                           color: theme.colorScheme.onSurfaceVariant,
                           onPressed: controller.clear,
@@ -75,13 +75,14 @@ class PickerSearchSheetHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () {
               FocusScope.of(context).unfocus();
               Navigator.pop(context);
             },
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
+            style: FluxButtonStyle.fixed(
+              density: FluxDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             child: Text(S.current.common_cancel),
@@ -113,32 +114,32 @@ class PickerSearchInlineHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       child: Row(
         children: [
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(AppIcons.back, size: 20),
             color: theme.colorScheme.onSurfaceVariant,
-            visualDensity: VisualDensity.compact,
+            density: FluxDensity.compact,
             onPressed: onClose,
-            tooltip: S.current.common_cancel,
+            label: S.current.common_cancel,
           ),
           Expanded(
-            child: InputFieldShell(
+            child: FluxInputShell(
               height: 36,
               color: theme.colorScheme.surfaceContainerHighest.withValues(
                 alpha: 0.5,
               ),
               radius: 10,
-              child: TextField(
+              child: FluxTextField(
                 controller: controller,
                 focusNode: focusNode,
                 autofocus: true,
                 textAlignVertical: TextAlignVertical.center,
                 style: const TextStyle(fontSize: 14),
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: hintText,
                   hintStyle: TextStyle(
                     color: theme.colorScheme.onSurfaceVariant,
@@ -151,7 +152,7 @@ class PickerSearchInlineHeader extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   suffixIcon: showClear
-                      ? IconButton(
+                      ? FluxIconButton(
                           icon: AppIcon(AppIcons.cancelCircle, size: 16),
                           color: theme.colorScheme.onSurfaceVariant,
                           onPressed: controller.clear,
@@ -176,7 +177,7 @@ class PickerSearchMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final label = Text(
       text,
       style: TextStyle(color: theme.colorScheme.onSurfaceVariant),

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:fluxdo/pages/metaverse_page.dart';
 import 'package:fluxdo/modules/metaverse/core/metaverse_service.dart';
 import 'package:fluxdo/modules/metaverse/metaverse_registry.dart';
@@ -12,8 +13,9 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import '../../support/flux_ui_finders.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -203,10 +205,10 @@ void main() {
       bool background = false}) {
     final brightness = dark ? Brightness.dark : Brightness.light;
     var theme = buildAppTheme(
-      ColorScheme.fromSeed(seedColor: Colors.indigo, brightness: brightness),
+      buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness),
       AppColors.material(brightness),
       UiShapes.standard,
-      const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+      const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
       fullscreenSwipeBack: false,
       pageBackground: background,
     );
@@ -220,7 +222,7 @@ void main() {
       child: TranslationProvider(
         child: RepaintBoundary(
           key: boundary,
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             theme: theme,
             debugShowCheckedModeBanner: false,
@@ -269,7 +271,8 @@ void main() {
           'permissions': {'network': [], 'identity': true}, 'links': []}),
         source: installed.source, publisherKey: 'b' * 64,
       );
-      await tester.pumpWidget(app(Scaffold(body: Builder(builder: (context) => TextButton(
+      await tester.pumpWidget(app(FluxScaffold(body: Builder(builder: (context) => FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () => showMetaversePluginInstallSheet(context, _target.manifest,
           isUpdate: true, previous: old, package: _target, notice: S.current.metaverse_restoreNote),
         child: const Text('review'),
@@ -365,7 +368,7 @@ void main() {
       await tester.pumpWidget(app(const MetaversePluginManagementPage(),
         dark: dark, scale: 1.4));
       await tester.pumpAndSettle();
-      final menu = find.byType(SwipeDismissiblePopupMenuButton<VoidCallback>);
+      final menu = find.byType(FluxMenuButton<VoidCallback>);
       await tester.tap(menu);
       await tester.pumpAndSettle();
       expect(find.text(S.current.metaverse_resetLinkDefaults), findsOneWidget);
@@ -424,7 +427,7 @@ void main() {
       expect(find.text(S.current.metaverse_publisherSigned), findsOneWidget);
       expect(find.text(S.current.metaverse_authorSignature).hitTestable(), findsOneWidget);
       await capture(tester, 'market-${dark ? 'dark' : 'light'}');
-      await tester.tap(find.byType(SwipeDismissiblePopupMenuButton<String>));
+      await tester.tap(find.byType(FluxMenuButton<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text(S.current.metaverse_switchVersion('1.0.0')));
       for (var i = 0; i < 8; i++) {
@@ -502,7 +505,7 @@ void main() {
     });
     await tester.pumpWidget(app(MetaverseMarketDetailPage(entry: _entry)));
     await tester.pumpAndSettle();
-    expect(find.byType(SwipeDismissiblePopupMenuButton<String>), findsNothing);
+    expect(find.byType(FluxMenuButton<String>), findsNothing);
     expect(find.text(S.current.metaverse_pluginManage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -517,7 +520,7 @@ void main() {
       await tester.pumpWidget(app(MetaverseMarketDetailPage(entry: _entry)));
       await tester.pumpAndSettle();
       expect(
-        find.byType(SwipeDismissiblePopupMenuButton<String>),
+        find.byType(FluxMenuButton<String>),
         findsNothing,
       );
     });
@@ -550,7 +553,7 @@ void main() {
     await tester.pumpWidget(app(const MetaversePage()));
     await tester.pumpAndSettle();
     expect(find.text('card:${installed.id}'), findsOneWidget);
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+    expect(tester.widget<FluxBadge>(find.byType(FluxBadge)).isLabelVisible, isFalse);
     await container
         .read(metaverseCardLayoutProvider.notifier)
         .setVisible(installed.id, false);
@@ -563,7 +566,7 @@ void main() {
       installed.source,
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isTrue);
+    expect(tester.widget<FluxBadge>(find.byType(FluxBadge)).isLabelVisible, isTrue);
     await tester.runAsync(
       () => container
           .read(metaversePluginsProvider.notifier)
@@ -593,7 +596,8 @@ void main() {
       final restored = installed.copyWith();
       final old = InstalledMetaversePlugin(manifest: installed.manifest,
         source: installed.source, publisherKey: 'b' * 64);
-      await tester.pumpWidget(app(Scaffold(body: Builder(builder: (context) => TextButton(
+      await tester.pumpWidget(app(FluxScaffold(body: Builder(builder: (context) => FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () => showMetaversePluginInstallSheet(context, _target.manifest,
           isUpdate: true, previous: old,
           restoredRelease: mode == 'rollback' ? restored : null,
@@ -629,9 +633,9 @@ void main() {
       final package=(await tester.runAsync(()=>MetaversePluginInstaller(network:network).importBundle(File('test/fixtures/metaverse/release/activity-feed-1.0.0.fluxplugin').openRead(),source:updateSource.id)))!;
       network.dispose();await tester.runAsync(()=>container.read(metaversePluginsProvider.notifier).install(package));
       await tester.pumpWidget(app(const MetaverseCardLayoutPage(),dark:dark,scale:1.4));await tester.pumpAndSettle();
-      final items=find.byType(SegmentedCardItem);expect(items,findsNWidgets(2));
-      final tiles=tester.widgetList<SegmentedCardItem>(items).toList();expect(tiles.first.index,0);expect(tiles.last.index,1);expect(tiles.every((t)=>t.gap==3),isTrue);
-      final list=tester.widget<ReorderableListView>(find.byType(ReorderableListView));list.onReorderItem!(0,1);await tester.pumpAndSettle();
+      final items=find.byType(FluxListItem);expect(items,findsNWidgets(2));
+      final tiles=tester.widgetList<FluxListItem>(items).toList();expect(tiles.first.index,0);expect(tiles.last.index,1);expect(tiles.every((t)=>t.gap==3),isTrue);
+      final list=tester.widget<SliverReorderableList>(find.byType(SliverReorderableList));list.onReorderItem!(0,1);await tester.pumpAndSettle();
       expect(container.read(metaverseCardLayoutProvider).first.id,package.manifest.id);
       await capture(tester,'cards-two-${dark ? "dark" : "light"}');expect(tester.takeException(),isNull);
     });
@@ -648,7 +652,7 @@ void main() {
       await tester.pumpAndSettle();
       Rect row(String label) => tester.getRect(find.ancestor(
         of: find.text(label),
-        matching: find.byType(SegmentedCardItem),
+        matching: find.byType(FluxListItem),
       ));
       final enabled = row(S.current.common_enable);
       final paused = row(S.current.metaverse_suspendedStatus);
@@ -706,7 +710,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.current.metaverse_scanPairing));
     await tester.pumpAndSettle();
-    final field = tester.widget<TextField>(find.byType(TextField));
+    final field = tester.widget<FluxTextField>(findFluxEditableField());
     expect(field.controller!.text, result);
     final valid = result;
     for (final bad in [

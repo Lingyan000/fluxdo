@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -122,7 +123,7 @@ class _TopicVoteButtonState extends ConsumerState<TopicVoteButton> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final user = ref.watch(currentUserProvider).value;
 
     // 如果话题不支持投票，不显示按钮
@@ -133,11 +134,11 @@ class _TopicVoteButtonState extends ConsumerState<TopicVoteButton> {
     final bool isLoggedIn = user != null;
     final bool isClosed = widget.topic.closed;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return FluxSurface(
+      color: FluxSwatches.transparent,
+      child: FluxPressable(
         onTap: _isLoading ? null : _handleVote,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(24),
         ),
         child: AnimatedContainer(
@@ -173,13 +174,12 @@ class _TopicVoteButtonState extends ConsumerState<TopicVoteButton> {
                 SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(
+                  child: FluxCircularProgress(
+                    size: 36,
                     strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      _userVoted
+                    color: _userVoted
                           ? theme.colorScheme.onPrimary
                           : theme.colorScheme.primary,
-                    ),
                   ),
                 )
               else

@@ -1,5 +1,7 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
 import 'package:fluxdo/pages/bookmarks/bookmarks_models.dart';
@@ -87,11 +89,10 @@ class _WorkspaceTabBarTestHostState extends State<_WorkspaceTabBarTestHost> {
   @override
   Widget build(BuildContext context) {
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,
-        home: Scaffold(
+        home: FluxScaffold(
           body: Column(
             children: [
               SizedBox(

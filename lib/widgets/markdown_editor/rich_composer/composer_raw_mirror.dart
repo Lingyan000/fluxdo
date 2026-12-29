@@ -31,7 +31,7 @@ class ComposerRawMirror {
     _lastRevision = revision;
   }
 
-  /// 修订号只是导出缓存键；IR 展开也会增号，内容以无副作用导出为准。
+  /// 文档修订号只用于缓存导出，视觉变化无需重新导出。
   void flush({required int revision, required String Function() export}) {
     if (!isCurrent || _baseline == null) return;
     final exported = revision == _lastRevision ? _lastExport! : export();

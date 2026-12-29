@@ -1,7 +1,9 @@
 // 临时验证:饼图渲染链路(buildPoll → _PollWidget → _PiePainter)。
 // 验证点:1) 服务端形态 cooked(camelCase 属性)能读出 chartType;
 // 2) 已投票 + voters>0 + pie → CustomPaint 出现;3) voters=0 回落条形。
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html_parser;
 
@@ -62,17 +64,16 @@ void main() {
     final doc = html_parser.parse(cooked);
     final el = doc.querySelector('div.poll')!;
     return TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh'), Locale('en')],
-        home: Scaffold(
+        home: FluxScaffold(
           body: Builder(
             builder: (context) => SingleChildScrollView(
               child: buildPoll(
                 context: context,
-                theme: ThemeData(),
+                theme: FluxThemeData.standard(),
                 element: el,
                 post: post,
               ),

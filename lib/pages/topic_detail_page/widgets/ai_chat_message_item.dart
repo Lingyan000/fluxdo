@@ -9,11 +9,11 @@ import 'dart:ui' as ui;
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:super_clipboard/super_clipboard.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../pages/image_viewer_page.dart';
@@ -586,7 +586,7 @@ class AiChatMessageItem extends StatelessWidget {
 
   /// 多选模式下的消息
   Widget _buildSelectableMessage(BuildContext context, bool isUser) {
-    return InkWell(
+    return FluxPressable(
       onTap: onSelectionToggle,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -595,11 +595,10 @@ class AiChatMessageItem extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Checkbox(
+              child: FluxCheckbox(
                 value: isSelected,
                 onChanged: (_) => onSelectionToggle?.call(),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
+                density: FluxDensity.compact,
               ),
             ),
             Expanded(
@@ -620,7 +619,7 @@ class AiChatMessageItem extends StatelessWidget {
     BuildContext context, {
     bool inSelectionMode = false,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final attachments = message.attachments ?? const [];
 
     return Align(
@@ -655,7 +654,7 @@ class AiChatMessageItem extends StatelessWidget {
               if (message.content.isNotEmpty) const SizedBox(height: 6),
             ],
             if (message.content.isNotEmpty)
-              SelectableText(
+              FluxSelectableText(
                 message.content,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onPrimaryContainer,
@@ -671,7 +670,7 @@ class AiChatMessageItem extends StatelessWidget {
     BuildContext context, {
     bool inSelectionMode = false,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isStreaming = message.status == MessageStatus.streaming;
     final isError = message.status == MessageStatus.error;
     final isCompleted = message.status == MessageStatus.completed;
@@ -792,7 +791,7 @@ class AiChatMessageItem extends StatelessWidget {
   }
 
   Widget _buildStreamingIndicator(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Text(
       '▊',
       style: TextStyle(color: theme.colorScheme.primary, fontSize: 16),
@@ -800,7 +799,7 @@ class AiChatMessageItem extends StatelessWidget {
   }
 
   Widget _buildErrorWidget(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -826,24 +825,25 @@ class AiChatMessageItem extends StatelessWidget {
           const SizedBox(height: 6),
           SizedBox(
             height: 28,
-            child: TextButton.icon(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: onRetry,
               icon: AppIcon(
                 AppIcons.reload,
                 size: 14,
                 color: context.emphasis.accent,
               ),
-              label: Text(
+              style: FluxButtonStyle.fixed(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: Size.zero,
+                target: FluxDensity.compact,
+              ),
+              child: Text(
                 context.l10n.ai_retryLabel,
                 style: TextStyle(
                   fontSize: 12,
                   color: context.emphasis.accent,
                 ),
-              ),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ),
           ),
@@ -854,7 +854,7 @@ class AiChatMessageItem extends StatelessWidget {
 
   /// Token 用量小字
   Widget _buildTokenUsage(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     var text = context.l10n.ai_tokenUsage(
       message.promptTokens ?? 0,
       message.responseTokens ?? 0,
@@ -877,7 +877,7 @@ class AiChatMessageItem extends StatelessWidget {
   /// 纯图像消息（无文本，仅 attachments）→ 复制图片 / 保存到相册
   /// 其他（含文本）→ 导出图片 / 复制文本
   Widget _buildActionBar(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     final hasContent = message.content.isNotEmpty;
     final attachments = message.attachments ?? const [];
@@ -1112,11 +1112,11 @@ class _TappableImage extends StatelessWidget {
     final image = _imageWidget(context, attachment);
     return ClipRSuperellipse(
       borderRadius: context.shapes.borderRadius(10),
-      child: Material(
-        color: Colors.transparent,
+      child: FluxSurface(
+        color: FluxSwatches.transparent,
         child: Stack(
           children: [
-            InkWell(
+            FluxPressable(
               onTap: attachment.isPartial
                   ? null // partial 草图不允许点开（很快会被替换）
                   : () async {
@@ -1168,7 +1168,7 @@ class _TappableImage extends StatelessWidget {
           fit: BoxFit.contain,
           loadingPlaceholder: Container(
             height: 120,
-            color: Colors.black12,
+            color: FluxSwatches.black12,
           ),
           errorPlaceholder: _brokenPlaceholder(),
         );
@@ -1187,7 +1187,7 @@ class _TappableImage extends StatelessWidget {
 
   Widget _brokenPlaceholder() => Container(
     height: 120,
-    color: Colors.black12,
+    color: FluxSwatches.black12,
     alignment: Alignment.center,
     child: AppIcon(AppIcons.imageBroken),
   );
@@ -1218,7 +1218,7 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
 
     return Container(
@@ -1236,9 +1236,9 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
+          FluxPressable(
             onTap: () => setState(() => _expanded = !_expanded),
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(8),
             ),
             child: Padding(
@@ -1262,7 +1262,7 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
                   ),
                   if (_expanded) ...[
                     const Spacer(),
-                    InkWell(
+                    FluxPressable(
                       onTap: () async {
                         await Clipboard.setData(
                           ClipboardData(text: widget.prompt),
@@ -1272,7 +1272,7 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
                           context.l10n.ai_copiedToClipboard,
                         );
                       },
-                      customBorder: RoundedSuperellipseBorder(
+                      shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(4),
                       ),
                       child: Padding(
@@ -1288,7 +1288,7 @@ class _OptimizedPromptBlockState extends State<_OptimizedPromptBlock> {
           if (_expanded)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-              child: SelectableText(
+              child: FluxSelectableText(
                 widget.prompt,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: color,
@@ -1311,7 +1311,7 @@ class _PartialBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: ShapeDecoration(
-        color: Colors.black54,
+        color: FluxSwatches.black54,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(10),
         ),
@@ -1322,16 +1322,17 @@ class _PartialBadge extends StatelessWidget {
           const SizedBox(
             height: 8,
             width: 8,
-            child: CircularProgressIndicator(
+            child: FluxCircularProgress(
+              size: 36,
               strokeWidth: 1.5,
-              valueColor: AlwaysStoppedAnimation(Colors.white),
+              color: FluxSwatches.white,
             ),
           ),
           const SizedBox(width: 6),
           Text(
             context.l10n.ai_imageDraft,
             style: const TextStyle(
-              color: Colors.white,
+              color: FluxSwatches.white,
               fontSize: 10,
               fontWeight: FontWeight.w500,
             ),
@@ -1407,7 +1408,7 @@ class _ImageGenerationPlaceholderState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 主占位 280×280（接近常见的 1024×1024 缩略尺寸），compact 80×80
     final size = widget.compact ? 80.0 : 280.0;
 
@@ -1438,7 +1439,7 @@ class _ImageGenerationPlaceholderState
                         ],
                       ).createShader(rect);
                     },
-                    child: Container(color: Colors.white),
+                    child: Container(color: FluxSwatches.white),
                   );
                 },
               ),
@@ -1483,7 +1484,7 @@ class _ImageGenerationPlaceholderState
                 ],
               )
             else
-              const LoadingSpinner(size: 18),
+              const FluxSpinner(size: 18),
           ],
         ),
       ),
@@ -1515,7 +1516,7 @@ class _ThinkingBlockState extends State<_ThinkingBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
 
     return Container(
@@ -1533,9 +1534,9 @@ class _ThinkingBlockState extends State<_ThinkingBlock> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
+          FluxPressable(
             onTap: () => setState(() => _userExpanded = !_expanded),
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(8),
             ),
             child: Padding(
@@ -1562,7 +1563,7 @@ class _ThinkingBlockState extends State<_ThinkingBlock> {
           if (_expanded)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-              child: SelectableText(
+              child: FluxSelectableText(
                 widget.text,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: color,
@@ -1661,7 +1662,7 @@ class _AttachmentThumbnails extends StatelessWidget {
   Widget _placeholder(double size) => Container(
     width: size,
     height: size,
-    color: Colors.black12,
+    color: FluxSwatches.black12,
     child: AppIcon(AppIcons.photo, size: 24),
   );
 }
@@ -1682,9 +1683,9 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(4),
       ),
       child: Padding(

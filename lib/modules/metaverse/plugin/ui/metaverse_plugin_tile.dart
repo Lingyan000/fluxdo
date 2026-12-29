@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../metaverse_plugin_icons.dart';
 import 'metaverse_plugin_icon.dart';
@@ -27,10 +28,10 @@ class MetaversePluginTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
+    final theme = FluxTheme.of(context);
+    return FluxListRow(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      titleAlignment: ListTileTitleAlignment.top,
+      titleAlignment: FluxRowAlignment.top,
       leading: Container(
         width: 44,
         height: 44,

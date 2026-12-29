@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app.dart';
@@ -14,7 +15,7 @@ void main() {
     final key = GlobalKey();
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           home: RepaintBoundary(
             key: key,
             child: const MiniAppLaunchSurface(
@@ -69,7 +70,7 @@ void main() {
       final key = GlobalKey();
       for (final name in ['应用', '']) {
         await tester.pumpWidget(
-          MaterialApp(
+          AppWindow(
             home: Center(
               child: RepaintBoundary(
                 key: key,

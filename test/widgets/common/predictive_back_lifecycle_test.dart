@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:common_ui/common_ui.dart';
@@ -9,22 +10,23 @@ void main() {
   testWidgets('lock during commit exit animation does not corrupt gesture count', (tester) async {
     final navigatorKey = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         navigatorKey: navigatorKey,
-        theme: ThemeData(
-          pageTransitionsTheme: const PageTransitionsTheme(
+        theme: FluxThemeData.standard(
+          extensions: [const AppRouteTransitions(
             builders: {
               TargetPlatform.android:
                   PredictiveBackCupertinoPageTransitionsBuilder(),
             },
-          ),
+          )],
         ),
-        home: Scaffold(
+        home: FluxScaffold(
           body: Builder(
-            builder: (context) => TextButton(
+            builder: (context) => FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => const Scaffold(body: Text('next page')),
+                InteractionPageRoute<void>(
+                  builder: (_) => const FluxScaffold(body: Text('next page')),
                 ),
               ),
               child: const Text('open'),

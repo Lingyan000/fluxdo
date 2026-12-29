@@ -82,7 +82,7 @@ _PreparedFreshEmoji _prepareFreshEmojiUpdate(_FreshEmojiInput input) {
 /// 表情列表 Provider —— SWR(stale-while-revalidate)快照。
 ///
 /// 旧形态(FutureProvider 直等网络)是表情面板"打开先转一整圈
-/// LoadingSpinner"的来源:/emojis.json 两千多条、几百 KB,走主 API
+/// FluxSpinner"的来源:/emojis.json 两千多条、几百 KB,走主 API
 /// dio(并发 3 + 限速)还要和话题请求抢队列。
 ///
 /// 现形态:

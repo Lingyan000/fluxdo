@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
@@ -42,15 +43,16 @@ class ReplyCostPlugin extends SitePlugin {
 
     final confirmed = await showAppDialog<bool>(
       context: context.context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(dialogContext.l10n.common_hint),
         content: Text(dialogContext.l10n.replyCost_confirm(cost)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(dialogContext.l10n.common_cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(dialogContext.l10n.common_confirm),
           ),

@@ -53,7 +53,7 @@ Widget buildChatComposerForTest({
   debugConfirmMultiImages: confirmMultiImages,
 );
 
-/// 输入条复用工具条玻璃材质与统一提交按钮。
+/// 输入条复用工具栏的背景模糊和提交按钮。
 /// 能力:附件(图片确认处理后上传、文件选即传，带 upload_ids 发送)、@提及自动补全。
 class _ChatComposer extends ConsumerStatefulWidget {
   final ChatComposerController controller;
@@ -571,7 +571,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
     final lineHeight = painter.preferredLineHeight;
     painter.dispose();
     final actionHeight = math.max(
-      kMinInteractiveDimension,
+      FluxSpacing.touchTarget,
       lineHeight + _fieldMinVerticalPadding * 2,
     );
     return (
@@ -585,28 +585,26 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final bottomPadding = PlatformUtils.isDesktop
         ? MediaQuery.paddingOf(context).bottom
         : 0.0;
     final editing = widget.editing;
     final replyingTo = widget.replyingTo;
     final contextMessage = editing ?? replyingTo;
-    final inputStyle = (theme.useMaterial3
-        ? theme.textTheme.bodyLarge
-        : theme.textTheme.titleMedium)!;
+    final inputStyle = theme.textTheme.bodyLarge!;
     final inputMetrics = _inputMetrics(context, inputStyle);
     final actionHeight = inputMetrics.actionHeight;
     Widget actionSlot(Widget child) => SizedBox(
-      width: kMinInteractiveDimension,
+      width: FluxSpacing.touchTarget,
       height: actionHeight,
       child: Center(child: child),
     );
-    final actionStyle = IconButton.styleFrom(
+    final actionStyle = FluxButtonStyle.fixed(
       minimumSize: const Size.square(36),
       padding: EdgeInsets.zero,
-      visualDensity: VisualDensity.standard,
-      tapTargetSize: MaterialTapTargetSize.padded,
+      density: FluxDensity.touch,
+      target: FluxDensity.touch,
     );
 
     // 悬浮卡:四周圆角 + 外边距 + 描边投影;移动端底部安全区/键盘
@@ -623,10 +621,10 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
           8,
           PlatformUtils.isDesktop ? 8 + bottomPadding : 8,
         ),
-        child: GlassSurfaceFrame(
+        child: FluxBlurSurface(
           key: const ValueKey('chat-composer-surface'),
           radius: 24,
-          recipe: GlassRecipe.toolbar,
+          recipe: FluxBlurRecipe.toolbar,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
             child: Column(
@@ -693,9 +691,9 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                               ],
                             ),
                           ),
-                          IconButton(
+                          FluxIconButton(
                             icon: AppIcon(AppIcons.close, size: 18),
-                            visualDensity: VisualDensity.compact,
+                            density: FluxDensity.compact,
                             onPressed: widget.onCancelContext,
                           ),
                         ],
@@ -716,7 +714,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                               final panelOpen =
                                   _emojiPopover?.isOpen == true ||
                                   _intendedPanel == _ComposerPanel.emoji;
-                              return IconButton(
+                              return FluxIconButton(
                                 onPressed: _pickEmoji,
                                 icon: AppIcon(
                                   panelOpen && !PlatformUtils.isDesktop
@@ -729,7 +727,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                                 color: panelOpen
                                     ? theme.colorScheme.primary
                                     : theme.colorScheme.onSurfaceVariant,
-                                tooltip: context.l10n.chat_emoji,
+                                label: context.l10n.chat_emoji,
                               );
                             },
                           ),
@@ -752,13 +750,13 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                         padding: const EdgeInsets.only(left: 4),
                         child: actionSlot(
                           Builder(
-                            builder: (buttonContext) => IconButton(
+                            builder: (buttonContext) => FluxIconButton(
                               onPressed: () =>
                                   _showAttachmentMenu(buttonContext),
                               icon: AppIcon(AppIcons.attachment, size: 22),
                               style: actionStyle,
                               color: theme.colorScheme.onSurfaceVariant,
-                              tooltip: context.l10n.chat_attach,
+                              label: context.l10n.chat_attach,
                             ),
                           ),
                         ),
@@ -801,7 +799,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
           inputFocusNode: widget.focusNode,
           // 外壳透明(非默认纯白,也不跟主题涂色):三态占位区都透出
           // 底层消息。若改回不透明色,深色主题下会重新闪白/把底部堵死
-          panelBgColor: Colors.transparent,
+          panelBgColor: FluxSwatches.transparent,
           // 静止态导航条高度显式喂给容器:包内置的 safeArea 测量是
           // 异步的,首帧可能为 0(卡会瞬间贴手势条再跳开)
           safeAreaBottom: MediaQuery.viewPaddingOf(context).bottom,
@@ -982,22 +980,24 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
       context: context,
       title: context.l10n.chat_insertTemplate,
       initialSize: 0.5,
-      bodyBuilder: (sheetContext, scrollController) => ListView.builder(
-        controller: scrollController,
-        itemCount: templates.length,
-        itemBuilder: (itemContext, index) {
-          final template = templates[index];
-          return ListTile(
-            title: Text(template.title),
-            subtitle: Text(
-              template.content,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            onTap: () => Navigator.pop(itemContext, template),
-          );
-        },
-      ),
+      scrollBody: (sheetContext, scrollController, topInset) =>
+          ListView.builder(
+            controller: scrollController,
+            padding: EdgeInsets.only(top: topInset),
+            itemCount: templates.length,
+            itemBuilder: (itemContext, index) {
+              final template = templates[index];
+              return FluxListRow(
+                title: Text(template.title),
+                subtitle: Text(
+                  template.content,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(itemContext, template),
+              );
+            },
+          ),
     );
     if (picked != null && mounted) _insertAtCursor(picked.content);
   }
@@ -1006,16 +1006,16 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
   /// 渲染端(含气泡)会按读者时区本地化显示
   Future<void> _insertDateTime() async {
     final now = DateTime.now();
-    final date = await showDatePicker(
+    final date = await showAppDatePicker(
       context: context,
       initialDate: now,
       firstDate: now.subtract(const Duration(days: 365)),
       lastDate: now.add(const Duration(days: 365 * 2)),
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(
+    final time = await showAppTimePicker(
       context: context,
-      initialTime: TimeOfDay.now(),
+      initialTime: FluxTime.now(),
     );
     if (!mounted) return;
     final dateStr =
@@ -1039,45 +1039,44 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
     return UrlHelper.resolveUrlWithCdn(AvatarUrl.resolve(template, size: 96));
   }
 
-  InputDecoration _fieldDecoration(
+  FluxInputDecoration _fieldDecoration(
     BuildContext context,
-    ThemeData theme, {
+    FluxThemeData theme, {
     required EdgeInsets padding,
   }) {
-    return InputDecoration(
+    return FluxInputDecoration(
       hintText: context.l10n.chat_inputHint,
       hintStyle: TextStyle(
         color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
       ),
-      border: OutlineInputBorder(
+      border: FluxOutlineBorder(
         borderRadius: context.shapes.borderRadius(20),
         borderSide: BorderSide.none,
       ),
-      enabledBorder: OutlineInputBorder(
+      enabledBorder: FluxOutlineBorder(
         borderRadius: context.shapes.borderRadius(20),
         borderSide: BorderSide.none,
       ),
-      focusedBorder: OutlineInputBorder(
+      focusedBorder: FluxOutlineBorder(
         borderRadius: context.shapes.borderRadius(20),
         borderSide: BorderSide.none,
       ),
       contentPadding: padding,
       isDense: true,
       // 桌面默认 compact 密度会再扣掉 8 高度，内边距已按操作区高度算好
-      visualDensity: VisualDensity.standard,
       filled: true,
       fillColor: theme.colorScheme.surface,
-      hoverColor: Colors.transparent,
+      hoverColor: FluxSwatches.transparent,
     );
   }
 
   Widget _buildField(
     BuildContext context,
-    ThemeData theme, {
+    FluxThemeData theme, {
     required TextStyle style,
     required EdgeInsets padding,
   }) {
-    final field = TextField(
+    final field = FluxTextField(
       controller: widget.controller,
       focusNode: widget.focusNode,
       style: style,

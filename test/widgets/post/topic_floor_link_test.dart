@@ -1,17 +1,19 @@
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/utils/link_launcher.dart';
 import 'package:fluxdo/widgets/post/post_links.dart';
 import 'package:fluxdo/widgets/post/quote_navigation_scope.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('当前话题的楼层链接就地定位，其余话题链接交给原导航', (tester) async {
     final jumps = <int>[];
     final opened = <(int, int?)>[];
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: QuoteNavigationScope(
           topicId: 42,
           onJump: jumps.add,
@@ -45,8 +47,8 @@ void main() {
     final jumps = <int>[];
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: QuoteNavigationScope(
               topicId: 42,
               onJump: jumps.add,

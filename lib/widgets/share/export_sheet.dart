@@ -1,11 +1,10 @@
-import 'package:common_ui/common_ui.dart'
-    show InteractionPageRoute, UiEmphasisContext;
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import '../../models/cloud_bookmark.dart';
 import '../../models/topic.dart';
 import '../../l10n/s.dart';
@@ -23,7 +22,6 @@ import '../../utils/platform_utils.dart';
 import '../../utils/share_utils.dart';
 import '../bookmark/bookmark_undo_delete.dart';
 import '../bookmark/cloud_bookmark_edit_sheet.dart';
-import '../common/app_bottom_sheet.dart';
 
 /// 导出与收藏动作：本地文件保存/另存为/分享、收入本地收藏（可选含正文）、导出到 Notion。
 enum _ExportAction { save, saveAs, share, localBookmark, notion }
@@ -131,7 +129,7 @@ class ExportSheet extends ConsumerStatefulWidget {
     return showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => ExportSheet(detail: detail),
     );
   }
@@ -361,7 +359,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final existingLocal = ref
         .watch(cloudBookmarksProvider)
         .findByKey(widget.detail.id);
@@ -370,7 +368,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
     );
     final busy = _running != null;
 
-    return AppSheetScaffold(
+    return FluxSheetScaffold(
       title: context.l10n.export_title,
       showCloseButton: false,
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -379,39 +377,29 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _sectionLabel(theme, context.l10n.export_range),
-          M3eButtonGroup<ExportScope>(
+          FluxSegmentedControl<ExportScope>(
             items: [
-              M3eButtonGroupItem(
+              FluxSegment(
                 value: ExportScope.firstPostOnly,
-                label: Text(context.l10n.export_firstPostOnly),
-                icon: AppIcon(AppIcons.article),
+                label: context.l10n.export_firstPostOnly,
               ),
-              M3eButtonGroupItem(
+              FluxSegment(
                 value: ExportScope.allPosts,
-                label: Text(context.l10n.common_all),
-                icon: AppIcon(AppIcons.chat),
+                label: context.l10n.common_all,
               ),
             ],
             selected: _scope,
-            onSelected: busy ? (_) {} : (v) => setState(() => _scope = v),
+            onSelected: busy ? null : (v) => setState(() => _scope = v),
           ),
           const SizedBox(height: 16),
           _sectionLabel(theme, context.l10n.export_format),
-          M3eButtonGroup<ExportFormat>(
+          FluxSegmentedControl<ExportFormat>(
             items: [
-              M3eButtonGroupItem(
-                value: ExportFormat.markdown,
-                label: Text('Markdown'),
-                icon: AppIcon(AppIcons.markdownMode),
-              ),
-              M3eButtonGroupItem(
-                value: ExportFormat.html,
-                label: Text('HTML'),
-                icon: AppIcon(AppIcons.sourceCode),
-              ),
+              for (final format in ExportFormat.values)
+                FluxSegment(value: format, label: format.displayName),
             ],
             selected: _format,
-            onSelected: busy ? (_) {} : (v) => setState(() => _format = v),
+            onSelected: busy ? null : (v) => setState(() => _format = v),
           ),
           if (_willBeLimited) ...[
             const SizedBox(height: 8),
@@ -438,7 +426,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
           ],
           const SizedBox(height: 16),
           _sectionLabel(theme, context.l10n.export_deliverTitle),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
               if (PlatformUtils.isDesktop ||
                   PublicFileChannel.hasPublicDownloads)
@@ -493,7 +481,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
     );
   }
 
-  Widget _sectionLabel(ThemeData theme, String text) {
+  Widget _sectionLabel(FluxThemeData theme, String text) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(
@@ -506,7 +494,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
   }
 
   Widget _deliveryTile(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required _ExportAction action,
     required AppIconSpec icon,
     required String title,
@@ -518,7 +506,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
 
     return Opacity(
       opacity: disabled ? 0.4 : 1,
-      child: ListTile(
+      child: FluxListRow(
         enabled: _running == null,
         onTap: () => _run(action),
         leading: AppIcon(icon, color: context.emphasis.accent),
@@ -536,7 +524,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
           ),
         ),
         trailing: isRunning
-            ? LoadingSpinner(size: 18, color: cs.primary)
+            ? FluxSpinner(size: 18, color: cs.primary)
             : AppIcon(AppIcons.chevronRight, color: cs.onSurfaceVariant),
       ),
     );

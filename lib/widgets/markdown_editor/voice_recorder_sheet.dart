@@ -11,42 +11,43 @@ import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../../l10n/s.dart';
 import '../../services/media_transcoder/media_transcoder.dart';
 import '../../utils/dialog_utils.dart';
 import 'debug_voice_sample.dart';
 
 /// 弹出录音面板;完成返回录音文件路径(m4a),取消返回 null。
 ///
-/// isDismissible/enableDrag 均为 false:录音在途误关会丢录音。
-///
-/// 注意这两个参数**不影响** popGestureEnabled(实测:两者为 false 时它
-/// 仍为 true,手势照样能把面板拖走)—— 想挡住预测返回手势得靠 PopScope。
-/// 故内层用 PopScope(canPop: 非录音/试听态) 让「有内容可丢」时否决手势,
-/// 与 reply_sheet 的做法同构。
+/// 禁止遮罩和下拉误关，系统返回和显式关闭共同检查有无未发送录音。
 Future<String?> showVoiceRecorderSheet(BuildContext context) {
   return showAppBottomSheet<String>(
     context: context,
     isDismissible: false,
+    isScrollControlled: true,
     enableDrag: false,
-    showDragHandle: true,
+    useSafeArea: true,
+    backgroundColor: FluxSwatches.transparent,
     builder: (_) => const _VoiceRecorderSheet(),
   );
 }
 
-/// 仅供单测注入可控录音器与临时目录，验证异步启动期间关闭面板时的清理。
+/// 仅供单测注入录音器、播放器和临时目录。
 @visibleForTesting
 Widget buildVoiceRecorderSheetForTest({
   AudioRecorder Function()? recorderFactory,
+  AudioPlayer Function()? playerFactory,
   Future<Directory> Function()? tempDirProvider,
 }) => _VoiceRecorderSheet(
   recorderFactory: recorderFactory,
+  playerFactory: playerFactory,
   tempDirProvider: tempDirProvider,
 );
 
@@ -56,10 +57,12 @@ const _kMaxRecordDuration = Duration(minutes: 10);
 class _VoiceRecorderSheet extends StatefulWidget {
   const _VoiceRecorderSheet({
     this.recorderFactory,
+    this.playerFactory,
     this.tempDirProvider,
   });
 
   final AudioRecorder Function()? recorderFactory;
+  final AudioPlayer Function()? playerFactory;
   final Future<Directory> Function()? tempDirProvider;
 
   @override
@@ -78,7 +81,8 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
   String? _path;
   Duration _elapsed = Duration.zero;
   Timer? _ticker;
-  double _amplitude = 0; // 0..1 归一化(录制中脉冲指示)
+  final _levels = _VoiceLevels();
+  bool _confirming = false;
   StreamSubscription<Amplitude>? _ampSub;
   String? _error;
   String? _activeTranscodeTaskId;
@@ -181,6 +185,7 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
       unawaited(_deleteVoiceTempFile(undeliveredPath));
     }
     _player?.dispose();
+    _levels.dispose();
     super.dispose();
   }
 
@@ -225,10 +230,11 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
 
   Future<void> _start() async {
     if (_isInactive || _phase != _Phase.idle || _starting) return;
+    final l10n = context.l10n;
     final gen = ++_startGeneration;
     _starting = true;
-    final recorder =
-        _recorder ??= widget.recorderFactory?.call() ?? AudioRecorder();
+    final recorder = _recorder ??=
+        widget.recorderFactory?.call() ?? AudioRecorder();
     String? startedPath;
     var recorderStarted = false;
     try {
@@ -238,7 +244,7 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
             await _cleanupAbortedStart(recorder);
             return;
           }
-          setState(() => _error = '未获得麦克风权限,请在系统设置中允许');
+          setState(() => _error = l10n.editor_voicePermission);
           return;
         }
       } on MissingPluginException {
@@ -247,22 +253,23 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
           return;
         }
         // 新加的原生插件,热重启不注册平台实现 —— 只能完整冷启动
-        setState(() => _error = '录音组件未就绪,请完全退出并重新打开应用');
+        setState(() => _error = l10n.editor_voiceUnavailable);
         return;
       } catch (e) {
         if (_isInactive || gen != _startGeneration) {
           await _cleanupAbortedStart(recorder);
           return;
         }
-        setState(() => _error = '录音初始化失败:$e');
+        debugPrint('[VoiceRecorder] 初始化失败 $e');
+        setState(() => _error = l10n.editor_voiceInitFailed);
         return;
       }
       if (_isInactive || gen != _startGeneration) {
         await _cleanupAbortedStart(recorder);
         return;
       }
-      final dir = await (widget.tempDirProvider?.call() ??
-          getTemporaryDirectory());
+      final dir =
+          await (widget.tempDirProvider?.call() ?? getTemporaryDirectory());
       if (_isInactive || gen != _startGeneration) {
         await _cleanupAbortedStart(recorder);
         return;
@@ -292,7 +299,8 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
           stopRecorder: true,
         );
         if (!_isInactive && gen == _startGeneration) {
-          setState(() => _error = '录音启动失败:$e');
+          debugPrint('[VoiceRecorder] 启动失败 $e');
+          setState(() => _error = l10n.editor_voiceStartFailed);
         }
         return;
       }
@@ -307,10 +315,10 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
       _ampSub = recorder
           .onAmplitudeChanged(const Duration(milliseconds: 120))
           .listen((a) {
-        // dBFS(约 -45..0)→ 0..1
-        final norm = ((a.current + 45) / 45).clamp(0.0, 1.0);
-        if (!_isInactive) setState(() => _amplitude = norm);
-      });
+            // dBFS(约 -45..0)→ 0..1
+            final norm = ((a.current + 45) / 45).clamp(0.0, 1.0);
+            if (!_isInactive) _levels.add(norm);
+          });
       _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
         if (_isInactive) return;
         setState(() => _elapsed += const Duration(seconds: 1));
@@ -335,22 +343,34 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
   }
 
   Future<void> _stop() async {
+    if (_isInactive || _ticker == null) return;
+    final l10n = context.l10n;
     _ticker?.cancel();
     _ticker = null;
     final ampSub = _ampSub;
     _ampSub = null;
     await ampSub?.cancel();
-    final path = await _recorder?.stop();
+    String? path;
+    try {
+      path = await _recorder?.stop();
+    } catch (e) {
+      debugPrint('[VoiceRecorder] 结束录音失败 $e');
+    }
     if (_isInactive) {
       if (!_delivered && path != null && path.isNotEmpty) {
         await _deleteVoiceTempFile(path);
       }
       return;
     }
-    if (path == null) {
+    if (path == null || path.isEmpty) {
+      final failedPath = _path;
+      if (failedPath != null) unawaited(_deleteVoiceTempFile(failedPath));
+      _levels.clear();
       setState(() {
         _phase = _Phase.idle;
-        _error = '录音失败,请重试';
+        _elapsed = Duration.zero;
+        _path = null;
+        _error = l10n.editor_voiceFailed;
       });
       return;
     }
@@ -364,13 +384,15 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
   /// 优先经转码腿转成与真实录音同规格的 m4a(顺带真验转码链);
   /// 转码不可用(热重启/无 ffmpeg)降级直接用 wav —— 播放端两种都认。
   Future<void> _debugSynthesize() async {
+    final l10n = context.l10n;
     setState(() => _error = null);
     const duration = Duration(seconds: 8);
     String path;
     try {
       path = await synthesizeTestVoiceWav(duration: duration);
     } catch (e) {
-      if (mounted) setState(() => _error = '合成失败:$e');
+      debugPrint('[VoiceRecorder] 合成失败 $e');
+      if (!_isInactive) setState(() => _error = l10n.editor_voiceDebugFailed);
       return;
     }
     final wavPath = path;
@@ -386,15 +408,17 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
           ? '${wavPath.substring(0, wavPath.length - 4)}_$taskId.m4a'
           : '${wavPath}_$taskId.m4a';
       try {
-        final ok = await transcoder.transcode(TranscodeSpec(
-          taskId: taskId,
-          input: wavPath,
-          output: m4a,
-          audioOnly: true,
-          audioBitrate: 32000,
-          audioSampleRate: 16000,
-          audioChannels: 1,
-        ));
+        final ok = await transcoder.transcode(
+          TranscodeSpec(
+            taskId: taskId,
+            input: wavPath,
+            output: m4a,
+            audioOnly: true,
+            audioBitrate: 32000,
+            audioSampleRate: 16000,
+            audioChannels: 1,
+          ),
+        );
         if (ok) path = m4a;
       } catch (_) {
         // 转码腿不可用(如热重启后通道缺失):wav 直用
@@ -420,30 +444,89 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
 
   Future<void> _togglePreview() async {
     final path = _path;
-    if (path == null) return;
-    final player = _player ??= AudioPlayer();
-    if (player.playing) {
-      await player.pause();
-      return;
+    if (path == null || _isInactive || _phase != _Phase.recorded) return;
+    final l10n = context.l10n;
+    final existing = _player;
+    try {
+      final player = existing ?? widget.playerFactory?.call() ?? AudioPlayer();
+      if (existing == null) {
+        // 首次试听就让按钮订阅播放器的状态，暂停和播完后同步更新。
+        setState(() {
+          _player = player;
+          _error = null;
+        });
+        await player.setFilePath(path);
+      } else if (player.processingState == ProcessingState.completed) {
+        await player.seek(Duration.zero);
+      } else if (player.playing) {
+        await player.pause();
+        return;
+      } else if (player.processingState == ProcessingState.loading) {
+        return;
+      }
+      if (!_isInactive && _player == player && _path == path) {
+        await player.play();
+      }
+    } catch (e) {
+      if (_isInactive || _path != path) return;
+      debugPrint('[VoiceRecorder] 试听失败 $e');
+      final failed = _player;
+      setState(() {
+        _player = null;
+        _error = l10n.editor_voicePlaybackFailed;
+      });
+      await failed?.dispose();
     }
-    if (player.audioSource == null ||
-        player.processingState == ProcessingState.completed) {
-      await player.setFilePath(path);
-    }
-    unawaited(player.play());
   }
 
   Future<void> _retake() async {
-    await _player?.stop();
+    if (_isInactive || _phase != _Phase.recorded) return;
+    final player = _player;
     final old = _path;
-    if (old != null) {
-      unawaited(File(old).delete().catchError((_) => File(old)));
-    }
+    _levels.clear();
     setState(() {
       _phase = _Phase.idle;
+      _error = null;
+      _player = null;
       _path = null;
       _elapsed = Duration.zero;
     });
+    // 先释放试听文件，避免重录后继续播放上一段。
+    try {
+      await player?.dispose();
+    } finally {
+      if (old != null) await _deleteVoiceTempFile(old);
+    }
+  }
+
+  Future<void> _requestClose() async {
+    if (_isInactive || _confirming) return;
+    if (_phase != _Phase.idle) {
+      _confirming = true;
+      try {
+        final discard = await showAppDialog<bool>(
+          context: context,
+          builder: (ctx) => FluxAlertDialog(
+            title: Text(ctx.l10n.editor_voiceDiscard),
+            actions: [
+              FluxButton(
+                variant: FluxButtonVariant.plain,
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(ctx.l10n.common_cancel),
+              ),
+              FluxButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(ctx.l10n.common_discard),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || _isInactive || discard != true) return;
+      } finally {
+        _confirming = false;
+      }
+    }
+    _cancel();
   }
 
   void _cancel() {
@@ -485,125 +568,185 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final recording = _phase == _Phase.recording;
+    final ready = _phase == _Phase.recorded;
     return PopScope(
-      // 录制中/已录待发时否决返回:此时有内容可丢。isDismissible/enableDrag
-      // 为 false 只挡点击遮罩与下拉,**挡不住预测返回手势**(实测两者为
-      // false 时 popGestureEnabled 仍为 true),必须靠 PopScope。
       canPop: _phase == _Phase.idle,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop && !_delivered) {
+        if (!didPop) {
+          _requestClose();
+        } else if (!_delivered) {
           _beginClosing();
         }
       },
-      child: SafeArea(
+      child: FluxSheetScaffold(
+        title: l10n.editor_voice,
+        style: FluxSheetVariant.card,
+        onClose: _requestClose,
+        actions: [
+          if (ready)
+            FluxButton(onPressed: _send, child: Text(l10n.common_send)),
+        ],
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('语音消息', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 4),
               Text(
                 switch (_phase) {
-                  _Phase.idle => '点击开始录制(最长 10 分钟)',
-                  _Phase.recording => '录制中…',
-                  _Phase.recorded => '试听确认后发送',
+                  _Phase.idle => l10n.editor_voiceHint,
+                  _Phase.recording => l10n.editor_voiceRecording,
+                  _Phase.recorded => l10n.editor_voiceReview,
                 },
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: recording ? scheme.error : scheme.onSurfaceVariant,
+                ),
               ),
-              if (_error != null) ...[
+              if (_error case final error?) ...[
                 const SizedBox(height: 8),
-                Text(_error!,
-                    style:
-                        theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+                Text(
+                  error,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.error,
+                  ),
+                ),
               ],
-              const SizedBox(height: 20),
+              const SizedBox(height: 8),
               Text(
                 _fmt(_elapsed),
-                style: theme.textTheme.displaySmall?.copyWith(
+                style: theme.textTheme.displayMedium?.copyWith(
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(height: 20),
-              // 主按钮:录制/停止(录制中带幅度脉冲圈)
-              if (_phase != _Phase.recorded)
-                GestureDetector(
-                  onTap: _phase == _Phase.recording ? _stop : _start,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    width: 76 + (_phase == _Phase.recording ? _amplitude * 14 : 0),
-                    height: 76 + (_phase == _Phase.recording ? _amplitude * 14 : 0),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _phase == _Phase.recording
-                          ? scheme.errorContainer
-                          : scheme.primaryContainer,
-                    ),
-                    child: AppIcon(
-                      _phase == _Phase.recording
-                          ? AppIcons.stop
-                          : AppIcons.microphone,
-                      size: 34,
-                      color: _phase == _Phase.recording
-                          ? scheme.onErrorContainer
-                          : scheme.onPrimaryContainer,
-                    ),
+              RepaintBoundary(
+                child: CustomPaint(
+                  size: const Size(double.infinity, 84),
+                  painter: _VoiceWaveform(_levels, scheme.primary),
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (!ready)
+                FluxIconButton(
+                  label: recording
+                      ? l10n.editor_voiceStop
+                      : l10n.editor_voiceStart,
+                  onPressed: recording ? _stop : _start,
+                  iconSize: 32,
+                  style: FluxButtonStyle.fixed(
+                    fixedSize: const Size.square(68),
+                    shape: theme.shapes.circle() as OutlinedBorder,
+                    backgroundColor: recording
+                        ? scheme.errorContainer
+                        : scheme.primaryContainer,
+                    foregroundColor: recording
+                        ? scheme.onErrorContainer
+                        : scheme.onPrimaryContainer,
+                  ),
+                  icon: AppIcon(
+                    recording ? AppIcons.stop : AppIcons.microphone,
                   ),
                 )
               else
-                // 试听行
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    StreamBuilder<PlayerState>(
-                      stream: _player?.playerStateStream,
-                      builder: (context, snap) {
-                        final playing = (snap.data?.playing ?? false) &&
-                            snap.data?.processingState !=
-                                ProcessingState.completed;
-                        return IconButton.filledTonal(
-                          iconSize: 32,
+                StreamBuilder<PlayerState>(
+                  key: ObjectKey(_player),
+                  stream: _player?.playerStateStream,
+                  initialData: _player?.playerState,
+                  builder: (context, snap) {
+                    final state = snap.data;
+                    final playing =
+                        state?.playing == true &&
+                        state?.processingState != ProcessingState.completed;
+                    return FluxActionButtonGroup(
+                      children: [
+                        FluxButton(
+                          variant: FluxButtonVariant.tonal,
+                          onPressed: _retake,
+                          child: Text(l10n.editor_voiceRetake),
+                        ),
+                        FluxButton(
+                          variant: FluxButtonVariant.tonal,
                           icon: AppIcon(
                             playing ? AppIcons.pause : AppIcons.play,
                           ),
                           onPressed: _togglePreview,
-                        );
-                      },
-                    ),
-                  ],
+                          child: Text(
+                            playing
+                                ? l10n.editor_voicePause
+                                : l10n.editor_voicePlay,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               if (kDebugMode && _phase == _Phase.idle) ...[
                 const SizedBox(height: 10),
-                TextButton.icon(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   icon: AppIcon(AppIcons.lab, size: 16),
-                  label: const Text('生成测试音频(debug)',
-                      style: TextStyle(fontSize: 12)),
                   onPressed: _debugSynthesize,
+                  child: Text(
+                    l10n.editor_voiceDebug,
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ),
               ],
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  TextButton(onPressed: _cancel, child: const Text('取消')),
-                  const Spacer(),
-                  if (_phase == _Phase.recorded) ...[
-                    TextButton(onPressed: _retake, child: const Text('重录')),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      icon: AppIcon(AppIcons.paperPlane, size: 18),
-                      label: const Text('发送'),
-                      onPressed: _send,
-                    ),
-                  ],
-                ],
-              ),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// 只保存最近一屏的幅度，更新时不触发布局或重建录音面板。
+class _VoiceLevels extends ChangeNotifier {
+  final _bars = List<double>.filled(56, 0);
+  int _head = 0;
+  int get length => _bars.length;
+  double operator [](int index) => _bars[(_head + index) % length];
+
+  void add(double value) {
+    _bars[_head] = value;
+    _head = (_head + 1) % length;
+    notifyListeners();
+  }
+
+  void clear() {
+    _bars.fillRange(0, length, 0);
+    _head = 0;
+    notifyListeners();
+  }
+}
+
+class _VoiceWaveform extends CustomPainter {
+  _VoiceWaveform(this.levels, this.color) : super(repaint: levels);
+  final _VoiceLevels levels;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final step = size.width / levels.length;
+    final center = size.height / 2;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = step.clamp(1.0, 6.0) * .58
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < levels.length; i++) {
+      final x = step * (i + .5);
+      final half = 1 + levels[i] * (center - 6);
+      canvas.drawLine(
+        Offset(x, center - half),
+        Offset(x, center + half),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_VoiceWaveform old) =>
+      levels != old.levels || color != old.color;
 }

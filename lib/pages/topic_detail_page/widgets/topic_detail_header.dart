@@ -1,8 +1,9 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -59,7 +60,7 @@ class TopicDetailHeader extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     FrameJankMonitor.noteBuild('topicHeader', chunkType: 'topicHeader');
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showTopicStatistics = !detail.isPrivateMessage || expanded;
 
     // 获取分类信息
@@ -100,7 +101,7 @@ class TopicDetailHeader extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (showTitle)
-            SelectableText.rich(
+            FluxSelectableText.rich(
               TextSpan(
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
@@ -218,8 +219,8 @@ class TopicDetailHeader extends ConsumerWidget {
           // 指定弹窗——之前只在"更多"菜单的文字里标了状态,标题区域完全
           // 看不出来,指定完等于白指定。
           if (detail.isAssigned) ...[
-            InkWell(
-              customBorder: RoundedSuperellipseBorder(
+            FluxPressable(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(16),
               ),
               onTap: () =>
@@ -343,7 +344,7 @@ class TopicDetailHeader extends ConsumerWidget {
     String? label,
     VoidCallback? onTap,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     // 图标、数值与标签同段排版：数值与标签共用基线，图标经
     // inlineIconSpan 按基线定位。拆成 Row 里的多个组件各自居中时，西文
@@ -385,8 +386,8 @@ class TopicDetailHeader extends ConsumerWidget {
       style: theme.textTheme.bodySmall,
     );
     if (onTap == null) return content;
-    return InkWell(
-      customBorder: RoundedSuperellipseBorder(
+    return FluxPressable(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(8),
       ),
       onTap: onTap,

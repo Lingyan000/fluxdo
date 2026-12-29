@@ -1,19 +1,21 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/core_providers.dart';
 import '../../models/user.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../settings/settings_model.dart';
 import '../../widgets/settings/settings_group_page.dart';
+import '../../widgets/settings/settings_presentation.dart';
 import '../../models/forum_preferences.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../services/toast_service.dart';
+import '../../utils/dialog_utils.dart';
 import '../../utils/error_utils.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/layout/pane_filmstrip.dart';
@@ -112,10 +114,12 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
   Future<bool> _canLeave() async {
     if (_saving || _operationBusy) return false;
     if (_draft?.dirty != true) return true;
-    return confirmPreferenceAction(
-      context,
-      context.l10n.forumPrefs_leaveTitle,
+    return showAppConfirmation(
+      context: context,
+      title: context.l10n.forumPrefs_leaveTitle,
       message: context.l10n.forumPrefs_leaveBody,
+      confirmText: context.l10n.common_discard,
+      destructive: true,
     );
   }
 
@@ -256,20 +260,22 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                 ).any((field) => field.label.toLowerCase().contains(query)));
       }).toList();
 
-  Widget _navigation({bool compact = false}) => ListView(
+  Widget _navigation(double topInset, {required bool compact}) => ListView(
     key: const PageStorageKey('forum-preferences-navigation'),
-    padding: const EdgeInsets.symmetric(vertical: 8),
+    padding: EdgeInsets.symmetric(
+      horizontal: SettingsPresentation.pageInsetOf(context),
+    ).copyWith(top: topInset + 8, bottom: 8),
     children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        child: InputFieldShell(
+        padding: const EdgeInsets.only(top: 4, bottom: 12),
+        child: FluxInputShell(
           radius: 24,
-          color: Theme.of(context).colorScheme.surfaceContainerHighest
+          color: FluxTheme.of(context).colorScheme.surfaceContainerHighest
               .withValues(alpha: 0.4),
-          child: TextField(
+          child: FluxTextField(
             controller: _searchController,
             textAlignVertical: TextAlignVertical.center,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               hintText: context.l10n.forumPrefs_search,
               prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
               contentPadding: const EdgeInsets.symmetric(
@@ -278,8 +284,8 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               ),
               suffixIcon: _query.isEmpty
                   ? null
-                  : IconButton(
-                      tooltip: context.l10n.common_clear,
+                  : FluxIconButton(
+                      label: context.l10n.common_clear,
                       icon: AppIcon(AppIcons.close, size: 20),
                       onPressed: () {
                         _searchController.clear();
@@ -291,39 +297,34 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
           ),
         ),
       ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: SegmentedCardGroup(
-          children: [
-            for (final section in _sections)
-              ListTile(
-                key: ValueKey(section),
-                leading: AppIcon(
-                  preferenceSectionIcon(section),
-                  fill: _section == section ? 1 : 0,
-                  color: context.emphasis.accent,
-                ),
-                selected: _section == section,
-                selectedTileColor: context.emphasis.selected.withValues(
-                  alpha: 0.1,
-                ),
-                title: Text(preferenceSectionLabel(section, context.l10n)),
-                subtitle: Text(
-                  preferenceSectionDescription(section, context.l10n),
-                  maxLines: compact ? 1 : 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: compact ? Theme.of(context).textTheme.bodySmall : null,
-                ),
-                trailing: AppIcon(AppIcons.chevronRight, size: 20),
-                onTap: _saving || _operationBusy
-                    ? null
-                    : () => _select(section),
+      FluxListGroup(
+        children: [
+          for (final section in _sections)
+            FluxListRow(
+              key: ValueKey(section),
+              leading: AppIcon(
+                preferenceSectionIcon(section),
+                fill: _section == section ? 1 : 0,
+                color: context.emphasis.accent,
               ),
-          ],
-        ),
+              selected: _section == section,
+              selectedFill: context.emphasis.selected.withValues(alpha: 0.1),
+              title: Text(preferenceSectionLabel(section, context.l10n)),
+              subtitle: Text(
+                preferenceSectionDescription(section, context.l10n),
+                maxLines: compact ? 1 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: compact
+                    ? FluxTheme.of(context).textTheme.bodySmall
+                    : null,
+              ),
+              trailing: AppIcon(AppIcons.chevronRight, size: 20),
+              onTap: _saving || _operationBusy ? null : () => _select(section),
+            ),
+        ],
       ),
       if (_sections.isEmpty)
-        AppEmptyState(
+        FluxEmptyState(
           icon: AppIcon(AppIcons.magnifier),
           title: context.l10n.search_noResults,
         ),
@@ -363,7 +364,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                   SizedBox(
                     key: ValueKey(field.id),
                     width: width,
-                    child: SegmentedCardGroup(
+                    child: FluxListGroup(
                       children: [
                         Padding(
                           padding: const EdgeInsets.all(16),
@@ -380,12 +381,15 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
     ],
   );
 
-  Widget _editor({bool wide = false}) {
+  Widget Function(double) _editor({required bool wide}) {
+    // 切换分区后旧窗格还会参与退场布局，保留它自己的表单和草稿。
+    final formKey = _formKey;
+    final revision = _revision;
     final data = _data!;
     final section = _section!;
     final draft = _draft!;
     Widget control(ForumPreferenceField field) => PreferenceControl(
-      key: ValueKey('$_revision/${field.id}'),
+      key: ValueKey('$revision/${field.id}'),
       field: field,
       value: draft.values[field.id],
       data: data,
@@ -404,7 +408,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
       }
       fieldGroups.putIfAbsent(field.group, () => []).add(field);
     }
-    return Column(
+    Widget content(double topInset) => Column(
       children: [
         if (wide)
           Center(
@@ -425,7 +429,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                         Expanded(
                           child: Text(
                             preferenceSectionLabel(section, context.l10n),
-                            style: Theme.of(context).textTheme.titleLarge,
+                            style: FluxTheme.of(context).textTheme.titleLarge,
                           ),
                         ),
                         if (draft.fields.isNotEmpty) _saveButton(),
@@ -437,7 +441,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                         child: Text(
                           _saveError!,
                           style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+                            color: FluxTheme.of(context).colorScheme.error,
                           ),
                         ),
                       ),
@@ -450,11 +454,12 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
           child: AbsorbPointer(
             absorbing: _saving || _operationBusy,
             child: Form(
-              key: _formKey,
+              key: formKey,
               child: SettingsGroupPage(
                 key: ValueKey(section),
                 title: preferenceSectionLabel(section, context.l10n),
                 embedded: true,
+                topInset: topInset,
                 maxContentWidth: 720,
                 highlightId: _query.trim().isEmpty
                     ? null
@@ -487,7 +492,10 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                       _imageGroup(group.value, control)
                     else
                       SettingsGroup(
-                        title: group.key,
+                        // 部分分组的首个开关已标明整组功能，展开子项时不重复标题。
+                        title: group.value.first.label == group.key
+                            ? ''
+                            : group.key,
                         icon: preferenceSectionIcon(section),
                         items: [
                           for (final field in group.value)
@@ -560,7 +568,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                           child: Text(
                             _saveError!,
                             style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
+                              color: FluxTheme.of(context).colorScheme.error,
                             ),
                           ),
                         ),
@@ -573,16 +581,17 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
           ),
       ],
     );
+    return (topInset) => SafeArea(top: wide, child: content(topInset));
   }
 
-  Widget _saveButton() => FilledButton.icon(
+  Widget _saveButton() => FluxButton(
     onPressed: _draft?.dirty == true && !_saving && !_operationBusy
         ? _save
         : null,
     icon: _saving
-        ? const LoadingSpinner(size: 18)
+        ? const FluxSpinner(size: 18)
         : AppIcon(AppIcons.check, size: 18),
-    label: Text(
+    child: Text(
       _saving ? context.l10n.common_loading : context.l10n.common_save,
     ),
   );
@@ -599,7 +608,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
           final wide = constraints.maxWidth >= 860;
           Widget body;
           if (_loading) {
-            body = const Center(child: LoadingSpinner());
+            body = const Center(child: FluxSpinner());
           } else if (_data == null) {
             body = ErrorView(
               error: _loadError!,
@@ -609,7 +618,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               },
             );
           } else if (!_data!.canEdit) {
-            body = AppEmptyState(
+            body = FluxEmptyState(
               icon: AppIcon(AppIcons.topicClosed),
               title: context.l10n.forumPrefs_readOnly,
             );
@@ -620,16 +629,22 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               animate:
                   !(MediaQuery.disableAnimationsOf(context) ||
                       MediaQuery.reduceMotionOf(context)),
-              dividerColor: wide ? Theme.of(context).dividerColor : null,
-              master: Scaffold(
-                appBar: AppBar(
-                  leading: BackButton(onPressed: () => _back(exit: true)),
+              dividerColor: wide
+                  ? FluxTheme.of(context).colorScheme.outlineVariant
+                  : null,
+              master: FluxScaffold(
+                appBar: FluxPageBar(
+                  backgroundMode: wide ? FluxBarBackground.solid : null,
+                  leading: AppBackButton(onPressed: () => _back(exit: true)),
                   title: Text(context.l10n.userProfile_forumPreferences),
                 ),
-                body: SafeArea(top: false, child: _navigation(compact: wide)),
+                scrollBody: (topInset) => SafeArea(
+                  top: false,
+                  child: _navigation(topInset, compact: wide),
+                ),
               ),
               emptyPane: PageBackdrop(
-                child: AppEmptyState(
+                child: FluxEmptyState(
                   icon: AppEmptyIcon(AppIcons.settings, detail: true),
                   title: context.l10n.settings_selectHint,
                 ),
@@ -645,7 +660,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                                 MediaQuery.reduceMotionOf(context))
                         ? const Duration(milliseconds: 220)
                         : Duration.zero,
-                    curve: M3eMotion.defaultEffects.curveFor(
+                    curve: FluxMotion.defaultEffects.curveFor(
                       const Duration(milliseconds: 220),
                     ),
                     builder: (_, value, child) => Opacity(
@@ -653,28 +668,25 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                       opacity: value,
                       child: child,
                     ),
-                    child: Scaffold(
+                    child: FluxScaffold(
                       key: ValueKey(('forum-preferences-editor', _section!)),
                       appBar: wide
                           ? null
-                          : AppBar(
-                              leading: BackButton(onPressed: _back),
+                          : FluxPageBar(
+                              leading: AppBackButton(onPressed: _back),
                               title: Text(
                                 preferenceSectionLabel(_section!, context.l10n),
                               ),
                             ),
-                      body: SafeArea(
-                        top: wide,
-                        child: _editor(wide: wide),
-                      ),
+                      scrollBody: _editor(wide: wide),
                     ),
                   ),
               ],
             );
           }
-          return Scaffold(
-            appBar: AppBar(
-              leading: BackButton(onPressed: () => _back(exit: wide)),
+          return FluxScaffold(
+            appBar: FluxPageBar(
+              leading: AppBackButton(onPressed: () => _back(exit: wide)),
               title: Text(
                 wide || _section == null
                     ? context.l10n.userProfile_forumPreferences

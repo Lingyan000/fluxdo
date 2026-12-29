@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../l10n/s.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_store.dart';
@@ -79,7 +80,7 @@ Widget _withBadge(
     child: icon,
     builder: (_, counts, child) {
       final count = counts[pluginNavigationId(plugin.id, page)] ?? 0;
-      return Badge.count(count: count, isLabelVisible: count > 0, child: child);
+      return FluxBadge.count(count: count, isLabelVisible: count > 0, child: child);
     },
   );
 }

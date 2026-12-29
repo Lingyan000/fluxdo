@@ -244,7 +244,7 @@
   "ai_translationTargetLanguageFollowApp": "跟随应用语言",
   "ai_translationModel": "AI 翻译模型",
   "ai_translationModelNotSelected": "未选择（将使用默认文本模型）",
-  "ai_translationEnabled": "翻译",
+  "ai_translationEnabled": "在帖子菜单中显示翻译",
   "ai_translationEnabledDesc": "在帖子菜单中显示「翻译」入口，支持 Google、哔哩哔哩和 AI 翻译",
   "ai_translationTruncated": "内容过长，仅翻译开头部分",
   "ai_translationStopped": "已停止翻译",

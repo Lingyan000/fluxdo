@@ -1,12 +1,13 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/following_feed.dart';
 import '../navigation/nav_action_bus.dart';
+import '../navigation/navigation_activity_scope.dart';
 import '../providers/category_provider.dart';
 import '../providers/core_providers.dart';
 import '../providers/following_feed_migration_provider.dart';
@@ -48,7 +49,7 @@ class FollowingFeedPage extends ConsumerStatefulWidget {
 
 class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
   final _scroll = ScrollController();
-  final _refreshIndicatorKey = GlobalKey<M3eRefreshIndicatorState>();
+  final _refreshIndicatorKey = GlobalKey<FluxRefreshIndicatorState>();
   final _loadMoreCoordinator = LoadMoreCoordinator(
     triggerDistance: 400,
     releaseDistance: 400,
@@ -171,6 +172,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
   }
 
   Widget _buildScrollableState({
+    required double topInset,
     required double bottomInset,
     required Widget child,
   }) => CustomScrollView(
@@ -179,7 +181,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
       SliverFillRemaining(
         hasScrollBody: false,
         child: Padding(
-          padding: EdgeInsets.only(bottom: bottomInset),
+          padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
           child: child,
         ),
       ),
@@ -198,11 +200,14 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     if (username == null) {
-      return Scaffold(
-        appBar: AppBar(title: Text(context.l10n.followingFeed_title)),
+      return FluxScaffold(
+        appBar: FluxPageBar(
+          title: Text(context.l10n.followingFeed_title),
+          centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
+        ),
         body: Padding(
           padding: EdgeInsets.only(bottom: bottomInset),
-          child: AppEmptyState(
+          child: FluxEmptyState(
             icon: AppIcon(AppIcons.feed),
             title: context.l10n.followingFeed_login,
           ),
@@ -278,11 +283,15 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
     }
     _wide = MasterDetailLayout.canShowBothPanesFor(context);
 
-    final Widget body;
+    final Widget Function(double topInset) buildBody;
     if (!state.initialized && state.loading) {
-      body = const UserActionListSkeleton(type: UserActivitySkeletonType.post);
+      buildBody = (topInset) => Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: const UserActionListSkeleton(type: UserActivitySkeletonType.post),
+      );
     } else if (state.error != null) {
-      body = _buildScrollableState(
+      buildBody = (topInset) => _buildScrollableState(
+        topInset: topInset,
         bottomInset: bottomInset,
         child: ErrorView(
           error: state.error!,
@@ -292,21 +301,25 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
       );
     } else if (visiblePosts.isEmpty &&
         (state.posts.isEmpty || !state.hasMore)) {
-      body = _buildScrollableState(
+      buildBody = (topInset) => _buildScrollableState(
+        topInset: topInset,
         bottomInset: bottomInset,
-        child: AppEmptyState(
+        child: FluxEmptyState(
           icon: AppEmptyIcon(AppIcons.people),
           title: context.l10n.followingFeed_empty,
           message: context.l10n.followingFeed_emptyHint,
         ),
       );
     } else {
-      body = ActivityCardList(
+      buildBody = (topInset) => ActivityCardList(
         builder: (context, padding) => ListView.builder(
           key: PageStorageKey('following_feed_$username'),
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: padding.copyWith(bottom: padding.bottom + bottomInset),
+          padding: padding.copyWith(
+            top: padding.top + topInset,
+            bottom: padding.bottom + bottomInset,
+          ),
           itemCount: visiblePosts.length + 1,
           itemBuilder: (context, index) {
             if (index == visiblePosts.length) {
@@ -347,12 +360,13 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
       );
     }
 
-    final page = Scaffold(
-      appBar: AppBar(
+    final page = FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.followingFeed_title),
+        centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
         actions: [
-          IconButton(
-            tooltip: context.l10n.followingFeed_following,
+          FluxIconButton(
+            label: context.l10n.followingFeed_following,
             icon: AppIcon(AppIcons.people),
             onPressed: () => Navigator.of(context).push(
               InteractionPageRoute(
@@ -363,11 +377,12 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
           ),
         ],
       ),
-      body: DesktopRefreshIndicator(
+      scrollBody: (topInset) => DesktopRefreshIndicator(
+        edgeOffset: topInset,
         refreshIndicatorKey: _refreshIndicatorKey,
         shouldRefresh: () => widget.isActive,
         onRefresh: () => _refresh(notifier),
-        child: body,
+        child: buildBody(topInset),
       ),
     );
     return MasterDetailPaneHost(

@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import '../../../l10n/s.dart';
 import '../../../providers/message_bus_providers.dart';
 import '../../../widgets/common/smart_avatar.dart';
@@ -74,7 +75,7 @@ class TypingAvatars extends StatelessWidget {
   Widget build(BuildContext context) {
     if (users.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final visibleUsers = users.take(maxVisible).toList();
     final extraCount = users.length - maxVisible;
 

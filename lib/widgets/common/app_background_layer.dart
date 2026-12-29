@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../theme/app_background.dart';
 import '../../theme/neutral_ramps.dart';
@@ -184,7 +185,7 @@ class _AppBackgroundLayerState extends State<AppBackgroundLayer> {
       return true;
     }());
 
-    final brightness = Theme.of(context).brightness;
+    final brightness = FluxTheme.of(context).brightness;
     final scrim = widget.background.scrimFor(brightness);
     final surfaceColor = brightness == Brightness.light
         ? NeutralRamp.light.surface

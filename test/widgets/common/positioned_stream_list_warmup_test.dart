@@ -1,7 +1,9 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show RenderViewport, ScrollCacheExtent;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 void main() {
@@ -13,8 +15,8 @@ void main() {
     list.itemPositions.addListener(() {});
     final built = <int>{};
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             height: 400,
             child: PositionedStreamList(
@@ -63,8 +65,8 @@ void main() {
     list.itemPositions.addListener(() {});
     final built = <int>{};
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: SizedBox(
             height: 400,
             child: PositionedStreamList(

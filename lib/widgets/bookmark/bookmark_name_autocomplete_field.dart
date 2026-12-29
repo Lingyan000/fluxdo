@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -142,7 +143,7 @@ class _BookmarkNameAutocompleteFieldState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     return RawAutocomplete<String>(
       // 这里的 ValueKey 是必需的：RawAutocomplete 内部缓存了 optionsBuilder
@@ -181,15 +182,15 @@ class _BookmarkNameAutocompleteFieldState
             );
             return KeyEventResult.handled;
           },
-          child: TextFormField(
+          child: FluxTextFormField(
             controller: controller,
             focusNode: focusNode,
             autofocus: false,
             maxLength: widget.maxLength,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: widget.labelText,
               hintText: widget.hintText,
-              border: OutlineInputBorder(
+              border: FluxOutlineBorder(
                 borderRadius: context.shapes.borderRadius(12),
               ),
               counterText: '',
@@ -206,7 +207,7 @@ class _BookmarkNameAutocompleteFieldState
 
         return Align(
           alignment: Alignment.topLeft,
-          child: Material(
+          child: FluxSurface(
             elevation: 6,
             color: theme.colorScheme.surface,
             shape: RoundedSuperellipseBorder(
@@ -218,10 +219,10 @@ class _BookmarkNameAutocompleteFieldState
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 shrinkWrap: true,
                 itemCount: optionList.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
+                separatorBuilder: (_, _) => const FluxDivider(height: 1),
                 itemBuilder: (context, index) {
                   final option = optionList[index];
-                  return ListTile(
+                  return FluxListRow(
                     dense: true,
                     title: Text(option),
                     onTap: () => onSelected(option),

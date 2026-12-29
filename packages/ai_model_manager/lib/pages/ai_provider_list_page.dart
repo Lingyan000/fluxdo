@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -28,12 +29,12 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
     final pinned = providers.where((provider) => provider.pinned).toList();
     final others = providers.where((provider) => !provider.pinned).toList();
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         leading: _manageMode
-            ? IconButton(
+            ? FluxIconButton(
                 icon: AppIcon(AppIcons.close),
-                tooltip: AiL10n.current.cancel,
+                label: AiL10n.current.cancel,
                 onPressed: _exitManageMode,
               )
             : null,
@@ -98,9 +99,9 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
   ) {
     if (_manageMode) {
       return [
-        IconButton(
+        FluxIconButton(
           icon: AppIcon(AppIcons.trash),
-          tooltip: AiL10n.current.deleteSelectedProviders,
+          label: AiL10n.current.deleteSelectedProviders,
           onPressed:
               _selectedIds.isEmpty ? null : () => _confirmBatchDelete(context),
         ),
@@ -109,29 +110,29 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
 
     return [
       if (providers.isNotEmpty)
-        IconButton(
+        FluxIconButton(
           key: const ValueKey('provider_manage_button'),
           icon: AppIcon(AppIcons.checklist),
-          tooltip: AiL10n.current.manage,
+          label: AiL10n.current.manage,
           onPressed: _enterManageMode,
         ),
-      IconButton(
+      FluxIconButton(
         icon: AppIcon(AppIcons.add),
-        tooltip: AiL10n.current.addProvider,
+        label: AiL10n.current.addProvider,
         onPressed: () => _navigateToEdit(context),
       ),
     ];
   }
 
   Widget _buildEmpty(BuildContext context) {
-    return AppEmptyState(
+    return FluxEmptyState(
       icon: AppIcon(AppIcons.nodes),
       title: AiL10n.current.noProviderConfigured,
       message: AiL10n.current.addProviderHint,
-      action: FilledButton.icon(
+      action: FluxButton(
         onPressed: () => _navigateToEdit(context),
         icon: AppIcon(AppIcons.add),
-        label: Text(AiL10n.current.addProvider),
+        child: Text(AiL10n.current.addProvider),
       ),
     );
   }
@@ -189,18 +190,19 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
   Future<void> _confirmDelete(BuildContext context, AiProvider provider) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(AiL10n.current.confirmDelete),
         content: Text(AiL10n.current.confirmDeleteProvider(provider.name)),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(AiL10n.current.cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(AiL10n.current.delete),
           ),
@@ -217,20 +219,21 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
   Future<void> _confirmBatchDelete(BuildContext context) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: Text(AiL10n.current.confirmDelete),
         content: Text(
           AiL10n.current.confirmDeleteSelectedProviders(_selectedIds.length),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(AiL10n.current.cancel),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: Text(AiL10n.current.deleteSelectedProviders),
           ),
@@ -268,10 +271,9 @@ class _ProviderReorderSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ReorderableListView.builder(
+    return ReorderableList(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      buildDefaultDragHandles: false,
       itemCount: providers.length,
       onReorderItem: (oldIndex, newIndex) async {
         await onReorder(pinned, oldIndex, newIndex);
@@ -290,15 +292,15 @@ class _ProviderReorderSection extends StatelessWidget {
               trailingActions: [
                 SwipeAction(
                   icon: AppIcons.compose,
-                  color: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                  color: FluxTheme.of(context).colorScheme.primary,
+                  foregroundColor: FluxTheme.of(context).colorScheme.onPrimary,
                   label: AiL10n.current.edit,
                   onPressed: () => onEdit(provider),
                 ),
                 SwipeAction(
                   icon: AppIcons.trash,
-                  color: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
+                  color: FluxTheme.of(context).colorScheme.error,
+                  foregroundColor: FluxTheme.of(context).colorScheme.onError,
                   label: AiL10n.current.delete,
                   onPressed: () => onDelete(provider),
                 ),
@@ -372,7 +374,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       child: Text(
@@ -404,19 +406,19 @@ class _ProviderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final enabledCount = provider.models.where((model) => model.enabled).length;
     final totalCount = provider.models.length;
 
-    return Material(
+    return FluxSurface(
       color: selected
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
           : theme.colorScheme.surface,
       shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(16)),
-      child: InkWell(
+      child: FluxPressable(
         onTap: onTap,
-        customBorder: RoundedSuperellipseBorder(
+        shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(16)),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -480,14 +482,14 @@ class _ProviderCard extends StatelessWidget {
                 ),
               ),
               if (showSelection)
-                Checkbox(
+                FluxCheckbox(
                   value: selected,
                   onChanged: (_) => onTap(),
                 )
               else ...[
-                IconButton(
+                FluxIconButton(
                   key: ValueKey('pin_${provider.id}'),
-                  tooltip: provider.pinned
+                  label: provider.pinned
                       ? AiL10n.current.unpinProvider
                       : AiL10n.current.pinProvider,
                   onPressed: onTogglePin,

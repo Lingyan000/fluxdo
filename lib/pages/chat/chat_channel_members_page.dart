@@ -1,12 +1,14 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../providers/discourse_providers.dart';
 import '../../services/toast_service.dart';
@@ -113,21 +115,23 @@ class _ChatChannelMembersPageState
   Future<void> _removeMember(ChatChannelMember member) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => FluxAlertDialog(
         title: Text(
           dialogContext.l10n.chat_removeMemberConfirm(member.user.username),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(dialogContext.l10n.common_cancel),
           ),
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               dialogContext.l10n.chat_removeMember,
               style: TextStyle(
-                color: Theme.of(dialogContext).colorScheme.error,
+                color: FluxTheme.of(dialogContext).colorScheme.error,
               ),
             ),
           ),
@@ -147,106 +151,72 @@ class _ChatChannelMembersPageState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final currentUserId = ref.watch(currentUserProvider).value?.id;
     // 我置顶,其余按服务端顺序
     final self = _members.where((m) => m.user.id == currentUserId).toList();
     final others = _members.where((m) => m.user.id != currentUserId).toList();
 
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.chat_members)),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                hintText: context.l10n.chat_searchUserHint,
-                hintStyle: TextStyle(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.5,
-                  ),
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        title: Text(context.l10n.chat_members),
+        bottom: InlineSearchBar.bottom(
+          context,
+          controller: _searchController,
+          hintText: context.l10n.chat_searchUserHint,
+          onChanged: _onSearchChanged,
+        ),
+      ),
+      scrollBody: (topInset) => _loading
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: const Center(child: FluxSpinner()),
+            )
+          : NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.metrics.pixels > n.metrics.maxScrollExtent - 300) {
+                  _loadMore();
+                }
+                return false;
+              },
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  4 + topInset,
+                  12,
+                  16 + MediaQuery.paddingOf(context).bottom,
                 ),
-                prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
-                isDense: true,
-                filled: true,
-                fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.4,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: context.shapes.borderRadius(20),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: LoadingSpinner())
-                : NotificationListener<ScrollNotification>(
-                    onNotification: (n) {
-                      if (n.metrics.pixels > n.metrics.maxScrollExtent - 300) {
-                        _loadMore();
-                      }
-                      return false;
-                    },
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        4,
-                        12,
-                        16 + MediaQuery.paddingOf(context).bottom,
-                      ),
+                children: [
+                  if (self.isNotEmpty) ...[
+                    _sectionLabel(theme, context.l10n.chat_memberSelf),
+                    FluxListGroup(
                       children: [
-                        if (self.isNotEmpty) ...[
-                          _sectionLabel(theme, context.l10n.chat_memberSelf),
-                          SegmentedCardGroup(
-                            children: [
-                              for (final m in self)
-                                _memberTile(m, isSelf: true),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        if (others.isNotEmpty) ...[
-                          if (self.isNotEmpty)
-                            _sectionLabel(theme, context.l10n.chat_members),
-                          SegmentedCardGroup(
-                            children: [
-                              for (final m in others)
-                                _memberTile(m, isSelf: false),
-                            ],
-                          ),
-                        ],
-                        if (_loadingMore)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: LoadingSpinner()),
-                          ),
+                        for (final m in self) _memberTile(m, isSelf: true),
                       ],
                     ),
-                  ),
-          ),
-        ],
-      ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (others.isNotEmpty) ...[
+                    if (self.isNotEmpty)
+                      _sectionLabel(theme, context.l10n.chat_members),
+                    FluxListGroup(
+                      children: [
+                        for (final m in others) _memberTile(m, isSelf: false),
+                      ],
+                    ),
+                  ],
+                  if (_loadingMore)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: FluxSpinner()),
+                    ),
+                ],
+              ),
+            ),
     );
   }
 
-  Widget _sectionLabel(ThemeData theme, String label) {
+  Widget _sectionLabel(FluxThemeData theme, String label) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
       child: Text(
@@ -260,8 +230,8 @@ class _ChatChannelMembersPageState
   }
 
   Widget _memberTile(ChatChannelMember member, {required bool isSelf}) {
-    final theme = Theme.of(context);
-    return ListTile(
+    final theme = FluxTheme.of(context);
+    return FluxListRow(
       leading: SmartAvatar(
         imageUrl: member.user.getAvatarUrl(size: 96),
         radius: 18,
@@ -272,14 +242,14 @@ class _ChatChannelMembersPageState
           ? Text(member.user.name!)
           : null,
       trailing: !isSelf && widget.canRemoveMembers
-          ? IconButton(
+          ? FluxIconButton(
               icon: AppIcon(
                 AppIcons.removeUser,
                 size: 20,
                 color: theme.colorScheme.error,
               ),
               onPressed: () => _removeMember(member),
-              tooltip: context.l10n.chat_removeMember,
+              label: context.l10n.chat_removeMember,
             )
           : null,
       onTap: isSelf

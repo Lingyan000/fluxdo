@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
@@ -22,7 +24,6 @@ import 'package:fluxdo/widgets/content/animated_svg_view.dart';
 import 'package:fluxdo/widgets/content/svg_view.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../support/svg_test_server.dart';
 
@@ -73,7 +74,7 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  const avatar = MaterialApp(
+  const avatar = AppWindow(
     home: Center(child: SmartAvatar(imageUrl: _url, radius: 20)),
   );
   final vector = find.byWidgetPredicate((w) => w is ScalableImageWidget);
@@ -154,7 +155,7 @@ void main() {
       'cache-control': ['no-store'],
     };
     await tester.pumpWidget(
-      const MaterialApp(
+      const AppWindow(
         home: Center(child: FlairBadge(flairUrl: _url, size: 24)),
       ),
     );
@@ -238,7 +239,7 @@ void main() {
   });
 
   testWidgets('大型内联 SVG 按根标签预留高度，换图后不提交旧结果', (tester) async {
-    Widget screen(String source) => MaterialApp(
+    Widget screen(String source) => AppWindow(
       home: Center(
         child: SizedBox(width: 240, child: InlineSvgView(svgSource: source)),
       ),

@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
@@ -85,7 +87,7 @@ void main() {
       hasAcceptedAnswer: hit.hasAcceptedAnswer,
       tags: hit.tags,
     );
-    final theme = ThemeData();
+    final theme = FluxThemeData.standard();
     final category = Category(
       id: 2,
       name: '开发',
@@ -165,7 +167,7 @@ void main() {
     expect(updated.excerpt, isNotNull);
   });
 
-  testWidgets('真实搜索卡片交接画面，退场完成后恢复来源', (tester) async {
+  testWidgets('搜索快照贴回原位后交接，路由移除前真实卡片已可见', (tester) async {
     await _pumpSourcePreview(tester);
     final card = find.byType(PaintedTopicCard);
     final cardBounds = tester.getRect(card);
@@ -173,7 +175,7 @@ void main() {
       cardBounds.left,
       cardBounds.top,
       cardBounds.right,
-      cardBounds.bottom - 8,
+      cardBounds.bottom - 6,
     );
     await tester.longPress(card);
     await tester.pump();
@@ -182,11 +184,23 @@ void main() {
     );
     expect(shell.source, isNotNull);
     expect(shell.source!.rect, expectedAnchor);
+    expect(shell.anchorRadius, 18);
     expect(_sourceOpacity(tester), 0);
     await tester.pumpAndSettle();
     navigatorKey.currentState!.pop();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(_sourceOpacity(tester), 0);
+    final surface = find.byKey(const ValueKey('morphing-shell'));
+    var overlap = 0;
+    for (var i = 0; i < 13; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (_sourceOpacity(tester) == 1) {
+        overlap++;
+        expect(tester.getRect(surface), expectedAnchor);
+      }
+    }
+    expect(overlap, greaterThan(1));
     await tester.pumpAndSettle();
     expect(_sourceOpacity(tester), 1);
     expect(tester.getRect(card), cardBounds);
@@ -239,15 +253,14 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             navigatorKey: navigatorKey,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: Center(
                 child: Builder(
-                  builder: (context) => FilledButton(
+                  builder: (context) => FluxButton(
                     onPressed: () => SearchPreviewDialog.show(
                       context,
                       post: _post(),
@@ -322,7 +335,7 @@ Future<void> _pumpSourcePreview(
   final prefs = await SharedPreferences.getInstance();
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
+      child: AppWindow(
         navigatorKey: navigatorKey,
         home: const SizedBox.shrink(),
       ),
@@ -334,7 +347,7 @@ Future<void> _pumpSourcePreview(
       identity: 'preview-test-clock',
       post: _post(),
       width: 400,
-      theme: ThemeData(),
+      theme: FluxThemeData.standard(),
       category: null,
       emojiUrlOf: topicCardEmojiUrlResolver,
     );
@@ -348,12 +361,11 @@ Future<void> _pumpSourcePreview(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: Scaffold(
+          home: FluxScaffold(
             body: Builder(
               builder: (context) {
                 final card = SearchPostCard(

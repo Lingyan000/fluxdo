@@ -1,11 +1,12 @@
-import 'package:dynamic_color/dynamic_color.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
+import '../../theme/system_accent.dart';
 import 'mini_app.dart';
 import 'mini_app_artwork_palette.dart';
 import 'mini_app_artwork_watermark.dart';
 
-/// 在公共 SegmentedCardItem 的 Material 上绘制底色，保留水波纹和超椭圆裁切。
+/// 在公共 FluxListItem 的 Material 上绘制底色，保留水波纹和超椭圆裁切。
 class MiniAppCardSurface extends StatefulWidget {
   const MiniAppCardSurface({
     super.key,
@@ -39,7 +40,7 @@ class _MiniAppCardSurfaceState extends State<MiniAppCardSurface> {
   }
 
   void _resolvePalette() {
-    final key = (widget.app.iconUrl, Theme.of(context).brightness);
+    final key = (widget.app.iconUrl, FluxTheme.of(context).brightness);
     if (key == _key) return;
     _key = key;
     _palette = MiniAppArtworkPalette.resolve(key.$1, key.$2);
@@ -47,7 +48,7 @@ class _MiniAppCardSurfaceState extends State<MiniAppCardSurface> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final dark = colors.brightness == Brightness.dark;
     final fallback = [
       colors.primary,
@@ -77,7 +78,7 @@ class _MiniAppCardSurfaceState extends State<MiniAppCardSurface> {
                     ? Duration.zero
                     : const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
-                builder: (context, color, _) => Ink(
+                builder: (context, color, _) => DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,

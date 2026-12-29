@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
 import 'package:rfw/formats.dart';
@@ -49,10 +51,10 @@ void main() {
       );
     addTearDown(runtime.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Directionality(
           textDirection: direction,
-          child: Scaffold(
+          child: FluxScaffold(
             body: Align(
               alignment: Alignment.topLeft,
               child: RemoteWidget(
@@ -72,7 +74,7 @@ void main() {
   }
 
   Rect tile(WidgetTester tester, String label) => tester.getRect(
-    find.ancestor(of: find.text(label), matching: find.byType(Material)).first,
+    find.ancestor(of: find.text(label), matching: find.byType(FluxSurface)).first,
   );
 
   for (final mode in MetaverseTileGridLayout.values) {

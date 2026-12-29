@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 
 import '../../l10n/s.dart';
 import '../../theme/accent_colors.dart';
@@ -58,45 +59,43 @@ class _MiniAppWindowStartupState extends State<MiniAppWindowStartup> {
     if (_application != null) return _application!;
     return TranslationProvider(
       child: Builder(
-        builder: (context) => MaterialApp(
+        builder: (context) => AppWindow(
           builder: (context, child) => AppThemeBridge(child: child!),
           // 启动页使用自己的 Navigator，不能把加载路由迁入完整 MainApp。
           locale: TranslationProvider.of(context).flutterLocale,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          theme: ThemeData(colorSchemeSeed: AccentColors.defaultSeed),
-          darkTheme: ThemeData(
-            brightness: Brightness.dark,
-            colorSchemeSeed: AccentColors.defaultSeed,
+          theme: FluxThemeData.standard(colorScheme: buildSeedPalette(seedColor: AccentColors.defaultSeed)),
+          darkTheme: FluxThemeData.standard(
+            colorScheme: buildSeedPalette(seedColor: AccentColors.defaultSeed, brightness: Brightness.dark),
           ),
           home: PopScope(
             canPop: false,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) widget.onClose();
             },
-            child: Scaffold(
-              appBar: AppBar(
-                leading: CloseButton(onPressed: widget.onClose),
+            child: FluxScaffold(
+              appBar: FluxPageBar(
+                leading: AppCloseButton(onPressed: widget.onClose),
                 title: const Text('FluxDO'),
               ),
               body: _error != null
-                  ? AppEmptyState(
+                  ? FluxEmptyState(
                       icon: AppIcon(AppIcons.error),
                       title: context.l10n.miniApp_launchFailed,
                       message: _error is TimeoutException
                           ? context.l10n.error_requestTimeoutRetry
                           : context.l10n.miniApp_metadataFailed,
-                      action: FilledButton.icon(
+                      action: FluxButton(
                         onPressed: _load,
                         icon: AppIcon(AppIcons.reload),
-                        label: Text(context.l10n.miniApp_retry),
+                        child: Text(context.l10n.miniApp_retry),
                       ),
                     )
                   : Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const LoadingSpinner(),
+                          const FluxSpinner(),
                           const SizedBox(height: 20),
                           Text(context.l10n.miniApp_launchPreparing),
                         ],

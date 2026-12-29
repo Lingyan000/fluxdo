@@ -1,8 +1,9 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show HtmlChunker, RenderStateSlot;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../l10n/s.dart';
@@ -68,7 +69,7 @@ class _PostSolutionBannerState extends State<PostSolutionBanner> {
     final answers = widget.acceptedAnswers;
     if (answers.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
     return Padding(
@@ -125,7 +126,7 @@ class _BannerHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -134,12 +135,12 @@ class _BannerHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          AppIcon(AppIcons.solved, color: Colors.white, size: 18),
+          AppIcon(AppIcons.solved, color: FluxSwatches.white, size: 18),
           const SizedBox(width: 8),
           Text(
             context.l10n.post_topicSolved,
             style: theme.textTheme.titleSmall?.copyWith(
-              color: Colors.white,
+              color: FluxSwatches.white,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.3,
             ),
@@ -149,7 +150,7 @@ class _BannerHeader extends StatelessWidget {
             Text(
               context.l10n.post_solutionsCount(count),
               style: theme.textTheme.bodySmall?.copyWith(
-                color: Colors.white.withValues(alpha: 0.85),
+                color: FluxSwatches.white.withValues(alpha: 0.85),
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -178,7 +179,7 @@ class _AnswerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final displayName = (answer.name?.isNotEmpty ?? false)
         ? answer.name!
         : answer.username;
@@ -194,7 +195,7 @@ class _AnswerRow extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(
           top: BorderSide(
-            color: theme.dividerColor.withValues(alpha: 0.3),
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
             width: 0.5,
           ),
         ),
@@ -202,7 +203,7 @@ class _AnswerRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
+          FluxPressable(
             onTap: hasContent
                 ? onToggle
                 : () => onJumpToPost?.call(answer.postNumber),
@@ -301,7 +302,7 @@ class _ExpandedContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final textStyle = theme.textTheme.bodyMedium?.copyWith(
       fontSize: 14,
       height: 1.5,
@@ -339,9 +340,9 @@ class _ExpandedContent extends StatelessWidget {
                 ),
           ),
           const SizedBox(height: 6),
-          InkWell(
+          FluxPressable(
             onTap: () => onJumpToPost?.call(postNumber),
-            customBorder: RoundedSuperellipseBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(4),
             ),
             child: Padding(
@@ -426,7 +427,7 @@ class _ClampedPreviewState extends State<_ClampedPreview> {
         shaderCallback: (rect) => const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Colors.black, Colors.transparent],
+          colors: [FluxSwatches.black, FluxSwatches.transparent],
           stops: [0.75, 1.0],
         ).createShader(rect),
         blendMode: BlendMode.dstIn,

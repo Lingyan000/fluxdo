@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -10,10 +11,13 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/appearance_page.dart';
 import 'package:fluxdo/pages/reading_settings_page.dart';
 import 'package:fluxdo/pages/settings_page.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/selected_topic_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/settings/definitions/appearance_defs.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/common/directory_row.dart';
 import 'package:fluxdo/widgets/esc_fallback_observer.dart';
 import 'package:fluxdo/widgets/keyboard_shortcut_handler.dart';
 import 'package:fluxdo/widgets/layout/draggable_divider.dart';
@@ -21,7 +25,6 @@ import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
 import 'package:fluxdo/widgets/settings/settings_detail_guard.dart';
 import 'package:fluxdo/widgets/settings/settings_presentation.dart';
 import 'package:fluxdo/widgets/settings/settings_section_header.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -29,13 +32,13 @@ void main() {
   const narrow = Size(550, 800);
   final master = find.byKey(const ValueKey('master-pane'));
   Finder pageSearch(WidgetTester tester) => find.byTooltip(
-    MaterialLocalizations.of(tester.element(find.byType(ReadingSettingsPage)))
+    ControlLocalizations.of(tester.element(find.byType(ReadingSettingsPage)))
         .searchFieldLabel,
   );
   void expectDialogClose(WidgetTester tester) {
     final settings = find.byType(SettingsPage);
     final close = find.byTooltip(
-      MaterialLocalizations.of(tester.element(settings)).closeButtonTooltip,
+      ControlLocalizations.of(tester.element(settings)).closeButtonTooltip,
     );
     expect(close.hitTestable(), findsOneWidget);
     expect(find.descendant(of: master, matching: close), findsNothing);
@@ -50,7 +53,7 @@ void main() {
     expect(detail.top, bounds.top);
     final search = find.descendant(
       of: master,
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     expect(tester.getCenter(search).dy, button.center.dy);
     for (final bar in find.byType(FluxAppBar).evaluate()) {
@@ -72,7 +75,8 @@ void main() {
     double? width,
     bool entry = false,
     bool desktop = true,
-    VisualDensity? density,
+    FluxDensity? density,
+    FluxBarBackground? barBackground,
   }) async {
     PlatformUtils.debugDesktopOverride = desktop;
     tester.view.devicePixelRatio = 1;
@@ -93,20 +97,29 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: nav,
-            theme: density == null ? null : ThemeData(visualDensity: density),
+            theme: FluxThemeData.standard(
+              platform: desktop
+                  ? TargetPlatform.windows
+                  : TargetPlatform.android,
+              density: density,
+              extensions: [
+                if (barBackground != null)
+                  FluxBarStyle(backgroundMode: barBackground),
+              ],
+            ),
             navigatorObservers: [EscFallbackObserver()],
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             builder: (context, child) => AppThemeBridge(
               child: KeyboardShortcutHandler(navigatorKey: nav, child: child!),
             ),
             home: entry
-                ? Scaffold(
+                ? FluxScaffold(
                     body: Builder(
-                      builder: (context) => TextButton(
+                      builder: (context) => FluxButton(
+                        variant: FluxButtonVariant.plain,
                         onPressed: () =>
                             EmbeddedStackScope.openSettings(context),
                         child: const Text('打开设置'),
@@ -138,12 +151,12 @@ void main() {
     await tester.tap(find.text('打开设置'));
     await tester.pumpAndSettle();
     final settings = find.byType(SettingsPage);
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(FluxDialog), findsOneWidget);
     expect(find.byType(AppearancePage), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(AppearancePage),
-        matching: find.byType(AppBar),
+        matching: find.byType(FluxPageBar),
       ),
       findsNothing,
     );
@@ -156,26 +169,21 @@ void main() {
       find.descendant(of: master, matching: find.text('/')),
       findsOneWidget,
     );
-    final listStyle = find.byTooltip('设置列表样式');
-    expect(listStyle, findsOneWidget);
-    await tester.tap(listStyle);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('带说明'));
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('设置列表样式'), findsNothing);
     expect(tester.getCenter(settings), wide.center(Offset.zero));
     expect(tester.getSize(settings), const Size(980, 740));
     expectDialogClose(tester);
     expect(tester.getSize(master).width, 240);
     expect(find.byType(DraggableDivider), findsNothing);
     await openShortcut(tester);
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(FluxDialog), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.slash);
     await tester.pumpAndSettle();
     final search = find.descendant(
       of: master,
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
-    expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(search).focusNode!.hasFocus, isTrue);
     expect(find.descendant(of: master, matching: find.text('/')), findsNothing);
     await tester.enterText(search, 'Boost 弹幕');
     await tester.pump();
@@ -204,28 +212,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings, findsNothing);
     await openShortcut(tester);
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(FluxDialog), findsOneWidget);
     expect(settings, findsOneWidget);
     await tester.tapAt(const Offset(4, 290));
     await tester.pumpAndSettle();
     expect(settings, findsNothing);
   });
 
-  testWidgets('桌面设置用中性分组标题，右栏滚动只改变下沿分隔线', (tester) async {
-    await pump(tester, entry: true, density: VisualDensity.compact);
+  testWidgets('桌面外观列表随右栏伸缩，快捷预览卡片单独限宽', (tester) async {
+    await pump(tester, entry: true);
+    await openShortcut(tester);
+    final page = find.byType(AppearancePage);
+    final list = find
+        .descendant(of: page, matching: find.byType(ListView))
+        .first;
+    final header = find
+        .descendant(of: page, matching: find.byType(SettingsSectionHeader))
+        .first;
+    final card = find.byKey(const ValueKey('quick-theme-material'));
+    for (final size in [wide, const Size(800, 600)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final pane = tester.getRect(page);
+      final inset = SettingsPresentation.pageInsetOf(tester.element(page));
+      expect(tester.getSize(list).width, pane.width);
+      expect(tester.getRect(header).left, pane.left + inset);
+      expect(tester.getRect(header).right, pane.right - inset);
+      expect(tester.getRect(card).left, pane.left + inset);
+      expect(tester.getSize(card).width, lessThanOrEqualTo(128));
+      expect(find.byType(FluxAppBar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('桌面设置用中性分组标题，模糊主题下仍用纯色顶栏与滚动分隔线', (tester) async {
+    await pump(
+      tester,
+      entry: true,
+      density: FluxDensity.compact,
+      barBackground: FluxBarBackground.blur,
+    );
     await openShortcut(tester);
     final bar = find.byType(FluxAppBar);
-    final theme = Theme.of(tester.element(bar));
+    final theme = FluxTheme.of(tester.element(bar));
     final header = find.byType(SettingsSectionHeader).first;
-    final title = find.descendant(of: header, matching: find.byType(Text));
-    final icon = find.descendant(of: header, matching: find.byType(AppIcon));
-    expect(
-      tester.widget<Text>(title).style!.color,
-      theme.colorScheme.onSurface,
+    final title = find.descendant(
+      of: header,
+      matching: find.text(tester.widget<SettingsSectionHeader>(header).title),
     );
+    final label = tester.widget<Text>(title);
+    expect(label.style!.color, theme.colors.secondary);
+    expect(label.style!.fontWeight, FontWeight.w600);
     expect(
-      tester.widget<AppIcon>(icon).color,
-      theme.colorScheme.onSurfaceVariant,
+      tester.getTopLeft(title).dx - tester.getTopLeft(header).dx,
+      FluxSpacing.medium,
     );
 
     final background = find
@@ -248,9 +290,10 @@ void main() {
     void checkBar(bool scrolled) {
       expect(tester.getRect(bar), rect);
       expect(
-        tester.widget<ColoredBox>(background).color,
-        theme.scaffoldBackgroundColor,
+        find.descendant(of: bar, matching: find.byType(BackdropFilter)),
+        findsNothing,
       );
+      expect(tester.widget<ColoredBox>(background).color, theme.colors.page);
       expect(hasLine(bar), scrolled);
       expect(hasLine(master), isFalse);
     }
@@ -278,19 +321,19 @@ void main() {
   });
 
   testWidgets('桌面紧凑布局的搜索框保留底色，聚焦和输入时放大镜始终居中', (tester) async {
-    await pump(tester, entry: true, density: VisualDensity.compact);
+    await pump(tester, entry: true, density: FluxDensity.compact);
     await openShortcut(tester);
     final search = find.descendant(
       of: master,
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     final shell = find.ancestor(
       of: search,
-      matching: find.byType(InputFieldShell),
+      matching: find.byType(FluxInputShell),
     );
-    final scheme = Theme.of(tester.element(search)).colorScheme;
+    final scheme = FluxTheme.of(tester.element(search)).colorScheme;
     expect(
-      tester.widget<InputFieldShell>(shell).color,
+      tester.widget<FluxInputShell>(shell).color,
       scheme.surfaceContainerLowest,
     );
     final icon = find.descendant(
@@ -321,20 +364,59 @@ void main() {
     await tester.pumpAndSettle();
     checkAlignment();
     await tester.tap(
-      find.descendant(of: search, matching: find.byType(IconButton)),
+      find.descendant(of: search, matching: find.byType(FluxIconButton)),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(tester.widget<FluxTextField>(search).controller!.text, isEmpty);
     checkAlignment();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
   });
 
-  testWidgets('目录搜索用方向键切换结果，保留输入焦点，回车进入当前项', (tester) async {
-    await pump(tester, entry: true, density: VisualDensity.compact);
+  testWidgets('搜索结果跟随前置开关变化，隐藏的设置项不能被回车打开', (tester) async {
+    await pump(tester, entry: true);
     await openShortcut(tester);
-    final field = find.descendant(of: master, matching: find.byType(TextField));
-    final input = tester.widget<TextField>(field);
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
+    final context = tester.element(field);
+    final l10n = context.l10n;
+    final preferences = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(preferencesProvider.notifier);
+    final title = l10n.preferences_composerLiveRender;
+    final result = find.descendant(
+      of: master,
+      matching: find.byWidgetPredicate((w) => w is Text && w.data == title),
+    );
+    await preferences.setUseRichComposer(false);
+    await tester.enterText(field, title);
+    await tester.pumpAndSettle();
+    expect(category(l10n.settings_searchEmpty), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppearancePage), findsOneWidget);
+    await preferences.setUseRichComposer(true);
+    await tester.pumpAndSettle();
+    expect(result, findsOneWidget);
+    await preferences.setUseRichComposer(false);
+    await tester.pumpAndSettle();
+    expect(result, findsNothing);
+    expect(category(l10n.settings_searchEmpty), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('目录搜索用方向键切换结果，保留输入焦点，回车进入当前项', (tester) async {
+    await pump(tester, entry: true, density: FluxDensity.compact);
+    await openShortcut(tester);
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
+    final input = tester.widget<FluxTextField>(field);
     final l10n = tester.element(field).l10n;
     void check(String title) {
       expect(input.focusNode!.hasPrimaryFocus, isTrue);
@@ -371,17 +453,56 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('回车打开设置结果后可再次用搜索快捷键连续搜索', (tester) async {
-    await pump(tester, entry: true, density: VisualDensity.compact);
+  testWidgets('桌面弹窗再次选择同一搜索结果时重新定位到该行', (tester) async {
+    await pump(tester, entry: true);
+    tester.view.physicalSize = const Size(800, 600);
     await openShortcut(tester);
-    final field = find.descendant(of: master, matching: find.byType(TextField));
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
+    final title = tester.element(field).l10n.reading_replyComposerMode;
+    final page = find.byType(ReadingSettingsPage);
+    final target = find.descendant(of: page, matching: find.text(title));
+    for (final repeat in [false, true]) {
+      if (repeat) {
+        final scroll = find.descendant(
+          of: page,
+          matching: find.byType(Scrollable),
+        );
+        tester.state<ScrollableState>(scroll.first).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(target.hitTestable(), findsNothing);
+      }
+      await tester.enterText(field, title);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: master,
+          matching: find.widgetWithText(FluxListRow, title),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('回车打开设置结果后可再次用搜索快捷键连续搜索', (tester) async {
+    await pump(tester, entry: true, density: FluxDensity.compact);
+    await openShortcut(tester);
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
     for (final query in ['Boost 弹幕', '自动', 'Boost 弹幕']) {
       if (query == '自动') {
         // 保留当前弹窗和路由，模拟调试中热重载后继续搜索。
         tester.binding.buildOwner!.reassemble(tester.binding.rootElement!);
         await tester.pumpAndSettle();
       }
-      final input = tester.widget<TextField>(field);
+      final input = tester.widget<FluxTextField>(field);
       expect(input.focusNode!.hasFocus, isFalse);
       await tester.sendKeyEvent(LogicalKeyboardKey.slash);
       await tester.pumpAndSettle();
@@ -402,13 +523,16 @@ void main() {
     await pump(tester, entry: true);
     tester.view.physicalSize = narrow;
     await openShortcut(tester);
-    final field = find.descendant(of: master, matching: find.byType(TextField));
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
     for (var i = 0; i < 2; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.slash);
       await tester.pumpAndSettle();
       expect(field.hitTestable(), findsOneWidget);
       expect(
-        tester.widget<TextField>(field).focusNode!.hasPrimaryFocus,
+        tester.widget<FluxTextField>(field).focusNode!.hasPrimaryFocus,
         isTrue,
       );
       tester.testTextInput.enterText('Boost 弹幕');
@@ -425,8 +549,11 @@ void main() {
   testWidgets('目录搜索组字和组合键不导航，换词复位，无结果时不跳转', (tester) async {
     await pump(tester, entry: true);
     await openShortcut(tester);
-    final field = find.descendant(of: master, matching: find.byType(TextField));
-    final input = tester.widget<TextField>(field);
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
+    final input = tester.widget<FluxTextField>(field);
     final first = category(tester.element(field).l10n.appearance_panguSpacing);
     await tester.enterText(field, '自动');
     await tester.pumpAndSettle();
@@ -461,10 +588,13 @@ void main() {
   });
 
   testWidgets('手动滚离高亮行后继续按方向键，目标结果回到可视区域', (tester) async {
-    await pump(tester, entry: true, density: VisualDensity.compact);
+    await pump(tester, entry: true, density: FluxDensity.compact);
     tester.view.physicalSize = const Size(800, 600);
     await openShortcut(tester);
-    final field = find.descendant(of: master, matching: find.byType(TextField));
+    final field = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
     await tester.enterText(field, '的');
     await tester.pumpAndSettle();
     final list = find.descendant(of: master, matching: find.byType(ListView));
@@ -478,7 +608,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(second.hitTestable(), findsOneWidget);
     expect(tester.getSemantics(second), isSemantics(isSelected: true));
-    expect(tester.widget<TextField>(field).focusNode!.hasPrimaryFocus, isTrue);
+    expect(
+      tester.widget<FluxTextField>(field).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
   });
@@ -497,7 +630,7 @@ void main() {
       await tester.pumpAndSettle();
       expectDialogClose(tester);
       expect(
-        find.descendant(of: settings, matching: find.byType(AppBar)),
+        find.descendant(of: settings, matching: find.byType(FluxPageBar)),
         findsNothing,
       );
       expect(find.byType(FluxAppBar), findsOneWidget);
@@ -520,7 +653,7 @@ void main() {
       expect(action.hitTestable(), findsOneWidget);
       await tester.tap(action);
       await tester.pumpAndSettle();
-      final dialog = find.byType(AlertDialog);
+      final dialog = find.byType(FluxAlertDialog);
       expect(
         find.descendant(of: dialog, matching: find.text(title)),
         findsOneWidget,
@@ -542,7 +675,7 @@ void main() {
     final l10n = tester.element(find.byType(SettingsPage)).l10n;
     final search = find.descendant(
       of: master,
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     await tester.enterText(search, l10n.appearance_customBackground);
     await tester.pumpAndSettle();
@@ -560,13 +693,66 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tap(find.byType(BackButton));
+    final section = find.byType(AppearanceSectionPage);
+    final list = find
+        .descendant(of: section, matching: find.byType(ListView))
+        .first;
+    expect(tester.getSize(list).width, tester.getSize(section).width);
+    await tester.tap(find.byType(AppBackButton));
     await tester.pumpAndSettle();
     expect(find.byType(AppearancePage), findsOneWidget);
-    expect(find.byType(BackButton), findsNothing);
+    expect(find.byType(AppBackButton), findsNothing);
     expectDialogClose(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('手机诊断搜索保留页签，清空只重置过滤，右侧关闭退出搜索', (tester) async {
+    await pump(tester, width: 390, desktop: false);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    addTearDown(tester.view.display.reset);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final nav = Navigator.of(tester.element(find.byType(SettingsPage)));
+    final changes = <String>[];
+    nav.push(
+      InteractionPageRoute<void>(
+        builder: (context) => FluxScaffold(
+          appBar: SettingsPresentation.searchBar(
+            context,
+            controller: controller,
+            hint: context.l10n.appLogs_search,
+            onChanged: () => changes.add(controller.text),
+            onBack: () => nav.pop(),
+            bottom: const PreferredSize(
+              preferredSize: Size.fromHeight(40),
+              child: Text('连接记录'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(FluxSearchBar);
+    final l10n = tester.element(field).l10n;
+    final close = find.byTooltip(l10n.common_close);
+    expect(tester.getRect(field).right, lessThan(tester.getRect(close).left));
+    expect(
+      tester.getRect(find.text('连接记录')).top,
+      greaterThan(tester.getRect(field).bottom),
+    );
+    await tester.enterText(field, 'dns');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.common_clear));
+    await tester.pumpAndSettle();
+    expect(changes, ['dns', '']);
+    expect(find.byType(BackdropFilter), findsNothing);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.text('连接记录'), findsNothing);
+    expect(find.byType(SettingsPage), findsOneWidget);
   });
 
   testWidgets('页内搜索清除和返回不影响设置窗及侧栏搜索', (tester) async {
@@ -580,7 +766,7 @@ void main() {
     nav.push(
       InteractionPageRoute<void>(
         builder: (context) => StatefulBuilder(
-          builder: (context, update) => Scaffold(
+          builder: (context, update) => FluxScaffold(
             appBar: searching
                 ? SettingsPresentation.searchBar(
                     context,
@@ -600,7 +786,7 @@ void main() {
     await tester.pumpAndSettle();
     final input = find.descendant(
       of: find.byType(FluxAppBar),
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
     await tester.enterText(input, 'linux.do');
     await tester.pumpAndSettle();
@@ -609,10 +795,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.text, isEmpty);
     expect(input, findsOneWidget);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byType(AppBackButton));
     await tester.pumpAndSettle();
     expect(find.text(l10n.appLogs_title), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byType(AppBackButton));
     await tester.pumpAndSettle();
     expect(find.byType(AppearancePage), findsOneWidget);
     expectDialogClose(tester);
@@ -625,7 +811,7 @@ void main() {
     await openShortcut(tester);
     final settings = find.byType(SettingsPage);
     final closeButton = find.byTooltip(
-      MaterialLocalizations.of(tester.element(settings)).closeButtonTooltip,
+      ControlLocalizations.of(tester.element(settings)).closeButtonTooltip,
     );
     final nav = Navigator.of(tester.element(find.byType(AppearancePage)));
     var checks = 0;
@@ -637,11 +823,15 @@ void main() {
             checks++;
             return false;
           },
-          child: Scaffold(
-            appBar: AppBar(
+          child: FluxScaffold(
+            appBar: FluxPageBar(
               title: const Text('编辑'),
               actions: [
-                TextButton(onPressed: () => saves++, child: const Text('保存')),
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
+                  onPressed: () => saves++,
+                  child: const Text('保存'),
+                ),
               ],
             ),
             body: const Text('编辑内容'),
@@ -651,7 +841,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expectDialogClose(tester);
-    expect(find.byType(BackButton).hitTestable(), findsOneWidget);
+    expect(find.byType(AppBackButton).hitTestable(), findsOneWidget);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(saves, 1);
@@ -676,13 +866,337 @@ void main() {
     await tester.tap(find.text('打开设置'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
-    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(FluxDialog), findsNothing);
     expect(tester.getSize(master).width, 380);
     expect(find.byType(DraggableDivider), findsNothing);
     tester.view.physicalSize = narrow;
     await tester.pumpAndSettle();
     expect(find.byType(MasterDetailLayout), findsNothing);
-    expect(find.text('阅读设置'), findsOneWidget);
+    expect(find.text('阅读'), findsOneWidget);
+  });
+
+  testWidgets('触控设置按文字高度交接标题，跨阈值后停手仍能对焦，松手就近吸附', (tester) async {
+    await pump(
+      tester,
+      width: 390,
+      desktop: false,
+      barBackground: FluxBarBackground.blur,
+    );
+    tester.view.physicalSize = const Size(390, 960);
+    await tester.pumpAndSettle();
+    final t = tester.element(find.byType(FluxSearchBar)).l10n;
+    final titles = find.text(t.settings_pathRoot);
+    final small = find.descendant(
+      of: find.byType(FluxPageBar),
+      matching: titles,
+    );
+    final large = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: titles,
+    );
+    final height = tester.getSize(large).height;
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    final extent = scroll.position.maxScrollExtent;
+    double opacity(Finder text) => tester
+        .element(text)
+        .findAncestorWidgetOfExactType<FadeTransition>()!
+        .opacity
+        .value;
+    bool blurred(Finder text) => tester
+        .element(text)
+        .findAncestorWidgetOfExactType<ImageFiltered>()!
+        .enabled;
+    final drag = scroll.position.drag(DragStartDetails(), () {});
+    Future<void> move(double y) async {
+      final dy = scroll.offset - y;
+      drag.update(
+        DragUpdateDetails(
+          globalPosition: Offset(150, 400 - y),
+          delta: Offset(0, dy),
+          primaryDelta: dy,
+        ),
+      );
+      await tester.pump();
+    }
+
+    await move(height / 6);
+    expect(opacity(large), closeTo(.5, .01));
+    expect(blurred(large), isTrue);
+    expect(opacity(small), 0);
+    await move(height / 3 + 1);
+    expect(opacity(large), 0);
+    expect(blurred(large), isFalse);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(opacity(small), inExclusiveRange(0, 1));
+    expect(blurred(small), isTrue);
+    final entering = tester.getCenter(small).dy;
+    await tester.pumpAndSettle();
+    expect(opacity(small), 1);
+    expect(blurred(small), isFalse);
+    expect(tester.getCenter(small).dy, lessThan(entering));
+    drag.end(DragEndDetails(primaryVelocity: 0));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    expect(opacity(small), 0);
+    expect(opacity(large), 1);
+    scroll.jumpTo(extent * .6);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, extent);
+    expect(opacity(small), 1);
+  });
+
+  for (final mode in [FluxBarBackground.blur, FluxBarBackground.solid]) {
+    testWidgets('触控设置短目录只收起大标题，搜索框始终留在正文 · ${mode.name}', (tester) async {
+      await pump(tester, width: 390, desktop: false, barBackground: mode);
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.padding = const FakeViewPadding(top: 32, bottom: 24);
+      await tester.pumpAndSettle();
+
+      final field = find.byType(FluxSearchBar);
+      final t = tester.element(field).l10n;
+      final action = find.byTooltip(t.common_search).hitTestable();
+      final bar = find.byType(FluxPageBar);
+      double titleOpacity() {
+        final title = find.descendant(
+          of: bar,
+          matching: find.text(t.settings_pathRoot),
+        );
+        final fade = tester
+            .element(title)
+            .findAncestorWidgetOfExactType<FadeTransition>();
+        return fade!.opacity.value;
+      }
+
+      final first = find.byType(DirectoryRow).first;
+      final top = tester.getBottomLeft(bar).dy;
+      final start = tester.getRect(field);
+      expect(titleOpacity(), 0);
+      expect(action, findsNothing);
+      expect(
+        tester.getBottomLeft(find.byType(DirectoryRow).last).dy,
+        lessThan(900),
+      );
+      await tester.drag(first, const Offset(0, -240));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(field).dy, lessThan(start.top));
+      expect(tester.getTopLeft(field).dy, greaterThanOrEqualTo(top));
+      expect(
+        tester.getTopLeft(first).dy,
+        greaterThan(tester.getBottomLeft(field).dy),
+      );
+      expect(titleOpacity(), 1);
+      expect(tester.widget<FluxPageBar>(bar).scrolledUnder!.value, isFalse);
+      expect(action, findsNothing);
+      await tester.drag(find.byType(DirectoryRow).last, const Offset(0, 240));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(field), start);
+      expect(titleOpacity(), 0);
+      expect(action, findsNothing);
+    });
+  }
+
+  testWidgets('触控目录按用途分组，收起后能从顶栏回到同一搜索框', (tester) async {
+    await pump(tester, width: 390, desktop: false);
+    tester.view.physicalSize = const Size(390, 550);
+    await tester.pumpAndSettle();
+    final field = find.byType(FluxTextField);
+    final node = tester.widget<FluxTextField>(field).focusNode!;
+    final t = tester.element(field).l10n;
+    final searchBar = find.byType(FluxSearchBar);
+    final initial = tester.getRect(searchBar);
+    final height = initial.height;
+    expect(height, 44);
+    expect(initial.left, 12);
+    expect(initial.right, 378);
+    await tester.tap(
+      find.descendant(of: searchBar, matching: find.byType(AppIcon)),
+    );
+    await tester.pumpAndSettle();
+    expect(node.hasPrimaryFocus, isTrue);
+    final close = find.byTooltip(t.common_close).hitTestable();
+    expect(close, findsOneWidget);
+    expect(tester.getRect(searchBar).right, initial.right - 52);
+    expect(tester.getRect(searchBar).center.dy, FluxPageBar.standardHeight / 2);
+    expect(tester.getCenter(close).dy, tester.getCenter(searchBar).dy);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(searchBar), initial);
+    expect(node.hasFocus, isFalse);
+    final rows = tester.widgetList<DirectoryRow>(find.byType(DirectoryRow));
+    expect(rows.map((row) => row.title), contains(t.preferences_title));
+    expect(rows.map((r) => r.role), [
+      ...List.filled(4, DirectoryRole.personal),
+      ...List.filled(2, DirectoryRole.connection),
+      ...List.filled(2, DirectoryRole.management),
+    ]);
+    expect(
+      tester.getCenter(field).dy,
+      lessThan(tester.getTopLeft(find.text(t.appearance_title)).dy),
+    );
+    final section = find.widgetWithText(DirectoryRow, t.appearance_title);
+    final glyph = tester
+        .widgetList<AppIcon>(
+          find.descendant(of: section, matching: find.byType(AppIcon)),
+        )
+        .first;
+    expect(glyph.fill, 1);
+    expect(glyph.size, 20);
+    final searchButton = find.byTooltip(t.common_search).hitTestable();
+    expect(searchButton, findsNothing);
+    await tester.drag(find.text(t.appearance_reading), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(searchButton, findsOneWidget);
+    await tester.tap(searchButton);
+    await tester.pumpAndSettle();
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(searchButton, findsNothing);
+    await tester.enterText(field, 'DNS');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FluxTextField>(field).focusNode, same(node));
+    expect(tester.getSize(searchBar).height, height);
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(find.text(t.settings_searchEmpty), findsNothing);
+    await tester.tap(find.byTooltip(t.common_clear));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(searchBar).height, height);
+    expect(tester.widget<FluxTextField>(field).controller!.text, isEmpty);
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(close, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    expect(tester.getRect(searchBar), initial);
+    expect(find.text(t.appearance_reading), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('触控设置修改关键词重置列表，键盘压缩后的空状态可滚动', (tester) async {
+    await pump(tester, width: 390, desktop: false);
+    tester.view.physicalSize = const Size(390, 340);
+    await tester.pumpAndSettle();
+    final field = find.byType(FluxTextField);
+    final t = tester.element(field).l10n;
+    await tester.enterText(field, '的');
+    await tester.pumpAndSettle();
+    final list = find.descendant(
+      of: find.byType(SettingsPage),
+      matching: find.byType(ListView),
+    );
+    final scroll = tester.widget<ListView>(list).controller!;
+    await tester.drag(list, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+    await tester.enterText(field, 'DNS');
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 168);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.enterText(field, 'no_such_setting_1234');
+    await tester.pumpAndSettle();
+    expect(find.text(t.settings_searchEmpty), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('触控设置仅在结果滚入顶栏时采样，搜索框和关闭按钮共享高光', (tester) async {
+    await pump(
+      tester,
+      width: 390,
+      desktop: false,
+      barBackground: FluxBarBackground.blur,
+    );
+    tester.view.physicalSize = const Size(390, 460);
+    tester.view.padding = const FakeViewPadding(top: 28);
+    await tester.pumpAndSettle();
+    final editor = find.byType(EditableText);
+    final field = find.byType(FluxSearchBar);
+    final original = tester.element(editor);
+    final t = original.l10n;
+    final close = find.byTooltip(t.common_close);
+    final blur = find.byType(BackdropFilter);
+    double progress(Finder target) =>
+        FluxBarSurface.edgeProgressOf(tester.element(target));
+    await tester.tap(editor);
+    await tester.pumpAndSettle();
+    expect(blur, findsNothing);
+    await tester.enterText(editor, '的');
+    await tester.pumpAndSettle();
+    final list = find.byType(ListView);
+    final bar = tester.getRect(find.byType(FluxPageBar));
+    final controller = tester.widget<ListView>(list).controller!;
+    expect(tester.getTopLeft(list).dy, 0);
+    expect(
+      tester.getTopLeft(find.byType(DirectoryRow).first).dy,
+      greaterThanOrEqualTo(bar.bottom),
+    );
+    expect(blur, findsNothing);
+    expect(progress(field), 0);
+    controller.jumpTo(120);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(blur, findsOneWidget);
+    expect(progress(field), greaterThan(0));
+    expect(progress(close), progress(field));
+    await tester.pumpAndSettle();
+    expect(progress(field), 1);
+    expect(tester.getRect(find.byType(FluxPageBar)), bar);
+    expect(tester.element(editor), same(original));
+    controller.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(blur, findsNothing);
+    expect(progress(field), 0);
+    controller.jumpTo(100);
+    await tester.pumpAndSettle();
+    await tester.enterText(editor, 'no_such_setting_1234');
+    await tester.pumpAndSettle();
+    expect(find.text(t.settings_searchEmpty), findsOneWidget);
+    expect(blur, findsNothing);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(blur, findsNothing);
+    expect(tester.element(editor), same(original));
+  });
+
+  testWidgets('触控设置搜索在原位收放，支持中途返回和减少动态', (tester) async {
+    await pump(tester, width: 390, desktop: false);
+    tester.view.physicalSize = const Size(390, 700);
+    tester.view.padding = const FakeViewPadding(top: 32);
+    await tester.pumpAndSettle();
+    final search = find.byType(FluxSearchBar);
+    final editor = find.byType(EditableText);
+    final original = tester.element(editor);
+    final start = tester.getRect(search);
+    const end = Rect.fromLTWH(12, 38, 314, 44);
+    expect(start.top, greaterThan(end.bottom));
+    await tester.tap(editor);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 48));
+    final moving = tester.getRect(search);
+    expect(moving.top, greaterThan(end.top));
+    expect(moving.top, lessThan(start.top));
+    expect(moving.width, greaterThan(end.width));
+    expect(moving.width, lessThan(start.width));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(search), start);
+    expect(tester.element(editor), same(original));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    await tester.tap(editor);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getRect(search), end);
+    await tester.enterText(editor, 'DNS');
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(search), start);
+    expect(tester.element(editor), same(original));
+    expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
   });
 
   testWidgets('桌面设置分栏受宿主实际宽度约束，窄栏保持单页导航', (tester) async {
@@ -692,7 +1206,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ReadingSettingsPage), findsOneWidget);
     expect(find.byType(SettingsPage), findsNothing);
-    expect(pageSearch(tester), findsOneWidget);
+    expect(pageSearch(tester), findsNothing);
+  });
+
+  testWidgets('桌面目录可用 Ctrl+F 直接聚焦，不影响原有的搜索快捷键', (tester) async {
+    await pump(tester);
+    final search = find.descendant(
+      of: master,
+      matching: find.byType(FluxTextField),
+    );
+    final node = tester.widget<FluxTextField>(search).focusNode!;
+    expect(node.hasFocus, isFalse);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(node.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('搜索动作聚焦设置，回车打开右栏并选中分类，Esc 先退右栏', (tester) async {
@@ -702,9 +1231,9 @@ void main() {
     await tester.pump();
     final search = find.descendant(
       of: master,
-      matching: find.byType(TextField),
+      matching: find.byType(FluxTextField),
     );
-    expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<FluxTextField>(search).focusNode!.hasFocus, isTrue);
     await tester.enterText(search, 'Boost 弹幕');
     await tester.pump();
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -715,11 +1244,11 @@ void main() {
           .highlightId,
       'boostDanmaku',
     );
-    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(tester.widget<FluxTextField>(search).controller!.text, isEmpty);
     expect(pageSearch(tester), findsNothing);
     tester.view.physicalSize = narrow;
     await tester.pumpAndSettle();
-    expect(pageSearch(tester), findsOneWidget);
+    expect(pageSearch(tester), findsNothing);
     tester.view.physicalSize = wide;
     await tester.pumpAndSettle();
     expect(pageSearch(tester), findsNothing);
@@ -755,7 +1284,9 @@ void main() {
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) backAttempts++;
             },
-            child: const Scaffold(body: TextField(key: ValueKey('draft'))),
+            child: const FluxScaffold(
+              body: FluxTextField(key: ValueKey('draft')),
+            ),
           ),
         ),
       ),

@@ -1,11 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/tag_search_result.dart';
@@ -227,7 +227,7 @@ class ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
                     onHorizontalDragEnd: (d) =>
                         settle(d.velocity.pixelsPerSecond.dx),
                     child: ColoredBox(
-                      color: Colors.black.withValues(alpha: 0.54 * v),
+                      color: FluxSwatches.black.withValues(alpha: 0.54 * v),
                     ),
                   ),
                 ),
@@ -268,7 +268,7 @@ class ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
                               },
                             ),
                       },
-                      child: child,
+                      child: SizedBox(width: _panelWidth, child: child),
                     ),
                   ),
                 ),
@@ -356,7 +356,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
   static const double _kTagListTopPadding = 2.0;
 
   // 悬浮头部常规高度预估（首帧即对齐，大字号由 HeightReporter 自动修正）
-  static const double _kTopBarHeight = 58.0; // top 10 + 40 + bottom 8
+  static const double _kTopBarHeight = 6 + FluxSpacing.touchTarget + 4;
   static const double _kTagSearchHeight = 48.0; // top 2 + 40 + bottom 6
   static const double _kTagGroupNavHeight = 40.0; // 32 chip + 上下 4 阴影位
   static const double _kScrolledUnderThreshold = 4.0;
@@ -477,7 +477,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
     required bool pinned,
     required CategoryNotificationLevel? level,
   }) async {
-    final colorScheme = Theme.of(rowContext).colorScheme;
+    final colorScheme = FluxTheme.of(rowContext).colorScheme;
     final box = rowContext.findRenderObject() as RenderBox?;
     final overlay =
         Overlay.of(rowContext).context.findRenderObject() as RenderBox?;
@@ -487,14 +487,11 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
       Offset.zero & overlay.size,
     );
 
-    final action = await showMenu<Symbol>(
+    final action = await showFluxMenu<Symbol>(
       context: rowContext,
       position: position,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(14),
-      ),
       items: [
-        PopupMenuItem(
+        FluxMenuItem(
           value: #togglePin,
           child: Row(
             children: [
@@ -514,7 +511,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
           ),
         ),
         if (level != null)
-          PopupMenuItem(
+          FluxMenuItem(
             value: #subscription,
             child: Row(
               children: [
@@ -585,7 +582,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final mediaPadding = MediaQuery.paddingOf(context);
     final topPadding = mediaPadding.top;
     final bottomPadding = mediaPadding.bottom;
@@ -601,40 +598,55 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
       );
     }
 
+    // 分段轨道上下各自带 4 的触控留白，视觉高度与编辑按钮对齐。
     final topBarRow = Padding(
-      padding: EdgeInsets.fromLTRB(16, topPadding + 10, 12, 8),
+      padding: EdgeInsets.fromLTRB(16, topPadding + 6, 12, 4),
       child: Row(
         children: [
-          _DrawerTabSwitcher(
-            showTags: _showTags,
-            scrolledUnder: _scrolledUnder,
-            onChanged: _switchTab,
-          ),
-          const Spacer(),
-          if (!_showTags && pinnedIds.isNotEmpty)
-            _DrawerFloatingSurface(
-              scrolledUnder: _scrolledUnder,
-              borderRadius: 9999,
-              child: IconButton(
-                icon: AppIcon(AppIcons.compose, size: 19),
-                tooltip: S.current.common_edit,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
-                padding: EdgeInsets.zero,
-                style: IconButton.styleFrom(
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => _closeAndPush(const PinnedCategoryEditPage()),
-              ),
+          Expanded(
+            child: FluxSegmentedControl<bool>(
+              items: [
+                FluxSegment(value: false, label: S.current.category_categories),
+                FluxSegment(value: true, label: S.current.tag_tabTags),
+              ],
+              selected: _showTags,
+              onSelected: _switchTab,
             ),
+          ),
+          // 标签页隐藏编辑入口但保留占位，避免切换时轨道宽度突变。
+          if (pinnedIds.isNotEmpty) ...[
+            const SizedBox(width: FluxSpacing.small),
+            SizedBox(
+              width: 40,
+              child: _showTags
+                  ? null
+                  : _DrawerFloatingSurface(
+                      scrolledUnder: _scrolledUnder,
+                      borderRadius: 9999,
+                      child: FluxIconButton(
+                        icon: AppIcon(AppIcons.compose, size: 19),
+                        label: S.current.common_edit,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 40,
+                        ),
+                        padding: EdgeInsets.zero,
+                        style: FluxButtonStyle.fixed(
+                          target: FluxDensity.compact,
+                        ),
+                        onPressed: () =>
+                            _closeAndPush(const PinnedCategoryEditPage()),
+                      ),
+                    ),
+            ),
+          ],
         ],
       ),
     );
 
-    return Drawer(
-      backgroundColor: colorScheme.surface,
+    return FluxSurface(
+      clipBehavior: Clip.antiAlias,
+      color: colorScheme.surface,
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadius.horizontal(right: context.shapes.radius(24)),
       ),
@@ -652,8 +664,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                 topPadding: topPadding,
                 cacheKey: 'cat|${topPadding.toStringAsFixed(1)}',
                 estimatedHeaderHeight: topPadding + _kTopBarHeight,
-                multiRowHeader: false,
-                header: topBarRow,
+                topBarRow: topBarRow,
                 bodyBuilder: (headerHeight) => _buildCategoriesList(
                   categoriesAsync,
                   pinnedIds,
@@ -671,8 +682,8 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
     required double topPadding,
     required String cacheKey,
     required double estimatedHeaderHeight,
-    required bool multiRowHeader,
-    required Widget header,
+    required Widget topBarRow,
+    List<Widget> headerRows = const [],
     required Widget Function(double headerHeight) bodyBuilder,
   }) {
     return Stack(
@@ -702,7 +713,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
             builder: (context, _, _) {
               final headerHeight =
                   _headerHeightCache[cacheKey] ?? estimatedHeaderHeight;
-              final solidHeight = multiRowHeader
+              final solidHeight = headerRows.isNotEmpty
                   ? (headerHeight - _kTailFadeAnchorOffset).clamp(
                       topPadding,
                       headerHeight,
@@ -729,7 +740,12 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
               _headerHeightCache[cacheKey] = height;
               _headerHeightTick.value++;
             },
-            child: header,
+            // 切换页签和加载标签时只增减后续行，首行滑块保持同一个动画状态。
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [topBarRow, ...headerRows],
+            ),
           ),
         ),
       ],
@@ -744,11 +760,11 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
     required double topInset,
     required double bottomPadding,
   }) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return categoriesAsync.when(
       loading: () => Padding(
         padding: EdgeInsets.only(top: topInset),
-        child: const Center(child: LoadingSpinner()),
+        child: const Center(child: FluxSpinner()),
       ),
       error: (_, _) => Padding(
         padding: EdgeInsets.only(top: topInset),
@@ -813,7 +829,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
           return _AllTopicsRow(
             parentColor: ColorUtils.category(
               parent.color,
-              Theme.of(context),
+              FluxTheme.of(context),
               fallback: colorScheme.primary,
             ),
             onTap: () => _closeAndPush(CategoryTopicsPage(category: parent)),
@@ -878,26 +894,24 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
     required double topPadding,
     required double bottomPadding,
   }) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final groupsAsync = ref.watch(siteTagGroupsProvider);
     return groupsAsync.when(
       loading: () => _buildFloatingFrame(
         topPadding: topPadding,
         cacheKey: 'tag_empty|${topPadding.toStringAsFixed(1)}',
         estimatedHeaderHeight: topPadding + _kTopBarHeight,
-        multiRowHeader: false,
-        header: topBarRow,
+        topBarRow: topBarRow,
         bodyBuilder: (headerHeight) => Padding(
           padding: EdgeInsets.only(top: headerHeight),
-          child: const Center(child: LoadingSpinner()),
+          child: const Center(child: FluxSpinner()),
         ),
       ),
       error: (_, _) => _buildFloatingFrame(
         topPadding: topPadding,
         cacheKey: 'tag_empty|${topPadding.toStringAsFixed(1)}',
         estimatedHeaderHeight: topPadding + _kTopBarHeight,
-        multiRowHeader: false,
-        header: topBarRow,
+        topBarRow: topBarRow,
         bodyBuilder: (headerHeight) => Padding(
           padding: EdgeInsets.only(top: headerHeight),
           child: Center(child: Text(S.current.common_loadFailed)),
@@ -909,8 +923,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
             topPadding: topPadding,
             cacheKey: 'tag_empty|${topPadding.toStringAsFixed(1)}',
             estimatedHeaderHeight: topPadding + _kTopBarHeight,
-            multiRowHeader: false,
-            header: topBarRow,
+            topBarRow: topBarRow,
             bodyBuilder: (headerHeight) => Padding(
               padding: EdgeInsets.only(top: headerHeight),
               child: Center(child: Text(S.current.tag_noTags)),
@@ -1000,99 +1013,92 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
             _kTagSearchHeight +
             (hasGroupNav ? _kTagGroupNavHeight : 0);
 
-        final header = Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            topBarRow,
-            // —— 搜索框：本地过滤，实色胶囊与顶栏同族 ——
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-              child: InputFieldShell(
-                height: 40,
-                surfaceBuilder: (border, child) => _DrawerFloatingSurface(
-                  scrolledUnder: _scrolledUnder,
-                  borderRadius: 20,
-                  inputBorder: border,
-                  child: child,
+        final headerRows = <Widget>[
+          // —— 搜索框：本地过滤，实色胶囊与顶栏同族 ——
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+            child: FluxInputShell(
+              height: 40,
+              surfaceBuilder: (border, child) => _DrawerFloatingSurface(
+                scrolledUnder: _scrolledUnder,
+                borderRadius: 20,
+                inputBorder: border,
+                child: child,
+              ),
+              child: FluxTextField(
+                controller: _tagQueryController,
+                onChanged: (v) => setState(() => _tagQuery = v),
+                style: const TextStyle(fontSize: 14),
+                textAlignVertical: TextAlignVertical.center,
+                decoration: FluxInputDecoration(
+                  isDense: true,
+                  hintText: S.current.tag_searchHint,
+                  hintStyle: TextStyle(
+                    fontSize: 14,
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                  prefixIcon: AppIcon(
+                    AppIcons.magnifier,
+                    size: 20,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  suffixIcon: _tagQuery.isNotEmpty
+                      ? FluxIconButton(
+                          icon: AppIcon(AppIcons.close, size: 18),
+                          color: colorScheme.onSurfaceVariant,
+                          density: FluxDensity.compact,
+                          onPressed: () {
+                            _tagQueryController.clear();
+                            setState(() => _tagQuery = '');
+                          },
+                        )
+                      : null,
+                  contentPadding: const EdgeInsets.only(right: 12),
                 ),
-                child: TextField(
-                  controller: _tagQueryController,
-                  onChanged: (v) => setState(() => _tagQuery = v),
-                  style: const TextStyle(fontSize: 14),
-                  textAlignVertical: TextAlignVertical.center,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: S.current.tag_searchHint,
-                    hintStyle: TextStyle(
-                      fontSize: 14,
-                      color: colorScheme.onSurfaceVariant.withValues(
-                        alpha: 0.7,
-                      ),
+              ),
+            ),
+          ),
+          // —— 组导航：横滑实色 chip 条，点击直达该组；滚动反向跟随
+          // 高亮（联系人索引条的横版）——
+          if (hasGroupNav)
+            SizedBox(
+              height: _kTagGroupNavHeight,
+              child: FadingEdgeScrollView(
+                fadeLeft: true,
+                fadeRight: true,
+                fadeExtent: 0.08,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _activeTagGroup,
+                  builder: (context, active, _) => ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
                     ),
-                    prefixIcon: AppIcon(
-                      AppIcons.magnifier,
-                      size: 20,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                    suffixIcon: _tagQuery.isNotEmpty
-                        ? IconButton(
-                            icon: AppIcon(AppIcons.close, size: 18),
-                            color: colorScheme.onSurfaceVariant,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              _tagQueryController.clear();
-                              setState(() => _tagQuery = '');
-                            },
-                          )
-                        : null,
-                    contentPadding: const EdgeInsets.only(right: 12),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (context, i) {
+                      final selected = i == active;
+                      return _TagGroupChip(
+                        key: _tagChipKeys[i] ??= GlobalKey(),
+                        label: filtered[i].name ?? S.current.tag_otherTags,
+                        selected: selected,
+                        scrolledUnder: _scrolledUnder,
+                        onTap: () => _jumpToTagGroup(i),
+                      );
+                    },
                   ),
                 ),
               ),
             ),
-            // —— 组导航：横滑实色 chip 条，点击直达该组；滚动反向跟随
-            // 高亮（联系人索引条的横版）——
-            if (hasGroupNav)
-              SizedBox(
-                height: _kTagGroupNavHeight,
-                child: FadingEdgeScrollView(
-                  fadeLeft: true,
-                  fadeRight: true,
-                  fadeExtent: 0.08,
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: _activeTagGroup,
-                    builder: (context, active, _) => ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 6),
-                      itemBuilder: (context, i) {
-                        final selected = i == active;
-                        return _TagGroupChip(
-                          key: _tagChipKeys[i] ??= GlobalKey(),
-                          label: filtered[i].name ?? S.current.tag_otherTags,
-                          selected: selected,
-                          scrolledUnder: _scrolledUnder,
-                          onTap: () => _jumpToTagGroup(i),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        );
+        ];
 
         return _buildFloatingFrame(
           topPadding: topPadding,
           cacheKey: 'tag|$hasGroupNav|${topPadding.toStringAsFixed(1)}',
           estimatedHeaderHeight: estimatedHeight,
-          multiRowHeader: true,
-          header: header,
+          topBarRow: topBarRow,
+          headerRows: headerRows,
           bodyBuilder: (headerHeight) => items.isEmpty
               ? Padding(
                   padding: EdgeInsets.only(top: headerHeight),
@@ -1123,7 +1129,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
       child: Text(
@@ -1165,24 +1171,24 @@ class _CategoryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final categoryColor = ColorUtils.category(
       category.color,
-      Theme.of(context),
+      FluxTheme.of(context),
       fallback: colorScheme.primary,
     );
     final expanded = expandState;
 
     return Padding(
       padding: EdgeInsets.only(left: indent ? 20 : 0, bottom: 2),
-      child: Material(
-        color: Colors.transparent,
+      child: FluxSurface(
+        color: FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(14),
         ),
         clipBehavior: Clip.antiAlias,
         child: Builder(
-          builder: (rowContext) => InkWell(
+          builder: (rowContext) => FluxPressable(
             onTap: onTap,
             onLongPress: () => onLongPress(rowContext),
             onSecondaryTap: () => onLongPress(rowContext),
@@ -1255,16 +1261,16 @@ class _AllTopicsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(left: 20, bottom: 2),
-      child: Material(
-        color: Colors.transparent,
+      child: FluxSurface(
+        color: FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(14),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1329,7 +1335,7 @@ class _TagGroupChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     return Center(
       child: _DrawerFloatingSurface(
         scrolledUnder: scrolledUnder,
@@ -1338,7 +1344,7 @@ class _TagGroupChip extends StatelessWidget {
         color: selected
             ? colorScheme.secondaryContainer
             : colorScheme.surfaceContainerHigh,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
@@ -1374,21 +1380,21 @@ class _TagRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final tagInfo = TagIconList.get(tag.name);
     final accent = tagInfo == null
         ? colorScheme.primary
-        : ColorUtils.themed(tagInfo.color, Theme.of(context));
+        : ColorUtils.themed(tagInfo.color, FluxTheme.of(context));
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
-      child: Material(
-        color: Colors.transparent,
+      child: FluxSurface(
+        color: FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(14),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1473,74 +1479,6 @@ class _TagRow extends StatelessWidget {
   }
 }
 
-/// 抽屉头部的「分类 ⇄ 标签」分段切换（M3 connected button group 简
-/// 化版：实色胶囊底 + 滑动选中块；内容滚到下方时浮起）
-class _DrawerTabSwitcher extends StatelessWidget {
-  const _DrawerTabSwitcher({
-    required this.showTags,
-    required this.scrolledUnder,
-    required this.onChanged,
-  });
-
-  final bool showTags;
-  final ValueListenable<bool> scrolledUnder;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    Widget segment(String label, bool selected, VoidCallback onTap) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-          decoration: ShapeDecoration(
-            color: selected ? colorScheme.secondaryContainer : null,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(20),
-            ),
-          ),
-          child: AnimatedDefaultTextStyle(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected
-                  ? colorScheme.onSecondaryContainer
-                  : colorScheme.onSurfaceVariant,
-            ),
-            child: Text(label),
-          ),
-        ),
-      );
-    }
-
-    return _DrawerFloatingSurface(
-      scrolledUnder: scrolledUnder,
-      borderRadius: 23,
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            segment(
-              S.current.category_categories,
-              !showTags,
-              () => onChanged(false),
-            ),
-            segment(S.current.tag_tabTags, showTags, () => onChanged(true)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 抽屉悬浮胶囊容器：与编辑页 ComposerBarCapsule 同语言——
 /// 不透明实底保证内容滚过不透字；滚入头部下方时按主题阴影开关追加轻阴影
 /// 或发丝描边。
@@ -1557,7 +1495,7 @@ class _DrawerFloatingSurface extends StatelessWidget {
   final ValueListenable<bool> scrolledUnder;
   final double borderRadius;
   final Color? color;
-  final InputBorder? inputBorder;
+  final FluxInputBorder? inputBorder;
   final double elevation;
   final Widget child;
 
@@ -1573,7 +1511,7 @@ class _DrawerFloatingSurface extends StatelessWidget {
         duration: animate ? const Duration(milliseconds: 180) : Duration.zero,
         curve: Curves.easeOutCubic,
         builder: (context, t, child) {
-          final colors = Theme.of(context).colorScheme;
+          final colors = FluxTheme.of(context).colorScheme;
           final shadows = context.themeStyle.shadows;
           final border = inputBorder;
           final outline = RoundedSuperellipseBorder(
@@ -1582,14 +1520,14 @@ class _DrawerFloatingSurface extends StatelessWidget {
                 ? BorderSide.none
                 : BorderSide(color: colors.outlineVariant.withValues(alpha: t)),
           );
-          return Material(
+          return FluxSurface(
             color: color ?? colors.surfaceContainerHigh,
             shape: border == null
                 ? outline
-                : InputFieldShell.borderShape(outline, border),
+                : FluxInputShell.borderShape(outline, border),
             clipBehavior: Clip.antiAlias,
             elevation: shadows ? elevation * t : 0,
-            shadowColor: Colors.black26,
+            shadowColor: FluxSwatches.black26,
             animationDuration: Duration.zero,
             child: child,
           );
@@ -1657,7 +1595,7 @@ class _CategoryIconBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colorScheme = FluxTheme.of(context).colorScheme;
     final block = Container(
       width: 32,
       height: 32,

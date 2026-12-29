@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,7 +94,7 @@ void main() {
 
   Future<void> mount(
     WidgetTester tester,
-    ThemeData theme,
+    FluxThemeData theme,
     WidgetBuilder builder,
   ) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -112,11 +113,10 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             theme: theme,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             builder: (_, child) => ValueListenableBuilder(
               valueListenable: background,
               builder: (_, enabled, _) => PageBackgroundScope(
@@ -129,8 +129,8 @@ void main() {
             home: RepaintBoundary(
               key: pixels,
               child: RoutePageBackground(
-                child: Scaffold(
-                  backgroundColor: Colors.transparent,
+                child: FluxScaffold(
+                  backgroundColor: FluxSwatches.transparent,
                   body: Align(
                     alignment: Alignment.topCenter,
                     child: SizedBox(
@@ -150,13 +150,13 @@ void main() {
   }
 
   for (final brightness in Brightness.values) {
-    final theme = ThemeData(
+    final theme = FluxThemeData.standard(
       brightness: brightness,
-      cardTheme: CardThemeData(
-        color: brightness == Brightness.light ? Colors.white : Colors.black,
+      extensions: [FluxCardStyle(
+        color: brightness == Brightness.light ? FluxSwatches.white : FluxSwatches.black,
         elevation: 0,
-        surfaceTintColor: Colors.transparent,
-      ),
+        surfaceTintColor: FluxSwatches.transparent,
+      )],
     );
 
     for (final style in TopicItemStyle.values) {
@@ -344,7 +344,7 @@ void main() {
             child: TopicListSkeleton(messageStyle: messageStyle),
           ),
         );
-        final top = tester.getTopLeft(find.byType(Card).first);
+        final top = tester.getTopLeft(find.byType(FluxCard).first);
         expect(
           await _pixel(tester, pixels, Offset(200, top.dy + 4)),
           _wallpaper,
@@ -359,7 +359,7 @@ void main() {
           theme,
           _post(deleted: true),
           false,
-          backgroundColor: Colors.transparent,
+          backgroundColor: FluxSwatches.transparent,
         ),
         theme.colorScheme.errorContainer.withValues(alpha: 0.15),
       );
@@ -368,7 +368,7 @@ void main() {
           theme,
           _post(hidden: true),
           false,
-          backgroundColor: Colors.transparent,
+          backgroundColor: FluxSwatches.transparent,
         ),
         theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
       );

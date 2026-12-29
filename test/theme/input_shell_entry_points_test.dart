@@ -1,8 +1,10 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/pages/forum_preferences/forum_preferences_page.dart';
@@ -17,13 +19,13 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/ai/ai_model_select_sheet.dart';
 import 'package:fluxdo/widgets/crypto/crypto_algorithm_field.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
 import 'package:fluxdo/widgets/post/post_item/post_voting_comment_sheet.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/input_field_shell.dart';
@@ -96,7 +98,7 @@ void main() {
           final hint = entry.hint(S.current);
           final field = find.byWidgetPredicate(
             (widget) =>
-                widget is TextField && widget.decoration?.hintText == hint,
+                widget is FluxTextField && widget.decoration?.hintText == hint,
           );
           await _expectFieldStates(tester, field, theme.inputDecorationTheme);
         });
@@ -105,22 +107,23 @@ void main() {
   }
 }
 
-ThemeData _buildTheme(InputStyle inputs, Brightness brightness) {
+FluxThemeData _buildTheme(InputStyle inputs, Brightness brightness) {
   const seed = Color(0xFFB9532F);
   return buildAppTheme(
-    ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
+    buildSeedPalette(seedColor: seed, brightness: brightness),
     AppColors.material(brightness),
     UiShapes.standard,
-    const ThemeState(mode: ThemeMode.system, seedColor: seed),
+    const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
     fullscreenSwipeBack: false,
     pageBackground: false,
     style: ThemeStyle(inputs: inputs),
   );
 }
 
-Widget _sheetHost(void Function(BuildContext) openSheet) => Scaffold(
+Widget _sheetHost(void Function(BuildContext) openSheet) => FluxScaffold(
   body: Builder(
-    builder: (context) => TextButton(
+    builder: (context) => FluxButton(
+      variant: FluxButtonVariant.plain,
       key: const ValueKey('open-input-test-sheet'),
       onPressed: () => openSheet(context),
       child: const Text('打开'),
@@ -175,7 +178,7 @@ void _mockForumPreferences() {
 Future<void> _pumpEntry(
   WidgetTester tester,
   Widget home,
-  ThemeData theme,
+  FluxThemeData theme,
 ) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -196,10 +199,9 @@ Future<void> _pumpEntry(
     UncontrolledProviderScope(
       container: providers,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           theme: theme,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: home,
         ),
@@ -217,12 +219,12 @@ Future<void> _pumpEntry(
 Future<void> _expectFieldStates(
   WidgetTester tester,
   Finder field,
-  InputDecorationThemeData theme,
+  FluxInputStyle theme,
 ) async {
   expect(field, findsOneWidget);
   final shell = find.ancestor(
     of: field,
-    matching: find.byType(InputFieldShell),
+    matching: find.byType(FluxInputShell),
   );
   expect(shell, findsOneWidget);
   final surface = find.ancestor(
@@ -234,7 +236,7 @@ Future<void> _expectFieldStates(
   );
   final decorator = find.descendant(
     of: field,
-    matching: find.byType(InputDecorator),
+    matching: find.byType(FluxInputDecorator),
   );
   final editable = find.descendant(
     of: field,
@@ -248,10 +250,10 @@ Future<void> _expectFieldStates(
   }
 
   void expectStroke({required bool focused}) {
-    final input = tester.widget<InputDecorator>(decorator);
+    final input = tester.widget<FluxInputDecorator>(decorator);
     expect(input.isFocused, focused);
-    expect(input.decoration.enabledBorder, InputBorder.none);
-    expect(input.decoration.focusedBorder, InputBorder.none);
+    expect(input.decoration.enabledBorder, FluxInputBorder.none);
+    expect(input.decoration.focusedBorder, FluxInputBorder.none);
     final container = tester.widget<Container>(surface);
     expectInputShellStroke(
       stroke: (container.foregroundDecoration! as ShapeDecoration).shape,

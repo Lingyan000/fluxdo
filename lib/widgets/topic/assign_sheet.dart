@@ -1,10 +1,11 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/assignment.dart';
@@ -316,7 +317,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
     // 不再吃调用方传进来的静态快照——那份数据在 sheet 开着的时候不会跟着
@@ -330,7 +331,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
     if (detail == null) {
       return const SizedBox(
         height: 120,
-        child: Center(child: LoadingSpinner(size: 24)),
+        child: Center(child: FluxSpinner(size: 24)),
       );
     }
 
@@ -343,9 +344,12 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_busy) ...[const M3eLinearProgress(), const SizedBox(height: 12)],
+          if (_busy) ...[
+            const FluxLinearProgress(),
+            const SizedBox(height: 12),
+          ],
           if (detail.isAssigned)
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
                 Padding(
                   padding: const EdgeInsets.all(16),
@@ -386,9 +390,9 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
                         spacing: 8,
                         runSpacing: 4,
                         children: [
-                          OutlinedButton.icon(
+                          FluxButton(
+                            variant: FluxButtonVariant.outlined,
                             icon: AppIcon(AppIcons.compose, size: 18),
-                            label: Text(l10n.common_edit),
                             onPressed: _busy
                                 ? null
                                 : () => _showAssignDetailsDialog(
@@ -397,8 +401,10 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
                                     initialNote: detail.assignmentNote,
                                     initialStatus: detail.assignmentStatus,
                                   ),
+                            child: Text(l10n.common_edit),
                           ),
-                          TextButton(
+                          FluxButton(
+                            variant: FluxButtonVariant.plain,
                             onPressed: _busy ? null : _unassign,
                             child: Text(l10n.topicAssign_unassign),
                           ),
@@ -420,9 +426,9 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
               ),
             ),
           if (detail.isAssigned) const SizedBox(height: 16),
-          SegmentedCardGroup(
+          FluxListGroup(
             children: [
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(
                   AppIcons.assignUser,
                   color: context.emphasis.accent,
@@ -431,7 +437,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
                 enabled: !_busy,
                 onTap: _assignToMe,
               ),
-              ListTile(
+              FluxListRow(
                 leading: AppIcon(AppIcons.searchUser),
                 title: Text(l10n.topicAssign_toOther),
                 trailing: AppIcon(AppIcons.chevronRight),
@@ -443,23 +449,24 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
           if (_loadingSuggestions)
             const Padding(
               padding: EdgeInsets.all(24),
-              child: Center(child: LoadingSpinner(size: 24)),
+              child: Center(child: FluxSpinner(size: 24)),
             )
           else if (_suggestionsFailed)
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: _busy ? null : _loadSuggestions,
                 icon: AppIcon(AppIcons.reload),
-                label: Text(l10n.common_loadFailedTapRetry),
+                child: Text(l10n.common_loadFailedTapRetry),
               ),
             ),
           if (users.isNotEmpty) ...[
             _AssignSectionLabel(l10n.topicAssign_suggestions),
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
                 for (final user in users)
-                  ListTile(
+                  FluxListRow(
                     title: _AssigneeIdentity(user: user),
                     enabled: !_busy,
                     onTap: () => _assignToUser(user),
@@ -469,10 +476,10 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
           ],
           if (groups.isNotEmpty) ...[
             _AssignSectionLabel(l10n.topicAssign_groups),
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
                 for (final group in groups)
-                  ListTile(
+                  FluxListRow(
                     title: _AssigneeIdentity(groupName: group),
                     enabled: !_busy,
                     onTap: () => _assignToGroup(group),
@@ -496,8 +503,8 @@ class _AssignSectionLabel extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
     child: Text(
       text,
-      style: Theme.of(context).textTheme.labelLarge
-          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      style: FluxTheme.of(context).textTheme.labelLarge
+          ?.copyWith(color: FluxTheme.of(context).colorScheme.onSurfaceVariant),
     ),
   );
 }
@@ -511,7 +518,7 @@ class _AssigneeIdentity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Row(
       children: [
         if (user != null)
@@ -650,9 +657,9 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(
         _isEditMode ? l10n.topicAssign_edit : l10n.topicAssign_toUser,
       ),
@@ -665,7 +672,7 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_isEditMode)
-              SegmentedCardGroup(
+              FluxListGroup(
                 children: [
                   Padding(
                     padding: const EdgeInsets.all(16),
@@ -682,28 +689,28 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
                 style: theme.textTheme.labelLarge,
               ),
               const SizedBox(height: 8),
-              Autocomplete<MentionUser>(
+              RawAutocomplete<MentionUser>(
                 displayStringForOption: (u) =>
                     (u.name?.isNotEmpty ?? false) ? u.name! : u.username,
                 optionsBuilder: _searchUsers,
                 optionsViewOpenDirection: OptionsViewOpenDirection.mostSpace,
                 fieldViewBuilder: (context, controller, focusNode, onSubmit) {
-                  return InputFieldShell(
+                  return FluxInputShell(
                     hasError: _searchFailed,
-                    child: TextField(
+                    child: FluxTextField(
                       controller: controller,
                       focusNode: focusNode,
                       autofocus: true,
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => onSubmit(),
                       onChanged: (_) => setState(() => _selectedUser = null),
-                      decoration: InputDecoration(
+                      decoration: FluxInputDecoration(
                         hintText: l10n.topicAssign_searchHint,
                         prefixIcon: AppIcon(AppIcons.magnifier),
                         suffixIcon: _searching
                             ? const Padding(
                                 padding: EdgeInsets.all(14),
-                                child: LoadingSpinner(size: 20),
+                                child: FluxSpinner(size: 20),
                               )
                             : _selectedUser != null
                             ? AppIcon(
@@ -717,7 +724,7 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
                 },
                 optionsViewBuilder: (context, onSelected, options) {
                   final list = options.toList();
-                  return Material(
+                  return FluxSurface(
                     elevation: 4,
                     color: theme.colorScheme.surfaceContainer,
                     clipBehavior: Clip.antiAlias,
@@ -734,7 +741,7 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
                           itemCount: list.length,
                           itemBuilder: (context, index) {
                             final user = list[index];
-                            return ListTile(
+                            return FluxListRow(
                               leading: SmartAvatar(
                                 imageUrl: user.getAvatarUrl(''),
                                 radius: 18,
@@ -790,29 +797,25 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
                   ),
                 ),
             ],
-            if (_assignStatusEnabled) ...[
-              const SizedBox(height: 20),
-              AppDropdownFormField<String?>(
-                initialValue: _status,
-                decoration: InputDecoration(labelText: l10n.topicAssign_status),
-                items: [
-                  AppDropdownItem(value: null, label: l10n.common_notSet),
-                  // 现有指定的状态值可能已被站点从配置里删掉——仍要出现在
-                  // 列表里，保持当前值的可见性与可保留性。
-                  if (_status != null &&
-                      !_assignStatusOptions.contains(_status))
-                    AppDropdownItem(value: _status, label: _status!),
-                  ..._assignStatusOptions.map(
-                    (status) => AppDropdownItem(value: status, label: status),
-                  ),
-                ],
-                onChanged: (v) => setState(() => _status = v),
-              ),
-            ],
             const SizedBox(height: 20),
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
-                ListTile(
+                if (_assignStatusEnabled)
+                  FluxDropdown<String?>(
+                    label: l10n.topicAssign_status,
+                    value: _status,
+                    items: [
+                      FluxDropdownItem(value: null, label: l10n.common_notSet),
+                      // 站点移除了旧状态时，仍允许保留已有的值。
+                      if (_status != null &&
+                          !_assignStatusOptions.contains(_status))
+                        FluxDropdownItem(value: _status, label: _status!),
+                      for (final status in _assignStatusOptions)
+                        FluxDropdownItem(value: status, label: status),
+                    ],
+                    onChanged: (v) => setState(() => _status = v),
+                  ),
+                FluxListRow(
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 8,
@@ -835,11 +838,12 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: !_isEditMode && _selectedUser == null
               ? null
               : () {
@@ -893,16 +897,17 @@ class _AssignNoteEditorPageState extends State<_AssignNoteEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.topicAssign_editNote),
-        leading: IconButton(
+        leading: FluxIconButton(
           icon: AppIcon(AppIcons.close),
-          tooltip: context.l10n.common_close,
+          label: context.l10n.common_close,
           onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.of(context).pop(_controller.text),
             child: Text(context.l10n.common_done),
           ),

@@ -1,9 +1,10 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _TrackerBehavior extends MaterialScrollBehavior {
+class _TrackerBehavior extends FluxScrollBehavior {
   const _TrackerBehavior(this.tracker);
   final VelocityTracker tracker;
 
@@ -80,8 +81,8 @@ void main() {
     addTearDown(scroll.dispose);
     final moves = <Duration>[];
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.macOS),
+      AppWindow(
+        theme: FluxThemeData.standard(platform: TargetPlatform.macOS),
         scrollBehavior: const DesktopScrollInteractionBehavior(),
         home: Listener(
           onPointerMove: (event) => moves.add(event.timeStamp),

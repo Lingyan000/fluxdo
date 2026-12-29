@@ -4,8 +4,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:video_player/video_player.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -574,7 +574,7 @@ class LivePhotoPlayButton extends StatelessWidget {
         : MediaOverlayStyle.foreground;
     final iconSize = viewer || iconOnly ? 18.0 : 15.0;
     final background = pill.color!.withValues(alpha: viewer ? .72 : .60);
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       excludeFromSemantics: true,
       child: Semantics(
@@ -582,22 +582,23 @@ class LivePhotoPlayButton extends StatelessWidget {
         button: true,
         onTap: playback.toggle,
         child: ExcludeSemantics(
-          child: TextButton(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: playback.toggle,
-            style: TextButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               foregroundColor: foreground,
-              backgroundColor: Colors.transparent,
+              backgroundColor: FluxSwatches.transparent,
               shape: (pill.shape as OutlinedBorder).copyWith(
                 side: BorderSide.none,
               ),
               side: BorderSide.none,
               minimumSize: const Size(44, 44),
               padding: EdgeInsets.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              target: FluxDensity.compact,
               textStyle:
                   (viewer
-                          ? Theme.of(context).textTheme.labelMedium
-                          : Theme.of(context).textTheme.labelSmall)
+                          ? FluxTheme.of(context).textTheme.labelMedium
+                          : FluxTheme.of(context).textTheme.labelSmall)
                       ?.copyWith(
                         fontWeight: FontWeight.w600,
                         letterSpacing: .5,
@@ -630,7 +631,7 @@ class LivePhotoPlayButton extends StatelessWidget {
                     child: playback.showLoading
                         ? Padding(
                             padding: const EdgeInsets.all(1),
-                            child: LoadingSpinner(
+                            child: FluxSpinner(
                               size: iconSize - 2,
                               color: foreground,
                             ),

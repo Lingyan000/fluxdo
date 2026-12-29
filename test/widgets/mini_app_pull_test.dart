@@ -1,6 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 void main() {
   testWidgets('external reveal carries the physical release velocity', (
@@ -9,14 +10,14 @@ void main() {
     double velocity = 0;
     var opened = false;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      AppWindow(
+        home: FluxScaffold(
           body: NotificationListener<RefreshRevealNotification>(
             onNotification: (event) {
               if (event.armed && event.dragging) velocity = event.velocity;
               return true;
             },
-            child: M3eRefreshIndicator(
+            child: FluxRefreshIndicator(
               externalReveal: true,
               onRefresh: () async {},
               onSecondaryAction: () async {
@@ -52,13 +53,13 @@ void main() {
       'two-stage pull: refresh, deep open, retract, cancel (${bouncing ? 'bounce' : 'clamp'})',
       (tester) async {
         var refreshes = 0, opens = 0;
-        final key = GlobalKey<M3eRefreshIndicatorState>();
+        final key = GlobalKey<FluxRefreshIndicatorState>();
         final listKey = GlobalKey();
         final scroll = ScrollController();
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: M3eRefreshIndicator(
+          AppWindow(
+            home: FluxScaffold(
+              body: FluxRefreshIndicator(
                 key: key,
                 onRefresh: () async {
                   refreshes++;

@@ -35,6 +35,11 @@
   },
   "post_deviceSourceTitle": "帖子來源",
   "post_detail": "帖子詳情",
+  "post_assignPost": "指派帖子",
+  "post_copyCookedHtml": "複製 cooked HTML",
+  "post_copySignature": "複製簽名",
+  "post_debugLength": "除錯 · {length} 個字元",
+  "post_debugCopied": "已複製 {length} 個字元",
   "post_discardConfirm": "你想放棄你的帖子嗎？",
   "post_discardTitle": "放棄帖子",
   "post_editPostTitle": "編輯帖子 #{postNumber}",
@@ -347,6 +352,7 @@
     "placeholders": {"revision": {"type": "int"}}
   },
   "postRevision_deleteAllSuccess": "已永久刪除全部編輯歷史",
+  "nested_defaultView": "開啟話題時使用樹狀檢視",
   "nested_resumeReading": "繼續上次閱讀 · 第 {postNumber} 樓",
   "@nested_resumeReading": {
     "placeholders": {

@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 const _entry = ValueKey('entry');
 const _content = ValueKey('content');
@@ -15,23 +15,24 @@ Widget _host({
   FocusNode? focus,
   ValueChanged<int?>? result,
   VoidCallback? onBackground,
-}) => MaterialApp(
-  home: Material(
+}) => AppWindow(
+  home: FluxSurface(
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onBackground,
       child: Align(
         alignment: alignment,
-        child: Theme(
-          data: ThemeData.dark(),
+        child: FluxTheme(
+          data: FluxThemeData.standard(brightness: Brightness.dark, ),
           child: Directionality(
             textDirection: direction,
             child: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 key: _entry,
                 focusNode: focus,
                 onPressed: () async {
-                  final value = await showAnchoredPanel<int>(
+                  final value = await showFluxAnchoredPanel<int>(
                     context: context,
                     alignToStart: alignToStart,
                     width: 220,
@@ -59,7 +60,8 @@ void main() {
         _host(
           direction: direction,
           result: (value) => selected = value,
-          builder: (context) => TextButton(
+          builder: (context) => FluxButton(
+            variant: FluxButtonVariant.plain,
             key: _content,
             onPressed: () => Navigator.of(context).pop(42),
             child: const Text('选择'),
@@ -111,7 +113,7 @@ void main() {
         await tester.pumpAndSettle();
         final panel = tester.getRect(find.byKey(_content));
         if (nearEdge) {
-          final screen = tester.getRect(find.byType(MaterialApp));
+          final screen = tester.getRect(find.byType(AppWindow));
           expect(
             ltr ? screen.right - panel.right : panel.left - screen.left,
             8,
@@ -162,7 +164,8 @@ void main() {
       _host(
         focus: focus,
         onBackground: () => taps++,
-        builder: (_) => TextButton(
+        builder: (_) => FluxButton(
+          variant: FluxButtonVariant.plain,
           autofocus: true,
           onPressed: () {},
           child: const Text('选项'),

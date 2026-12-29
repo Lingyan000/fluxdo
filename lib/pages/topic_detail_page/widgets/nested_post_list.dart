@@ -2,14 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/nested_reading_position.dart';
@@ -27,6 +27,7 @@ import '../../../widgets/post/post_typography.dart';
 import '../../../widgets/share/share_post_selection.dart';
 import 'topic_detail_header.dart';
 import 'shared_issue_button.dart';
+import 'topic_bottom_bar.dart';
 import 'topic_more_topics.dart';
 import 'topic_status_notices.dart';
 import 'pending_posts_section.dart';
@@ -69,12 +70,14 @@ class NestedPostListController extends ChangeNotifier
 /// 嵌套视图帖子列表 — 在现有 TopicDetailPage 内替换平铺帖子流
 class NestedPostList extends ConsumerStatefulWidget {
   final NestedPostListController? controller;
+  final bool railMode;
   final NestedTopicState nestedState;
   final NestedTopicParams params;
   final TopicDetail detail;
   final Set<String> blockedUsernames;
   final int topicId;
   final ScrollController scrollController;
+  final double leadingPaintExtent;
   final GlobalKey headerKey;
   final bool isLoggedIn;
   final void Function(PendingPost pending)? onWithdrawPendingPost;
@@ -119,12 +122,14 @@ class NestedPostList extends ConsumerStatefulWidget {
   const NestedPostList({
     super.key,
     this.controller,
+    this.railMode = false,
     required this.nestedState,
     required this.params,
     required this.detail,
     required this.blockedUsernames,
     required this.topicId,
     required this.scrollController,
+    this.leadingPaintExtent = 0,
     required this.headerKey,
     required this.isLoggedIn,
     this.onWithdrawPendingPost,
@@ -450,8 +455,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
     } catch (_) {
       if (mounted) widget.onFullTargetConsumed?.call();
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(context.l10n.nested_restoreFailed)),
+        FluxMessenger.maybeOf(context)?.show(
+          FluxMessage(content: Text(context.l10n.nested_restoreFailed)),
         );
       }
     } finally {
@@ -545,8 +550,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
       if (widget.scrollController.hasClients) widget.scrollController.jumpTo(0);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(context.l10n.nested_restoreFailed)),
+        FluxMessenger.maybeOf(context)?.show(
+          FluxMessage(content: Text(context.l10n.nested_restoreFailed)),
         );
       }
     }
@@ -665,11 +670,12 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
                 key: const ValueKey('nested-resume-reading'),
                 icon: AppIcon(AppIcons.history),
                 onPressed: widget.onResume,
-                label: Text(
+                child: Text(
                   context.l10n.nested_resumeReading(
                     widget.resumePosition!.postNumber,
                   ),
@@ -747,7 +753,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
           key: 'new-roots',
           builder: (context) => Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: FilledButton.tonal(
+            child: FluxButton(
+              variant: FluxButtonVariant.tonal,
               onPressed: _loadNewRoots,
               child: Text(
                 context.l10n.nested_newReplies(ns.newRootPostIds.length),
@@ -842,8 +849,21 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
 
       (
         key: 'bottom-inset',
-        builder: (context) =>
-            SizedBox(height: MediaQuery.of(context).padding.bottom + 100),
+        builder: (context) {
+          final controller = widget.controller;
+          if (widget.railMode || controller == null) {
+            return SizedBox(height: MediaQuery.paddingOf(context).bottom + 100);
+          }
+          return ValueListenableBuilder<VoidCallback?>(
+            valueListenable: controller,
+            builder: (context, nextRoot, _) => SizedBox(
+              height: TopicBottomBarMetrics.listBottomInset(
+                context,
+                hasSecondButton: nextRoot != null,
+              ),
+            ),
+          );
+        },
       ),
     ];
     final indices = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
@@ -885,6 +905,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
             PostTypographyScope(
               horizontalInsets: PostTypography.horizontalPadding * 2,
               child: PositionedStreamList(
+                leadingPaintExtent: widget.leadingPaintExtent,
                 key: _viewport.viewportKey,
                 scrollController: widget.scrollController,
                 listController: _listController,
@@ -900,7 +921,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
                 top: 0,
                 left: 0,
                 right: 0,
-                child: LinearProgressIndicator(),
+                child: FluxLinearProgress(minHeight: 4, ),
               ),
           ],
         ),
@@ -913,7 +934,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
     BuildContext context, {
     bool embeddedInNode = false,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final ns = widget.nestedState;
     return Container(
       margin: embeddedInNode
@@ -952,7 +973,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
             spacing: 8,
             children: [
               if (widget.onViewFullTopic != null)
-                ActionChip(
+                FluxActionChip(
                   avatar: AppIcon(AppIcons.back, size: 16),
                   label: Text(context.l10n.nested_contextViewFullTopic),
                   onPressed: widget.onViewFullTopic,
@@ -960,7 +981,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
               if (ns.ancestorsTruncated &&
                   ns.topAncestorPostNumber != null &&
                   widget.onViewParentContext != null)
-                ActionChip(
+                FluxActionChip(
                   avatar: AppIcon(AppIcons.up, size: 16),
                   label: Text(context.l10n.nested_contextViewParent),
                   onPressed: () =>
@@ -1010,7 +1031,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
     }
     return const Padding(
       padding: EdgeInsets.symmetric(vertical: 16),
-      child: Center(child: LoadingSpinner.standard()),
+      child: Center(child: FluxSpinner.standard()),
     );
   }
 }
@@ -1029,7 +1050,7 @@ class _NestedReplyHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final options = [
       ('top', l10n.nested_sortTop),
@@ -1099,7 +1120,7 @@ class _SortSegmentItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final activeBg = isDark
         ? theme.colorScheme.surfaceContainerHigh
@@ -1114,18 +1135,18 @@ class _SortSegmentItem extends StatelessWidget {
           : BorderSide.none,
     );
 
-    return M3eElasticPress(
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
+    return FluxElasticPress(
+      child: FluxSurface(
+        kind: FluxSurfaceKind.clear,
+        child: FluxPressable(
           onTap: selected ? null : onTap,
-          customBorder: pillShape,
+          shape: pillShape,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
             decoration: ShapeDecoration(
-              color: selected ? activeBg : Colors.transparent,
+              color: selected ? activeBg : FluxSwatches.transparent,
               shape: pillShape,
             ),
             child: Text(

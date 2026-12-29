@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -23,12 +24,8 @@ Future<AiModel?> showCreateModelSheet(BuildContext context) =>
 Future<AiModel?> _showModelSheet(BuildContext context, {AiModel? model}) {
   return showAppBottomSheet<AiModel>(
     context: context,
-    builder: (ctx) => AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-      child: _ModelDetailSheet(model: model),
-    ),
+    useSafeArea: true,
+    builder: (_) => _ModelDetailSheet(model: model),
   );
 }
 
@@ -144,193 +141,192 @@ class _ModelDetailSheetState extends State<_ModelDetailSheet> {
     if (!_userEdited) setState(() => _userEdited = true);
   }
 
-  InputDecoration _inputDeco(BuildContext context, String? hint,
+  FluxInputDecoration _inputDeco(BuildContext context, String? hint,
       {Widget? suffix}) {
-    return InputDecoration(hintText: hint, suffixIcon: suffix);
+    return FluxInputDecoration(hintText: hint, suffixIcon: suffix);
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final isNew = widget.model == null;
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: isNew && !_showAdvanced ? 0.45 : 0.7,
-      maxChildSize: 0.95,
-      minChildSize: 0.3,
-      builder: (context, scrollController) => AppSheetScaffold(
-        expandToFill: true,
-        contentPadding: EdgeInsets.zero,
-        title: isNew
+    return FluxResizableSheet.scrollable(
+      initialSize: isNew && !_showAdvanced ? 0.45 : 0.7,
+      title: Text(
+        isNew
             ? AiL10n.current.modelDetailAddTitle
             : AiL10n.current.modelDetailTitle,
-        footer: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-          child: FilledButton.icon(
-            onPressed: _save,
-            icon: AppIcon(isNew ? AppIcons.add : AppIcons.check, size: 20),
-            label: Text(
-              isNew
-                  ? AiL10n.current.modelDetailAddTitle
-                  : AiL10n.current.modelDetailConfirm,
-            ),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(14)),
+      ),
+      footer: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        child: FluxButton(
+          onPressed: _save,
+          icon: AppIcon(isNew ? AppIcons.add : AppIcons.check, size: 20),
+          style: FluxButtonStyle.fixed(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(14),
             ),
           ),
+          child: Text(
+            isNew
+                ? AiL10n.current.modelDetailAddTitle
+                : AiL10n.current.modelDetailConfirm,
+          ),
         ),
-        child: ListView(
-          controller: scrollController,
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          children: [
-            // 模型 ID
-            _label(context, AiL10n.current.modelDetailIdLabel),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _idCtrl,
-              readOnly: !isNew,
-              autofocus: isNew,
-              style: TextStyle(
-                color: isNew ? null : cs.onSurface.withValues(alpha: 0.6),
-              ),
-              onChanged: isNew
-                  ? (v) {
-                      if (!_nameEdited) _nameCtrl.text = v;
-                      _inferFromId();
-                    }
-                  : null,
-              decoration: _inputDeco(
-                context,
-                AiL10n.current.modelDetailIdHint,
-                suffix: isNew
-                    ? null
-                    : _CopyButton(
-                        onTap: () {
-                          final text = _idCtrl.text.trim();
-                          if (text.isEmpty) return;
-                          Clipboard.setData(ClipboardData(text: text));
-                          AiToastDelegate.showSuccess(
-                              AiL10n.current.modelDetailIdCopied);
-                        },
-                      ),
-              ),
+      ),
+      builder: (context, scrollController) => ListView(
+        controller: scrollController,
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        children: [
+          // 模型 ID
+          _label(context, AiL10n.current.modelDetailIdLabel),
+          const SizedBox(height: 6),
+          FluxTextField(
+            controller: _idCtrl,
+            readOnly: !isNew,
+            autofocus: isNew,
+            style: TextStyle(
+              color: isNew ? null : cs.onSurface.withValues(alpha: 0.6),
             ),
-            const SizedBox(height: 14),
-            // 显示名称
-            _label(context, AiL10n.current.modelDetailNameLabel),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _nameCtrl,
-              onChanged: (_) {
-                if (!_nameEdited) setState(() => _nameEdited = true);
-              },
-              decoration: _inputDeco(context, null),
+            onChanged: isNew
+                ? (v) {
+                    if (!_nameEdited) _nameCtrl.text = v;
+                    _inferFromId();
+                  }
+                : null,
+            decoration: _inputDeco(
+              context,
+              AiL10n.current.modelDetailIdHint,
+              suffix: isNew
+                  ? null
+                  : _CopyButton(
+                      onTap: () {
+                        final text = _idCtrl.text.trim();
+                        if (text.isEmpty) return;
+                        Clipboard.setData(ClipboardData(text: text));
+                        AiToastDelegate.showSuccess(
+                          AiL10n.current.modelDetailIdCopied,
+                        );
+                      },
+                    ),
             ),
-            // 能力标签预览（新建模式折叠时）
-            if (isNew && !_showAdvanced) ...[
-              const SizedBox(height: 16),
-              _CapabilityPreview(
-                input: _input,
-                output: _output,
-                abilities: _abilities,
-                onExpand: () => setState(() => _showAdvanced = true),
-              ),
-            ],
-            // 能力编辑区
-            if (_showAdvanced) ...[
-              const SizedBox(height: 20),
-              _label(context, AiL10n.current.modelDetailInputLabel),
-              const SizedBox(height: 6),
-              _SegmentedMulti(
-                options: [
-                  AiL10n.current.modelDetailTextMode,
-                  AiL10n.current.modelDetailImageMode,
-                ],
-                isSelected: [
-                  _input.contains(Modality.text),
-                  _input.contains(Modality.image),
-                ],
-                onChanged: (idx) {
-                  setState(() {
-                    final mod = idx == 0 ? Modality.text : Modality.image;
-                    if (_input.contains(mod)) {
-                      _input.remove(mod);
-                      if (_input.isEmpty) _input.add(Modality.text);
-                    } else {
-                      _input.add(mod);
-                    }
-                  });
-                  _markEdited();
-                },
-              ),
-              const SizedBox(height: 12),
-              _label(context, AiL10n.current.modelDetailOutputLabel),
-              const SizedBox(height: 6),
-              _SegmentedMulti(
-                options: [
-                  AiL10n.current.modelDetailTextMode,
-                  AiL10n.current.modelDetailImageMode,
-                ],
-                isSelected: [
-                  _output.contains(Modality.text),
-                  _output.contains(Modality.image),
-                ],
-                onChanged: (idx) {
-                  setState(() {
-                    final mod = idx == 0 ? Modality.text : Modality.image;
-                    if (_output.contains(mod)) {
-                      _output.remove(mod);
-                      if (_output.isEmpty) _output.add(Modality.text);
-                    } else {
-                      _output.add(mod);
-                    }
-                  });
-                  _markEdited();
-                },
-              ),
-              const SizedBox(height: 12),
-              _label(context, AiL10n.current.modelDetailAbilitiesLabel),
-              const SizedBox(height: 6),
-              _SegmentedMulti(
-                options: [
-                  AiL10n.current.modelDetailToolAbility,
-                  AiL10n.current.modelDetailReasoningAbility,
-                ],
-                isSelected: [
-                  _abilities.contains(ModelAbility.tool),
-                  _abilities.contains(ModelAbility.reasoning),
-                ],
-                allowEmpty: true,
-                onChanged: (idx) {
-                  setState(() {
-                    final ab =
-                        idx == 0 ? ModelAbility.tool : ModelAbility.reasoning;
-                    if (_abilities.contains(ab)) {
-                      _abilities.remove(ab);
-                    } else {
-                      _abilities.add(ab);
-                    }
-                  });
-                  _markEdited();
-                },
-              ),
-              if (_userEdited) ...[
-                const SizedBox(height: 16),
-                Center(
-                  child: TextButton.icon(
-                    onPressed: _resetToAuto,
-                    icon: AppIcon(AppIcons.reset, size: 18),
-                    label: Text(AiL10n.current.modelDetailResetAuto),
-                  ),
-                ),
-              ],
-            ],
-            const SizedBox(height: 12),
+          ),
+          const SizedBox(height: 14),
+          // 显示名称
+          _label(context, AiL10n.current.modelDetailNameLabel),
+          const SizedBox(height: 6),
+          FluxTextField(
+            controller: _nameCtrl,
+            onChanged: (_) {
+              if (!_nameEdited) setState(() => _nameEdited = true);
+            },
+            decoration: _inputDeco(context, null),
+          ),
+          // 能力标签预览（新建模式折叠时）
+          if (isNew && !_showAdvanced) ...[
+            const SizedBox(height: 16),
+            _CapabilityPreview(
+              input: _input,
+              output: _output,
+              abilities: _abilities,
+              onExpand: () => setState(() => _showAdvanced = true),
+            ),
           ],
-        ),
+          // 能力编辑区
+          if (_showAdvanced) ...[
+            const SizedBox(height: 20),
+            _label(context, AiL10n.current.modelDetailInputLabel),
+            const SizedBox(height: 6),
+            _SegmentedMulti(
+              options: [
+                AiL10n.current.modelDetailTextMode,
+                AiL10n.current.modelDetailImageMode,
+              ],
+              isSelected: [
+                _input.contains(Modality.text),
+                _input.contains(Modality.image),
+              ],
+              onChanged: (idx) {
+                setState(() {
+                  final mod = idx == 0 ? Modality.text : Modality.image;
+                  if (_input.contains(mod)) {
+                    _input.remove(mod);
+                    if (_input.isEmpty) _input.add(Modality.text);
+                  } else {
+                    _input.add(mod);
+                  }
+                });
+                _markEdited();
+              },
+            ),
+            const SizedBox(height: 12),
+            _label(context, AiL10n.current.modelDetailOutputLabel),
+            const SizedBox(height: 6),
+            _SegmentedMulti(
+              options: [
+                AiL10n.current.modelDetailTextMode,
+                AiL10n.current.modelDetailImageMode,
+              ],
+              isSelected: [
+                _output.contains(Modality.text),
+                _output.contains(Modality.image),
+              ],
+              onChanged: (idx) {
+                setState(() {
+                  final mod = idx == 0 ? Modality.text : Modality.image;
+                  if (_output.contains(mod)) {
+                    _output.remove(mod);
+                    if (_output.isEmpty) _output.add(Modality.text);
+                  } else {
+                    _output.add(mod);
+                  }
+                });
+                _markEdited();
+              },
+            ),
+            const SizedBox(height: 12),
+            _label(context, AiL10n.current.modelDetailAbilitiesLabel),
+            const SizedBox(height: 6),
+            _SegmentedMulti(
+              options: [
+                AiL10n.current.modelDetailToolAbility,
+                AiL10n.current.modelDetailReasoningAbility,
+              ],
+              isSelected: [
+                _abilities.contains(ModelAbility.tool),
+                _abilities.contains(ModelAbility.reasoning),
+              ],
+              allowEmpty: true,
+              onChanged: (idx) {
+                setState(() {
+                  final ab = idx == 0
+                      ? ModelAbility.tool
+                      : ModelAbility.reasoning;
+                  if (_abilities.contains(ab)) {
+                    _abilities.remove(ab);
+                  } else {
+                    _abilities.add(ab);
+                  }
+                });
+                _markEdited();
+              },
+            ),
+            if (_userEdited) ...[
+              const SizedBox(height: 16),
+              Center(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
+                  onPressed: _resetToAuto,
+                  icon: AppIcon(AppIcons.reset, size: 18),
+                  child: Text(AiL10n.current.modelDetailResetAuto),
+                ),
+              ),
+            ],
+          ],
+          const SizedBox(height: 12),
+        ],
       ),
     );
   }
@@ -339,7 +335,7 @@ class _ModelDetailSheetState extends State<_ModelDetailSheet> {
         text,
         style: TextStyle(
           fontSize: 13,
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.8),
+          color: FluxTheme.of(context).colorScheme.onSurface.withValues(alpha: 0.8),
         ),
       );
 }
@@ -360,8 +356,8 @@ class _CapabilityPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = FluxTheme.of(context).colorScheme;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
     final chips = <Widget>[];
 
     String modName(Modality m) => m == Modality.text
@@ -393,8 +389,8 @@ class _CapabilityPreview extends StatelessWidget {
       chips.add(_miniChip(context, label, cs.primary, isDark));
     }
 
-    return InkWell(
-      customBorder: RoundedSuperellipseBorder(
+    return FluxPressable(
+      shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(12)),
       onTap: onExpand,
       child: Container(
@@ -466,8 +462,8 @@ class _SegmentedMulti extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     assert(options.length == isSelected.length);
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = FluxTheme.of(context).colorScheme;
+    final isDark = FluxTheme.of(context).brightness == Brightness.dark;
     final bool allSelected =
         isSelected.isNotEmpty && isSelected.every((e) => e);
 
@@ -507,9 +503,8 @@ class _SegmentedMulti extends StatelessWidget {
               children: [
                 for (int i = 0; i < options.length; i++)
                   Expanded(
-                    child: InkWell(
-                      splashColor: Colors.transparent,
-                      highlightColor: Colors.transparent,
+                    child: FluxPressable(
+                      pressedColor: FluxSwatches.transparent,
                       onTap: () => onChanged(i),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 160),
@@ -519,8 +514,8 @@ class _SegmentedMulti extends StatelessWidget {
                         ),
                         decoration: ShapeDecoration(
                           color: allSelected
-                              ? Colors.transparent
-                              : (isSelected[i] ? sel : Colors.transparent),
+                              ? FluxSwatches.transparent
+                              : (isSelected[i] ? sel : FluxSwatches.transparent),
                           shape: RoundedSuperellipseBorder(
                             borderRadius:
                                 _borderRadiusFor(context, i, options.length),
@@ -586,11 +581,11 @@ class _CopyButtonState extends State<_CopyButton> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = FluxTheme.of(context).colorScheme;
     final color = cs.onSurface.withValues(alpha: 0.9);
     final bg = _pressed
         ? cs.onSurface.withValues(alpha: 0.12)
-        : (_hover ? cs.onSurface.withValues(alpha: 0.08) : Colors.transparent);
+        : (_hover ? cs.onSurface.withValues(alpha: 0.08) : FluxSwatches.transparent);
 
     return Padding(
       padding: const EdgeInsets.only(right: 4),

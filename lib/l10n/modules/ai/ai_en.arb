@@ -223,7 +223,7 @@
   "ai_translationTargetLanguageFollowApp": "Follow app language",
   "ai_translationModel": "AI translation model",
   "ai_translationModelNotSelected": "Not selected (default text model will be used)",
-  "ai_translationEnabled": "Translation",
+  "ai_translationEnabled": "Show translation in the post menu",
   "ai_translationEnabledDesc": "Show Translate in the post menu with Google, Bilibili, and AI translation",
   "ai_translationTruncated": "Content is too long; only the beginning was translated",
   "ai_translationStopped": "Translation stopped",

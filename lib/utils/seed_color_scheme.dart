@@ -1,8 +1,10 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 
-/// 带进程级缓存的 [ColorScheme.fromSeed]。
+/// 带进程级缓存的 [buildSeedPalette]。
 ///
-/// 框架侧对种子配色没有任何缓存：[ColorScheme.fromSeed] 每次都会重建
+/// 框架侧对种子配色没有任何缓存：[buildSeedPalette] 每次都会重建
 /// `DynamicScheme` 并逐个求解 50 多个 color role；material_color_utilities
 /// 内部的 `DynamicColor._hctCache` 又以 `DynamicScheme` 的**实例**为键
 /// （该类没有重写 `==`），且超过 4 条就整表清空，实际命中率为零。
@@ -16,17 +18,17 @@ import 'package:material_ui/material_ui.dart';
 class SeedColorScheme {
   SeedColorScheme._();
 
-  static final Map<(int, int, int), ColorScheme> _cache = {};
+  static final Map<(int, int, int), FluxPalette> _cache = {};
 
   /// 缓存上限。外观页最多用到 30 个左右的组合，留足余量；
   /// 超限直接清空，省掉维护 LRU 链的开销。
   static const int _maxEntries = 64;
 
-  /// 与 [ColorScheme.fromSeed] 等价，但相同入参只计算一次。
-  static ColorScheme from({
+  /// 与 [buildSeedPalette] 等价，但相同入参只计算一次。
+  static FluxPalette from({
     required Color seedColor,
     Brightness brightness = Brightness.light,
-    DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+    SeedVariant variant = SeedVariant.tonalSpot,
   }) {
     final key = (seedColor.toARGB32(), brightness.index, variant.index);
     final cached = _cache[key];
@@ -34,10 +36,10 @@ class SeedColorScheme {
 
     if (_cache.length >= _maxEntries) _cache.clear();
 
-    final scheme = ColorScheme.fromSeed(
+    final scheme = buildSeedPalette(
       seedColor: seedColor,
       brightness: brightness,
-      dynamicSchemeVariant: variant,
+      variant: variant,
     );
     _cache[key] = scheme;
     return scheme;

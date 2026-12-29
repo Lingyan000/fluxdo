@@ -1,11 +1,16 @@
 import 'dart:async';
 
+import '../../helpers/flux_button_finder.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/services/local_notification_service.dart' show navigatorKey;
 import 'package:fluxdo/models/mention_user.dart';
 import 'package:fluxdo/models/search_result.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -18,7 +23,6 @@ import 'package:fluxdo/providers/selected_topic_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/utils/dialog_utils.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,10 +69,10 @@ class _Service extends Fake implements DiscourseService {
   final calls = <String>[];
 
   @override
-  Future<SearchResult> search({
+  Future<SearchResult> searchTopics({
     required String query,
-    int page = 1,
-    String? typeFilter,
+    required int page,
+    required CancelToken cancelToken,
   }) async {
     calls.add(query);
     return SearchResult.fromJson({});
@@ -113,11 +117,11 @@ class _CurrentUser extends CurrentUserNotifier {
 }
 
 Widget _app(Widget child) => TranslationProvider(
-  child: MaterialApp(
+  child: AppWindow(
+    navigatorKey: navigatorKey,
     locale: const Locale('zh'),
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: AppLocaleUtils.supportedLocales,
-    home: Scaffold(body: child),
+    home: FluxScaffold(body: child),
   ),
 );
 
@@ -318,12 +322,12 @@ void main() {
         ),
       ),
     );
-    await tester.enterText(find.byType(TextField), 'a');
+    await tester.enterText(find.byType(FluxTextField), 'a');
     await tester.pump(const Duration(milliseconds: 310));
     await tester.pump();
     expect(find.text('@ME'), findsNothing);
     expect(
-      tester.widget<ListTile>(find.widgetWithText(ListTile, '@ALICE')).enabled,
+      tester.widget<FluxListRow>(find.widgetWithText(FluxListRow, '@ALICE')).enabled,
       isFalse,
     );
     expect(find.text('已加入'), findsOneWidget);
@@ -335,8 +339,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, ['bob', 'staff']);
     expect(returned, isFalse);
-    expect(find.widgetWithText(InputChip, 'staff'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'bob'), findsNothing);
+    expect(find.widgetWithText(FluxInputChip, 'staff'), findsOneWidget);
+    expect(find.widgetWithText(FluxInputChip, 'bob'), findsNothing);
     await tester.tap(find.text('邀请 1 项'));
     await tester.pump();
     expect(sent, ['bob', 'staff', 'staff']);
@@ -358,14 +362,15 @@ void main() {
         child: const SizedBox.shrink(),
       ),
     );
+    final host = tester.element(find.byType(FluxScaffold));
+    final sheetTop = FluxSheetCorners.topInsetOf(host);
     unawaited(
       showAppBottomSheet<void>(
-        context: tester.element(find.byType(Scaffold)),
+        context: host,
         isScrollControlled: true,
         useSafeArea: true,
         enableDrag: false,
-        backgroundColor: Colors.transparent,
-        blur: false,
+        backgroundColor: FluxSwatches.transparent,
         builder: (_) => const PrivateMessageMembersSheet(params: _params),
       ),
     );
@@ -373,8 +378,8 @@ void main() {
     await tester.tap(find.text('邀请成员'));
     await tester.pumpAndSettle();
 
-    final sheet = find.byType(AppSheetScaffold);
-    expect(tester.widget<AppSheetScaffold>(sheet).showDragHandle, isTrue);
+    final sheet = find.byType(FluxSheetScaffold);
+    expect(tester.widget<FluxSheetScaffold>(sheet).showDragHandle, isTrue);
     final searchIcon = findAppIcon(AppIcons.magnifier);
     final iconCenter = tester.getCenter(searchIcon).dy;
     final hint = find.text('搜索用户或群组');
@@ -382,10 +387,10 @@ void main() {
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 340);
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(sheet).dy, closeTo(44, 1));
-    expect(tester.getBottomLeft(find.byType(FilledButton)).dy, lessThan(460));
+    expect(tester.getTopLeft(sheet).dy, closeTo(sheetTop, 1));
+    expect(tester.getBottomLeft(findFluxButton(FluxButtonVariant.filled)).dy, lessThan(460));
 
-    await tester.enterText(find.byType(TextField), 'b');
+    await tester.enterText(find.byType(FluxTextField), 'b');
     await tester.pump(const Duration(milliseconds: 310));
     await tester.pump();
     expect(
@@ -418,7 +423,7 @@ void main() {
       ),
     );
     for (final term in ['a', 'ab', '']) {
-      await tester.enterText(find.byType(TextField), term);
+      await tester.enterText(find.byType(FluxTextField), term);
       await tester.pump(const Duration(milliseconds: 310));
     }
     for (final pending in requests.values.toList().reversed) {
@@ -431,6 +436,6 @@ void main() {
     }
     await tester.pump();
     expect(find.text('@old'), findsNothing);
-    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(FluxListRow), findsNothing);
   });
 }

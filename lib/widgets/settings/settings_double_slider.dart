@@ -1,14 +1,13 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../settings/settings_model.dart';
 import '../../theme/theme_style.dart';
 import 'settings_presentation.dart';
 import '../post/post_typography.dart';
-import 'settings_tiles.dart';
 
 /// 带预览的字号设置在卡片和弹层里共用同一份数值与滑块。
 class SettingsDoubleSlider extends ConsumerWidget {
@@ -21,73 +20,70 @@ class SettingsDoubleSlider extends ConsumerWidget {
     final value = model.getValue(ref);
     final preview = model.previewText;
     final accent = context.emphasis.accent;
-    final surface = raisedSurfaceColor(Theme.of(context).colorScheme);
+    final surface = raisedSurfaceColor(FluxTheme.of(context).colorScheme);
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(20),
       side: BorderSide(color: accent.withValues(alpha: .10)),
     );
-    return SettingsHelp(
-      settingId: model.id,
-      title: model.title,
-      description: model.subtitle,
-      child: Material(
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        color: surface,
-        child: Ink(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                accent.withValues(alpha: .05),
-                accent.withValues(alpha: .15),
-              ],
-            ),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(18, 18, 5, 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _label(context, model.title, value),
-                      // 滑轨和文字共用左右边界，保留完整的触控高度。
-                      SizedBox(
-                        height: kMinInteractiveDimension,
-                        child: _slider(ref, value, padding: EdgeInsets.zero),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (preview != null)
-                _FontSample(
-                  value: value,
-                  tooltip: model.subtitle,
-                  onTap: () => _previewFont(context, preview),
-                )
-              else if (model.onReset != null)
-                FluxButton(
-                  variant: FluxButtonVariant.plain,
-                  onPressed: () => model.onReset!(ref),
-                  child: Text(context.l10n.common_reset),
-                ),
+    return FluxSurface(
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      color: surface,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              accent.withValues(alpha: .05),
+              accent.withValues(alpha: .15),
             ],
           ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(
+                  FluxSpacing.medium,
+                  18,
+                  5,
+                  4,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _label(context, model.title, value),
+                    // 滑轨和文字共用左右边界，保留完整的触控高度。
+                    _slider(ref, value, model.title, horizontalPadding: 0),
+                  ],
+                ),
+              ),
+            ),
+            if (preview != null)
+              _FontSample(
+                value: value,
+                tooltip: model.subtitle,
+                onTap: () => _previewFont(context, preview),
+              )
+            else if (model.onReset != null)
+              FluxButton(
+                variant: FluxButtonVariant.plain,
+                onPressed: () => model.onReset!(ref),
+                child: Text(context.l10n.common_reset),
+              ),
+          ],
         ),
       ),
     );
   }
 
   Widget _label(BuildContext context, String title, double value) {
-    final style = Theme.of(context).textTheme.titleMedium;
-    return OverflowBar(
-      alignment: MainAxisAlignment.spaceBetween,
-      spacing: 6,
-      children: [
-        Text(title, style: style?.copyWith(fontWeight: FontWeight.w600)),
-        Text(
+    final style = FluxTheme.of(context).textTheme.titleMedium;
+    return ExcludeSemantics(
+      child: FluxRowContent(
+        spacing: 6,
+        overflowSpacing: 0,
+        title: Text(title, style: style?.copyWith(fontWeight: FontWeight.w600)),
+        value: Text(
           model.labelBuilder(value),
           style: style?.copyWith(
             fontSize: 15,
@@ -96,36 +92,44 @@ class SettingsDoubleSlider extends ConsumerWidget {
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _slider(WidgetRef ref, double value, {EdgeInsetsGeometry? padding}) =>
-      Slider(
-        padding: padding,
-        value: value,
-        min: model.min,
-        max: model.max,
-        divisions: model.divisions,
-        label: model.labelBuilder(value),
-        semanticFormatterCallback: model.labelBuilder,
-        onChanged: (v) => model.onChanged(ref, v),
-      );
+  Widget _slider(
+    WidgetRef ref,
+    double value,
+    String title, {
+    double horizontalPadding = FluxSpacing.large,
+  }) => SizedBox(
+    height: FluxSpacing.touchTarget,
+    child: FluxSlider(
+      horizontalPadding: horizontalPadding,
+      value: value,
+      min: model.min,
+      max: model.max,
+      divisions: model.divisions,
+      semanticLabel: title,
+      formatValue: model.labelBuilder,
+      onChanged: (v) => model.onChanged(ref, v),
+    ),
+  );
 
   void _previewFont(BuildContext context, String preview) {
     SettingsPresentation.showPanel<void>(
       context: context,
       title: model.title,
-      builder: (_) => Consumer(
+      scrollBuilder: (_, topInset) => Consumer(
         builder: (context, ref, _) {
           final value = model.getValue(ref);
           final l10n = context.l10n;
-          final theme = Theme.of(context);
+          final theme = FluxTheme.of(context);
           return SingleChildScrollView(
+            padding: EdgeInsets.only(top: topInset),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Material(
+                FluxSurface(
                   color: raisedSurfaceColor(theme.colorScheme),
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(20),
@@ -143,32 +147,29 @@ class SettingsDoubleSlider extends ConsumerWidget {
                 ),
                 const SizedBox(height: 18),
                 _label(context, l10n.reader_fontSize, value),
-                _slider(ref, value),
+                _slider(ref, value, l10n.reader_fontSize),
                 const SizedBox(height: 12),
-                FluxThemeBridge.ensure(
-                  context,
-                  Row(
-                    spacing: 10,
-                    children: [
-                      if (model.onReset != null)
-                        Expanded(
-                          child: FluxButton(
-                            variant: FluxButtonVariant.tonal,
-                            onPressed: () => model.onReset!(ref),
-                            child: Text(
-                              l10n.common_restoreDefault,
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
+                Row(
+                  spacing: 10,
+                  children: [
+                    if (model.onReset != null)
                       Expanded(
                         child: FluxButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          child: Text(l10n.common_done),
+                          variant: FluxButtonVariant.tonal,
+                          onPressed: () => model.onReset!(ref),
+                          child: Text(
+                            l10n.common_restoreDefault,
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       ),
-                    ],
-                  ),
+                    Expanded(
+                      child: FluxButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: Text(l10n.common_done),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -198,8 +199,8 @@ class _FontSample extends StatelessWidget {
       child: SizedBox(
         width: 128,
         height: 94,
-        child: IconButton(
-          tooltip: tooltip,
+        child: FluxIconButton(
+          label: tooltip,
           onPressed: onTap,
           padding: const EdgeInsetsDirectional.fromSTEB(10, 0, 20, 0),
           icon: FittedBox(

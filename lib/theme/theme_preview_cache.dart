@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 
 import 'theme_resolver.dart';
 import 'theme_spec.dart';
@@ -11,17 +13,17 @@ import 'theme_spec.dart';
 class ThemePreviewCache {
   ThemePreviewCache._();
 
-  static final Map<String, ColorScheme> _cache = {};
+  static final Map<String, FluxPalette> _cache = {};
   static const int _maxEntries = 96;
 
   /// [spec] 在 [brightness] 下的缩略图配色。生成式主题由 [seed] 与
   /// [variant] 决定，固定配色主题由 [accentId] 决定。
-  static ColorScheme schemeOf({
+  static FluxPalette schemeOf({
     required ThemeSpec spec,
     required Brightness brightness,
     required String? accentId,
     required Color seed,
-    required DynamicSchemeVariant variant,
+    required SeedVariant variant,
     required bool black,
   }) {
     final key = [
@@ -36,7 +38,7 @@ class ThemePreviewCache {
     if (_cache.length >= _maxEntries) _cache.clear();
     final resolved = ThemeResolver.resolve(
       spec: spec,
-      mode: ThemeMode.system,
+      mode: FluxThemeMode.system,
       black: black,
       seed: seed,
       variant: variant,

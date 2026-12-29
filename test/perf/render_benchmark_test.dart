@@ -14,7 +14,9 @@
 /// 用于跨版本对比"新引擎有没有变慢"。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
@@ -87,11 +89,11 @@ Future<void> _measureWarmRebuild(
 }) async {
   int counter = 0;
   late StateSetter setOuter;
-  await tester.pumpWidget(MaterialApp(
+  await tester.pumpWidget(AppWindow(
     home: StatefulBuilder(
       builder: (ctx, setState) {
         setOuter = setState;
-        return Scaffold(
+        return FluxScaffold(
           body: Column(
             children: [
               Text('$counter'),
@@ -116,8 +118,8 @@ Future<void> _measureWarmRebuild(
 
 Widget _wrap(Widget child) {
   return ProviderScope(
-    child: MaterialApp(
-      home: Scaffold(
+    child: AppWindow(
+      home: FluxScaffold(
         body: SingleChildScrollView(child: child),
       ),
     ),

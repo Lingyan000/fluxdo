@@ -1,7 +1,8 @@
 /// 富文本工具行为和固定偏好兼容。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -147,10 +148,9 @@ void main() {
     testWidgets('标题菜单：包含正文与 H1-H6 并转发级别给宿主回调', (tester) async {
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: const SizedBox.shrink(),
           ),

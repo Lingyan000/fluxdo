@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/core/net_core_service.dart';
@@ -18,8 +18,9 @@ import '../../../utils/dialog_utils.dart';
 import '../../../utils/time_utils.dart';
 import '../../../widgets/common/app_bottom_sheet.dart';
 import '../../../widgets/settings/settings_detail_guard.dart';
-import '../../../widgets/settings/settings_list_style.dart';
+import '../../../widgets/settings/settings_group_page.dart';
 import '../../../widgets/settings/settings_presentation.dart';
+import '../../../widgets/settings/settings_section_header.dart';
 import '../../../widgets/settings/settings_tiles.dart';
 import 'network_setting_rows.dart';
 
@@ -32,7 +33,11 @@ class EdgeSelectCard extends StatefulWidget {
     this.service,
     this.proxyActiveOverride,
     this.serverIpActiveOverride,
+    this.groupedHelp = false,
   });
+
+  /// 与 VPN 规则共用分组说明时，行内只保留当前状态和必要提示。
+  final bool groupedHelp;
 
   /// 供测试注入隔离的 [EdgeSelectService] 实例；生产环境默认使用单例。
   final EdgeSelectService? service;
@@ -129,7 +134,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
     return AnimatedBuilder(
@@ -166,7 +171,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
         if (!supported || enabled && (proxyActive || serverIpActive)) {
           summary = null;
         } else if (!enabled) {
-          summary = l10n.edgeSelect_shortHint;
+          summary = widget.groupedHelp ? null : l10n.edgeSelect_shortHint;
         } else if (status?.phase == EdgeSelectPhase.ready && latency != null) {
           summary = l10n.edgeSelect_latency(latency);
         } else {
@@ -188,57 +193,58 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
             enabled &&
             status?.phase == EdgeSelectPhase.ready &&
             latency != null;
-        final detailed = SettingsListScope.detailed(context);
         return NetworkSettingRows(
           children: [
-            SettingsHelp.row(
-              settingId: EdgeSelectCard.settingId,
-              title: l10n.edgeSelect_title,
-              helpAtEnd: true,
-              description: l10n.edgeSelect_usageHint,
-              row: (help) => FluxSwitchRow(
-                title: Text(l10n.edgeSelect_title),
-                secondaryAction: help,
-                subtitle: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (!supported)
-                      SettingsNote(l10n.edgeSelect_unsupportedReason),
-                    if (summary != null)
-                      if (ready)
-                        Row(
-                          children: [
-                            AppIcon(
-                              AppIcons.stats,
-                              fill: 1,
-                              size: 14,
-                              color: context.appColors.green,
+            SettingsSwitchTile(
+              settingId: widget.groupedHelp ? null : EdgeSelectCard.settingId,
+              title: widget.groupedHelp
+                  ? l10n.networkSettings_directNodes
+                  : l10n.edgeSelect_title,
+              description: supported && !widget.groupedHelp
+                  ? l10n.edgeSelect_usageHint
+                  : null,
+              compactDescription: enabled && !widget.groupedHelp
+                  ? l10n.edgeSelect_usageHint
+                  : null,
+              status: supported && summary == null && bypass.isEmpty
+                  ? null
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!supported)
+                          SettingsNote(l10n.edgeSelect_unsupportedReason),
+                        if (summary != null)
+                          if (ready)
+                            Row(
+                              children: [
+                                AppIcon(
+                                  AppIcons.stats,
+                                  fill: 1,
+                                  size: 14,
+                                  color: context.appColors.green,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(child: SettingsNote(summary)),
+                              ],
+                            )
+                          else
+                            SettingsNote(summary),
+                        for (final message in bypass)
+                          Text(
+                            message,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.brightness == Brightness.dark
+                                  ? context.appColors.orange.shade200
+                                  : context.appColors.orange.shade900,
                             ),
-                            const SizedBox(width: 4),
-                            Flexible(child: SettingsNote(summary)),
-                          ],
-                        )
-                      else
-                        SettingsNote(summary),
-                    for (final message in bypass)
-                      Text(
-                        message,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.brightness == Brightness.dark
-                              ? context.appColors.orange.shade200
-                              : context.appColors.orange.shade900,
-                        ),
-                      ),
-                    if (supported && detailed)
-                      SettingsNote(l10n.edgeSelect_usageHint),
-                  ],
-                ),
-                value: enabled,
-                onChanged: supported
-                    ? (value) => unawaited(_handleToggleEnabled(value))
-                    : null,
-              ),
+                          ),
+                      ],
+                    ),
+              value: enabled,
+              onChanged: supported
+                  ? (value) => unawaited(_handleToggleEnabled(value))
+                  : null,
             ),
             if (supported && configSyncFailed)
               _buildErrorHint(
@@ -248,7 +254,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
               ),
             if (supported && _service.configSaveFailed)
               _buildErrorHint(context, theme, l10n.edgeSelect_saveFailed),
-            if (enabled && SettingsListScope.maybeOf(context) == null)
+            if (enabled && SettingsGroupPage.maybeOf(context) == null)
               _EdgeSelectConfiguration(service: _service)
             else if (enabled) ...[
               if (status?.lastError != null)
@@ -261,11 +267,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                 value: sources.isEmpty
                     ? l10n.edgeSelect_builtinOnly
                     : sources.join(' · '),
-                description: [
-                  l10n.edgeSelect_configSummary,
-                  ?privacy,
-                ].join('\n'),
-                compactDescription: privacy,
+                status: privacy == null ? null : SettingsNote(privacy),
                 onTap: _openConfiguration,
               ),
             ],
@@ -277,7 +279,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
 
   Widget _buildErrorHint(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     String message,
   ) {
     return Padding(
@@ -393,8 +395,9 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final page = widget.mode == _ConfigurationMode.page;
+    final inset = SettingsPresentation.pageInsetOf(context);
     final configuration = AnimatedBuilder(
       animation: Listenable.merge([
         _service.settingsNotifier,
@@ -408,7 +411,7 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
           SettingsSwitchTile(
             title: l10n.edgeSelect_atlasTitle,
             description: l10n.edgeSelect_atlasDesc,
-            compactDescription: page ? l10n.edgeSelect_atlasPrivacy : null,
+            compactDescription: l10n.edgeSelect_atlasPrivacy,
             value: settings.atlasEnabled,
             onChanged: _handleToggleAtlas,
           ),
@@ -420,7 +423,7 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
               onSubmit: _saveAddress,
             )
           else if (settings.atlasEnabled)
-            ListTile(
+            FluxListRow(
               title: Text(l10n.edgeSelect_atlasUrlTitle),
               subtitle: Text(
                 settings.isUsingDefaultAtlasUrl
@@ -447,13 +450,13 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (separate && _service.configSaveFailed)
-              SettingsNote(l10n.edgeSelect_saveFailed),
+              SettingsSectionNote(l10n.edgeSelect_saveFailed),
             if (separate && _service.configSyncFailed)
-              SettingsNote(l10n.edgeSelect_configNotAccepted),
+              SettingsSectionNote(l10n.edgeSelect_configNotAccepted),
             if (page) ...[
-              SegmentedCardGroup(children: rows),
-              const SizedBox(height: 12),
-              SettingsNote(l10n.edgeSelect_helpPrivacyBody),
+              FluxListGroup(children: rows),
+              const SizedBox(height: 6),
+              SettingsSectionNote(l10n.edgeSelect_helpPrivacyBody),
             ] else
               ...rows,
           ],
@@ -461,28 +464,17 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
       },
     );
     if (!page) return configuration;
-    final content = SettingsListBody(child: configuration);
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: l10n.edgeSelect_configTitle,
-        actions: const [SettingsListStyleButton()],
-      ),
-      body: Align(
+    return SettingsScaffold(
+      title: l10n.edgeSelect_configTitle,
+      scrollBody: (topInset) => Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             maxWidth: SettingsPresentation.maxContentWidth,
           ),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: SettingsPresentation.of(context).preciseInput
-                ? FluxTheme(
-                    data: FluxThemeBridge.of(context)
-                        .copyWith(density: FluxDensity.compact),
-                    child: content,
-                  )
-                : FluxThemeBridge.ensure(context, content),
+            padding: EdgeInsets.fromLTRB(inset, 12 + topInset, inset, 12),
+            child: SettingsPresentation.withDensity(context, configuration),
           ),
         ),
       ),
@@ -491,7 +483,7 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
 
   Widget _buildStatusRow(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     EdgeSelectStatus? status,
   ) {
     final l10n = context.l10n;
@@ -552,10 +544,11 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
                 ),
               ),
               const SizedBox(width: 12),
-              OutlinedButton.icon(
+              FluxButton(
+                variant: FluxButtonVariant.outlined,
                 onPressed: _reselecting ? null : _handleReselect,
                 icon: AppIcon(AppIcons.reload, size: 18),
-                label: Text(l10n.edgeSelect_reselect),
+                child: Text(l10n.edgeSelect_reselect),
               ),
             ],
           ),
@@ -597,7 +590,7 @@ class _StatusLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final mutedColor = theme.colorScheme.onSurfaceVariant;
     return Text.rich(
       TextSpan(
@@ -703,11 +696,11 @@ class _EdgeSelectEnableConfirmDialogState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     final mutedColor = theme.colorScheme.onSurfaceVariant;
 
-    return AlertDialog(
+    return FluxAlertDialog(
       title: Text(l10n.edgeSelect_enableConfirmTitle),
       content: SingleChildScrollView(
         controller: _scrollController,
@@ -722,9 +715,9 @@ class _EdgeSelectEnableConfirmDialogState
             const SizedBox(height: 12),
             const _EdgeNotices(),
             const SizedBox(height: 12),
-            const Divider(height: 1),
+            const FluxDivider(height: 1),
             const SizedBox(height: 4),
-            InkWell(
+            FluxPressable(
               borderRadius: context.shapes.borderRadius(8),
               onTap: () {
                 setState(() => _customizeExpanded = !_customizeExpanded);
@@ -763,7 +756,7 @@ class _EdgeSelectEnableConfirmDialogState
               ),
             ),
             if (_customizeExpanded) ...[
-              M3eSwitchListTile(
+              FluxSwitchRow(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.edgeSelect_atlasTitle),
@@ -778,7 +771,7 @@ class _EdgeSelectEnableConfirmDialogState
               if (_atlasEnabled) ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: TextField(
+                  child: FluxTextField(
                     controller: _atlasUrlController,
                     keyboardType: TextInputType.url,
                     textInputAction: TextInputAction.done,
@@ -789,7 +782,7 @@ class _EdgeSelectEnableConfirmDialogState
                         }
                       });
                     },
-                    decoration: InputDecoration(
+                    decoration: FluxInputDecoration(
                       labelText: l10n.edgeSelect_atlasUrlTitle,
                       hintText: EdgeSelectConstants.atlasRoutesUrl,
                       helperText: l10n.edgeSelect_enableConfirmAtlasUrlHelper,
@@ -802,7 +795,8 @@ class _EdgeSelectEnableConfirmDialogState
                 if (_atlasUrlController.text.trim().isNotEmpty)
                   Align(
                     alignment: Alignment.centerRight,
-                    child: TextButton(
+                    child: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () {
                         setState(() {
                           _atlasUrlController.clear();
@@ -813,7 +807,7 @@ class _EdgeSelectEnableConfirmDialogState
                     ),
                   ),
               ],
-              M3eSwitchListTile(
+              FluxSwitchRow(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.edgeSelect_communityTitle),
@@ -825,11 +819,12 @@ class _EdgeSelectEnableConfirmDialogState
         ),
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: _confirm,
           child: Text(l10n.edgeSelect_enableConfirmAction),
         ),
@@ -843,7 +838,7 @@ class _EdgeNotices extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final mutedColor = Theme.of(context).colorScheme.onSurfaceVariant;
+    final mutedColor = FluxTheme.of(context).colorScheme.onSurfaceVariant;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -888,7 +883,7 @@ class _ConfirmNoticeSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -962,15 +957,16 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
     try {
       return await showAppDialog<bool>(
             context: context,
-            builder: (ctx) => AlertDialog(
+            builder: (ctx) => FluxAlertDialog(
               title: Text(ctx.l10n.forumPrefs_leaveTitle),
               content: Text(ctx.l10n.edgeSelect_atlasUrlTitle),
               actions: [
-                TextButton(
+                FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => Navigator.of(ctx).pop(false),
                   child: Text(ctx.l10n.common_cancel),
                 ),
-                FilledButton(
+                FluxButton(
                   onPressed: () => Navigator.of(ctx).pop(true),
                   child: Text(ctx.l10n.common_discard),
                 ),
@@ -1043,7 +1039,7 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final field = TextField(
+    final field = FluxTextField(
       controller: _controller,
       autofocus: !widget.inline,
       enabled: !_submitting,
@@ -1055,7 +1051,7 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
           setState(() => _errorText = null);
         }
       },
-      decoration: InputDecoration(
+      decoration: FluxInputDecoration(
         labelText: widget.inline ? null : l10n.edgeSelect_atlasUrlTitle,
         hintText: EdgeSelectConstants.atlasRoutesUrl,
         helperText: widget.inline ? null : l10n.edgeSelect_atlasUrlHelper,
@@ -1065,21 +1061,26 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
       ),
     );
     if (widget.inline) return _inlineField(context, field);
-    return AlertDialog(
+    return FluxAlertDialog(
+      scrollable: true,
       title: Text(l10n.edgeSelect_atlasUrlTitle),
       content: field,
       actions: [
-        TextButton(
+        FluxButton(
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: Text(l10n.common_save),
+        ),
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: _submitting ? null : () => unawaited(_submit(reset: true)),
           child: Text(l10n.common_restoreDefault),
         ),
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: Text(l10n.common_cancel),
-        ),
-        FilledButton(
-          onPressed: _submitting ? null : () => unawaited(_submit()),
-          child: Text(l10n.common_save),
+        FluxDialogAction.cancel(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+            child: Text(l10n.common_cancel),
+          ),
         ),
       ],
     );
@@ -1087,7 +1088,7 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
 
   Widget _inlineField(BuildContext context, Widget field) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final canSubmit = !_submitting && _dirty;
     final invalid =
         _errorText ??
@@ -1116,7 +1117,7 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
                 style: theme.textTheme.titleSmall,
               ),
               const SizedBox(height: 8),
-              InputFieldShell(
+              FluxInputShell(
                 hasError: invalid != null,
                 color: theme.colorScheme.surface,
                 child: Semantics(

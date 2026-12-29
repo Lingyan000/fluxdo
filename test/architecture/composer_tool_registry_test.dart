@@ -41,7 +41,7 @@ void main() {
               native.hasMatch(file.readAsStringSync()),
         )
         .map((file) => file.path);
-    expect(paths, isEmpty, reason: '请使用 AppDropdown 或 AppDropdownFormField');
+    expect(paths, isEmpty, reason: '请使用 FluxDropdown 或 FluxDropdownFormField');
   });
 
   test('工具和子命令全局唯一，有可执行动作，菜单子项在所属模式可达', () {

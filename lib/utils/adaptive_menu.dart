@@ -1,7 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../widgets/common/app_bottom_sheet.dart';
 import 'platform_utils.dart';
@@ -14,6 +13,12 @@ class AdaptiveMenuItem<T> {
   final String label;
   final String? subtitle;
   final bool destructive;
+  final bool enabled;
+  final Color? foregroundColor;
+  final Color? iconColor;
+
+  /// 非空时按互斥选项呈现，普通动作保留各自的图标。
+  final bool? checked;
 
   const AdaptiveMenuItem({
     required this.value,
@@ -22,44 +27,64 @@ class AdaptiveMenuItem<T> {
     required this.label,
     this.subtitle,
     this.destructive = false,
+    this.enabled = true,
+    this.foregroundColor,
+    this.iconColor,
+    this.checked,
   });
 
-  AppIcon buildIcon({double? size, Color? color}) =>
-      AppIcon(icon, size: size, color: color, fill: iconFill);
+  Color? labelInk(Color error) => destructive ? error : foregroundColor;
+
+  AppIcon buildIcon({double? size, Color? color}) => AppIcon(
+    icon,
+    size: size,
+    color: enabled ? iconColor ?? color : null,
+    fill: iconFill,
+  );
 }
 
 /// 分隔线占位(两个平台各自渲染合适的分隔形态)
 class AdaptiveMenuDivider<T> extends AdaptiveMenuItem<T?> {
-  AdaptiveMenuDivider()
-    : super(value: null, icon: AppIcons.remove, label: '');
+  AdaptiveMenuDivider() : super(value: null, icon: AppIcons.remove, label: '');
 }
 
 /// 声明式按钮和按坐标打开的菜单共用同一套菜单行。
-List<PopupMenuEntry<T>> adaptivePopupMenuEntries<T>(
+List<FluxMenuEntry<T>> adaptivePopupMenuEntries<T>(
   BuildContext context,
   List<AdaptiveMenuItem<T?>> items,
 ) {
-  final colors = Theme.of(context).colorScheme;
+  final colors = FluxTheme.of(context).colorScheme;
   return [
     for (final item in items)
       if (item is AdaptiveMenuDivider)
-        const PopupMenuDivider(height: 8) as PopupMenuEntry<T>
-      else
-        PopupMenuItem<T>(
+        const FluxMenuDivider(height: 8) as FluxMenuEntry<T>
+      else if (item.checked case final checked?)
+        FluxCheckedMenuItem<T>(
           value: item.value as T,
+          enabled: item.enabled,
+          checked: checked,
+          height: 42,
+          child: Text(item.label),
+        )
+      else
+        FluxMenuItem<T>(
+          value: item.value as T,
+          enabled: item.enabled,
           height: 42,
           child: Row(
             children: [
               item.buildIcon(
                 size: 20,
-                color: item.destructive
-                    ? colors.error
-                    : colors.onSurfaceVariant,
+                color: item.labelInk(colors.error) ?? colors.onSurfaceVariant,
               ),
               const SizedBox(width: 12),
-              Text(
-                item.label,
-                style: item.destructive ? TextStyle(color: colors.error) : null,
+              Flexible(
+                child: Text(
+                  item.label,
+                  style: item.enabled
+                      ? TextStyle(color: item.labelInk(colors.error))
+                      : null,
+                ),
               ),
             ],
           ),
@@ -67,7 +92,7 @@ List<PopupMenuEntry<T>> adaptivePopupMenuEntries<T>(
   ];
 }
 
-/// 双模式菜单:桌面 = 锚点弹出菜单(showSwipeDismissibleMenu,项目标准
+/// 双模式菜单:桌面 = 锚点弹出菜单(showFluxMenu,项目标准
 /// 右键/按钮菜单外壳);移动 = AppBottomSheet 底部弹层。
 ///
 /// 目的:消灭散落各处的 `isDesktop ? 锚点 : 弹层` 手写分叉——菜单内容
@@ -75,7 +100,6 @@ List<PopupMenuEntry<T>> adaptivePopupMenuEntries<T>(
 ///
 /// [anchorContext] 桌面锚点:优先用触发按钮的 context(菜单挂其下缘);
 /// [globalPosition] 次优(右键场景传鼠标位置);都缺省时退化为移动弹层。
-/// [blur] 控制底部弹层的背景模糊；原生平台视图上可关闭，使用统一遮罩。
 Future<T?> showAdaptiveMenu<T>({
   required BuildContext context,
   required List<AdaptiveMenuItem<T?>> items,
@@ -84,70 +108,58 @@ Future<T?> showAdaptiveMenu<T>({
   String? title,
   Widget? mobileTitleWidget,
   WidgetBuilder? mobileContentBuilder,
-  bool blur = true,
-  ValueChanged<double>? onBlurSigmaChanged,
-  ValueListenable<bool>? blurReady,
-  bool filterBackdrop = true,
+  String? mobileCancelLabel,
+  EdgeInsetsGeometry mobileContentPadding = const EdgeInsets.fromLTRB(
+    8,
+    0,
+    8,
+    8,
+  ),
+  double mobileMaxHeightFactor = .9,
 }) {
-  final desktop = PlatformUtils.isDesktop;
-
-  if (desktop) {
-    Offset? anchor = globalPosition;
-    Rect? anchorRect;
-    if (anchor == null && anchorContext != null) {
-      final box = anchorContext.findRenderObject() as RenderBox?;
-      if (box != null && box.attached) {
-        anchorRect = box.localToGlobal(Offset.zero) & box.size;
-        anchor = anchorRect.bottomLeft;
-      }
-    }
-    if (anchor != null) {
-      final overlay =
-          Overlay.of(context).context.findRenderObject() as RenderBox;
-      // 锚点在屏幕下半部(输入条按钮等)时向上弹:菜单底缘贴按钮上缘,
-      // 按钮不被盖,可以连续点开/点关。菜单高按条目估算。
-      final estimatedHeight = items.fold<double>(
-        16,
-        (h, i) => h + (i is AdaptiveMenuDivider ? 8 : 42),
-      );
-      final openUpward =
-          anchorRect != null &&
-          anchorRect.bottom + estimatedHeight > overlay.size.height - 16;
-      final RelativeRect position;
-      if (openUpward) {
-        position = RelativeRect.fromLTRB(
-          anchorRect.left,
-          (anchorRect.top - estimatedHeight - 4).clamp(8, double.infinity),
-          overlay.size.width - anchorRect.left,
-          overlay.size.height - anchorRect.top + 4,
+  if (PlatformUtils.isDesktop) {
+    final navigator = Navigator.of(context);
+    final overlay = navigator.overlay?.context.findRenderObject();
+    final button = anchorContext?.findRenderObject();
+    if (overlay is RenderBox && overlay.hasSize) {
+      // 分栏与弹层有自己的 Navigator，定位和动画都使用菜单所在的坐标系。
+      final Rect? anchor;
+      if (globalPosition != null) {
+        anchor = overlay.globalToLocal(globalPosition) & Size.zero;
+      } else if (button is RenderBox && button.attached && button.hasSize) {
+        anchor = Rect.fromPoints(
+          overlay.globalToLocal(button.localToGlobal(Offset.zero)),
+          overlay.globalToLocal(
+            button.localToGlobal(button.size.bottomRight(Offset.zero)),
+          ),
         );
       } else {
-        position = RelativeRect.fromLTRB(
-          anchor.dx,
-          anchor.dy,
-          overlay.size.width - anchor.dx,
-          overlay.size.height - anchor.dy,
+        anchor = null;
+      }
+      if (anchor != null) {
+        return showFluxMenu<T>(
+          context: context,
+          navigator: navigator,
+          position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+          placement: globalPosition == null
+              ? FluxMenuPosition.under
+              : FluxMenuPosition.over,
+          animationAnchorRect: globalPosition == null ? anchor : null,
+          requestFocus: true,
+          items: adaptivePopupMenuEntries<T>(context, items),
         );
       }
-      return showSwipeDismissibleMenu<T>(
-        context: context,
-        position: position,
-        items: adaptivePopupMenuEntries<T>(context, items),
-      );
     }
   }
 
   // 移动端(或桌面无锚点兜底):底部弹层
   return AppBottomSheet.show<T>(
     context: context,
-    blur: blur,
-    onBlurSigmaChanged: onBlurSigmaChanged,
-    blurReady: blurReady,
-    filterBackdrop: filterBackdrop,
     title: title,
     titleWidget: mobileTitleWidget,
     showCloseButton: false,
-    contentPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+    contentPadding: mobileContentPadding,
+    maxHeightFactor: mobileMaxHeightFactor,
     builder:
         mobileContentBuilder ??
         (sheetContext) => SingleChildScrollView(
@@ -156,33 +168,61 @@ Future<T?> showAdaptiveMenu<T>({
             children: [
               for (final item in items)
                 if (item is AdaptiveMenuDivider)
-                  Divider(
+                  FluxDivider(
                     height: 8,
                     indent: 16,
                     endIndent: 16,
-                    color: Theme.of(sheetContext).colorScheme.outlineVariant
+                    color: FluxTheme.of(sheetContext).colorScheme.outlineVariant
                         .withValues(alpha: 0.4),
                   )
+                else if (item.checked case final checked?)
+                  FluxChoiceRow(
+                    selected: checked,
+                    enabled: item.enabled,
+                    title: Text(item.label),
+                    subtitle: item.subtitle == null
+                        ? null
+                        : Text(item.subtitle!),
+                    onTap: () => Navigator.pop(sheetContext, item.value),
+                  )
                 else
-                  ListTile(
+                  FluxListRow(
+                    enabled: item.enabled,
                     leading: item.buildIcon(
-                      color: item.destructive
-                          ? Theme.of(sheetContext).colorScheme.error
-                          : null,
+                      color: item.labelInk(
+                        FluxTheme.of(sheetContext).colorScheme.error,
+                      ),
                     ),
                     title: Text(
                       item.label,
-                      style: item.destructive
+                      style: item.enabled
                           ? TextStyle(
-                              color: Theme.of(sheetContext).colorScheme.error,
+                              color: item.labelInk(
+                                FluxTheme.of(sheetContext).colorScheme.error,
+                              ),
                             )
                           : null,
                     ),
-                    subtitle: item.subtitle != null
-                        ? Text(item.subtitle!)
-                        : null,
+                    subtitle: item.subtitle == null
+                        ? null
+                        : Text(item.subtitle!),
                     onTap: () => Navigator.pop(sheetContext, item.value),
                   ),
+              if (mobileCancelLabel != null) ...[
+                const FluxDivider(height: 1, indent: 16, endIndent: 16),
+                FluxListRow(
+                  title: Text(
+                    mobileCancelLabel,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: FluxTheme.of(sheetContext)
+                          .colorScheme
+                          .onSurfaceVariant,
+                    ),
+                  ),
+                  onTap: () => Navigator.pop(sheetContext),
+                ),
+              ],
             ],
           ),
         ),

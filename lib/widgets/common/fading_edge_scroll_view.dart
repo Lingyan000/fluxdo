@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 /// 为可滚动子组件添加边缘渐变遮罩
 ///
@@ -226,10 +227,10 @@ class _RenderConditionalFadingEdgeMask extends RenderProxyBox {
       begin: _vertical ? Alignment.topCenter : Alignment.centerLeft,
       end: _vertical ? Alignment.bottomCenter : Alignment.centerRight,
       colors: [
-        if (_showStart) Colors.white.withValues(alpha: 0),
-        Colors.white,
-        Colors.white,
-        if (_showEnd) Colors.white.withValues(alpha: 0),
+        if (_showStart) FluxSwatches.white.withValues(alpha: 0),
+        FluxSwatches.white,
+        FluxSwatches.white,
+        if (_showEnd) FluxSwatches.white.withValues(alpha: 0),
       ],
       stops: [
         if (_showStart) 0.0,

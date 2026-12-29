@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../l10n/s.dart';
@@ -60,19 +61,20 @@ class PostRepliesList extends StatelessWidget {
                 ValueListenableBuilder<bool>(
                   valueListenable: isLoadingRepliesNotifier,
                   builder: (context, isLoadingReplies, _) {
-                    return TextButton.icon(
+                    return FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: isLoadingReplies ? null : onLoadMore,
                       icon: isLoadingReplies
                           ? const SizedBox(
                               width: 12,
                               height: 12,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: FluxCircularProgress(size: 36, strokeWidth: 2),
                             )
                           : AppIcon(AppIcons.reload, size: 16),
-                      label: Text(context.l10n.post_loadMoreReplies),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
+                      style: FluxButtonStyle.fixed(
+                        density: FluxDensity.compact,
                       ),
+                      child: Text(context.l10n.post_loadMoreReplies),
                     );
                   },
                 ),

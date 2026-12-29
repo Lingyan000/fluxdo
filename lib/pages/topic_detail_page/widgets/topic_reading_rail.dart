@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../providers/preferences_provider.dart';
 import '../../../l10n/s.dart';
@@ -103,7 +104,7 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showsProgress = !widget.filter.isNestedMode && widget.totalCount > 1;
     final actions = [
       for (final action in widget.quickActions)
@@ -156,22 +157,23 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
           const SizedBox(height: 4),
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton.icon(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
               key: const ValueKey('reading_rail_reader_mode'),
               onPressed: widget.onOpenReaderMode,
-              style: TextButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 foregroundColor: theme.colorScheme.onSurfaceVariant,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 8,
                 ),
-                visualDensity: VisualDensity.compact,
+                density: FluxDensity.compact,
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
               icon: AppIcon(AppIcons.readerMode, size: 18),
-              label: Text(context.l10n.topicDetail_readerMode),
+              child: Text(context.l10n.topicDetail_readerMode),
             ),
           ),
         ],
@@ -182,9 +184,9 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
                 ? const SizedBox.shrink()
                 : Align(
                     alignment: Alignment.centerLeft,
-                    child: IconButton(
+                    child: FluxIconButton(
                       onPressed: nextRoot,
-                      tooltip: context.l10n.nested_nextRoot,
+                      label: context.l10n.nested_nextRoot,
                       icon: AppIcon(AppIcons.skipNext),
                     ),
                   ),
@@ -198,10 +200,10 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
               for (final action in actions)
                 () {
                   final meta = progressGestureActionMeta(context, action);
-                  return IconButton(
+                  return FluxIconButton(
                     onPressed: () => widget.onAction(action),
-                    tooltip: meta.label,
-                    visualDensity: VisualDensity.compact,
+                    label: meta.label,
+                    density: FluxDensity.compact,
                     icon: AppIcon(meta.icon),
                     color: theme.colorScheme.onSurfaceVariant,
                   );
@@ -295,7 +297,7 @@ class _PositionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     const tabular = [FontFeature.tabularFigures()];
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -499,7 +501,7 @@ class _RailExcerptState extends State<_RailExcerpt> {
   );
 
   Widget _buildGradient(BuildContext context, bool left) {
-    final surface = Theme.of(context).colorScheme.surface;
+    final surface = FluxTheme.of(context).colorScheme.surface;
     final tint = TopicProgressGradient.tintOf(context);
     // 色带一直连到轨道。快扫、等待加载和摘要换行只更新文字。
     return TopicProgressGradient(
@@ -523,14 +525,14 @@ class _RailExcerptState extends State<_RailExcerpt> {
   }
 
   Widget _buildExcerpt(BuildContext context, TopicPositionInfo info) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
       height: 1.4,
     );
     final author = info.username, text = info.excerpt;
-    return Material(
-      type: MaterialType.transparency,
+    return FluxSurface(
+      kind: FluxSurfaceKind.clear,
       child: Text.rich(
         TextSpan(
           children: [

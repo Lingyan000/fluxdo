@@ -5,13 +5,13 @@ import 'package:flutter/foundation.dart';
 import '../../services/app_error_handler.dart';
 import '../../services/notion/notion_bookmark_auto_sync.dart';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../utils/idle_task.dart';
 import '../../widgets/browser/browser_entry_scope.dart';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:share_plus/share_plus.dart';
@@ -78,8 +78,9 @@ import '../../widgets/post/reply_sheet.dart';
 import '../../widgets/topic/topic_notification_button.dart';
 
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 
+import '../../widgets/common/compact_title_transition.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/theme_scene_background.dart';
@@ -109,6 +110,7 @@ import '../../widgets/share/share_post_selection.dart';
 import '../../widgets/share/export_sheet.dart';
 import '../../widgets/bookmark/bookmark_edit_sheet_launcher.dart';
 import '../../widgets/bookmark/mobile_topic_workspace_app_bar.dart';
+import '../../widgets/search/inline_search_bar.dart';
 import '../../widgets/search/topic_search_view.dart';
 import '../../providers/read_later_provider.dart';
 import '../../models/read_later_item.dart';
@@ -237,6 +239,8 @@ class TopicDetailPage extends ConsumerStatefulWidget {
   ConsumerState<TopicDetailPage> createState() => _TopicDetailPageState();
 }
 
+enum _TopicTitlePosition { visible, partial, hidden }
+
 class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin, RouteAware {
   late final _mountedPages = ref.read(TopicDetailPage._mountedPages);
@@ -339,7 +343,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
   // UI State
   final GlobalKey _headerKey = GlobalKey();
-  bool _hasFirstPost = false;
   bool _isCheckTitleVisibilityScheduled = false;
   bool _isRefreshing = false;
   bool _isBookmarking = false;
@@ -353,12 +356,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   Set<String>? _blockedFilterBlocked;
   TopicDetail? _blockedFilterOutput;
 
-  /// 标题是否显示（用 ValueNotifier 隔离 AppBar 更新）
-  final ValueNotifier<bool> _showTitleNotifier = ValueNotifier<bool>(false);
-
-  /// AppBar 是否有阴影（用 ValueNotifier 隔离 AppBar 更新）
-  final ValueNotifier<bool> _isScrolledUnderNotifier = ValueNotifier<bool>(
-    false,
+  // 一次更新同时决定背景和标题，滚动中只有跨过两条边界才通知顶栏。
+  late final _titlePosition = ValueNotifier(
+    (widget.scrollToPostNumber ?? 1) <= 1
+        ? _TopicTitlePosition.visible
+        : _TopicTitlePosition.hidden,
   );
 
   /// 展开头部是否可见（用 ValueNotifier 隔离 UI 更新）
@@ -941,6 +943,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _shortcutScopeBinding.registerForRoute(_route, registeredShortcuts);
   }
 
+  void _enterSearchMode() {
+    // 搜索会替换整条顶栏，退出搜索时不应再恢复原来的详情浮层。
+    if (_isOverlayVisibleNotifier.value) _expandController.reset();
+    ref.read(topicSearchProvider(widget.topicId).notifier).enterSearchMode();
+  }
+
   void _exitSearchMode() {
     _searchController.clear();
     ref.read(topicSearchProvider(widget.topicId).notifier).exitSearchMode();
@@ -979,6 +987,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     }
     if (_currentPageNotifier.value != 0) {
       _returnFromAiPage();
+      return;
+    }
+    if (_isOverlayVisibleNotifier.value) {
+      _dismissExpandedHeader();
       return;
     }
     if (widget.embeddedMode) {
@@ -1164,8 +1176,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _shareSelection.dispose();
     _imageRefreshRevision.dispose();
     _expandController.dispose();
-    _showTitleNotifier.dispose();
-    _isScrolledUnderNotifier.dispose();
+    _titlePosition.dispose();
     _isOverlayVisibleNotifier.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -1324,48 +1335,44 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     });
   }
 
-  void _checkTitleVisibility() {
-    final barHeight = kToolbarHeight + MediaQuery.of(context).padding.top;
-    final ctx = _headerKey.currentContext;
+  // Scaffold 已从正文的 MediaQuery 扣除顶部安全区。标题遮挡和栏后补画都要
+  // 用页面外层的完整栏高，避免正文底色在状态栏下沿截断。
+  double get _appBarExtent =>
+      FluxPageBar.standardHeight + MediaQuery.paddingOf(context).top;
 
-    if (ctx == null) {
-      // header 不在视图中（未加载或滚动到了远处）
-      // 如果滚动位置在顶部附近（比如刚切换视图模式），header 很快就会出现，
-      // 先设为不可见状态，等 header 渲染后由滚动事件再次触发更新
-      //
-      // 注意:列表是 center 锚定的(进入点楼层 offset = 0,向上为负),
-      // 第一页未加载时 header 不存在且上方必有更早楼层,offset≈0 并不
-      // 代表真的在话题顶部,此时应恒定视为 scrolled under
-      final atTop =
-          _hasFirstPost &&
-          _controller.scrollController.hasClients &&
-          _controller.scrollController.offset <= barHeight;
-      if (atTop) {
-        _showTitleNotifier.value = false;
-        _isScrolledUnderNotifier.value = false;
-      } else {
-        if (_hasFirstPost) {
-          _showTitleNotifier.value = true;
-        }
-        _isScrolledUnderNotifier.value = true;
-      }
-    } else {
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box != null && box.hasSize) {
-        final position = box.localToGlobal(Offset.zero);
-        final headerVisible = position.dy >= barHeight;
-        _showTitleNotifier.value = !headerVisible;
-        _isScrolledUnderNotifier.value = !_hasFirstPost || !headerVisible;
-      }
+  void _checkTitleVisibility() {
+    final edge = _appBarExtent;
+    final box = _headerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) {
+      // 列表以进入楼层为锚，顶部偏移可能为负。首楼缺失时由顶栏直接显示标题。
+      final scroll = _controller.scrollController;
+      if (!scroll.hasClients || !scroll.position.hasContentDimensions) return;
+      _titlePosition.value =
+          scroll.offset <= scroll.position.minScrollExtent + edge
+          ? _TopicTitlePosition.visible
+          : _TopicTitlePosition.hidden;
+      return;
     }
+    if (!box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    _titlePosition.value = top >= edge
+        ? _TopicTitlePosition.visible
+        : top + box.size.height > edge
+        ? _TopicTitlePosition.partial
+        : _TopicTitlePosition.hidden;
   }
 
   void _toggleExpandedHeader() {
-    if (_expandController.status == AnimationStatus.completed ||
-        _expandController.status == AnimationStatus.forward) {
-      _expandController.reverse();
-    } else {
+    if (_expandController.isDismissed) {
       _expandController.forward();
+    } else {
+      _dismissExpandedHeader();
+    }
+  }
+
+  void _dismissExpandedHeader() {
+    if (_expandController.isForwardOrCompleted) {
+      _expandController.reverse();
     }
   }
 
@@ -1602,206 +1609,275 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     );
   }
 
+  FluxBarBackground get _readingBackground =>
+      FluxBarTheme.of(context).backgroundMode ?? FluxBarBackground.blur;
+
   /// 构建带动画的 AppBar
   Widget _buildAppBar({
-    required ThemeData theme,
+    required FluxThemeData theme,
     required TopicDetail? detail,
     required TopicDetailNotifier notifier,
     required Color? sceneSurface,
   }) {
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
 
-    // 搜索模式下的 AppBar
+    final reading =
+        !widget.embeddedMode && FluxAdaptive.isPortraitPhone(context);
     if (searchState.isSearchMode) {
-      return AppBar(
+      void submit(String query) {
+        ref.read(topicSearchProvider(widget.topicId).notifier).search(query);
+      }
+
+      final hint = context.l10n.topicDetail_searchHint;
+      if (reading) {
+        return InlineSearchBar.pageBar(
+          context,
+          controller: _searchController,
+          focusNode: _searchFocusNode,
+          hintText: hint,
+          onSubmitted: submit,
+          onClose: _exitSearchMode,
+          scrollResults: searchState.results.isNotEmpty,
+          backgroundColor: sceneSurface,
+        );
+      }
+      return FluxPageBar(
         automaticallyImplyLeading: false,
         backgroundColor: sceneSurface,
-        title: TextField(
+        title: FluxTextField(
           controller: _searchController,
           focusNode: _searchFocusNode,
           autofocus: true,
-          decoration: InputDecoration(
-            hintText: context.l10n.topicDetail_searchHint,
+          decoration: FluxInputDecoration(
+            hintText: hint,
             hintStyle: TextStyle(color: theme.colorScheme.onSurfaceVariant),
           ).withoutBorder(),
           style: theme.textTheme.bodyLarge,
           textInputAction: TextInputAction.search,
-          onSubmitted: (query) {
-            ref
-                .read(topicSearchProvider(widget.topicId).notifier)
-                .search(query);
-          },
+          onSubmitted: submit,
         ),
         actions: [
-          IconButton(icon: AppIcon(AppIcons.close), onPressed: _exitSearchMode),
+          FluxIconButton(
+            icon: AppIcon(AppIcons.close),
+            label: context.l10n.common_close,
+            onPressed: _exitSearchMode,
+          ),
         ],
       );
     }
 
-    if (_selectingForShare) {
-      final bar = ShareSelectionBar(
-        selection: _shareSelection,
-        onCancel: _cancelShareSelection,
-        onShareFirstPost: detail != null && !detail.isPrivateMessage
-            ? _shareFirstPostAsImage
-            : null,
-        onGenerate: _generateShareImage,
-      );
-      if (sceneSurface == null) return bar;
-      return AppBarTheme(
-        data: theme.appBarTheme.copyWith(backgroundColor: sceneSurface),
-        child: bar,
-      );
-    }
+    Widget toolbarBuilder(BuildContext context, Widget toolbar) =>
+        ListenableBuilder(
+          listenable: _shareSelection,
+          child: toolbar,
+          builder: (_, child) => FluxBarModeSwitcher(
+            child: _selectingForShare
+                ? ShareSelectionBar(
+                    selection: _shareSelection,
+                    onCancel: _cancelShareSelection,
+                    onShareFirstPost: detail != null && !detail.isPrivateMessage
+                        ? _shareFirstPostAsImage
+                        : null,
+                    onGenerate: _generateShareImage,
+                  )
+                : child!,
+          ),
+        );
 
-    // 正常模式下的 AppBar
-    return PreferredSize(
-      preferredSize: const Size.fromHeight(kToolbarHeight),
-      child: ValueListenableBuilder<bool>(
-        valueListenable: _showTitleNotifier,
-        builder: (context, showTitle, _) => ValueListenableBuilder<bool>(
-          valueListenable: _isScrolledUnderNotifier,
-          builder: (context, isScrolledUnder, _) => AnimatedBuilder(
+    // 首帧先按入口和实际楼层决定标题，等待布局时不闪现相同的小标题。
+    final hasHeading = detail == null
+        ? (widget.scrollToPostNumber ?? 1) <= 1
+        : _filteredDetail(detail).postStream.posts.firstOrNull?.postNumber == 1;
+    if (detail != null) _scheduleCheckTitleVisibility();
+
+    final workspace = _usesEmbeddedMobileWorkspaceChrome;
+    // 会话标识和名称紧邻返回键，普通话题采用页面标题的默认对齐。
+    final centerTitle = detail?.isPrivateMessage == true ? false : null;
+    final actions = workspace
+        ? null
+        : _buildAppBarActions(detail: detail, notifier: notifier);
+    final heading = Builder(
+      builder: (context) =>
+          _buildAppBarTitle(context, detail: detail, reading: reading),
+    );
+    final hasScene = widget.embeddedMode
+        ? !widget.truncateOnPush &&
+              ThemeSceneLayout.maybeOf(context)?.masterWidth != null
+        : Responsive.isMobile(context);
+    final revealScene =
+        !FluxBarTheme.isDesktop(context) &&
+        PageBackgroundScope.isActive(context) &&
+        (sceneSurface == null || hasScene);
+    return ValueListenableBuilder<_TopicTitlePosition>(
+      valueListenable: _titlePosition,
+      builder: (context, position, _) {
+        final pinned = !hasHeading || position != _TopicTitlePosition.visible;
+        if (workspace) {
+          return AnimatedBuilder(
             animation: _expandController,
-            builder: (context, child) {
-              final targetElevation = isScrolledUnder ? 3.0 : 0.0;
-              final currentElevation =
-                  targetElevation * (1.0 - _expandController.value);
-              final expandProgress = _expandController.value;
-              final shouldShowTitle = showTitle || !_hasFirstPost;
+            builder: (context, _) => _buildEmbeddedMobileWorkspaceAppBar(
+              toolbarBuilder: toolbarBuilder,
+              theme: theme,
+              detail: detail,
+              notifier: notifier,
+              elevation: pinned ? 3 * (1 - _expandController.value) : 0,
+              sceneSurface: sceneSurface,
+            ),
+          );
+        }
 
-              if (_usesEmbeddedMobileWorkspaceChrome) {
-                return _buildEmbeddedMobileWorkspaceAppBar(
-                  theme: theme,
-                  detail: detail,
-                  notifier: notifier,
-                  elevation: currentElevation,
-                  sceneSurface: sceneSurface,
+        // 首行被遮挡时先吸顶，末行完全离开后再交给单行标题。
+        final showTitle = !hasHeading || position == _TopicTitlePosition.hidden;
+        final compactTitle = IgnorePointer(
+          ignoring: !showTitle,
+          child: CompactTitleTransition(visible: showTitle, child: heading),
+        );
+        final sceneMode = !pinned && revealScene
+            ? FluxBarBackground.translucent
+            : null;
+        // 露出场景时不叠加正文卡片的底色，由栏面单独提供主题遮罩。
+        final background = sceneMode == null
+            ? sceneSurface ?? theme.colorScheme.surface
+            : FluxSwatches.transparent;
+        if (reading) {
+          // 详情和顶栏构成同一块表面。只在展开开始和收起结束时切换底色，
+          // 避免滑入过程采样正文，或在两块表面之间残留吸顶分隔线。
+          return ValueListenableBuilder<bool>(
+            valueListenable: _isOverlayVisibleNotifier,
+            child: AnimatedBuilder(
+              animation: _expandController,
+              child: compactTitle,
+              builder: (context, child) {
+                return ExcludeFocus(
+                  excluding: !showTitle || _expandController.value > 0,
+                  child: Opacity(
+                    opacity: 1 - _expandController.value,
+                    child: child,
+                  ),
                 );
-              }
-
-              // 手机单栏直接透出路由的全宽远景，分栏右侧透出共享背景。
-              // 首帧还没有滚动信息，直接进入中途楼层时先遮住标题背后。
-              final hasScene = widget.embeddedMode
-                  ? !widget.truncateOnPush &&
-                        ThemeSceneLayout.maybeOf(context)?.masterWidth != null
-                  : Responsive.isMobile(context);
-              final revealScene =
-                  hasScene &&
-                  (_hasFirstPost || (widget.scrollToPostNumber ?? 1) <= 1);
-              final transparent =
-                  !isScrolledUnder &&
-                  PageBackgroundScope.isActive(context) &&
-                  (sceneSurface == null || revealScene);
-              final surface = theme.colorScheme.surface;
-              return AppBar(
-                automaticallyImplyLeading: !widget.embeddedMode,
-                // 平行视界导航栈：embeddedMode 下默认不显示返回按钮（双栏
-                // 选中态没有"返回"概念），但栈深度 > 1（内部链接跳转堆上来
-                // 的层）时，onEmbeddedBack 会被显式传入，这里补一个返回按钮
-                // 弹出当前层，退回上一层。
-                leading: widget.embeddedMode && widget.onEmbeddedBack != null
-                    ? BackButton(onPressed: widget.onEmbeddedBack)
-                    : null,
-                elevation: currentElevation,
-                scrolledUnderElevation: currentElevation,
-                shadowColor: Colors.transparent,
-                surfaceTintColor: sceneSurface != null
-                    ? Colors.transparent
-                    : theme.colorScheme.surfaceTint.withValues(
-                        alpha: (1.0 - expandProgress).clamp(0.0, 1.0),
-                      ),
-                backgroundColor: transparent
-                    ? Colors.transparent
-                    : sceneSurface ?? surface,
-                title: _buildAppBarTitle(
-                  theme: theme,
-                  detail: detail,
-                  shouldShowTitle: shouldShowTitle,
-                  expandProgress: expandProgress,
-                ),
-                centerTitle: false,
-                actions: _buildAppBarActions(
-                  detail: detail,
-                  notifier: notifier,
-                  shouldShowTitle: shouldShowTitle,
-                  expandProgress: expandProgress,
-                ),
+              },
+            ),
+            builder: (context, expanded, title) {
+              final pinnedBar = pinned && !expanded;
+              return FluxPageBar(
+                toolbarBuilder: toolbarBuilder,
+                centerTitle: centerTitle,
+                mode: pinnedBar
+                    ? FluxPageBarMode.pinned
+                    : FluxPageBarMode.floating,
+                backgroundMode: expanded
+                    ? FluxBarBackground.solid
+                    : pinnedBar
+                    ? _readingBackground
+                    : sceneMode ?? FluxBarBackground.solid,
+                backgroundColor: expanded
+                    ? theme.colorScheme.surface
+                    : background,
+                title: title,
+                actions: actions,
               );
             },
-          ),
-        ),
-      ),
+          );
+        }
+        return AnimatedBuilder(
+          animation: _expandController,
+          child: compactTitle,
+          builder: (context, child) {
+            final opacity = 1 - _expandController.value;
+            final expanded = _isOverlayVisibleNotifier.value;
+            final elevation = pinned && !expanded ? 3.0 : 0.0;
+            return FluxPageBar(
+              toolbarBuilder: toolbarBuilder,
+              centerTitle: centerTitle,
+              automaticallyImplyLeading: !widget.embeddedMode,
+              // 双栏基础层无返回动作，内部链接压栈后只弹出当前层。
+              leading: widget.embeddedMode && widget.onEmbeddedBack != null
+                  ? AppBackButton(
+                      onPressed: expanded
+                          ? _dismissExpandedHeader
+                          : widget.onEmbeddedBack,
+                    )
+                  : null,
+              elevation: elevation,
+              scrolledUnderElevation: elevation,
+              shadowColor: FluxSwatches.transparent,
+              surfaceTintColor: sceneSurface != null
+                  ? FluxSwatches.transparent
+                  : theme.colorScheme.surfaceTint.withValues(alpha: opacity),
+              backgroundMode: expanded ? FluxBarBackground.solid : sceneMode,
+              backgroundColor: expanded ? theme.colorScheme.surface : background,
+              title: Opacity(opacity: opacity, child: child),
+              actions: actions,
+            );
+          },
+        );
+      },
     );
   }
 
-  /// 构建 AppBar 标题
-  Widget _buildAppBarTitle({
-    required ThemeData theme,
+  Widget _buildAppBarTitle(
+    BuildContext context, {
     required TopicDetail? detail,
-    required bool shouldShowTitle,
-    required double expandProgress,
+    required bool reading,
   }) {
-    return Opacity(
-      opacity: shouldShowTitle ? (1.0 - expandProgress).clamp(0.0, 1.0) : 0.0,
-      child: GestureDetector(
-        onTap: () {
-          if (shouldShowTitle && detail != null) {
-            _toggleExpandedHeader();
-          }
-        },
-        child: Text.rich(
-          TextSpan(
-            style: theme.textTheme.titleMedium,
-            children: [
-              if (detail?.isPrivateMessage ?? false)
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: AppIcon(
-                      AppIcons.mail,
-                      size: 18,
-                      color: context.emphasis.accent,
-                    ),
-                  ),
+    final theme = FluxTheme.of(context);
+    final style = DefaultTextStyle.of(context).style;
+    final title = Text.rich(
+      TextSpan(
+        children: [
+          if (detail?.isPrivateMessage ?? false)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: AppIcon(
+                  AppIcons.mail,
+                  size: 18,
+                  color: context.emphasis.accent,
                 ),
-              if (detail?.closed ?? false)
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: AppIcon(
-                      AppIcons.topicClosed,
-                      size: 18,
-                      color:
-                          theme.textTheme.titleMedium?.color ??
-                          theme.colorScheme.onSurface,
-                    ),
-                  ),
-                ),
-              if (detail?.hasAcceptedAnswer ?? false)
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: AppIcon(
-                      AppIcons.solved,
-                      size: 18,
-                      color: context.appColors.green,
-                    ),
-                  ),
-                ),
-              ...EmojiText.buildEmojiSpans(
-                context,
-                detail?.title ?? widget.initialTitle ?? '',
-                theme.textTheme.titleMedium,
               ),
-            ],
+            ),
+          if (detail?.closed ?? false)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: AppIcon(
+                  AppIcons.topicClosed,
+                  size: 18,
+                  color: style.color ?? theme.colorScheme.onSurface,
+                ),
+              ),
+            ),
+          if (detail?.hasAcceptedAnswer ?? false)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: AppIcon(
+                  AppIcons.solved,
+                  size: 18,
+                  color: context.appColors.green,
+                ),
+              ),
+            ),
+          ...EmojiText.buildEmojiSpans(
+            context,
+            detail?.title ?? widget.initialTitle ?? '',
+            style,
           ),
-          overflow: TextOverflow.ellipsis,
-        ),
+        ],
       ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final toggle = detail == null ? null : _toggleExpandedHeader;
+    if (!reading) return GestureDetector(onTap: toggle, child: title);
+    return FluxPressable(
+      onTap: toggle,
+      borderRadius: theme.shapes.borderRadius(12),
+      minimumTarget: FluxSpacing.touchTarget,
+      child: title,
     );
   }
 
@@ -1824,25 +1900,27 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }
 
   PreferredSizeWidget _buildEmbeddedMobileWorkspaceAppBar({
-    required ThemeData theme,
+    required Widget Function(BuildContext, Widget) toolbarBuilder,
+    required FluxThemeData theme,
     required TopicDetail? detail,
     required TopicDetailNotifier notifier,
     required double elevation,
     required Color? sceneSurface,
   }) {
     return MobileTopicWorkspaceAppBar(
+      toolbarBuilder: toolbarBuilder,
       backButtonKey: const ValueKey('bookmark-workspace-mobile-back'),
       closeButtonKey: const ValueKey('bookmark-workspace-mobile-close'),
       backgroundColor:
           sceneSurface ??
           (elevation > 0 || !PageBackgroundScope.isActive(context)
               ? theme.colorScheme.surface
-              : Colors.transparent),
+              : FluxSwatches.transparent),
       elevation: elevation,
       scrolledUnderElevation: elevation,
-      shadowColor: Colors.transparent,
+      shadowColor: FluxSwatches.transparent,
       surfaceTintColor: sceneSurface != null
-          ? Colors.transparent
+          ? FluxSwatches.transparent
           : theme.colorScheme.surfaceTint.withValues(alpha: 1),
       onBack: widget.onEmbeddedBack!,
       onClose: widget.onEmbeddedClose!,
@@ -1857,18 +1935,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           ),
           onPressed: widget.onEmbeddedShowTabs,
         ),
-        if (detail != null)
-          _buildMoreMenuAction(
-            detail: detail,
-            notifier: notifier,
-            canEditTopic: _canEditTopic(detail),
-          ),
+        _buildMoreMenuAction(detail: detail, notifier: notifier),
       ],
     );
   }
 
   Widget _buildEmbeddedMobileWorkspaceTitle(
-    ThemeData theme,
+    FluxThemeData theme,
     TopicDetail? detail,
   ) {
     return GestureDetector(
@@ -1929,18 +2002,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     );
   }
 
-  Widget _buildSearchAction() {
-    return IconButton(
+  Widget _buildSearchAction({bool enabled = true}) {
+    return FluxIconButton(
       key: _usesEmbeddedMobileWorkspaceChrome
           ? const ValueKey('bookmark-workspace-mobile-search')
           : null,
       icon: AppIcon(AppIcons.magnifier),
-      tooltip: context.l10n.topicDetail_searchTopic,
-      onPressed: () {
-        ref
-            .read(topicSearchProvider(widget.topicId).notifier)
-            .enterSearchMode();
-      },
+      label: context.l10n.topicDetail_searchTopic,
+      onPressed: enabled ? _enterSearchMode : null,
     );
   }
 
@@ -1948,48 +2017,52 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   List<Widget> _buildAppBarActions({
     required TopicDetail? detail,
     required TopicDetailNotifier notifier,
-    required bool shouldShowTitle,
-    required double expandProgress,
   }) {
-    if (detail == null) {
-      return [];
-    }
-
-    final canEditTopic = _canEditTopic(detail);
-
-    final useSwipeEntry = ref.watch(
-      preferencesProvider.select((p) => p.aiSwipeEntry),
-    );
-    final hasAiModel = ref.watch(hasAvailableAiModelProvider);
-    final isAiGenerating = hasAiModel
-        ? ref.watch(
-            topicAiChatProvider(widget.topicId)
-                .select((state) => state.isGenerating),
-          )
-        : false;
+    // 首帧按实际入口排好操作组。详情到达时只启用操作，不在转场中改变宽度。
+    final showAi =
+        ref.watch(hasAvailableAiModelProvider) &&
+        !ref.watch(preferencesProvider.select((p) => p.aiSwipeEntry));
 
     return [
-      // AI 助手按钮（滑动入口模式下隐藏）
-      if (!useSwipeEntry && hasAiModel)
-        IconButton(
-          icon: _AiAssistantActionIcon(isGenerating: isAiGenerating),
-          tooltip: context.l10n.topicDetail_aiAssistant,
-          onPressed: () => _showAiAssistantSheet(detail),
+      if (showAi)
+        FluxIconButton(
+          icon: _AiAssistantActionIcon(
+            isGenerating:
+                detail != null &&
+                ref.watch(
+                  topicAiChatProvider(widget.topicId)
+                      .select((state) => state.isGenerating),
+                ),
+          ),
+          label: context.l10n.topicDetail_aiAssistant,
+          onPressed: detail == null
+              ? null
+              : () => _showAiAssistantSheet(detail),
         ),
-      _buildSearchAction(),
-      _buildMoreMenuAction(
-        detail: detail,
-        notifier: notifier,
-        canEditTopic: canEditTopic,
-      ),
+      _buildSearchAction(enabled: detail != null),
+      _buildMoreMenuAction(detail: detail, notifier: notifier),
     ];
   }
 
   Widget _buildMoreMenuAction({
-    required TopicDetail detail,
+    required TopicDetail? detail,
     required TopicDetailNotifier notifier,
-    required bool canEditTopic,
   }) {
+    final key = _usesEmbeddedMobileWorkspaceChrome
+        ? const ValueKey('bookmark-workspace-mobile-more')
+        : null;
+    final icon = AppIcon(AppIcons.moreVert);
+    final tooltip = context.l10n.topicDetail_moreOptions;
+    if (detail == null) {
+      return FluxMenuButton<String>(
+        key: key,
+        icon: icon,
+        tooltip: tooltip,
+        enabled: false,
+        itemBuilder: (_) => const [],
+      );
+    }
+    final canEditTopic = _canEditTopic(detail);
     final bookmarkTarget = _bookmarkEditTarget(detail);
     final hasEditableBookmark = bookmarkTarget != null || detail.bookmarked;
     final isInReadLater = ref.watch(
@@ -2053,43 +2126,41 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       );
     }
 
-    return SwipeDismissiblePopupMenuButton<String>(
-      key: _usesEmbeddedMobileWorkspaceChrome
-          ? const ValueKey('bookmark-workspace-mobile-more')
-          : null,
-      icon: AppIcon(AppIcons.moreVert),
-      tooltip: context.l10n.topicDetail_moreOptions,
+    return FluxMenuButton<String>(
+      key: key,
+      icon: icon,
+      tooltip: tooltip,
       headerActions: [
-        MenuQuickAction(
-          icon: AppIcons.bookmark,
+        FluxMenuAction(
+          icon: AppIcon(AppIcons.bookmark),
           tooltip: hasEditableBookmark
               ? context.l10n.topicDetail_editBookmark
               : context.l10n.common_addBookmark,
           active: hasEditableBookmark,
           onTap: doBookmark,
         ),
-        MenuQuickAction(
-          icon: AppIcons.readLater,
+        FluxMenuAction(
+          icon: AppIcon(AppIcons.readLater),
           tooltip: isInReadLater
               ? context.l10n.topicDetail_removeFromReadLater
               : context.l10n.topicDetail_addToReadLater,
           active: isInReadLater,
           onTap: _handleReadLater,
         ),
-        MenuQuickAction(
-          icon: TopicNotificationButton.getIcon(detail.notificationLevel),
+        FluxMenuAction(
+          icon: AppIcon(TopicNotificationButton.getIcon(detail.notificationLevel)),
           tooltip: context.l10n.topic_notificationSettings,
           active: subscribed,
-          submenu: MenuQuickActionSubmenu(
-            icon: TopicNotificationButton.getIcon(detail.notificationLevel),
+          submenu: FluxMenuActionSubmenu(
+            icon: AppIcon(TopicNotificationButton.getIcon(detail.notificationLevel)),
             label: context.l10n.topic_notificationSettings,
             iconColor: subscribed
-                ? Theme.of(context).colorScheme.primary
+                ? FluxTheme.of(context).colorScheme.primary
                 : null,
             children: [
               for (final level in TopicNotificationLevel.values)
-                MenuQuickActionSubmenuChild(
-                  icon: TopicNotificationButton.getIcon(level),
+                FluxMenuActionItem(
+                  icon: AppIcon(TopicNotificationButton.getIcon(level)),
                   label: level.label,
                   subtitle: level.description,
                   selected: level == detail.notificationLevel,
@@ -2099,24 +2170,24 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           ),
         ),
         if (!detail.isPrivateMessage)
-          MenuQuickAction(
-            icon: AppIcons.link,
+          FluxMenuAction(
+            icon: AppIcon(AppIcons.link),
             tooltip: context.l10n.topicDetail_shareLink,
             onTap: _shareTopic,
           ),
-        MenuQuickAction(
-          icon: AppIcons.filter,
+        FluxMenuAction(
+          icon: AppIcon(AppIcons.filter),
           tooltip: context.l10n.topicDetail_filter,
           active: hasFilter,
-          submenu: MenuQuickActionSubmenu(
-            icon: AppIcons.filter,
+          submenu: FluxMenuActionSubmenu(
+            icon: AppIcon(AppIcons.filter),
             label: context.l10n.topicDetail_filter,
             iconColor: hasFilter ? context.emphasis.selected : null,
             children: [
               // 问答话题:默认按票排序,可切按活动(时间流)
               if (detail.isPostVoting)
-                MenuQuickActionSubmenuChild(
-                  icon: AppIcons.history,
+                FluxMenuActionItem(
+                  icon: AppIcon(AppIcons.history),
                   label: context.l10n.topicDetail_sortByActivity,
                   selected: notifier.isActivityMode,
                   onTap: () {
@@ -2128,8 +2199,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   },
                 ),
               if (detail.hasSummary)
-                MenuQuickActionSubmenuChild(
-                  icon: AppIcons.hot,
+                FluxMenuActionItem(
+                  icon: AppIcon(AppIcons.hot),
                   label: context.l10n.topicDetail_hotOnly,
                   selected: notifier.isSummaryMode,
                   onTap: () {
@@ -2140,8 +2211,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                     }
                   },
                 ),
-              MenuQuickActionSubmenuChild(
-                icon: AppIcons.profile,
+              FluxMenuActionItem(
+                icon: AppIcon(AppIcons.profile),
                 label: context.l10n.topicDetail_authorOnly,
                 selected: isAuthorFilter,
                 onTap: () {
@@ -2153,14 +2224,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 },
               ),
               if (isOtherUserFilter)
-                MenuQuickActionSubmenuChild(
-                  icon: AppIcons.searchUser,
+                FluxMenuActionItem(
+                  icon: AppIcon(AppIcons.searchUser),
                   label: context.l10n.topicDetail_userOnly(userFilter),
                   selected: true,
                   onTap: _handleCancelFilter,
                 ),
-              MenuQuickActionSubmenuChild(
-                icon: AppIcons.topLevelOnly,
+              FluxMenuActionItem(
+                icon: AppIcon(AppIcons.topLevelOnly),
                 label: context.l10n.topicDetail_topLevelOnly,
                 selected: notifier.isTopLevelMode,
                 onTap: () {
@@ -2171,15 +2242,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   }
                 },
               ),
-              MenuQuickActionSubmenuChild(
-                icon: AppIcons.nestedView,
+              FluxMenuActionItem(
+                icon: AppIcon(AppIcons.nestedView),
                 label: context.l10n.nested_title,
                 selected: _isNestedView,
                 onTap: _toggleNestedView,
               ),
               if (hasFilter)
-                MenuQuickActionSubmenuChild(
-                  icon: AppIcons.filterOff,
+                FluxMenuActionItem(
+                  icon: AppIcon(AppIcons.filterOff),
                   label: context.l10n.common_cancel,
                   onTap: _handleCancelFilter,
                 ),
@@ -2272,7 +2343,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       },
       itemBuilder: (context) => [
         if (!detail.isPrivateMessage)
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'reader_mode',
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2280,7 +2351,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 AppIcon(
                   AppIcons.readerMode,
                   size: 20,
-                  color: Theme.of(context).colorScheme.onSurface,
+                  color: FluxTheme.of(context).colorScheme.onSurface,
                 ),
                 const SizedBox(width: 12),
                 Text(context.l10n.topicDetail_readerMode),
@@ -2288,7 +2359,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             ),
           ),
         if (canEditTopic)
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'edit_topic',
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2296,7 +2367,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 AppIcon(
                   AppIcons.compose,
                   size: 20,
-                  color: Theme.of(context).colorScheme.onSurface,
+                  color: FluxTheme.of(context).colorScheme.onSurface,
                 ),
                 const SizedBox(width: 12),
                 Text(context.l10n.topicDetail_editTopic),
@@ -2304,15 +2375,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             ),
           ),
         if (!detail.isPrivateMessage)
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'share_image',
+            replacesAnchor: true,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 AppIcon(
                   AppIcons.photo,
                   size: 20,
-                  color: Theme.of(context).colorScheme.onSurface,
+                  color: FluxTheme.of(context).colorScheme.onSurface,
                 ),
                 const SizedBox(width: 12),
                 Text(context.l10n.topicDetail_generateShareImage),
@@ -2320,7 +2392,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             ),
           ),
         if (PrivateMessageMemberSummary.isAvailable(detail))
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'members',
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2334,7 +2406,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         // 私信归档双态入口:对齐官方 topic footer 的 archive 按钮
         // (message_archived 决定图标与文案)。
         if (detail.isPrivateMessage)
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'archive_message',
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2344,7 +2416,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                       ? AppIcons.inbox
                       : AppIcons.archive,
                   size: 20,
-                  color: Theme.of(context).colorScheme.onSurface,
+                  color: FluxTheme.of(context).colorScheme.onSurface,
                 ),
                 const SizedBox(width: 12),
                 Text(
@@ -2355,7 +2427,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               ],
             ),
           ),
-        PopupMenuItem(
+        FluxMenuItem(
           value: 'export',
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2363,14 +2435,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               AppIcon(
                 AppIcons.download,
                 size: 20,
-                color: Theme.of(context).colorScheme.onSurface,
+                color: FluxTheme.of(context).colorScheme.onSurface,
               ),
               const SizedBox(width: 12),
               Text(context.l10n.topicDetail_exportArticle),
             ],
           ),
         ),
-        PopupMenuItem(
+        FluxMenuItem(
           value: 'open_in_browser',
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2378,7 +2450,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               AppIcon(
                 AppIcons.network,
                 size: 20,
-                color: Theme.of(context).colorScheme.onSurface,
+                color: FluxTheme.of(context).colorScheme.onSurface,
               ),
               const SizedBox(width: 12),
               Text(context.l10n.topicDetail_openInBrowser),
@@ -2386,7 +2458,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           ),
         ),
         if (canAssignTopic)
-          PopupMenuItem(
+          FluxMenuItem(
             value: 'assign',
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2397,7 +2469,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   size: 20,
                   color: detail.isAssigned
                       ? context.emphasis.selected
-                      : Theme.of(context).colorScheme.onSurface,
+                      : FluxTheme.of(context).colorScheme.onSurface,
                 ),
                 const SizedBox(width: 12),
                 Flexible(
@@ -2414,26 +2486,26 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             ),
           ),
         if (ref.read(currentUserProvider).value != null)
-          ExpandablePopupMenuEntry<String>(
-            icon: AppIcons.unreadMail,
+          FluxSubmenuEntry<String>(
+            icon: AppIcon(AppIcons.unreadMail),
             label: context.l10n.topicDetail_markUnread,
             children: [
-              ExpandableMenuChild(
+              FluxSubmenuItem(
                 value: 'mark_unread',
-                icon: AppIcons.unread,
+                icon: AppIcon(AppIcons.unread),
                 label: context.l10n.topicDetail_markUnreadLast,
                 subtitle: context.l10n.topicDetail_markUnreadLastDesc,
               ),
-              ExpandableMenuChild(
+              FluxSubmenuItem(
                 value: 'mark_unread_all',
-                icon: AppIcons.reset,
+                icon: AppIcon(AppIcons.reset),
                 label: context.l10n.topicDetail_markUnreadAll,
                 subtitle: context.l10n.topicDetail_markUnreadAllDesc,
               ),
             ],
           ),
-        const PopupMenuDivider(),
-        PopupMenuItem(
+        const FluxMenuDivider(),
+        FluxMenuItem(
           value: 'reading_settings',
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2441,7 +2513,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               AppIcon(
                 AppIcons.readingSettings,
                 size: 20,
-                color: Theme.of(context).colorScheme.onSurface,
+                color: FluxTheme.of(context).colorScheme.onSurface,
               ),
               const SizedBox(width: 12),
               Text(context.l10n.settings_reading),
@@ -2637,7 +2709,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     return (
       rect: rect,
       radius: rect.height / 2,
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      color: FluxTheme.of(context).colorScheme.surfaceContainerHighest,
     );
   }
 
@@ -2647,25 +2719,29 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       context: context,
       builder: (dialogContext) {
         final l10n = dialogContext.l10n;
-        return AlertDialog(
+        return FluxAlertDialog(
           title: Text(l10n.topicDetail_quickReplySwitchTitle),
           content: Text(l10n.topicDetail_quickReplySwitchBody),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(l10n.common_cancel),
+            FluxButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext)
+                      .pop(ReplyTargetSwitch.keepContent),
+              child: Text(l10n.topicDetail_quickReplyKeepContent),
             ),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () =>
                   Navigator.of(dialogContext)
                       .pop(ReplyTargetSwitch.saveAndStartNew),
               child: Text(l10n.topicDetail_quickReplySaveAndNew),
             ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext)
-                      .pop(ReplyTargetSwitch.keepContent),
-              child: Text(l10n.topicDetail_quickReplyKeepContent),
+            FluxDialogAction.cancel(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(l10n.common_cancel),
+              ),
             ),
           ],
         );
@@ -2702,9 +2778,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             notificationLevel: detail.notificationLevel,
             onBookmark: _handleBottomBarBookmark,
             onToggleReadLater: _handleReadLater,
-            onOpenFind: () => ref
-                .read(topicSearchProvider(widget.topicId).notifier)
-                .enterSearchMode(),
+            onOpenFind: _enterSearchMode,
             onShareTopic: _shareTopic,
             onShowMembers: detail.isPrivateMessage
                 ? _showPrivateMessageMembers
@@ -3053,7 +3127,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     final columnLeft = (pageWidth - Breakpoints.maxContentWidth) / 2;
     final availableHeight =
         pageHeight - MediaQuery.paddingOf(context).bottom - 24;
-    final top = (availableHeight - kMinInteractiveDimension).clamp(
+    final top = (availableHeight - FluxSpacing.touchTarget).clamp(
       0.0,
       _sidePanelTop,
     );
@@ -3066,7 +3140,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         builder: (context, visible, _) {
           if (!visible) return const SizedBox.shrink();
           // 极矮的窗格只够放一个入口，打开弹层仍能选到任意章节。
-          if (maxHeight < 2 * kMinInteractiveDimension) return _tocFab;
+          if (maxHeight < 2 * FluxSpacing.touchTarget) return _tocFab;
           return TopicTocSidePanel(
             controller: _tocController,
             visible: expanded,
@@ -3178,9 +3252,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           InteractionPageRoute(builder: (_) => const ReadingSettingsPage()),
         );
       case ProgressGestureAction.search:
-        ref
-            .read(topicSearchProvider(widget.topicId).notifier)
-            .enterSearchMode();
+        _enterSearchMode();
       case ProgressGestureAction.refresh:
         unawaited(_handleRefresh());
       case ProgressGestureAction.goBack:
@@ -3195,7 +3267,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       BrowserEntryScope.topic(child: _buildTopicPage(context));
 
   Widget _buildTopicPage(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isLoggedIn = ref.watch(currentUserProvider).value != null;
     final canShowDetailPane = MasterDetailLayout.canShowBothPanesFor(context);
 
@@ -3396,6 +3468,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     ref.listen(topicDetailProvider(params), (previous, next) {
       if (!context.mounted) return;
       final detail = next.value;
+      if (detail == null && _isOverlayVisibleNotifier.value) {
+        _expandController.reset();
+      }
       if (_selectingForShare && detail != null) {
         _shareSelection.refresh(
           detail.postStream.posts,
@@ -3452,22 +3527,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           ? null
           : _filteredDetail(detail).postStream.posts;
       if (posts != null && posts.isNotEmpty) {
-        final hasFirstPost = posts.first.postNumber == 1;
-        if (_hasFirstPost != hasFirstPost) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              setState(() => _hasFirstPost = hasFirstPost);
-              _scheduleCheckTitleVisibility();
-            }
-          });
-        } else if (!hasFirstPost) {
-          // 中途楼层进入(第一页未加载):_hasFirstPost false→false 不触发
-          // 上面的分支,但首帧内容已压在 AppBar 下,需要主动跑一次检查
-          // 让 scrolled-under 态就位(检查内部有 ctx==null + !_hasFirstPost
-          // 的兜底判定)
-          _scheduleCheckTitleVisibility();
-        }
-
         // 自动打开回复框（从草稿进入时）
         if (widget.autoOpenReply && !_autoOpenReplyHandled) {
           _autoOpenReplyHandled = true;
@@ -3580,9 +3639,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // AppBar 两个分支高度恒为 kToolbarHeight(搜索 AppBar 无 bottom,
     // 正常分支自身就是 PreferredSize(kToolbarHeight)),外层声明恒定
     // 高度后,内部随 detail 重建不影响 Scaffold 布局
-    final topicScaffold = Scaffold(
+    final topicScaffold = FluxScaffold(
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(kToolbarHeight),
+        preferredSize: const Size.fromHeight(FluxPageBar.standardHeight),
         child: Consumer(
           builder: (context, ref, _) {
             final detail = ref.watch(topicDetailProvider(params)).value;
@@ -3798,7 +3857,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       shortcutSurface: const ShortcutSurfaceConfig(
         id: ShortcutSurfaceIds.topicAiAssistant,
         triggerAction: ShortcutAction.toggleAiPanel,
@@ -3896,7 +3955,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         ],
       );
     } else if (detail != null) {
-      // 正常内容构建 (保持原有逻辑，但简化提取)
+      // 仅在顶栏能透出正文时向上补画，阅读锚点和手势仍以正文边界为准。
+      final leadingPaintExtent =
+          !widget.embeddedMode &&
+              FluxAdaptive.isPortraitPhone(context) &&
+              _readingBackground.showsContentBehind(context)
+          ? _appBarExtent
+          : 0.0;
       content = ShareSelectionScope(
         topicId: widget.topicId,
         selection: _selectingForShare ? _shareSelection : null,
@@ -3910,19 +3975,33 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               ? (content) => _handleReply(null, initialContent: content, forceFullEditor: true)
               : null,
           onSaved: notifier.updatePost,
-          child: _buildPostListContent(
-            context,
-            detail,
-            notifier,
-            isLoggedIn,
-            railMode: railMode,
+          child: FluxPlatformViewRegion(
+            topBackdropExtent: _readingBackground.usesBlur(context)
+                ? leadingPaintExtent
+                : 0,
+            child: _buildPostListContent(
+              context,
+              detail,
+              notifier,
+              isLoggedIn,
+              railMode: railMode,
+              leadingPaintExtent: leadingPaintExtent,
+            ),
           ),
         ),
       );
     }
 
-    // Stack 组装
+    // 只扩展搜索结果的视口。后台的阅读列表保持原来尺寸和楼层锚点。
+    final searchInset = isSearchMode &&
+            searchState.results.isNotEmpty &&
+            !widget.embeddedMode &&
+            FluxAdaptive.isPortraitPhone(context) &&
+            _readingBackground.showsContentBehind(context)
+        ? _appBarExtent
+        : 0.0;
     return Stack(
+      clipBehavior: searchInset > 0 ? Clip.none : Clip.hardEdge,
       children: [
         // 使用 Offstage 保持帖子列表存在但在搜索模式下隐藏，保留滚动位置
         ValueListenableBuilder<TopicProgressLoad?>(
@@ -3971,16 +4050,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
         // 搜索视图
         if (isSearchMode)
-          TopicSearchView(
-            topicId: widget.topicId,
-            onJumpToPost: (postNumber) {
-              // 退出搜索模式并跳转到指定帖子
-              ref
-                  .read(topicSearchProvider(widget.topicId).notifier)
-                  .exitSearchMode();
-              _searchController.clear();
-              unawaited(_jumpToPostInTopic(postNumber));
-            },
+          Positioned.fill(
+            top: -searchInset,
+            child: TopicSearchView(
+              topicId: widget.topicId,
+              topInset: searchInset,
+              onJumpToPost: (postNumber) {
+                _exitSearchMode();
+                unawaited(_jumpToPostInTopic(postNumber));
+              },
+            ),
           ),
 
         // TopicDetailOverlay (Bottom Bar)
@@ -4010,67 +4089,78 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         if (railMode && detail != null && !isSearchMode && !_isNestedView)
           _buildTocLayer(pageWidth, pageHeight),
 
-        // Expanded Header 相关组件（使用 ValueListenableBuilder 隔离状态变化）
-        if (!isSearchMode)
+        // 展开期间拦截当前窗格的返回，收起动画结束才释放点击遮罩。
+        if (!isSearchMode && detail != null)
           ValueListenableBuilder<bool>(
             valueListenable: _isOverlayVisibleNotifier,
-            builder: (context, isOverlayVisible, _) {
-              if (!isOverlayVisible) return const SizedBox.shrink();
-
-              return Stack(
-                children: [
-                  // Expanded Header Barrier
-                  Positioned.fill(
-                    child: GestureDetector(
-                      onTap: _toggleExpandedHeader,
-                      child: FadeTransition(
-                        opacity: _expandController,
-                        child: Container(color: Colors.black54),
-                      ),
-                    ),
-                  ),
-
-                  // Expanded Header
-                  if (detail != null)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: SlideTransition(
-                        position: _animation,
-                        child: Container(
-                          constraints: BoxConstraints(
-                            maxHeight: MediaQuery.of(context).size.height * 0.7,
+            builder: (context, visible, _) {
+              if (!visible) return const SizedBox.shrink();
+              return PaneProjectionBackBlocker(
+                blocking: true,
+                child: PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (didPop, _) {
+                    if (!didPop) _dismissExpandedHeader();
+                  },
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: GestureDetector(
+                          onTap: _dismissExpandedHeader,
+                          child: FadeTransition(
+                            opacity: _expandController,
+                            child: const ColoredBox(color: FluxSwatches.black54),
                           ),
-                          child: Material(
-                            color: Theme.of(context).colorScheme.surface,
-                            elevation: 0,
-                            shape: RoundedSuperellipseBorder(
-                              borderRadius: BorderRadius.vertical(
-                                bottom: context.shapes.radius(16),
+                        ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: SlideTransition(
+                          position: _animation,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: math.min(
+                                pageHeight,
+                                MediaQuery.sizeOf(context).height * 0.7,
                               ),
                             ),
-                            clipBehavior: Clip.antiAlias,
-                            child: SingleChildScrollView(
-                              child: TopicDetailHeader(
-                                detail: detail,
-                                expanded: true,
-                                onShowMembers: _showPrivateMessageMembers,
-                                headerKey: null,
-                                onVoteChanged: _handleVoteChanged,
-                                onNotificationLevelChanged: (level) =>
-                                    _handleNotificationLevelChanged(
-                                      notifier,
-                                      level,
-                                    ),
-                                onJumpToPost: _jumpToPostInTopic,
+                            child: FluxSurface(
+                              color: FluxTheme.of(context).colorScheme.surface,
+                              elevation: 0,
+                              shape: RoundedSuperellipseBorder(
+                                borderRadius: BorderRadius.vertical(
+                                  bottom: context.shapes.radius(16),
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: SafeArea(
+                                top: false,
+                                bottom: false,
+                                child: SingleChildScrollView(
+                                  child: TopicDetailHeader(
+                                    detail: detail,
+                                    expanded: true,
+                                    onShowMembers: _showPrivateMessageMembers,
+                                    headerKey: null,
+                                    onVoteChanged: _handleVoteChanged,
+                                    onNotificationLevelChanged: (level) =>
+                                        _handleNotificationLevelChanged(
+                                          notifier,
+                                          level,
+                                        ),
+                                    onJumpToPost: _jumpToPostInTopic,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
               );
             },
           ),
@@ -4103,6 +4193,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     TopicDetail detail,
     TopicDetailNotifier notifier,
     bool isLoggedIn, {
+    required double leadingPaintExtent,
     bool railMode = false,
   }) {
     // 本地屏蔽过滤统一在此出口完成：页面内所有 postIndex（initialPostIndex/
@@ -4210,8 +4301,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           }
           if (!_nestedFallbackNotified) {
             _nestedFallbackNotified = true;
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-              SnackBar(content: Text(context.l10n.nested_fallbackToFlat)),
+            FluxMessenger.maybeOf(context)?.show(
+              FluxMessage(content: Text(context.l10n.nested_fallbackToFlat)),
             );
           }
         });
@@ -4229,8 +4320,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                     ref.invalidate(nestedTopicProvider(nestedParams)),
               ),
         data: (nestedState) => NestedPostList(
+          leadingPaintExtent: leadingPaintExtent,
           key: ValueKey('nested-$_instanceId-${_nestedReadingStore.sortKey}'),
           controller: _nestedPostListController,
+          railMode: railMode,
           nestedState: nestedState,
           onWithdrawPendingPost: isLoggedIn ? _handleWithdrawPending : null,
           onWithdrawAndEditPendingPost:
@@ -4316,6 +4409,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           valueListenable: _controller.highlightNotifier,
           builder: (context, highlightPostNumber, _) {
             return TopicPostList(
+              leadingPaintExtent: leadingPaintExtent,
+              tocVisibleListenable: railMode ? null : _tocVisible,
               extraBottomInset: _usesDockedComposer(railMode)
                   ? _dockedInset
                   : null,
@@ -4444,7 +4539,7 @@ class _AiAssistantActionIcon extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          LoadingSpinner(size: 22, color: color),
+          FluxSpinner(size: 22, color: color),
           AppIcon(AppIcons.assistant, size: 13, color: color),
         ],
       ),

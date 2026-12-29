@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import '../../helpers/markdown_worker.dart';
+
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -39,15 +43,15 @@ void main() {
           }),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: const Scaffold(body: CollapsibleTopicSummary(topicId: 42)),
+            home: const FluxScaffold(body: CollapsibleTopicSummary(topicId: 42)),
           ),
         ),
       ),
     );
     expect(requests, 0);
-    await tester.tap(find.byType(InkWell).first);
+    await tester.tap(find.byType(FluxPressable).first);
     await tester.pump();
     expect(requests, 1);
     updates.add(_summary('First summary'));
@@ -56,9 +60,9 @@ void main() {
     updates.add(_summary('First summary complete', streaming: false));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.byType(InkWell).first);
+    await tester.tap(find.byType(FluxPressable).first);
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.byType(InkWell).first);
+    await tester.tap(find.byType(FluxPressable).first);
     await tester.pump(const Duration(milliseconds: 350));
     expect(requests, 1);
     expect(
@@ -66,6 +70,7 @@ void main() {
       'First summary complete',
     );
     await tester.pumpWidget(const SizedBox.shrink());
+    await drainMarkdownWorker(tester);
     unawaited(updates.close());
   });
 
@@ -75,9 +80,9 @@ void main() {
         tester.pumpWidget(
           ProviderScope(
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
-                home: Scaffold(
+                home: FluxScaffold(
                   body: TopicSummaryWidget(
                     topicId: topicId,
                     summaryAsyncOverride: AsyncData(
@@ -124,6 +129,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 30));
     expect(displayed(), 'Ot');
     await tester.pumpWidget(const SizedBox.shrink());
+    await drainMarkdownWorker(tester);
   });
 }
 

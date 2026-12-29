@@ -1,7 +1,7 @@
-import 'package:common_ui/common_ui.dart'
-    show UiShapesContext, isReducedMotionEnabled;
+import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
 
 /// 正圆提交按钮。进入提交状态后起飞，不等待动效才发请求。
 class ComposerSubmitButton extends StatefulWidget {
@@ -72,23 +72,23 @@ class _ComposerSubmitButtonState extends State<ComposerSubmitButton>
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final size = widget.compact ? 36.0 : 40.0;
-    return Tooltip(
+    return FluxTooltip(
       message: widget.label,
       excludeFromSemantics: true,
       child: SizedBox.square(
-        dimension: kMinInteractiveDimension,
+        dimension: FluxSpacing.touchTarget,
         child: Center(
-          child: FilledButton(
+          child: FluxButton(
             key: const ValueKey('composer-header-submit'),
             onPressed: widget.busy ? null : widget.onPressed,
-            style: FilledButton.styleFrom(
+            style: FluxButtonStyle.fixed(
               minimumSize: Size.square(size),
               maximumSize: Size.square(size),
               fixedSize: Size.square(size),
-              visualDensity: VisualDensity.standard,
-              tapTargetSize: MaterialTapTargetSize.padded,
+              density: FluxDensity.touch,
+              target: FluxDensity.touch,
               padding: EdgeInsets.zero,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(9999),
@@ -137,7 +137,8 @@ class _ComposerSubmitButtonState extends State<ComposerSubmitButton>
                                 ).transform(progress),
                                 child: SizedBox.square(
                                   dimension: 18,
-                                  child: CircularProgressIndicator(
+                                  child: FluxCircularProgress(
+                                    size: 36,
                                     color: colors.onPrimary,
                                     strokeWidth: 2,
                                   ),

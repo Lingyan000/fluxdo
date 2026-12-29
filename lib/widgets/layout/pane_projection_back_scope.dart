@@ -1,5 +1,5 @@
 import 'package:common_ui/common_ui.dart' show PredictiveBackPriority;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/selected_topic_provider.dart';

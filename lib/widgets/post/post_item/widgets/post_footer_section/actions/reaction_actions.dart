@@ -93,7 +93,7 @@ extension _PostFooterReactionActions on _PostFooterSectionState {
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: FluxSwatches.transparent,
       builder: (context) => PostReactionUsersSheet(
         postId: widget.post.id,
         initialReactionId: reactionId,

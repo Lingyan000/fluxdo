@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import 'browser_layout.dart';
@@ -96,7 +97,7 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -128,8 +129,8 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
                   ignoring: !widget.active,
                   child: ExcludeSemantics(
                     excluding: !widget.active,
-                    child: Material(
-                      type: MaterialType.transparency,
+                    child: FluxSurface(
+                      kind: FluxSurfaceKind.clear,
                       child: Stack(
                         children: [
                           // 系统状态栏和普通顶栏共用底色，遮罩只从页面内容开始。
@@ -264,7 +265,7 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
                                         child: ClipRSuperellipse(
                                           borderRadius: context.shapes
                                               .borderRadius(24 - 8 * t),
-                                          child: InputFieldShell(
+                                          child: FluxInputShell(
                                             key: const ValueKey(
                                               'browser-address-capsule',
                                             ),
@@ -365,22 +366,22 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
                                               opacity:
                                                   compactVisibility *
                                                   toolbarReveal,
-                                              child: TopBarIconScope(
+                                              child: FluxBarActions(
                                                 child: Row(
                                                   children: [
-                                                    IconButton(
+                                                    FluxIconButton(
                                                       key: const ValueKey(
                                                         'browser-leading',
                                                       ),
-                                                      tooltip:
+                                                      label:
                                                           l10n.common_cancel,
                                                       onPressed:
                                                           widget.onCancel,
                                                       icon: AppIcon(AppIcons.back),
                                                     ),
                                                     const Spacer(),
-                                                    IconButton(
-                                                      tooltip: l10n.webview_go,
+                                                    FluxIconButton(
+                                                      label: l10n.webview_go,
                                                       onPressed: send,
                                                       icon: AppIcon(AppIcons.forward),
                                                     ),
@@ -423,8 +424,8 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
             mainAxisSize: MainAxisSize.min,
             children: [
               _editorSizeButton(context, expanded: true),
-              IconButton(
-                tooltip: l10n.common_clear,
+              FluxIconButton(
+                label: l10n.common_clear,
                 onPressed: widget.controller.text.isEmpty
                     ? null
                     : widget.controller.clear,
@@ -435,12 +436,13 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: widget.onCancel,
                 child: Text(l10n.common_cancel),
               ),
               const SizedBox(width: 8),
-              FilledButton(
+              FluxButton(
                 key: const ValueKey('browser-expanded-submit'),
                 onPressed: send,
                 child: Text(l10n.webview_go),
@@ -454,11 +456,11 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
 
   Widget _editorSizeButton(BuildContext context, {required bool expanded}) {
     final l10n = context.l10n;
-    return IconButton(
+    return FluxIconButton(
       key: ValueKey(
         expanded ? 'browser-collapse-address' : 'browser-expand-address',
       ),
-      tooltip: expanded
+      label: expanded
           ? l10n.webview_collapseEditor
           : l10n.webview_expandEditor,
       onPressed: widget.onToggleExpanded,

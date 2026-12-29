@@ -1,8 +1,8 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../models/badge.dart';
 import '../providers/discourse_providers.dart';
@@ -92,7 +92,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
       }
     }
 
-    return Scaffold(
+    return FluxScaffold(
       body: _isLoading
           ? const MyBadgesSkeleton()
           : _error != null
@@ -101,7 +101,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
               stackTrace: _errorStack,
               onRetry: _loadBadges,
             )
-          : M3eRefreshIndicator(
+          : FluxRefreshIndicator(
               onRefresh: _loadBadges,
               child: CustomScrollView(
                 slivers: [
@@ -142,72 +142,75 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
   }
 
   Widget _buildAppBar(BuildContext context, int totalCount) {
-    return SliverAppBar.large(
+    return FluxSliverBar.large(
       title: Text(context.l10n.myBadges_title),
-      centerTitle: false,
       expandedHeight: 200, // Taller header
-      flexibleSpace: FlexibleSpaceBar(
-        background: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Theme.of(context).colorScheme.surface,
-                Theme.of(context).colorScheme.surfaceContainerHighest
-                    .withValues(alpha: 0.5),
-              ],
-            ),
+      expandedContent: Align(
+        alignment: Alignment.bottomLeft,
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: 20 + MediaQuery.paddingOf(context).left,
+            right: 20 + MediaQuery.paddingOf(context).right,
+            bottom: 20,
           ),
-          child: Stack(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Positioned(
-                right: -20,
-                top: -20,
-                child: AppIcon(
-                  AppIcons.medal,
-                  size: 200,
-                  color: context.emphasis.accent.withValues(alpha: 0.05),
+              Text(
+                context.l10n.myBadges_totalEarned,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: FluxTheme.of(context).colorScheme.secondary,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              Positioned(
-                left: 20 + MediaQuery.of(context).padding.left,
-                bottom: 20,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      context.l10n.myBadges_totalEarned,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Theme.of(context).colorScheme.secondary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '$totalCount',
-                      style: TextStyle(
-                        fontSize: 36,
-                        fontWeight: FontWeight.w600,
-                        color: Theme.of(context).colorScheme.onSurface,
-                        height: 1.0,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      context.l10n.myBadges_badgeUnit,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                    ),
-                  ],
+              const SizedBox(height: 4),
+              Text(
+                '$totalCount',
+                style: TextStyle(
+                  fontSize: 36,
+                  fontWeight: FontWeight.w600,
+                  color: FluxTheme.of(context).colorScheme.onSurface,
+                  height: 1.0,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                context.l10n.myBadges_badgeUnit,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: FluxTheme.of(context).colorScheme.outline,
                 ),
               ),
             ],
           ),
+        ),
+      ),
+      background: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              FluxTheme.of(context).colorScheme.surface,
+              FluxTheme.of(context).colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.5),
+            ],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -20,
+              top: -20,
+              child: AppIcon(
+                AppIcons.medal,
+                size: 200,
+                color: context.emphasis.accent.withValues(alpha: 0.05),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -231,7 +234,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
                 const SizedBox(width: 12),
                 Text(
                   sectionTitle,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  style: FluxTheme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w600,
                     color: sectionColor,
                     fontSize: 18,
@@ -282,12 +285,12 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
 
   Widget _buildBadgeItem(UserBadge userBadge, BadgeType type) {
     final badge = userBadge.badge!;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final iconColor = BadgeUIUtils.getBadgeColor(context, type);
     Widget fallback() =>
         BadgeUIUtils.buildBadgeIcon(badge.icon, size: 24, color: iconColor);
 
-    return InkWell(
+    return FluxPressable(
       onTap: () {
         final user = ref.read(currentUserProvider).value;
         if (user != null) {
@@ -302,7 +305,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
           );
         }
       },
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(20),
       ),
       child: Container(

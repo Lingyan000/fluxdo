@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import 'media_overlay_style.dart';
@@ -311,7 +311,7 @@ class _ProgressPainter extends CustomPainter {
 
   static const _trackColor = Color(0x42FFFFFF);
   static const _bufferColor = Color(0x73FFFFFF);
-  static const _playedColor = Colors.white;
+  static const _playedColor = FluxSwatches.white;
 
   static const double _wavelength = 22;
   static const double _maxAmplitude = 2.4;

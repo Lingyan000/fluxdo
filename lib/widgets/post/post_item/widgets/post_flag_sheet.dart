@@ -1,15 +1,13 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
-import '../../../../utils/fluxdo_render_callbacks.dart';
-import '../../../../services/preloaded_data_service.dart';
 import '../../../../services/discourse/discourse_service.dart';
+import '../../../../services/preloaded_data_service.dart';
 import '../../../../services/toast_service.dart';
-import '../../../common/app_bottom_sheet.dart';
+import '../../../common/flag_reason_list.dart';
 
 /// 举报底部弹窗
 class PostFlagSheet extends StatefulWidget {
@@ -36,19 +34,6 @@ class _PostFlagSheetState extends State<PostFlagSheet> {
   bool _isSubmitting = false;
   List<FlagType> _flagTypes = [];
   bool _isLoading = true;
-
-  // 分组：notify_user 类型单独一组
-  List<FlagType> get _notifyUserTypes =>
-      _flagTypes.where((f) => f.nameKey == 'notify_user').toList();
-  List<FlagType> get _moderatorTypes =>
-      _flagTypes.where((f) => f.nameKey != 'notify_user').toList();
-
-  /// 替换描述中的占位符
-  String _replaceDescription(String description) {
-    return description
-        .replaceAll('%{username}', widget.postUsername)
-        .replaceAll('@%{username}', '@${widget.postUsername}');
-  }
 
   @override
   void initState() {
@@ -118,10 +103,10 @@ class _PostFlagSheetState extends State<PostFlagSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       maxHeightFactor: 0.7,
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
@@ -140,12 +125,12 @@ class _PostFlagSheetState extends State<PostFlagSheet> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: SizedBox(
           width: double.infinity,
-          child: FilledButton(
+          child: FluxButton(
             onPressed: _selectedType == null || _isSubmitting || _isLoading
                 ? null
                 : _submitFlag,
             child: _isSubmitting
-                ? const LoadingSpinner(size: 20)
+                ? const FluxSpinner(size: 20)
                 : Text(context.l10n.post_submitFlag),
           ),
         ),
@@ -160,40 +145,25 @@ class _PostFlagSheetState extends State<PostFlagSheet> {
               const Center(
                 child: Padding(
                   padding: EdgeInsets.all(20),
-                  child: CircularProgressIndicator(),
+                  child: FluxCircularProgress(size: 36),
                 ),
               )
-            else ...[
-              // 向用户发送消息分组
-              if (_notifyUserTypes.isNotEmpty) ...[
-                _buildSectionHeader(
-                  context.l10n.post_flagMessageUser(widget.postUsername),
-                  theme,
-                ),
-                ..._notifyUserTypes.map(
-                  (type) => _buildFlagOption(type, theme),
-                ),
-                const SizedBox(height: 16),
-                Divider(color: theme.colorScheme.outlineVariant),
-                const SizedBox(height: 16),
-              ],
-              // 私下通知管理人员分组
-              if (_moderatorTypes.isNotEmpty) ...[
-                _buildSectionHeader(
-                  context.l10n.post_flagNotifyModerators,
-                  theme,
-                ),
-                ..._moderatorTypes.map((type) => _buildFlagOption(type, theme)),
-              ],
-            ],
+            else
+              FlagReasonList(
+                namespace: 'post',
+                username: widget.postUsername,
+                types: _flagTypes,
+                selected: _selectedType,
+                onChanged: (type) => setState(() => _selectedType = type),
+              ),
 
             // 补充说明输入框
             if (_selectedType?.requireMessage == true) ...[
               const SizedBox(height: 16),
-              TextField(
+              FluxTextField(
                 controller: _messageController,
                 maxLines: 3,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: context.l10n.post_flagDescriptionHint,
                   contentPadding: const EdgeInsets.all(12),
                 ),
@@ -202,102 +172,6 @@ class _PostFlagSheetState extends State<PostFlagSheet> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildSectionHeader(String title, ThemeData theme) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        title,
-        style: theme.textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFlagOption(FlagType type, ThemeData theme) {
-    final isSelected = _selectedType?.id == type.id;
-    final description = _replaceDescription(type.description);
-
-    // Material 承载底色+圆角,InkWell hover 同圆角裁剪(否则 hover
-    // 高亮矩形盖到 margin 区,视觉双层)
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: isSelected
-            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(12),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => setState(() => _selectedType = type),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: ShapeDecoration(
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(12),
-                side: BorderSide(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : Colors.transparent,
-                ),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AppIcon(
-                  isSelected
-                      ? AppIcons.radioButton
-                      : AppIcons.radioButtonOff,
-                  size: 20,
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 举报项标题(之前只渲染了描述,标题一直缺失)
-                      if (type.name.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Text(
-                            // 标题同样可能带 %{username} 占位符,和描述走同一套替换
-                            _replaceDescription(type.name),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      _buildDescriptionText(description, theme),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 构建描述文本，支持 HTML 链接
-  Widget _buildDescriptionText(String description, ThemeData theme) {
-    // 只读描述，用新引擎 FluxdoRender 渲染；链接点击由 generic 内置
-    // linkHandler(launchContentLink)处理。
-    return FluxdoRenderCallbacks.generic(heroTagNamespace: 'flag_desc').render(
-      cookedHtml: description,
-      baseTextStyle: theme.textTheme.bodySmall?.copyWith(
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
-      selectionEnabled: false,
     );
   }
 }

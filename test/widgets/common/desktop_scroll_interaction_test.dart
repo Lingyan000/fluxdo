@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Binding extends AutomatedTestWidgetsFlutterBinding
@@ -33,7 +34,8 @@ void main() {
               height: axis == Axis.vertical ? 70 : 120,
               child: GestureDetector(
                 onSecondaryTapUp: (_) => calls.add('secondary-$i'),
-                child: TextButton(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   key: ValueKey('item-$i'),
                   onPressed: () => calls.add('primary-$i'),
                   child: Text('Item $i'),
@@ -54,9 +56,9 @@ void main() {
       );
     }
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         scrollBehavior: const DesktopScrollInteractionBehavior(),
-        home: Scaffold(body: list),
+        home: FluxScaffold(body: list),
       ),
     );
     await tester.pump();
@@ -171,9 +173,9 @@ void main() {
     addTearDown(inner.dispose);
     var calls = 0;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         scrollBehavior: const DesktopScrollInteractionBehavior(),
-        home: Scaffold(
+        home: FluxScaffold(
           body: SingleChildScrollView(
             controller: outer,
             child: Column(
@@ -187,7 +189,8 @@ void main() {
                     child: Row(
                       children: [
                         const SizedBox(width: 100),
-                        TextButton(
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
                           key: const ValueKey('nested'),
                           onPressed: () => calls++,
                           child: const Text('Nested'),
@@ -235,11 +238,11 @@ void main() {
     addTearDown(controller.dispose);
     var calls = 0;
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         scrollBehavior: const DesktopScrollInteractionBehavior().copyWith(
           scrollbars: false,
         ),
-        home: Scaffold(
+        home: FluxScaffold(
           body: Row(
             children: [
               for (var i = 0; i < 2; i++)
@@ -249,7 +252,8 @@ void main() {
                     child: Column(
                       children: [
                         const SizedBox(height: 120),
-                        TextButton(
+                        FluxButton(
+                          variant: FluxButtonVariant.plain,
                           key: ValueKey('pane-$i'),
                           onPressed: () => calls++,
                           child: Text('Pane $i'),
@@ -308,11 +312,11 @@ void main() {
 
   testWidgets('弹层遮住列表时不停止底层滚动', (tester) async {
     final (scroll, calls) = await pumpList(tester);
-    final context = tester.element(find.byType(Scaffold));
+    final context = tester.element(find.byType(FluxScaffold));
     unawaited(
-      showDialog<void>(
+      showInteractionDialog<void>(
         context: context,
-        builder: (_) => const AlertDialog(content: Text('Modal')),
+        builder: (_) => const FluxAlertDialog(content: Text('Modal')),
       ),
     );
     await tester.pumpAndSettle();

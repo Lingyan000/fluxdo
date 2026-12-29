@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show InputFieldShell, TopBarIconScope;
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -12,7 +13,9 @@ import 'package:fluxdo/models/shortcut_binding.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_interaction.dart';
+import 'package:fluxdo/navigation/nav_action_bus.dart';
 import 'package:fluxdo/pages/topics_page.dart';
+import 'package:fluxdo/pages/topics_screen.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/message_bus/topic_list_events.dart';
@@ -30,6 +33,7 @@ import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/paged_async_notifier.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/common/notification_icon_button.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
@@ -39,10 +43,13 @@ import 'package:fluxdo/widgets/topic/topic_card.dart';
 import 'package:fluxdo/widgets/topic/category_drawer.dart';
 import 'package:fluxdo/widgets/layout/adaptive_scaffold.dart';
 import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:fluxdo/widgets/layout/bottom_nav_clearance.dart';
+import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
+import 'package:fluxdo/widgets/topics/topics_fab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
+import '../support/bar_blur.dart';
 
 Topic topic(
   int id, {
@@ -99,8 +106,11 @@ class _Topics extends TopicListNotifier {
 }
 
 class _CurrentUser extends CurrentUserNotifier {
+  _CurrentUser(this.user);
+  final User? user;
+
   @override
-  User? build() => null;
+  User? build() => user;
 }
 
 class _Tracking extends TopicTrackingStateNotifier {
@@ -116,8 +126,20 @@ class _MessageBusInit extends MessageBusInitNotifier {
 void main() {
   late ProviderContainer container;
   late _Topics topics;
+  User? user;
+  final categories = {
+    for (var id = 2; id <= 7; id++)
+      id: Category(
+        id: id,
+        name: id == 2 ? '测试分类' : '测试分类$id',
+        color: '0088CC',
+        textColor: 'FFFFFF',
+        slug: 'test-$id',
+      ),
+  };
 
   setUp(() async {
+    user = null;
     PlatformUtils.debugDesktopOverride = true;
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -125,24 +147,17 @@ void main() {
     container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        currentUserProvider.overrideWith(_CurrentUser.new),
+        currentUserProvider.overrideWith(() => _CurrentUser(user)),
         topicTrackingStateProvider.overrideWith(_Tracking.new),
         messageBusInitProvider.overrideWith(_MessageBusInit.new),
-        categoryMapProvider.overrideWith(
-          (ref) => AsyncData({
-            2: Category(
-              id: 2,
-              name: '测试分类',
-              color: '0088CC',
-              textColor: 'FFFFFF',
-              slug: 'test',
-            ),
-          }),
+        categoryMapProvider.overrideWith((ref) => AsyncData(categories)),
+        visibleCategoryIdsProvider.overrideWith(
+          (ref) => categories.keys.toSet(),
         ),
-        visibleCategoryIdsProvider.overrideWith((ref) => <int>{2}),
         miniAppPullEnabledProvider.overrideWithValue(false),
         topicListProvider(null).overrideWith(() => topics = _Topics()),
-        topicListProvider(2).overrideWith(_Topics.new),
+        for (final id in categories.keys)
+          topicListProvider(id).overrideWith(_Topics.new),
       ],
     );
   });
@@ -156,6 +171,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1400, 800),
     bool withBottomNavigation = false,
+    Widget page = const TopicsPage(),
   }) async {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -168,12 +184,11 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             scrollBehavior: appScrollBehavior,
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             home: withBottomNavigation
                 ? MediaQuery(
                     data: MediaQueryData(
@@ -187,21 +202,21 @@ void main() {
                       destinations: const [
                         AdaptiveDestination(
                           id: 'home',
-                          icon: Icon(Icons.home),
-                          selectedIcon: Icon(Icons.home),
+                          icon: Icon(Symbols.home),
+                          selectedIcon: Icon(Symbols.home),
                           label: '首页',
                         ),
                         AdaptiveDestination(
                           id: 'chat',
-                          icon: Icon(Icons.chat),
-                          selectedIcon: Icon(Icons.chat),
+                          icon: Icon(Symbols.chat),
+                          selectedIcon: Icon(Symbols.chat),
                           label: '聊天',
                         ),
                       ],
-                      body: const TopicsPage(),
+                      body: page,
                     ),
                   )
-                : const Scaffold(body: TopicsPage()),
+                : FluxScaffold(body: page),
           ),
         ),
       ),
@@ -267,9 +282,482 @@ void main() {
   final resume = find.byKey(const ValueKey('read-later-resume'));
   final allSaved = find.byKey(const ValueKey('read-later-all'));
   final toolbarBook = find.descendant(
-    of: find.byType(TopBarIconScope),
+    of: find.byType(FluxBarActions),
     matching: findAppIcon(AppIcons.readLater),
   );
+
+  final toolbar = find.byType(FluxPageBar);
+  final band = find.byKey(const ValueKey('home-collapsible-band'));
+  final category = find.descendant(of: band, matching: find.text('测试分类'));
+  final blur = find.descendant(
+    of: toolbar,
+    matching: find.byType(BackdropFilter),
+  );
+  // 全宽滤镜会向下溢出一段渐隐区。布局边界取承载它的栏面，
+  // 避免拿滤镜的绘制范围当作搜索框和分类行的占位。
+  final blurredBar = find.ancestor(
+    of: blur,
+    matching: find.byType(FluxBarSurface),
+  );
+
+  // 分类栏可以有横向渐隐，纵向列表不应在顶栏下再次覆盖一层页面底图。
+  final listFade = find.descendant(
+    of: find.byType(ShaderMask),
+    matching: find.byType(PageBackdrop),
+  );
+
+  testWidgets('首页首项保持原位，越过常驻栏后只在栏内模糊', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    tester.view.padding = const FakeViewPadding(top: 24);
+    addTearDown(tester.view.resetPadding);
+    await mount(tester, size: const Size(390, 844));
+    final expanded = tester.getRect(toolbar);
+    final top = Rect.fromLTWH(
+      0,
+      0,
+      expanded.width,
+      24 + FluxPageBar.standardHeight,
+    );
+    expect(expanded.height, top.height + SearchCapsule.rowHeight);
+    expect(blur, findsNothing);
+    final firstTop = tester.getTopLeft(row(40)).dy;
+    expect(firstTop, top.bottom + SearchCapsule.rowHeight + 8);
+    final scroll = list(tester).scrollController;
+    scroll.jumpTo(firstTop - top.bottom);
+    await tester.pumpAndSettle();
+    expect(blur, findsNothing);
+    expect(listFade, findsNothing);
+    scroll.jumpTo(firstTop - 4);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(blurredBar), top);
+    expect(listFade, findsNothing);
+    expect(tester.getTopLeft(row(40)).dy, 4);
+    final activeBar = tester.widget<FluxPageBar>(toolbar);
+    scroll.jumpTo(firstTop + 24);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FluxPageBar>(toolbar), same(activeBar));
+    await expectScrollingBarBlur(tester);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(blur, findsNothing);
+    expect(tester.getTopLeft(row(40)).dy, firstTop);
+  });
+
+  for (final pinned in [false, true]) {
+    testWidgets('快速滚动时整块顶栏共用一个下沿，收藏分类 $pinned', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      if (pinned) container.read(pinnedCategoriesProvider.notifier).add(2);
+      await mount(tester, size: const Size(400, 850));
+      final gesture = await tester.startGesture(const Offset(210, 690));
+      await gesture.moveBy(const Offset(0, -32));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -320));
+      var partial = false;
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(blur, findsOneWidget);
+        final edge = tester.getBottomLeft(band).dy;
+        expect(tester.getBottomLeft(blurredBar).dy, closeTo(edge, .01));
+        final gap = tester.getTopLeft(band).dy - FluxPageBar.standardHeight;
+        partial |= gap > .5 && gap < SearchCapsule.rowHeight - .5;
+      }
+      expect(partial, isTrue);
+      await gesture.moveBy(const Offset(0, 14));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      if (pinned) expect(tester.getSize(band).height, greaterThan(0));
+      expect(
+        tester.getBottomLeft(blurredBar).dy,
+        closeTo(tester.getBottomLeft(band).dy, .01),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets('关闭自动收起时固定顶栏下沿连续，重选当前分类回顶', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    container.read(pinnedCategoriesProvider.notifier).add(2);
+    await container
+        .read(preferencesProvider.notifier)
+        .setHideBarOnScroll(false);
+    await mount(tester, size: const Size(400, 850));
+    final expanded = tester.getRect(toolbar);
+    final search = tester.getRect(find.byType(SearchCapsule));
+    expect(tester.getSize(band).height, 40);
+    expect(find.descendant(of: band, matching: find.text('＋')), findsNothing);
+    expect(findAppIcon(AppIcons.menu).hitTestable(), findsOneWidget);
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    expect(container.read(currentTabCategoryIdProvider), 2);
+    await jump(tester, 60);
+    expect(list(tester).scrollController.offset, greaterThan(0));
+    expect(tester.getRect(toolbar), expanded);
+    expect(tester.getRect(find.byType(SearchCapsule)), search);
+    expect(tester.getRect(blurredBar), expanded);
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    expect(container.read(currentTabCategoryIdProvider), 2);
+    expect(list(tester).scrollController.offset, closeTo(0, .5));
+  });
+
+  testWidgets('慢拖收起分类行时先淡出，再由常驻栏显示分类名', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    container.read(pinnedCategoriesProvider.notifier).add(2);
+    await mount(tester, size: const Size(390, 844));
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    final tabs = find.byType(FluxTabBar);
+    final prefix = find.byKey(const ValueKey('测试分类'));
+    double opacity(Finder child) => tester
+        .widget<Opacity>(
+          find.ancestor(of: child, matching: find.byType(Opacity)).first,
+        )
+        .opacity;
+    final drag = await tester.startGesture(const Offset(180, 500));
+    await drag.moveBy(const Offset(0, -24));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, -SearchCapsule.rowHeight));
+    await tester.pumpAndSettle();
+    expect(opacity(tabs), 1);
+    var fading = false;
+    var hiddenBeforeCollapse = false;
+    for (var i = 0; i < 20; i++) {
+      await drag.moveBy(const Offset(0, -2));
+      await tester.pump(const Duration(milliseconds: 16));
+      final alpha = opacity(tabs);
+      fading |= alpha > 0 && alpha < 1;
+      if (alpha > 0 && prefix.evaluate().isNotEmpty) {
+        expect(opacity(prefix), 0);
+      }
+      if (!hiddenBeforeCollapse &&
+          alpha == 0 &&
+          tester.getSize(band).height > 0) {
+        hiddenBeforeCollapse = true;
+        expect(category.hitTestable(), findsNothing);
+      }
+    }
+    expect(fading, isTrue);
+    expect(hiddenBeforeCollapse, isTrue);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(band).height, 0);
+    expect(opacity(prefix), 1);
+  });
+
+  testWidgets('分类栏滚到末尾后，横滑正文自动露出新选中的分类', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    for (final id in categories.keys) {
+      container.read(pinnedCategoriesProvider.notifier).add(id);
+    }
+    await mount(tester, size: const Size(320, 640));
+    expect(category.hitTestable(), findsOneWidget);
+    await tester.drag(band, const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(category.hitTestable(), findsNothing);
+    expect(container.read(currentTabCategoryIdProvider), isNull);
+    await tester.dragFrom(
+      const Offset(280, 420),
+      const Offset(-240, 0),
+      touchSlopX: 30,
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(currentTabCategoryIdProvider), 2);
+    expect(category.hitTestable(), findsOneWidget);
+    expect(tester.getRect(category).left, greaterThanOrEqualTo(0));
+  });
+
+  testWidgets('首页顶栏支持实色模式，关闭模糊后滚动不添加滤镜', (tester) async {
+    final mode = ValueNotifier(FluxBarBackground.solid);
+    addTearDown(mode.dispose);
+    await mount(
+      tester,
+      page: ValueListenableBuilder(
+        valueListenable: mode,
+        child: const TopicsPage(),
+        builder: (_, value, child) => BlurSettingsScope(
+          settings: const BlurSettings(enabled: false),
+          child: FluxBarTheme(
+            data: FluxBarStyle(backgroundMode: value),
+            child: child!,
+          ),
+        ),
+      ),
+    );
+    list(tester).scrollController.jumpTo(300);
+    await tester.pumpAndSettle();
+    for (final value in FluxBarBackground.values) {
+      mode.value = value;
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FluxPageBar>(toolbar).backgroundMode,
+        value,
+        reason: '滚动位置 ${list(tester).scrollController.offset}',
+      );
+      expect(blur, findsNothing);
+      expect(listFade, findsNothing);
+    }
+  });
+
+  testWidgets('首页顶栏采样跟随各分类的滚动位置', (tester) async {
+    container.read(pinnedCategoriesProvider.notifier).add(2);
+    await mount(tester);
+    await jump(tester, 60);
+    expect(
+      blur,
+      findsOneWidget,
+      reason: '滚动位置 ${list(tester).scrollController.offset}',
+    );
+    invokeShortcut(tester, ShortcutAction.nextTab);
+    await tester.pumpAndSettle();
+    expect(blur, findsNothing);
+    invokeShortcut(tester, ShortcutAction.previousTab);
+    await tester.pumpAndSettle();
+    expect(blur, findsOneWidget);
+  });
+
+  testWidgets('桌面分栏快速反向滚动，搜索交接时始终由一层底色承接，顶栏保持实色', (tester) async {
+    await mount(
+      tester,
+      page: const FluxAdaptiveScope(
+        platform: TargetPlatform.windows,
+        input: FluxInput.desktop,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: 390, child: TopicsPage()),
+        ),
+      ),
+    );
+    final scroll = list(tester).scrollController;
+    final capsule = find.byType(SearchCapsule);
+    final ownFill = find.descendant(
+      of: capsule,
+      matching: find.byType(FluxSurface),
+    );
+    final actions = find.ancestor(
+      of: findAppIcon(AppIcons.debug),
+      matching: find.byType(FluxBarActionGroup),
+    );
+    final theme = FluxTheme.of(tester.element(toolbar));
+    final divider = find.descendant(
+      of: toolbar,
+      matching: find.byWidgetPredicate(
+        (widget) => switch (widget) {
+          DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(width: 0, :final color)),
+            ),
+          ) =>
+            color == theme.colors.border,
+          _ => false,
+        },
+      ),
+    );
+    final expanded = tester.getRect(capsule);
+    var inFlight = false;
+    var joining = false;
+    void checkFrame() {
+      final bar = tester.widget<FluxPageBar>(toolbar);
+      expect(bar.backgroundMode, FluxBarBackground.solid);
+      expect(bar.backgroundColor, theme.colorScheme.surface);
+      expect(bar.scrolledUnderElevation, 0);
+      expect(blur, findsNothing);
+      final search = tester.widget<SearchCapsule>(capsule);
+      final dock = tester.widget<FluxBarActionGroup>(actions).dock;
+      expect(dock != null, search.dockProgress == 1);
+      if (dock == null) {
+        expect(ownFill, findsOneWidget);
+        inFlight |= search.dockProgress > 0;
+      } else {
+        expect(ownFill, findsNothing);
+        joining |= dock.value.progress > 0 && dock.value.progress < 1;
+      }
+    }
+
+    checkFrame();
+    expect(divider, findsNothing);
+    for (final offset in [160.0, 0.0, 180.0, 0.0]) {
+      scroll.jumpTo(offset);
+      for (var frame = 0; frame < 10; frame++) {
+        await tester.pump(const Duration(milliseconds: 8));
+        checkFrame();
+      }
+      expect(divider, offset > 0 ? findsOneWidget : findsNothing);
+    }
+    await tester.pumpAndSettle();
+    checkFrame();
+    expect(inFlight, isTrue);
+    expect(joining, isTrue);
+    expect(tester.getRect(capsule), expanded);
+  });
+
+  testWidgets('搜索短滑越过栏边后吸回时整栏不闪，继续滚动才一起显示高光', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    user = User(id: 1, username: 'tester', trustLevel: 1);
+    await mount(tester, size: const Size(390, 844));
+    final bell = find.byType(NotificationIconButton);
+    final menu = findAppIcon(AppIcons.menu);
+    void checkEdge(double progress) {
+      for (final control in [menu, bell]) {
+        expect(
+          FluxBarSurface.edgeProgressOf(tester.element(control)),
+          progress,
+        );
+      }
+    }
+
+    final gesture = await tester.startGesture(const Offset(150, 540));
+    await gesture.moveBy(const Offset(0, -24));
+    await tester.pump();
+    for (int i = 0; i < 64; i++) {
+      if (i < 30) await gesture.moveBy(const Offset(0, -2));
+      if (i == 30) await gesture.up();
+      await tester.pump(const Duration(milliseconds: 16));
+      if (i == 29) expect(list(tester).scrollController.offset, 60);
+      expect(blur, findsNothing, reason: '第 $i 帧');
+      checkEdge(0);
+    }
+    await tester.pumpAndSettle();
+    expect(list(tester).scrollController.offset, SearchCapsule.rowHeight);
+    final next = await tester.startGesture(const Offset(150, 540));
+    await next.moveBy(const Offset(0, -24));
+    await tester.pump();
+    await next.moveBy(const Offset(0, -32));
+    await tester.pumpAndSettle();
+    expect(list(tester).scrollController.offset, 80);
+    expect(blur, findsOneWidget);
+    checkEdge(1);
+    await next.moveBy(const Offset(0, 20));
+    await tester.pumpAndSettle();
+    expect(list(tester).scrollController.offset, 60);
+    checkEdge(1);
+    await next.moveBy(const Offset(0, 12));
+    await next.up();
+    await tester.pumpAndSettle();
+    checkEdge(0);
+  });
+
+  testWidgets('窄屏搜索收起后与通知共用一圈高光，左右操作组等高且按钮不移位', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    PreloadedDataService().debugSeed(
+      siteSettings: {'ai_embeddings_semantic_search_enabled': false},
+      loaded: true,
+    );
+    addTearDown(
+      () => PreloadedDataService().debugSeed(siteSettings: null, loaded: false),
+    );
+    user = User(
+      id: 1,
+      username: 'tester',
+      trustLevel: 1,
+      allUnreadNotificationsCount: 120,
+    );
+    await mount(tester, size: const Size(320, 568));
+    final bell = find.byType(NotificationIconButton);
+    final left = find.ancestor(
+      of: findAppIcon(AppIcons.menu),
+      matching: find.byType(FluxBarActionGroup),
+    );
+    final right = find.ancestor(
+      of: bell,
+      matching: find.byType(FluxBarActionGroup),
+    );
+    final highlights = find.descendant(
+      of: right,
+      matching: find.byWidgetPredicate(
+        (widget) => switch (widget) {
+          DecoratedBox(
+            decoration: ShapeDecoration(shape: FluxEdgeBorder(:final side)),
+          ) =>
+            side.color.a > 0,
+          _ => false,
+        },
+      ),
+    );
+    final slot = Size.square(
+      FluxTheme.of(tester.element(left)).density.minTarget,
+    );
+    expect(
+      tester.getSize(toolbar).height,
+      FluxPageBar.standardHeight + SearchCapsule.rowHeight,
+    );
+    expect(tester.getCenter(left).dy, FluxPageBar.standardHeight / 2);
+    final menu = tester.getRect(left);
+    final notification = tester.getRect(bell);
+    final expanded = tester.getRect(right);
+    expect(menu.size, slot);
+    expect(notification.size, slot);
+    expect(expanded.topLeft, notification.topLeft);
+    expect(expanded.height, menu.height);
+    expect(highlights, findsNothing);
+
+    final capsule = find.byType(SearchCapsule);
+    final initialWidth = tester.getSize(capsule).width;
+    final gesture = await tester.startGesture(const Offset(160, 420));
+    await gesture.moveBy(const Offset(0, -24));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, -36));
+    await tester.pump();
+    var moving = false;
+    var connecting = false;
+    for (var frame = 0; frame < 12; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final bounds = tester.getRect(capsule);
+      final dock = tester.widget<FluxBarActionGroup>(right).dock?.value;
+      if (dock != null && dock.progress > 0 && dock.progress < 1) {
+        connecting = true;
+        expect(
+          dock.bounds.center + notification.center - Offset(slot.width, 0),
+          bounds.center,
+        );
+        expect(tester.getRect(bell), notification);
+        expect(tester.widget<SearchCapsule>(capsule).dockProgress, 1);
+      }
+      moving |= bounds.width > slot.width && bounds.width < initialWidth;
+      expect(
+        bounds.bottom,
+        lessThanOrEqualTo(tester.getTopLeft(band).dy + .01),
+      );
+    }
+    expect(moving, isTrue);
+    expect(connecting, isTrue);
+    await gesture.moveBy(const Offset(0, -120));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final search = tester.getRect(find.byType(SearchCapsule));
+    final collapsed = tester.getRect(right);
+    expect(
+      find.descendant(of: right, matching: find.byType(SearchCapsule)),
+      findsOneWidget,
+    );
+    expect(search.size, slot);
+    expect(search.topRight, notification.topLeft);
+    expect(collapsed.topLeft, search.topLeft);
+    expect(collapsed.bottomRight, expanded.bottomRight);
+    expect(highlights, findsOneWidget);
+    expect(tester.getRect(highlights), collapsed);
+    expect(tester.getRect(bell), notification);
+    expect(tester.getRect(left), menu);
+
+    // 打开搜索时从整组脱开，中途返回也能合回原位。
+    final link = tester.widget<FluxBarActionGroup>(right).dock!;
+    expect(link.value.progress, 1);
+    await tester.tap(capsule);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(link.value.progress, inExclusiveRange(0, 1));
+    expect(link.value.bounds.width, greaterThan(slot.width));
+    expect(tester.getRect(bell), notification);
+    await tester.pump(const Duration(milliseconds: 64));
+    expect(link.value.progress, 0);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FluxBarActionGroup>(right).dock!.value.progress, 1);
+    expect(tester.getRect(bell), notification);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('直接点搜索栏立即聚焦，右缘固定，首页菜单保持原位和尺寸', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
@@ -282,7 +770,7 @@ void main() {
     );
     await mount(tester, size: const Size(390, 844));
     final menu = findAppIcon(AppIcons.menu);
-    final field = find.byType(InputFieldShell);
+    final field = find.byType(FluxInputShell);
     final origin = tester.getRect(field);
     final menuOrigin = tester.getCenter(menu);
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
@@ -298,7 +786,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 65));
     final midway = tester.getRect(field);
     expect(midway.top, inExclusiveRange(4, origin.top));
-    expect(midway.width, inExclusiveRange(origin.width - 44, origin.width));
+    final startOffset = FluxSpacing.touchTarget + FluxSpacing.small;
+    expect(
+      midway.width,
+      inExclusiveRange(origin.width - startOffset, origin.width),
+    );
     expect(midway.right, closeTo(origin.right, 0.1));
     expect(tester.getCenter(menu), menuOrigin);
     final icon = tester.renderObject<RenderBox>(menu);
@@ -307,9 +799,13 @@ void main() {
         icon.localToGlobal(Offset.zero).dx;
     expect(paintedWidth, icon.size.width);
     await tester.pumpAndSettle();
-    expect(tester.getCenter(field).dy, menuOrigin.dy + 4);
-    expect(tester.getRect(field).width, origin.width - 44);
-    await tester.tap(find.byType(BackButton));
+    expect(tester.getCenter(field).dy, SearchCapsule.editRowHeight / 2);
+    expect(
+      tester.getCenter(field).dy,
+      tester.getCenter(find.byType(AppBackButton)).dy,
+    );
+    expect(tester.getRect(field).width, origin.width - startOffset);
+    await tester.tap(find.byType(AppBackButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 70));
     expect(tester.getRect(field).top, inExclusiveRange(4, origin.top));
@@ -351,7 +847,7 @@ void main() {
 
     await jump(tester, 90);
     expect(resume.hitTestable(), findsNothing);
-    expect(find.byType(TopBarIconScope), findsWidgets);
+    expect(find.byType(FluxBarActions), findsWidgets);
     expect(toolbarBook, findsNothing);
     container.read(scrollToTopProvider.notifier).trigger();
     await tester.pumpAndSettle();
@@ -504,7 +1000,7 @@ void main() {
     await tester.pump();
     final spinner = find.descendant(
       of: find.byType(TopicsPage),
-      matching: find.byType(LoadingSpinner),
+      matching: find.byType(FluxSpinner),
     );
     expect(spinner, findsOneWidget);
     final bar = tester.getRect(find.byType(AdaptiveBottomNavigation));
@@ -666,17 +1162,206 @@ void main() {
     await dispose(tester);
   });
 
-  testWidgets('回顶及刷新信号继续工作', (tester) async {
-    await mount(tester);
+  for (final floating in [true, false]) {
+    testWidgets('再点首页回顶，双击只刷新一次，遵循自定义手势 floating=$floating', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      final prefs = container.read(preferencesProvider.notifier);
+      await prefs.setBottomNavFloating(floating);
+      await prefs.setHideBarOnScroll(false);
+      await mount(
+        tester,
+        size: const Size(390, 844),
+        withBottomNavigation: true,
+        page: const TopicsScreen(),
+      );
+      final home = find.descendant(
+        of: find.byType(AdaptiveBottomNavigation),
+        matching: find.text('首页'),
+      );
+      await jump(tester, 90);
+      final before = topics.builds;
+      await tester.tap(home);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(list(tester).scrollController.offset, closeTo(0, .5));
+      expect(topics.builds, before);
+
+      await jump(tester, 80);
+      final count = container.read(scrollToTopProvider);
+      await tester.tap(home);
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tap(home);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(topics.builds, before + 1);
+      expect(container.read(scrollToTopProvider), count + 1);
+      expect(list(tester).scrollController.offset, closeTo(0, .5));
+
+      await prefs.setBottomSingleTapAction(NavTapAction.refresh);
+      await prefs.setBottomDoubleTapAction(NavTapAction.none);
+      await tester.pumpAndSettle();
+      await tester.tap(home);
+      expect(container.read(scrollToTopProvider), count + 2);
+      await tester.pumpAndSettle();
+      expect(topics.builds, before + 2);
+      await dispose(tester);
+    });
+  }
+
+  Widget homeWithFab() => MasterDetailLayout(
+    master: const TopicsPage(),
+    masterFloatingActionButton: TopicsFab(
+      canCreate: user != null,
+      onCreateTopic: () {},
+      onOpenDrafts: () {},
+    ),
+  );
+
+  void expectAboveBar(WidgetTester tester, Finder button) {
+    final bar = tester.getRect(find.byType(AdaptiveBottomNavigation));
+    expect(
+      tester.getBottomRight(button).dy,
+      closeTo(bar.top - FluxSpacing.medium, .01),
+    );
+  }
+
+  testWidgets('窄屏可直接刷新回顶，展开创作菜单暂时隐藏刷新，收起后仍可单击', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    user = User(id: 1, username: 'tester', trustLevel: 1);
+    await mount(
+      tester,
+      size: const Size(320, 640),
+      withBottomNavigation: true,
+      page: homeWithFab(),
+    );
+    final trigger = find.byKey(const ValueKey('topics-create-menu'));
+    final refresh = find.byKey(const ValueKey('topics-refresh'));
+    final prefs = container.read(preferencesProvider.notifier);
+    await prefs.setHideBarOnScroll(false);
+    await tester.pumpAndSettle();
+    expectAboveBar(tester, trigger);
+    final anchor = tester.getRect(trigger);
+    expect(refresh, findsNothing);
+    await prefs.setHomeRefreshButton(true);
+    await tester.pumpAndSettle();
+    await jump(tester, 90);
+    final before = topics.builds;
+    expect(tester.getRect(trigger), anchor);
+    expect(refresh.hitTestable(), findsOneWidget);
+    final hot = tester.getRect(refresh);
+    expect(hot.size, const Size.square(48));
+    expect(hot.center.dx, anchor.center.dx);
+    final face = tester.getRect(
+      find.descendant(of: refresh, matching: find.byType(FluxSurface)),
+    );
+    expect(face.size, const Size.square(44));
+    expect(face.center, hot.center);
+    expect(anchor.top - face.bottom, closeTo(10, .01));
+    expect(tester.getSemantics(refresh), isSemantics(hasTapAction: true));
+    expect(find.byType(NotificationIconButton).hitTestable(), findsOneWidget);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle(const Duration(milliseconds: 16));
+    expect(topics.builds, before + 1);
+    expect(list(tester).scrollController.offset, closeTo(0, .5));
+
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(trigger), anchor);
+    expect(refresh.hitTestable(), findsNothing);
+    expect(find.text(S.current.topicsScreen_myDrafts), findsOneWidget);
+    expect(find.text(S.current.topicsScreen_createTopic), findsOneWidget);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(refresh.hitTestable(), findsOneWidget);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle(const Duration(milliseconds: 16));
+    expect(topics.builds, before + 2);
+    await prefs.setHomeRefreshButton(false);
+    await tester.pumpAndSettle();
+    expect(refresh, findsNothing);
+    expect(tester.getRect(trigger), anchor);
+    await dispose(tester);
+  });
+
+  for (final floating in [true, false]) {
+    testWidgets('切换快捷刷新只改变列表尾距，加号始终位于底栏上方 floating=$floating', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      user = User(id: 1, username: 'tester', trustLevel: 1);
+      final prefs = container.read(preferencesProvider.notifier);
+      await prefs.setBottomNavFloating(floating);
+      await prefs.setHideBarOnScroll(false);
+      await mount(
+        tester,
+        size: const Size(390, 844),
+        withBottomNavigation: true,
+        page: homeWithFab(),
+      );
+      final widget = list(tester);
+      final done = widget.listController.jumpToIndex(
+        widget.itemKeys.length - 1,
+      );
+      await tester.pumpAndSettle(const Duration(milliseconds: 16));
+      await done;
+      final inset = find.descendant(
+        of: activeList(),
+        matching: find.byKey(const ValueKey('topics-bottom-inset')),
+      );
+      final trigger = find.byKey(const ValueKey('topics-create-menu'));
+      final initial = tester.getSize(inset).height;
+      final anchor = tester.getRect(trigger);
+      expectAboveBar(tester, trigger);
+      final bottom = tester.getBottomLeft(
+        find.byType(AdaptiveBottomNavigation),
+      );
+      expect(initial, closeTo(12 + bottom.dy - anchor.top, .01));
+      await prefs.setHomeRefreshButton(true);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(inset).height,
+        initial + BottomNavClearance.quickRefreshHeight,
+      );
+      expect(tester.getRect(trigger), anchor);
+      await prefs.setHomeRefreshButton(false);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(inset).height, initial);
+      expect(tester.getRect(trigger), anchor);
+      await dispose(tester);
+    });
+  }
+
+  testWidgets('访客没有创作菜单，启用刷新后可在底部一键回顶刷新', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    await mount(
+      tester,
+      size: const Size(390, 844),
+      withBottomNavigation: true,
+      page: homeWithFab(),
+    );
+    final refresh = find.byKey(const ValueKey('topics-refresh'));
+    expect(refresh, findsNothing);
     await jump(tester, 90);
     container.read(scrollToTopProvider.notifier).trigger();
     await tester.pumpAndSettle(const Duration(milliseconds: 16));
     expect(list(tester).scrollController.offset, closeTo(0, 0.5));
     final before = topics.builds;
-    container.read(fabRefreshSignalProvider.notifier).trigger();
+    await container
+        .read(preferencesProvider.notifier)
+        .setHomeRefreshButton(true);
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxFabMenuButton), findsNothing);
+    final bar = tester.getRect(find.byType(AdaptiveBottomNavigation));
+    final button = tester.getRect(refresh.hitTestable());
+    expect(button.size, const Size.square(48));
+    expect(bar.top - button.bottom, greaterThanOrEqualTo(FluxSpacing.medium));
+    await tester.tap(refresh);
     await tester.pumpAndSettle(const Duration(milliseconds: 16));
     expect(topics.builds, before + 1);
     expect(row(40), findsOneWidget);
+    await container
+        .read(preferencesProvider.notifier)
+        .setHomeRefreshButton(false);
+    await tester.pumpAndSettle();
+    expect(refresh, findsNothing);
     await dispose(tester);
   });
 

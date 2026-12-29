@@ -1,9 +1,8 @@
-import 'package:common_ui/common_ui.dart'
-    show RoutePageBackground, UiDecor, UiShapesContext, isReducedMotionEnabled;
+import 'package:common_ui/common_ui.dart' show UiDecor, UiShapesContext;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../widgets/common/predictive_back_overlay_handler.dart';
@@ -272,7 +271,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final topInset = MediaQuery.viewPaddingOf(context).top;
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final feedbackExtent = 80 + MediaQuery.textScalerOf(context).scale(36);
@@ -476,10 +475,10 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
                                 borderRadius: BorderRadius.vertical(
                                   top: context.shapes.radius(corner),
                                 ),
-                                child: Material(
+                                child: FluxSurface(
                                   color: y > 0
                                       ? theme.colorScheme.surfaceContainerHigh
-                                      : Colors.transparent,
+                                      : FluxSwatches.transparent,
                                   child: Stack(
                                     fit: StackFit.expand,
                                     children: [
@@ -507,7 +506,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
                                             child: IgnorePointer(
                                               // 返回条尚未显露时不能留下隐形点击区域。
                                               ignoring: returnOpacity < .5,
-                                              child: InkWell(
+                                              child: FluxPressable(
                                                 key: const ValueKey(
                                                   'mini-app-return-home',
                                                 ),
@@ -563,7 +562,7 @@ class _PullFeedback extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // 与松手动作共用同一判定，深拉后反向拖回也跟随原有的阈值回差。
     final indicator = !sheet.armed
         ? UiDecor.maybeOf(context)?.expandedRefreshIndicator

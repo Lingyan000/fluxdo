@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/app_localizations.dart';
 import 'package:fluxdo/models/translation_engine.dart';
@@ -55,10 +56,10 @@ void main() {
           translationServiceProvider.overrideWithValue(service),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: const Scaffold(
-              body: AppSheetScaffold(
+            home: const FluxScaffold(
+              body: FluxSheetScaffold(
                 title: '翻译',
                 maxHeightFactor: 0.85,
                 child: TranslationSheetBody(text: '<原文>\nHello'),
@@ -76,14 +77,14 @@ void main() {
     await tester.pump();
     expect(find.text(longResult), findsOneWidget);
 
-    final engine = find.byType(AppDropdown<TranslationEngine>);
+    final engine = find.byType(FluxDropdown<TranslationEngine>);
     final engineRect = tester.getRect(engine);
     final result = find.byType(SingleChildScrollView);
-    final resultTop = tester.getTopLeft(find.byType(SelectableText));
+    final resultTop = tester.getTopLeft(find.byType(FluxSelectableText));
     await tester.drag(result, const Offset(0, -120));
     await tester.pumpAndSettle();
     expect(
-      tester.getTopLeft(find.byType(SelectableText)).dy,
+      tester.getTopLeft(find.byType(FluxSelectableText)).dy,
       lessThan(resultTop.dy),
     );
     expect(tester.getRect(engine), engineRect);

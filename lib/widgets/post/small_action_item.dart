@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -222,18 +223,19 @@ class SmallActionItem extends ConsumerWidget {
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => FluxAlertDialog(
         title: const Text('删除这条记录'),
         content: const Text('确定删除吗?删除后可以撤销(权限允许的话)。'),
         actions: [
-          TextButton(
+          FluxButton(
+            variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('取消'),
           ),
-          FilledButton(
+          FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+            style: FluxButtonStyle.fixed(
+              backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
             child: const Text('删除'),
           ),
@@ -322,15 +324,15 @@ class SmallActionItem extends ConsumerWidget {
       cookedHtml: parsed.preprocessed,
       interactionState: PostInteractionScope.forPost(context, post),
       parsedNodes: parsed.nodes,
-      baseTextStyle: Theme.of(context).textTheme.bodySmall
-          ?.copyWith(color: Theme.of(context).colorScheme.onSurface),
+      baseTextStyle: FluxTheme.of(context).textTheme.bodySmall
+          ?.copyWith(color: FluxTheme.of(context).colorScheme.onSurface),
       compact: true,
     );
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final avatarUrl = post.getAvatarUrl(size: 60);
     final note = _buildNote(context);
     // 只有还有"活的"Assignment 记录可编辑的 code 才让点开编辑弹窗——
@@ -356,7 +358,7 @@ class SmallActionItem extends ConsumerWidget {
               // 只有图标/描述/时间这一行触发"点开指定弹窗编辑"——备注区域
               // 自己是独立手势区(内部可能有剧透/链接/图片点击),跟这层
               // InkWell 挤在一起会抢手势,点剧透变成点开了编辑弹窗。
-              InkWell(
+              FluxPressable(
                 onTap: tappable ? () => _openAssignEditor(context, ref) : onTap,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -411,21 +413,21 @@ class SmallActionItem extends ConsumerWidget {
                       // 假的"编辑指定"图标,纯属臆造,已去掉。权限只看
                       // Discourse 核心的 post.canEdit。
                       if (post.canEdit && onEdit != null)
-                        IconButton(
+                        FluxIconButton(
                           icon: AppIcon(AppIcons.compose, size: 16),
-                          tooltip: '编辑',
-                          visualDensity: VisualDensity.compact,
+                          label: '编辑',
+                          density: FluxDensity.compact,
                           onPressed: onEdit,
                         ),
                       if (post.canDelete)
-                        IconButton(
+                        FluxIconButton(
                           icon: AppIcon(
                             AppIcons.trash,
                             size: 16,
                             color: theme.colorScheme.error,
                           ),
-                          tooltip: '删除',
-                          visualDensity: VisualDensity.compact,
+                          label: '删除',
+                          density: FluxDensity.compact,
                           onPressed: () => _confirmDelete(context, ref),
                         ),
                       // 头像

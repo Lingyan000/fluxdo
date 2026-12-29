@@ -1,9 +1,11 @@
 import 'dart:ui' show GestureSettings;
 
-import 'package:common_ui/common_ui.dart'
-    show PredictiveBackCupertinoPageTransitionsBuilder;
+import '../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
 import 'package:fluxdo/services/ocr/local_ocr_service.dart';
@@ -11,7 +13,6 @@ import 'package:fluxdo/services/ocr/ocr_model_store.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_privacy_mask_page.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 
 class _UnavailableModels extends Fake implements OcrModelStore {
   @override
@@ -34,18 +35,19 @@ void main() {
           localOcrServiceProvider.overrideWithValue(ocr),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            theme: ThemeData(
-              pageTransitionsTheme: const PageTransitionsTheme(
+          child: AppWindow(
+            theme: FluxThemeData.standard(
+              extensions: [const AppRouteTransitions(
                 builders: {
                   TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
                     PredictiveBackCupertinoPageTransitionsBuilder(),
                   ),
                 },
-              ),
+              )],
             ),
             home: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () =>
                     showImagePrivacyMaskPage(context, bytes: bytes),
                 child: const Text('打开'),
@@ -100,8 +102,8 @@ void main() {
     final start = tester.getCenter(canvas) - const Offset(60, 15);
     bool canApply() =>
         tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, l10n.imageMask_apply),
+            .widget<FluxButton>(
+              findFluxButton(FluxButtonVariant.filled, l10n.imageMask_apply),
             )
             .onPressed !=
         null;

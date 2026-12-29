@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/assignment.dart';
 import 'package:fluxdo/models/mention_user.dart';
@@ -13,7 +17,6 @@ import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/widgets/topic/assign_sheet.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _AssignService extends Fake implements DiscourseService {
@@ -113,21 +116,21 @@ Future<ProviderContainer> _open(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: Locale(locale.languageCode, locale.countryCode),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          theme: ThemeData(brightness: brightness),
+          theme: FluxThemeData.standard(brightness: brightness),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: Consumer(
-            builder: (context, ref, _) => Scaffold(
+            builder: (context, ref, _) => FluxScaffold(
               body: Center(
-                child: TextButton(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   onPressed: () => post
                       ? showPostAssignDialog(
                           context,
@@ -152,7 +155,7 @@ Future<ProviderContainer> _open(
 }
 
 Future<void> _search(WidgetTester tester, String term) async {
-  await tester.enterText(find.byType(TextField), term);
+  await tester.enterText(find.byType(FluxTextField), term);
   await tester.pump(const Duration(milliseconds: 350));
 }
 
@@ -193,8 +196,8 @@ void main() {
   testWidgets('搜索忽略旧响应，重新输入后清除选择，并按帖子目标提交新受理人', (tester) async {
     final service = _AssignService();
     await _open(tester, service, post: true);
-    final submit = find.widgetWithText(FilledButton, '指定');
-    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    final submit = findFluxButton(FluxButtonVariant.filled, '指定');
+    expect(tester.widget<FluxButton>(submit).onPressed, isNull);
     await _search(tester, 'old');
     await _search(tester, 'alice');
     service.searches['alice']!.complete(
@@ -214,9 +217,9 @@ void main() {
     expect(find.text('@outdated'), findsNothing);
     await tester.tap(find.text('@alice'));
     await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    expect(tester.widget<FluxButton>(submit).onPressed, isNotNull);
     await _search(tester, 'bob');
-    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(tester.widget<FluxButton>(submit).onPressed, isNull);
     service.searches['bob']!.complete(
       const MentionSearchResult(
         users: [MentionUser(id: 4, username: 'bob')],

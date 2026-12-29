@@ -1,5 +1,8 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, PlatformException;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,25 +13,39 @@ import '../services/toast_service.dart';
 import '../services/update_checker_helper.dart';
 import '../services/update_service.dart';
 import '../l10n/s.dart';
+import '../widgets/about/about_contributors.dart';
+import '../widgets/about/about_header.dart';
 import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_tiles.dart';
 import '../utils/dialog_utils.dart';
-
-import 'package:m3e_ui/m3e_ui.dart';
-
-import '../widgets/update_dialog.dart';
 import 'app_logs_page.dart';
+import 'license_page.dart';
 import 'perf_diagnostics_page.dart';
-import '../theme/app_colors.dart';
+import 'update_release_notes_page.dart';
 
 class AboutPage extends StatefulWidget {
-  const AboutPage({super.key});
+  const AboutPage({super.key, this.updateService});
+
+  final UpdateService? updateService;
 
   @override
   State<AboutPage> createState() => _AboutPageState();
 }
 
 class _AboutPageState extends State<AboutPage> {
-  final UpdateService _updateService = UpdateService();
+  late final _updateService = widget.updateService ?? UpdateService();
+  AsyncSnapshot<UpdateInfo> _update = const AsyncSnapshot.nothing();
+  int _checkId = 0;
+  final _scroll = ScrollController();
+  final _barState = ValueNotifier((title: false, collapsed: false));
+
+  @override
+  void dispose() {
+    _barState.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
   String _version = '0.1.0';
   String _githubProxy = '';
   bool? _checkBetaUpdates;
@@ -64,8 +81,8 @@ class _AboutPageState extends State<AboutPage> {
     final prefs = await SharedPreferences.getInstance();
     final alreadyEnabled = prefs.getBool('developer_mode') ?? false;
     if (alreadyEnabled) {
-      setState(() => _developerMode = true);
       if (!mounted) return;
+      setState(() => _developerMode = true);
       ToastService.showInfo(S.current.about_developerModeAlreadyEnabled);
       return;
     }
@@ -91,9 +108,21 @@ class _AboutPageState extends State<AboutPage> {
 
   Future<void> _loadVersion() async {
     final version = await _updateService.getCurrentVersion();
+    if (!mounted) return;
     setState(() {
       _version = version;
     });
+  }
+
+  Future<void> _copyVersion() async {
+    try {
+      await Clipboard.setData(ClipboardData(text: 'v$_version'));
+      if (mounted) {
+        ToastService.showSuccess(context.l10n.common_copiedToClipboard);
+      }
+    } on PlatformException {
+      if (mounted) ToastService.showError(context.l10n.share_copyFailed);
+    }
   }
 
   Future<void> _loadDeveloperMode() async {
@@ -119,9 +148,16 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   Future<void> _setCheckBetaUpdates(bool enabled) async {
-    await _updateService.setCheckBetaUpdates(enabled);
-    if (mounted) {
-      setState(() => _checkBetaUpdates = enabled);
+    // 切换渠道后，即使再切回来，也不能显示上一次检查的结果。
+    setState(() {
+      _checkId++;
+      _update = const AsyncSnapshot.nothing();
+      _checkBetaUpdates = null;
+    });
+    try {
+      await _updateService.setCheckBetaUpdates(enabled);
+    } finally {
+      if (mounted) await _loadCheckBetaUpdates();
     }
   }
 
@@ -143,55 +179,21 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   Future<void> _checkForUpdate() async {
-    if (!mounted) return;
-
-    // 显示加载提示
-    showAppDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: Card(
-          child: Padding(
-            padding: EdgeInsets.all(24.0),
-            child: CircularProgressIndicator(),
-          ),
-        ),
-      ),
-    );
-
-    try {
-      final updateInfo = await _updateService.checkForUpdate();
-
-      if (!mounted) return;
-      // 弹框挂在根 Navigator（showAppDialog 默认 useRootNavigator: true），
-      // 平行视界下 AboutPage 在嵌套 detail Navigator 里，必须显式取根层，
-      // 否则 pop 掉的是页面本身，loading 弹框永远卡住。
-      Navigator.of(context, rootNavigator: true).pop(); // 关闭加载对话框
-
-      if (updateInfo.hasUpdate) {
-        showAppDialog(
-          context: context,
-          builder: (dialogContext) => UpdateDialog(
-            updateInfo: updateInfo,
-            onUpdate: () {
-              Navigator.of(dialogContext).pop();
-              UpdateCheckerHelper.handleUpdate(context, updateInfo);
-            },
-            onCancel: () => Navigator.of(dialogContext).pop(),
-            onOpenReleasePage: () {
-              Navigator.of(dialogContext).pop();
-              _openInBrowser(updateInfo.releaseUrl);
-            },
-          ),
-        );
-      } else {
-        _showNoUpdateDialog(updateInfo.currentVersion);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop(); // 关闭加载对话框
-      _showErrorDialog(e.toString());
+    if (_checkBetaUpdates == null ||
+        _update.connectionState == ConnectionState.waiting) {
+      return;
     }
+    final id = ++_checkId;
+    setState(() => _update = const AsyncSnapshot.waiting());
+    AsyncSnapshot<UpdateInfo> result;
+    try {
+      final info = await _updateService.checkForUpdate();
+      result = AsyncSnapshot.withData(ConnectionState.done, info);
+    } catch (error, stack) {
+      result = AsyncSnapshot.withError(ConnectionState.done, error, stack);
+    }
+    if (!mounted || id != _checkId) return;
+    setState(() => _update = result);
   }
 
   /// 在浏览器中打开
@@ -199,248 +201,264 @@ class _AboutPageState extends State<AboutPage> {
     launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
-  void _showNoUpdateDialog(String currentVersion) {
-    showAppDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: AppIcon(
-          AppIcons.checkCircle,
-          size: 48,
-          color: context.appColors.green,
-        ),
-        title: Text(context.l10n.about_latestVersion),
-        content: Text(context.l10n.about_noUpdateContent(currentVersion)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(context.l10n.common_ok),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showErrorDialog(String error) {
-    showAppDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: AppIcon(AppIcons.error, size: 48, color: context.appColors.red),
-        title: Text(context.l10n.about_checkUpdateFailed),
-        content: Text(context.l10n.about_checkUpdateError(error)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(context.l10n.common_confirm),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Scaffold(
-      appBar: SettingsPresentation.appBar(
-        context,
-        title: context.l10n.about_title,
-        centerTitle: true,
+    final theme = FluxTheme.of(context);
+    final l = context.l10n;
+    final desktopWidth = SettingsPresentation.defaultContentWidthOf(context);
+    final desktop = desktopWidth != null;
+    final bar = SettingsPresentation.appBar(
+      context,
+      title: l.about_title,
+      centerTitle: !desktop,
+    );
+    final background =
+        FluxBarTheme.of(context).backgroundMode ?? FluxBarBackground.blur;
+    final reduceMotion = isReducedMotionEnabled(context);
+    final gap = SettingsPresentation.groupGapOf(context);
+    final dark = theme.brightness == Brightness.dark;
+    final listColor = desktop
+        ? null
+        : MediaQuery.highContrastOf(context)
+        ? theme.colors.panel
+        : dark
+        ? theme.colors.foreground.withValues(alpha: .08)
+        : theme.colorScheme.surfaceContainerLowest.withValues(alpha: .55);
+    final license = SettingsActionTile(
+      title: l.about_openSourceLicense,
+      onTap: () => Navigator.of(context).push(
+        InteractionPageRoute<void>(
+          builder: (_) => LicensePage(version: _version),
+        ),
       ),
-      body: ListView(
-        children: [
-          const SizedBox(height: 40),
-          // Logo Header
-          const Center(
-            child: SizedBox(
-              width: 100,
-              height: 100,
-              child: AppSvgAsset('assets/logo.svg'),
-            ),
+    );
+    final diagnostics = [
+      if (_developerMode)
+        SettingsSwitchTile(
+          title: l.about_developerMode,
+          description: l.about_tapToDisableDeveloperMode,
+          value: true,
+          onChanged: (value) {
+            if (!value) _setDeveloperMode(false);
+          },
+        ),
+      SettingsActionTile(
+        title: l.about_appLogs,
+        onTap: () => Navigator.push(
+          context,
+          InteractionPageRoute<void>(builder: (_) => const AppLogsPage()),
+        ),
+      ),
+      SettingsActionTile(
+        title: l.about_diagnostics,
+        onTap: () => Navigator.push(
+          context,
+          InteractionPageRoute<void>(
+            builder: (_) => const PerfDiagnosticsPage(),
           ),
-          const SizedBox(height: 24),
-          Center(
-            child: Column(
-              children: [
-                Text(
-                  'FluxDO',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurface,
+        ),
+      ),
+    ];
+    final external = desktop
+        ? AppIcon(AppIcons.openInNew, size: 17, color: theme.colors.outline)
+        : null;
+    return FluxScaffold(
+      appBar: !desktop && bar is FluxPageBar
+          ? PreferredSize(
+              preferredSize: Size.fromHeight(bar.heightOf(context)),
+              child: ValueListenableBuilder(
+                valueListenable: _barState,
+                builder: (context, state, title) => FluxPageBar(
+                  mode: FluxPageBarMode.floating,
+                  backgroundMode: state.collapsed ? background : null,
+                  backgroundColor: state.collapsed
+                      ? null
+                      : FluxSwatches.transparent,
+                  title: AnimatedOpacity(
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    curve: Curves.fastOutSlowIn,
+                    opacity: state.title ? 1 : 0,
+                    child: title,
                   ),
+                  centerTitle: true,
                 ),
-                const SizedBox(height: 8),
-                GestureDetector(
-                  onTap: _onVersionTap,
-                  child: Text(
-                    'Version $_version',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+                child: bar.title,
+              ),
+            )
+          : bar,
+      scrollBody: (topInset) => AboutHeader(
+        topInset: topInset,
+        desktopWidth: desktopWidth,
+        scroll: _scroll,
+        onProgress: (progress) => _barState.value = (
+          title: progress >= .45,
+          collapsed: progress >= 1,
+        ),
+        version: _version,
+        onVersionTap: _onVersionTap,
+        onCopyVersion: _copyVersion,
+        update: _update,
+        onCheck: _checkBetaUpdates == null ? null : _checkForUpdate,
+        onUpdate: (info) => UpdateCheckerHelper.handleUpdate(context, info),
+        onContributors: () => SettingsPresentation.showPanel<void>(
+          context: context,
+          title: l.about_contributors,
+          scrollBuilder: (_, topInset) => AboutContributors(
+            openUrl: _openInBrowser,
+            topInset: topInset,
           ),
-          const SizedBox(height: 48),
-
-          // Action List
-          _buildSectionTitle(context, context.l10n.about_info),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedCardGroup(
+        ),
+        settings: Column(
+          children: [
+            _UpdateDetails(
+              update: _update,
+              color: listColor,
+              openUrl: _openInBrowser,
+            ),
+            FluxListGroup(
+              color: listColor,
               children: [
-                _buildListTile(
-                  context,
-                  icon: AppIcons.reload,
-                  title: context.l10n.about_checkUpdate,
-                  onTap: _checkForUpdate,
-                ),
-                M3eSwitchListTile(
-                  secondary: AppIcon(AppIcons.lab),
-                  title: Text(context.l10n.about_checkBetaUpdates),
+                SettingsSwitchTile(
+                  title: l.about_checkBetaUpdates,
                   value: _checkBetaUpdates ?? false,
                   onChanged: _checkBetaUpdates == null
                       ? null
                       : _setCheckBetaUpdates,
                 ),
-                _buildListTile(
-                  context,
-                  icon: AppIcons.swap,
-                  title: context.l10n.update_githubProxy,
-                  subtitle: _githubProxy.isEmpty
-                      ? context.l10n.update_githubProxyDirect
+                SettingsActionTile(
+                  title: l.update_githubProxy,
+                  value: _githubProxy.isEmpty
+                      ? l.update_githubProxyDirect
                       : _githubProxy,
                   onTap: _showGithubProxyDialog,
                 ),
-                _buildListTile(
-                  context,
-                  icon: AppIcons.article,
-                  title: context.l10n.about_openSourceLicense,
-                  onTap: () => showLicensePage(
-                    context: context,
-                    applicationName: 'FluxDO',
-                    applicationVersion: _version,
-                    applicationLegalese: context.l10n.about_legalese,
-                  ),
-                ),
+                if (!desktop) license,
               ],
             ),
-          ),
-
-          const SizedBox(height: 24),
-
-          _buildSectionTitle(context, context.l10n.about_develop),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedCardGroup(
+            SizedBox(height: gap),
+            FluxListGroup(
+              color: listColor,
               children: [
-                if (_developerMode)
-                  M3eSwitchListTile(
-                    title: Text(context.l10n.about_developerMode),
-                    subtitle: Text(
-                      context.l10n.about_tapToDisableDeveloperMode,
-                    ),
-                    value: true,
-                    onChanged: (value) {
-                      if (!value) {
-                        _setDeveloperMode(false);
-                      }
-                    },
-                  ),
-                _buildListTile(
-                  context,
-                  icon: AppIcons.sourceCode,
-                  title: context.l10n.about_sourceCode,
-                  subtitle: 'GitHub',
-                  onTap: () => launchUrl(
-                    Uri.parse('https://github.com/Lingyan000/fluxdo'),
-                    mode: LaunchMode.externalApplication,
+                SettingsActionTile(
+                  title: l.about_sourceCode,
+                  value: 'GitHub',
+                  trailing: external,
+                  onTap: () =>
+                      _openInBrowser('https://github.com/Lingyan000/fluxdo'),
+                ),
+                SettingsActionTile(
+                  title: l.about_feedback,
+                  trailing: external,
+                  onTap: () => _openInBrowser(
+                    'https://github.com/Lingyan000/fluxdo/issues',
                   ),
                 ),
-                _buildListTile(
-                  context,
-                  icon: AppIcons.article,
-                  title: context.l10n.about_appLogs,
-                  onTap: () => Navigator.push(
-                    context,
-                    InteractionPageRoute(builder: (_) => const AppLogsPage()),
+                if (desktop) license else ...diagnostics,
+              ],
+            ),
+            if (desktop) ...[
+              SizedBox(height: gap),
+              FluxListGroup(children: diagnostics),
+            ],
+            SizedBox(height: desktop ? 22 : 32),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 5,
+              children: [
+                Text(
+                  l.about_madeWithFlutter,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colors.secondary,
                   ),
                 ),
-                // 性能诊断(开发者向工具,文案暂不接入 l10n)
-                _buildListTile(
-                  context,
-                  icon: AppIcons.speed,
-                  title: '性能诊断',
-                  onTap: () => Navigator.push(
-                    context,
-                    InteractionPageRoute(
-                      builder: (_) => const PerfDiagnosticsPage(),
-                    ),
-                  ),
-                ),
-                _buildListTile(
-                  context,
-                  icon: AppIcons.debug,
-                  title: context.l10n.about_feedback,
-                  onTap: () => launchUrl(
-                    Uri.parse('https://github.com/Lingyan000/fluxdo/issues'),
-                    mode: LaunchMode.externalApplication,
-                  ),
+                FluxShapeView(
+                  shape: FluxShape.heart,
+                  size: 14,
+                  color: theme.colors.accent,
                 ),
               ],
             ),
-          ),
-
-          const SizedBox(height: 40),
-          Center(
-            child: Text(
-              'Made with Flutter & \u2764\uFE0F',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.outline,
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionTitle(BuildContext context, String title) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-          color: Theme.of(context).colorScheme.onSurface,
-          fontWeight: FontWeight.w600,
+            const SizedBox(height: 20),
+          ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildListTile(
-    BuildContext context, {
-    required AppIconSpec icon,
-    required String title,
-    String? subtitle,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: AppIcon(
-        icon,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
-      title: Text(title),
-      subtitle: subtitle != null ? Text(subtitle) : null,
-      trailing: AppIcon(
-        AppIcons.chevronRight,
-        size: 20,
-        color: context.appColors.grey,
-      ),
-      onTap: onTap,
+/// 日志只在阅读页解析，关于页始终只占一个入口。
+class _UpdateDetails extends StatelessWidget {
+  const _UpdateDetails({
+    required this.update,
+    required this.color,
+    required this.openUrl,
+  });
+
+  final AsyncSnapshot<UpdateInfo> update;
+  final Color? color;
+  final ValueChanged<String> openUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final info = update.data;
+    final hasNotes = info?.releaseNotes.trim().isNotEmpty ?? false;
+    final error = update.error;
+    final content = error == null && (info == null || !info.hasUpdate)
+        ? const SizedBox(width: double.infinity)
+        : Padding(
+            padding: EdgeInsets.only(
+              bottom: SettingsPresentation.groupGapOf(context),
+            ),
+            child: FluxListGroup(
+              color: color,
+              children: [
+                if (error != null)
+                  FluxExpansionRow(
+                    title: Semantics(
+                      liveRegion: true,
+                      child: Text(l.about_checkUpdateFailed),
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(l.about_checkUpdateError(error.toString())),
+                    ],
+                  ),
+                if (info != null)
+                  SettingsActionTile(
+                    title: hasNotes ? l.update_changelog : l.common_viewDetails,
+                    value: 'v${info.remoteVersion}',
+                    trailing: hasNotes
+                        ? null
+                        : AppIcon(AppIcons.openInNew, size: 18),
+                    onTap: () {
+                      if (!hasNotes) {
+                        openUrl(info.releaseUrl);
+                        return;
+                      }
+                      Navigator.of(context).push(
+                        InteractionPageRoute<void>(
+                          builder: (_) => UpdateReleaseNotesPage(
+                            info: info,
+                            onOpenRelease: () => openUrl(info.releaseUrl),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          );
+    if (isReducedMotionEnabled(context)) return content;
+    return AnimatedSize(
+      alignment: Alignment.topCenter,
+      duration: FluxMotion.controlDuration,
+      curve: FluxMotion.controlCurve,
+      child: content,
     );
   }
 }
@@ -475,8 +493,9 @@ class _GithubProxyDialogState extends State<_GithubProxyDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AlertDialog(
+    final theme = FluxTheme.of(context);
+    return FluxAlertDialog(
+      scrollable: true,
       title: Text(context.l10n.update_githubProxy),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -488,9 +507,9 @@ class _GithubProxyDialogState extends State<_GithubProxyDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
+          FluxTextField(
             controller: _controller,
-            decoration: InputDecoration(
+            decoration: FluxInputDecoration(
               labelText: context.l10n.update_githubProxy,
               hintText: context.l10n.update_githubProxyHint,
             ),
@@ -500,11 +519,12 @@ class _GithubProxyDialogState extends State<_GithubProxyDialog> {
         ],
       ),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.pop(context),
           child: Text(context.l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () {
             final value = _controller.text.trim();
             if (value.isNotEmpty && !UpdateService.isValidGithubProxy(value)) {

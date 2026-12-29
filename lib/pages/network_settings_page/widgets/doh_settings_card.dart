@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -10,158 +11,121 @@ import '../../../services/network/doh_proxy/cert_preference_service.dart';
 import '../../../services/network/doh_proxy/per_device_cert_service.dart';
 import '../../../services/network/doh_proxy/windows_cert_trust_service.dart';
 import '../../../services/network/vpn_auto_toggle_service.dart';
-import '../../../services/network/webview/webview_adapter_settings_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../services/windows_webview_environment_service.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import '../../../settings/settings_model.dart';
+import '../../../theme/app_colors.dart';
+import '../../../widgets/settings/settings_tiles.dart';
 import '../doh_detail_settings_page.dart';
 import 'ios_cert_install_dialog.dart';
-import '../../../theme/app_colors.dart';
+import 'network_setting_rows.dart';
 
-/// DOH 设置卡片（简化版：开关 + 状态 + "更多设置"入口）
+/// 只有开启加密解析后才展示证书和服务器选项。
 class DohSettingsCard extends StatelessWidget {
   const DohSettingsCard({super.key});
 
+  static const settingId = 'doh';
+
   @override
   Widget build(BuildContext context) {
     final service = NetworkSettingsService.instance;
-    final vpnService = VpnAutoToggleService.instance;
-
-    return AnimatedBuilder(
-      animation: Listenable.merge([
+    final vpn = VpnAutoToggleService.instance;
+    final theme = FluxTheme.of(context);
+    final l = context.l10n;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
         service.notifier,
         service.isApplying,
-        vpnService.enabledNotifier,
-        vpnService.vpnActiveNotifier,
-        vpnService.suppressionNotifier,
-        WebViewAdapterSettingsService.instance.notifier,
+        vpn.enabledNotifier,
+        vpn.vpnActiveNotifier,
+        vpn.suppressionNotifier,
         WindowsWebViewEnvironmentService.instance.proxyRestartRequiredNotifier,
       ]),
       builder: (context, _) {
-        final settings = service.notifier.value;
-        final isApplying = service.isApplying.value;
-        final isSuppressedByVpn =
-            vpnService.enabled && vpnService.isDohSuppressed;
-        return _DohSettingsCardInner(
-          settings: settings,
-          isApplying: isApplying,
-          isSuppressedByVpn: isSuppressedByVpn,
-          webViewEnabled: WebViewAdapterSettingsService.instance.enabled,
-        );
-      },
-    );
-  }
-}
+        final settings = service.current;
+        final isApplying = service.isApplying.value || service.pendingStart;
+        final managed = vpn.enabled && vpn.vpnActive;
+        return NetworkSettingRows(
+          children: [
+            SettingsSwitchTile(
+              title: l.networkSettings_encryptedDns,
+              status: managed
+                  ? SettingsNote(
+                      vpn.isDohSuppressed
+                          ? l.dohSettings_suppressedByVpn
+                          : l.vpnToggle_lockedHint,
+                    )
+                  : null,
+              // VPN 接管期间只修改断开后是否恢复的意图。
+              value: managed ? vpn.isDohSuppressed : settings.dohEnabled,
+              onChanged: isApplying
+                  ? null
+                  : (value) async {
+                      if (!managed &&
+                          value &&
+                          Platform.isWindows &&
+                          !await ensureWindowsCertTrusted(context)) {
+                        return;
+                      }
+                      // 等待证书安装时，VPN 可能已接管网络。
+                      if (vpn.enabled && vpn.vpnActive) {
+                        await vpn.setDohSuppressed(value);
+                      } else {
+                        await service.setDohEnabled(value);
+                      }
+                    },
+            ),
 
-class _DohSettingsCardInner extends StatelessWidget {
-  const _DohSettingsCardInner({
-    required this.settings,
-    required this.isApplying,
-    required this.webViewEnabled,
-    this.isSuppressedByVpn = false,
-  });
-
-  final NetworkSettings settings;
-  final bool isApplying;
-  final bool webViewEnabled;
-  final bool isSuppressedByVpn;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final service = NetworkSettingsService.instance;
-    // VPN 活跃 + 自动切换开启 = 接管期，DOH 开关在此期间一律锁定
-    final vpnLocked =
-        VpnAutoToggleService.instance.enabled &&
-        VpnAutoToggleService.instance.vpnActive;
-
-    return SegmentedCardGroup(
-      color: settings.dohEnabled
-          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-          : null,
-      children: [
-        // DOH 开关
-        M3eSwitchListTile(
-          title: const Text('DNS over HTTPS'),
-          subtitle: Text(
-            vpnLocked
-                ? (isSuppressedByVpn
-                      ? context.l10n.dohSettings_suppressedByVpn
-                      : context.l10n.vpnToggle_lockedHint)
-                : settings.dohEnabled
-                ? context.l10n.dohSettings_enabledDesc
-                : context.l10n.dohSettings_disabledDesc,
-          ),
-          secondary: AppIcon(
-            AppIcons.privacy,
-            color: (vpnLocked ? isSuppressedByVpn : settings.dohEnabled)
-                ? context.emphasis.selected
-                : theme.colorScheme.onSurfaceVariant,
-          ),
-          // VPN 接管期间：开关照常可拨，但操作的是"VPN 断开后是否启用"的意图标记，
-          // 不立即生效（功能仍由自动切换接管，subtitle 说明当前状态）。
-          value: vpnLocked ? isSuppressedByVpn : settings.dohEnabled,
-          onChanged: vpnLocked
-              ? (value) => VpnAutoToggleService.instance.setDohSuppressed(value)
-              : (value) async {
-                  // Windows 开 DoH 后 WebView 经核心做 MITM，需要先装好受信任 CA
-                  if (value &&
-                      Platform.isWindows &&
-                      !await ensureWindowsCertTrusted(context)) {
-                    return;
-                  }
-                  await service.setDohEnabled(value);
-                },
-        ),
-
-        // Windows WebView2 的代理只能在 Environment 创建时确定。
-        if (Platform.isWindows &&
-            WindowsWebViewEnvironmentService.instance.proxyRestartRequired)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AppIcon(
-                  AppIcons.reset,
-                  size: 18,
-                  color: theme.colorScheme.tertiary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    context.l10n.dohSettings_webViewRestartRequired,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+            // Windows WebView2 的代理只能在 Environment 创建时确定。
+            if (Platform.isWindows &&
+                WindowsWebViewEnvironmentService.instance.proxyRestartRequired)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AppIcon(
+                      AppIcons.reset,
+                      size: 18,
+                      color: theme.colorScheme.tertiary,
                     ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.l10n.dohSettings_webViewRestartRequired,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            if (settings.dohEnabled) ...[
+              // macOS 自动将设备证书写入钥匙串。
+              if (!Platform.isMacOS) _CertGuide(isApplying: isApplying),
+
+              SettingsActionTile(
+                title: l.networkSettings_dnsTitle,
+                value: isApplying
+                    ? l.networkStatus_applying
+                    : service.servers
+                              .where((s) => s.url == settings.selectedServerUrl)
+                              .firstOrNull
+                              ?.name ??
+                          Uri.tryParse(settings.selectedServerUrl)?.host,
+                enabled: !isApplying,
+                onTap: () => Navigator.of(context).push(
+                  InteractionPageRoute(
+                    builder: (_) => const DohDetailSettingsPage(),
                   ),
                 ),
-              ],
-            ),
-          ),
-
-        // 仅在开启 DOH 后显示以下内容
-        if (settings.dohEnabled) ...[
-          // 证书引导（iOS: 安装引导，其他平台: per-device 开关；macOS 钥匙串自动处理）
-          if (!Platform.isMacOS) _CertGuide(isApplying: isApplying),
-
-          // 更多设置入口
-          ListTile(
-            leading: AppIcon(AppIcons.tune),
-            title: Text(context.l10n.dohSettings_moreSettings),
-            subtitle: Text(context.l10n.dohSettings_moreSettingsDesc),
-            trailing: AppIcon(AppIcons.chevronRight, size: 20),
-            onTap: () {
-              Navigator.push(
-                context,
-                InteractionPageRoute(
-                  builder: (_) => const DohDetailSettingsPage(),
-                ),
-              );
-            },
-          ),
-        ],
-      ],
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -179,15 +143,16 @@ Future<bool> ensureWindowsCertTrusted(BuildContext context) async {
   final l10n = context.l10n;
   final shouldInstall = await showInteractionDialog<bool>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => FluxAlertDialog(
       title: Text(l10n.dohSettings_certDialogTitle),
       content: Text(l10n.dohSettings_certDialogDesc),
       actions: [
-        TextButton(
+        FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(dialogContext).pop(false),
           child: Text(l10n.common_cancel),
         ),
-        FilledButton(
+        FluxButton(
           onPressed: () => Navigator.of(dialogContext).pop(true),
           child: Text(l10n.dohSettings_certInstall),
         ),
@@ -203,10 +168,7 @@ Future<bool> ensureWindowsCertTrusted(BuildContext context) async {
   return installed;
 }
 
-/// 证书引导 Widget
-///
-/// iOS（强制 per-device）：显示安装引导
-/// 其他平台：显示 per-device 证书开关
+/// iOS 和 Windows 需要安装设备证书，其他支持的平台提供独立证书开关。
 class _CertGuide extends StatefulWidget {
   const _CertGuide({required this.isApplying});
 
@@ -228,58 +190,21 @@ class _CertGuideState extends State<_CertGuide> {
   }
 
   Future<void> _loadState() async {
-    if (CertPreferenceService.isPerDeviceRequired) {
-      // iOS: 需要安装引导; macOS: 钥匙串自动处理，无需引导
-      if (Platform.isIOS) {
-        final installed = await PerDeviceCertService.instance.isCertInstalled();
-        if (mounted) {
-          setState(() {
-            _installed = installed;
-            _loading = false;
-          });
-        }
-      } else if (Platform.isWindows) {
-        // Windows: per-device 强制(共享内置 CA 绝不进系统信任库),
-        // 仍需检测设备 CA 是否已进用户根信任库并给出安装引导
-        final installed = await WindowsCertTrustService.instance.isInstalled();
-        if (mounted) {
-          setState(() {
-            _installed = installed;
-            _loading = false;
-          });
-        }
-      } else {
-        // macOS: per-device 强制启用，钥匙串自动添加，不显示引导
-        if (mounted) {
-          setState(() {
-            _loading = false;
-          });
-        }
-      }
+    if (Platform.isIOS) {
+      _installed = await PerDeviceCertService.instance.isCertInstalled();
+    } else if (Platform.isWindows) {
+      _installed = await WindowsCertTrustService.instance.isInstalled();
     } else {
-      final usePerDevice = await CertPreferenceService.usePerDevice();
-      if (mounted) {
-        setState(() {
-          _perDeviceEnabled = usePerDevice;
-          _loading = false;
-        });
-      }
+      _perDeviceEnabled = await CertPreferenceService.usePerDevice();
     }
+    if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _installWindowsCert() async {
-    final ok = await WindowsCertTrustService.instance.install();
-    if (!mounted) return;
-    if (ok) {
-      setState(() => _installed = true);
-    }
-  }
-
-  Future<void> _showIosDialog() async {
-    final result = await showIosCertInstallDialog(context);
-    if (result == true && mounted) {
-      setState(() => _installed = true);
-    }
+  Future<void> _installCertificate() async {
+    final installed = Platform.isIOS
+        ? await showIosCertInstallDialog(context)
+        : await WindowsCertTrustService.instance.install();
+    if (installed == true && mounted) setState(() => _installed = true);
   }
 
   Future<void> _togglePerDevice(bool value) async {
@@ -294,18 +219,11 @@ class _CertGuideState extends State<_CertGuide> {
   Widget build(BuildContext context) {
     if (_loading) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
-
+    final theme = FluxTheme.of(context);
     final l10n = context.l10n;
 
-    // macOS: per-device 强制但钥匙串自动处理，不显示引导
-    if (Platform.isMacOS) {
-      return const SizedBox.shrink();
-    }
-
-    // iOS: 强制 per-device，显示安装引导
-    if (Platform.isIOS) {
-      return ListTile(
+    if (Platform.isIOS || Platform.isWindows) {
+      return FluxListRow(
         leading: AppIcon(
           _installed ? AppIcons.verifiedUser : AppIcons.privacy,
           color: _installed ? context.appColors.green : theme.colorScheme.error,
@@ -320,65 +238,26 @@ class _CertGuideState extends State<_CertGuide> {
               ? l10n.dohSettings_certReinstallHint
               : l10n.dohSettings_certInstallHint,
         ),
-        trailing: _installed
-            ? OutlinedButton(
-                onPressed: _showIosDialog,
-                child: Text(l10n.dohSettings_certReinstall),
-              )
-            : FilledButton(
-                onPressed: _showIosDialog,
-                child: Text(l10n.dohSettings_certInstall),
-              ),
+        trailing: FluxButton(
+          variant: _installed
+              ? FluxButtonVariant.outlined
+              : FluxButtonVariant.filled,
+          onPressed: widget.isApplying ? null : _installCertificate,
+          child: Text(
+            _installed
+                ? l10n.dohSettings_certReinstall
+                : l10n.dohSettings_certInstall,
+          ),
+        ),
       );
     }
 
-    // Windows: per-device 强制,不显示开关;网关 MITM 依赖系统信任库,
-    // 未安装 CA 时 WebView2 全部握手失败,必须给出安装引导
-    // (certutil 用户级安装,系统弹框确认)
-    if (Platform.isWindows) {
-      return ListTile(
-        leading: AppIcon(
-          _installed ? AppIcons.verifiedUser : AppIcons.privacy,
-          color: _installed ? context.appColors.green : theme.colorScheme.error,
-        ),
-        title: Text(
-          _installed
-              ? l10n.dohSettings_certInstalled
-              : l10n.dohSettings_certRequired,
-        ),
-        subtitle: Text(
-          _installed
-              ? l10n.dohSettings_certReinstallHint
-              : l10n.dohSettings_certInstallHint,
-        ),
-        trailing: _installed
-            ? OutlinedButton(
-                onPressed: _installWindowsCert,
-                child: Text(l10n.dohSettings_certReinstall),
-              )
-            : FilledButton(
-                onPressed: _installWindowsCert,
-                child: Text(l10n.dohSettings_certInstall),
-              ),
-      );
-    }
-
-    // 其他平台: per-device 证书开关
-    return M3eSwitchListTile(
-      secondary: AppIcon(
-        _perDeviceEnabled
-            ? AppIcons.verifiedUser
-            : AppIcons.privacy,
-        color: _perDeviceEnabled
-            ? context.emphasis.selected
-            : theme.colorScheme.onSurfaceVariant,
-      ),
-      title: Text(l10n.dohSettings_perDeviceCert),
-      subtitle: Text(
-        _perDeviceEnabled
-            ? l10n.dohSettings_perDeviceCertEnabledDesc
-            : l10n.dohSettings_perDeviceCertDisabledDesc,
-      ),
+    return SettingsSwitchTile(
+      title: l10n.dohSettings_perDeviceCert,
+      description: _perDeviceEnabled
+          ? l10n.dohSettings_perDeviceCertEnabledDesc
+          : l10n.dohSettings_perDeviceCertDisabledDesc,
+      descriptionMode: SettingsDescriptionMode.helpOnly,
       value: _perDeviceEnabled,
       onChanged: widget.isApplying ? null : _togglePerDevice,
     );

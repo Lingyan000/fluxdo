@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme_style.dart';
 
@@ -23,7 +24,7 @@ abstract final class PostTypography {
   }) {
     final effectiveSpec = spec ?? specOf(context);
     return effectiveSpec
-        .resolveThemedBodyStyle(Theme.of(context))
+        .resolveThemedBodyStyle(FluxTheme.of(context).textTheme.bodyMedium)
         .copyWith(
           fontSize: effectiveSpec.baseFontSize * contentFontScale,
           height:

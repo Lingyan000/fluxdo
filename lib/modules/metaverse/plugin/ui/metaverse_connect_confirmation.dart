@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../services/linux_do_connect_oauth_service.dart';
@@ -15,10 +15,10 @@ Future<bool> showMetaverseConnectConfirmation(
   builder: (_) => LinuxDoConnectAuthDialog(
     title: context.l10n.metaverse_nativeLoginTitle(manifest.localizedName(context.l10n.localeName)),
     message: context.l10n.metaverse_nativeLoginAccess,
-    details: SegmentedCardGroup(children: [
-      ListTile(leading: AppIcon(AppIcons.profile),
+    details: FluxListGroup(children: [
+      FluxListRow(leading: AppIcon(AppIcons.profile),
         title: Text(context.l10n.metaverse_nativeLoginAccount(username))),
-      ListTile(leading: AppIcon(AppIcons.network),
+      FluxListRow(leading: AppIcon(AppIcons.network),
         title: Text(manifest.localizedName(context.l10n.localeName)), subtitle: Text(callback.host)),
     ]),
     onApprove: () async => true,

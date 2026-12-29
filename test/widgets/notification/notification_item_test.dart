@@ -1,7 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/notification.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
@@ -9,8 +11,6 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/widgets/common/emoji_text.dart';
 import 'package:fluxdo/widgets/notification/notification_card.dart';
 import 'package:fluxdo/widgets/notification/notification_item.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/app_icon_finder.dart';
 
@@ -47,9 +47,9 @@ void main() {
   Widget wrap(Widget child) {
     return ProviderScope(
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
-          home: Scaffold(body: child),
+          home: FluxScaffold(body: child),
         ),
       ),
     );
@@ -85,14 +85,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final inks = tester.widgetList<Ink>(find.byType(Ink)).toList();
+    final inks = tester.widgetList<ColoredBox>(
+      find.descendant(
+        of: find.byType(NotificationItem),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ColoredBox && widget.child is FluxPressable,
+        ),
+      ),
+    ).toList();
     expect(inks.length, 2);
     final context = tester.element(find.byType(NotificationItem).first);
     expect(
-      (inks[0].decoration as BoxDecoration?)?.color,
+      inks[0].color,
       context.emphasis.selected.withValues(alpha: 0.055),
     );
-    expect((inks[1].decoration as BoxDecoration?)?.color, Colors.transparent);
+    expect(inks[1].color, FluxSwatches.transparent);
 
     // 角标统一走当前主题单色体系：未读取主题选中色，已读退回中性次要色，不引入杂色
     expect(find.textContaining('回应了你的帖子'), findsOneWidget);
@@ -101,7 +108,7 @@ void main() {
     expect(unreadBadgeIcon.fill, isNull);
     expect(unreadBadgeIcon.color, context.emphasis.selected);
     expect(readBadgeIcon.fill, isNull);
-    expect(readBadgeIcon.color, Theme.of(context).colorScheme.onSurfaceVariant);
+    expect(readBadgeIcon.color, FluxTheme.of(context).colorScheme.onSurfaceVariant);
 
     // 话题标题在未读时采用中粗强调，已读退回常规字重
     final emojiTexts = tester
@@ -161,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final items = tester
-        .widgetList<SegmentedCardItem>(find.byType(SegmentedCardItem))
+        .widgetList<FluxListItem>(find.byType(FluxListItem))
         .toList();
     expect(items[0].color, isNot(equals(items[1].color)));
   });

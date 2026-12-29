@@ -1,17 +1,18 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../support/scroll_drag_config.dart';
 
 const _frame = Duration(microseconds: 8333);
 
 Widget _app(Widget child, {ScrollBehavior behavior = appScrollBehavior}) {
-  return MaterialApp(
+  return AppWindow(
     scrollBehavior: behavior,
-    home: Scaffold(
+    home: FluxScaffold(
       body: Builder(
         builder: (context) => ScrollConfiguration(
           // 首页和个人主页都会局部覆盖配置，拖动工厂仍应保留。
@@ -71,6 +72,70 @@ Future<void> _checkDrag(
 }
 
 void main() {
+  testWidgets('折叠列表拉到边界只拉伸当前列表，仍向外传递滚动通知', (tester) async {
+    var overscrolls = 0;
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppWindow(
+        scrollBehavior: appScrollBehavior,
+        home: FluxScaffold(
+          body: NotificationListener<OverscrollNotification>(
+            onNotification: (event) {
+              overscrolls++;
+              return false;
+            },
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                FluxExpansionRow(
+                  title: const Text('详情'),
+                  children: [
+                    SizedBox(
+                      height: 160,
+                      child: ScrollConfiguration(
+                        behavior: appScrollBehavior.copyWith(scrollbars: false),
+                        child: _list(controller: controller),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 800),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+    final effects = find.byType(StretchEffect);
+    double strength(Finder finder) =>
+        tester.widget<StretchEffect>(finder).stretchStrength.abs();
+
+    Future<TestGesture> pull(Offset from) async {
+      final gesture = await tester.startGesture(from);
+      for (var i = 0; i < 8; i++) {
+        await gesture.moveBy(const Offset(0, 16));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      return gesture;
+    }
+
+    final inner = await pull(tester.getCenter(find.byType(ListView).last));
+    expect(overscrolls, greaterThan(0));
+    expect(strength(effects.last), greaterThan(0));
+    expect(strength(effects.first), 0);
+    await inner.up();
+    await tester.pumpAndSettle();
+
+    final outer = await pull(const Offset(300, 300));
+    expect(strength(effects.first), greaterThan(0));
+    expect(strength(effects.last), 0);
+    await outer.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('默认、显式和反向列表以及网格、单列内容都使用公共拖动配置', (tester) async {
     final controller = ScrollController(initialScrollOffset: 600);
     addTearDown(controller.dispose);
@@ -269,7 +334,7 @@ void main() {
     final editing = TextEditingController(text: '内容\n' * 120);
     addTearDown(editing.dispose);
     for (final child in [
-      TextField(controller: editing, expands: true, maxLines: null),
+      FluxTextField(controller: editing, expands: true, maxLines: null),
       PageView(
         scrollDirection: Axis.vertical,
         children: const [SizedBox(), SizedBox()],

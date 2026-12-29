@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
@@ -21,7 +22,7 @@ class PostNoticeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
     final isCustom = notice.type == 'custom';
@@ -55,7 +56,7 @@ class PostNoticeWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildContent(ThemeData theme, Color iconColor) {
+  Widget _buildContent(FluxThemeData theme, Color iconColor) {
     switch (notice.type) {
       case 'new_user':
         return _buildTextNotice(
@@ -114,7 +115,7 @@ class PostNoticeWidget extends StatelessWidget {
   }
 
   Widget _buildTextNotice(
-    ThemeData theme, {
+    FluxThemeData theme, {
     required AppIconSpec icon,
     required Color iconColor,
     required String text,

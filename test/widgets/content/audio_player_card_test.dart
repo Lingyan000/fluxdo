@@ -1,13 +1,14 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/content/audio/audio_progress_bar.dart';
 import 'package:fluxdo/widgets/content/audio/discourse_audio_player.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import '../../helpers/app_icon_finder.dart';
 
 Widget _wrap(
@@ -16,24 +17,23 @@ Widget _wrap(
   ThemeStyle style = ThemeStyle.material,
   double width = 360,
 }) {
-  final scheme = ColorScheme.fromSeed(
+  final scheme = buildSeedPalette(
     seedColor: const Color(0xFF4C8DFF),
     brightness: brightness,
   );
   final ink = style.controls == ControlStyle.ink;
-  final emphasis = UiEmphasis(
+  final emphasis = FluxEmphasis(
     accent: ink ? scheme.onSurface : scheme.primary,
     selected: ink ? scheme.onSurface : scheme.primary,
   );
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       navigatorKey: navigatorKey,
-      theme: ThemeData(
-        useMaterial3: true,
+      theme: FluxThemeData.standard(
         colorScheme: scheme,
         extensions: [UiShapes.standard, emphasis, style],
       ),
-      home: Scaffold(
+      home: FluxScaffold(
         body: Center(
           child: SizedBox(width: width, child: child),
         ),
@@ -43,7 +43,7 @@ Widget _wrap(
 }
 
 void main() {
-  testWidgets('加载中显示 LoadingSpinner 且禁用播放与拖动', (tester) async {
+  testWidgets('加载中显示 FluxSpinner 且禁用播放与拖动', (tester) async {
     var toggled = 0;
     Duration? seeked;
 
@@ -66,11 +66,11 @@ void main() {
       ),
     );
 
-    expect(find.byType(LoadingSpinner), findsOneWidget);
+    expect(find.byType(FluxSpinner), findsOneWidget);
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('--:--'), findsOneWidget);
 
-    await tester.tap(find.byType(LoadingSpinner));
+    await tester.tap(find.byType(FluxSpinner));
     await tester.tap(find.byType(AudioProgressBar));
     await tester.pump();
 

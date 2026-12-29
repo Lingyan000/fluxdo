@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tools_anchor.dart';
@@ -118,14 +120,14 @@ void main() {
         final focus = FocusNode();
         await pumpApp(
           tester,
-          Scaffold(
+          FluxScaffold(
             resizeToAvoidBottomInset: false,
             body: Builder(
               builder: (context) => ComposerEditorLayout(
                 onResumeKeyboard: () => SystemChannels.textInput
                     .invokeMethod<void>('TextInput.show'),
                 bodyBuilder: (_, _, _) =>
-                    TextField(controller: controller, focusNode: focus),
+                    FluxTextField(controller: controller, focusNode: focus),
                 toolbar: ComposerWorkbench(
                   toolsAnchor: anchor,
                   controls: const [],
@@ -134,7 +136,7 @@ void main() {
                     ComposerToolAction(
                       id: 'bold',
                       label: '粗体',
-                      icon: const Icon(Icons.format_bold),
+                      icon: const Icon(Symbols.format_bold),
                       run: () {},
                     ),
                   ], anchor: anchor),

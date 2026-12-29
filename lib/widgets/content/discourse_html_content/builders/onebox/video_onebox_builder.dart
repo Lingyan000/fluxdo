@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../../utils/link_launcher.dart';
@@ -11,7 +12,7 @@ class VideoOneboxBuilder {
   /// 构建 YouTube 视频卡片
   static Widget buildYoutube({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -78,24 +79,24 @@ class VideoOneboxBuilder {
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
-                              color: Colors.black,
+                              color: FluxSwatches.black,
                               child: Center(
                                 child: AppIcon(
                                   AppIcons.video,
                                   size: 48,
-                                  color: Colors.white54,
+                                  color: FluxSwatches.white54,
                                 ),
                               ),
                             );
                           },
                         )
                       : Container(
-                          color: Colors.black,
+                          color: FluxSwatches.black,
                           child: Center(
                             child: AppIcon(
                               AppIcons.video,
                               size: 48,
-                              color: Colors.white54,
+                              color: FluxSwatches.white54,
                             ),
                           ),
                         ),
@@ -113,7 +114,7 @@ class VideoOneboxBuilder {
                 ),
                 child: AppIcon(
                   AppIcons.play,
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                   size: 32,
                 ),
               ),
@@ -128,7 +129,7 @@ class VideoOneboxBuilder {
                       vertical: 2,
                     ),
                     decoration: ShapeDecoration(
-                      color: Colors.black.withValues(alpha: 0.8),
+                      color: FluxSwatches.black.withValues(alpha: 0.8),
                       shape: RoundedSuperellipseBorder(
                         borderRadius: context.shapes.borderRadius(4),
                       ),
@@ -136,7 +137,7 @@ class VideoOneboxBuilder {
                     child: Text(
                       duration,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
@@ -218,7 +219,7 @@ class VideoOneboxBuilder {
   /// 构建 Vimeo 视频卡片
   static Widget buildVimeo({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -275,7 +276,7 @@ class VideoOneboxBuilder {
                                 child: AppIcon(
                                   AppIcons.playCircle,
                                   size: 48,
-                                  color: Colors.white,
+                                  color: FluxSwatches.white,
                                 ),
                               ),
                             );
@@ -287,7 +288,7 @@ class VideoOneboxBuilder {
                             child: AppIcon(
                               AppIcons.playCircle,
                               size: 48,
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                             ),
                           ),
                         ),
@@ -303,7 +304,7 @@ class VideoOneboxBuilder {
                 ),
                 child: AppIcon(
                   AppIcons.play,
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                   size: 32,
                 ),
               ),
@@ -340,7 +341,7 @@ class VideoOneboxBuilder {
                       child: AppIcon(
                         AppIcons.play,
                         size: 10,
-                        color: Colors.white,
+                        color: FluxSwatches.white,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -381,7 +382,7 @@ class VideoOneboxBuilder {
   /// 构建 Loom 视频卡片
   static Widget buildLoom({
     required BuildContext context,
-    required ThemeData theme,
+    required FluxThemeData theme,
     required dynamic element,
     List<LinkCount>? linkCounts,
   }) {
@@ -434,7 +435,7 @@ class VideoOneboxBuilder {
                                 child: AppIcon(
                                   AppIcons.video,
                                   size: 48,
-                                  color: Colors.white,
+                                  color: FluxSwatches.white,
                                 ),
                               ),
                             );
@@ -446,7 +447,7 @@ class VideoOneboxBuilder {
                             child: AppIcon(
                               AppIcons.video,
                               size: 48,
-                              color: Colors.white,
+                              color: FluxSwatches.white,
                             ),
                           ),
                         ),
@@ -462,7 +463,7 @@ class VideoOneboxBuilder {
                 ),
                 child: AppIcon(
                   AppIcons.play,
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                   size: 32,
                 ),
               ),
@@ -491,7 +492,7 @@ class VideoOneboxBuilder {
                       child: const Text(
                         'Loom',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: FluxSwatches.white,
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
                         ),

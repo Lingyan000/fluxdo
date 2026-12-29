@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../models/category.dart';
 import '../../models/topic.dart';
@@ -77,7 +78,7 @@ class ActivityPostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final secondary = theme.colorScheme.onSurfaceVariant;
     final metaStyle = theme.textTheme.bodySmall?.copyWith(
       color: secondary,
@@ -281,7 +282,7 @@ class ActivityTopicCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     final style = theme.textTheme.bodySmall?.copyWith(
       color: color,
@@ -341,7 +342,7 @@ class ActivityTopicCard extends StatelessWidget {
                   context.l10n.topic_likeCount('${topic.likeCount}'),
                 ),
               ])
-                Tooltip(
+                FluxTooltip(
                   message: label,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -353,9 +354,9 @@ class ActivityTopicCard extends StatelessWidget {
                   ),
                 ),
               if (topic.unread > 0)
-                Tooltip(
+                FluxTooltip(
                   message: context.l10n.topic_filterUnread,
-                  child: Badge(label: Text('${topic.unread}')),
+                  child: FluxBadge(label: Text('${topic.unread}')),
                 ),
               if (topic.lastPostedAt != null)
                 RelativeTimeText(
@@ -392,7 +393,7 @@ class _ActivityActorHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final secondary = theme.colorScheme.onSurfaceVariant;
     final verbStyle = theme.textTheme.bodyMedium?.copyWith(color: secondary);
     void openProfile() =>
@@ -453,7 +454,7 @@ class _ActivityAuthor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Align(
       alignment: Alignment.centerLeft,
       child: _ActivityLink(
@@ -506,14 +507,14 @@ class _ActivityLink extends StatelessWidget {
   final AlignmentGeometry alignment;
 
   @override
-  Widget build(BuildContext context) => InkWell(
+  Widget build(BuildContext context) => FluxPressable(
     onTap: onTap,
     borderRadius: context.shapes.borderRadius(4),
-    splashFactory: NoSplash.splashFactory,
+    quiet: true,
     overlayColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.focused)
-          ? Theme.of(context).focusColor
-          : Colors.transparent,
+          ? FluxTheme.of(context).colors.foreground.withValues(alpha: .12)
+          : FluxSwatches.transparent,
     ),
     child: ConstrainedBox(
       constraints: BoxConstraints(
@@ -545,7 +546,7 @@ class _ActivityExcerpt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final text = CollapsedHtmlContent(
       html: html,
       maxLines: maxLines,
@@ -593,7 +594,7 @@ class ActivityBoostNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurface,
       height: 1.2,
@@ -618,7 +619,7 @@ class ActivityBoostNote extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Tooltip(
+              FluxTooltip(
                 message: actor.displayName,
                 child: _ActivityLink(
                   minimumSize: Size.zero,

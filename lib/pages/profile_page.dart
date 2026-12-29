@@ -1,7 +1,9 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,8 +33,6 @@ import 'my_topics_page.dart';
 import 'my_badges_page.dart';
 import 'user_profile_page.dart';
 import 'trust_level_requirements_page.dart';
-
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../widgets/common/loading_dialog.dart';
 import '../widgets/common/notification_icon_button.dart';
@@ -69,7 +69,7 @@ import '../utils/responsive.dart';
 import '../services/log/log_writer.dart';
 import '../providers/theme_provider.dart';
 import '../widgets/layout/master_detail_layout.dart';
-import '../theme/app_colors.dart';
+import '../widgets/common/directory_row.dart';
 import '../widgets/common/emoji_text.dart';
 
 /// 个人页面
@@ -84,7 +84,7 @@ class ProfilePage extends ConsumerStatefulWidget {
 class _ProfilePageState extends ConsumerState<ProfilePage> {
   late ScrollController _scrollController;
   late ScrollController _rightScrollController;
-  bool _showTitle = false;
+  final _titleOpacity = ValueNotifier<double>(0);
   bool _isRefreshing = false;
   bool _ldcProcessing = false;
   bool _cdkProcessing = false;
@@ -163,6 +163,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     SpotlightOverlay.dismiss();
     _scrollController.dispose();
     _rightScrollController.dispose();
+    _titleOpacity.dispose();
     super.dispose();
   }
 
@@ -195,20 +196,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     // 发布"距顶进度"给底栏图标（NavActionBus 的 progress provider）
     _publishProfileScrollProgress();
 
-    // 双栏模式下头像始终可见，无需标题动画
-    if (MasterDetailLayout.canShowBothPanesFor(context)) {
-      if (_showTitle) setState(() => _showTitle = false);
-      return;
-    }
-
-    // 当滚动超过一定距离（例如头像区域的高度）时显示标题
-    // 头像(72) + padding(大概20)
-    final show = _scrollController.offset > 80;
-    if (show != _showTitle) {
-      setState(() {
-        _showTitle = show;
-      });
-    }
+    // 大头像离开时让栏内头像随滚动淡入，反向滚动按原进度淡出。
+    _titleOpacity.value = ((_scrollController.offset - 64) / 32).clamp(
+      0.0,
+      1.0,
+    );
   }
 
   void _publishProfileScrollProgress() {
@@ -258,25 +250,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Future<void> _logout() async {
-    final confirmed = await showAppDialog<bool>(
+    final confirmed = await showAppConfirmation(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.profile_confirmLogout),
-        content: Text(context.l10n.profile_logoutContent),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.common_cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(context.l10n.common_exit),
-          ),
-        ],
-      ),
+      title: context.l10n.profile_confirmLogout,
+      message: context.l10n.profile_logoutContent,
+      confirmText: context.l10n.common_exit,
     );
 
-    if (confirmed == true && mounted) {
+    if (confirmed && mounted) {
       // provider 容器要在 widget 销毁前取好:resetForLogout 执行时本页可能
       // 已经不在树上,那时再 ProviderScope.containerOf(context) 会失败。
       final container = ProviderScope.containerOf(context, listen: false);
@@ -383,7 +364,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
     final user = userState.value;
@@ -422,73 +403,77 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       }
     });
 
-    final scaffold = Scaffold(
-      appBar: AppBar(
-        title: !showWideLayout && _showTitle && displayName.isNotEmpty
-            ? GestureDetector(
-                onTap: () {
-                  _scrollController.animateTo(
-                    0,
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOut,
-                  );
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SmartAvatar(
-                      imageUrl: user?.getAvatarUrl(),
-                      radius: 14,
-                      fallbackText: displayName,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      displayName,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16,
+    final mobileRows = showWideLayout ? null : _buildMobileRows(theme);
+    final scaffold = FluxScaffold(
+      appBar: FluxPageBar(
+        centerTitle: false,
+        title: !showWideLayout && displayName.isNotEmpty
+            ? ValueListenableBuilder<double>(
+                valueListenable: _titleOpacity,
+                builder: (context, opacity, child) => opacity == 0
+                    ? const SizedBox.shrink()
+                    : Opacity(opacity: opacity, child: child),
+                child: GestureDetector(
+                  onTap: () {
+                    _scrollController.animateTo(
+                      0,
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOut,
+                    );
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SmartAvatar(
+                        imageUrl: user?.getAvatarUrl(),
+                        radius: 14,
+                        fallbackText: displayName,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               )
             : null,
-        centerTitle: false,
         actions: isLoggedIn
             ? [
-                // 状态指示（固定占位，避免后方图标闪烁）
+                // 状态指示与图标使用同一热区尺寸，空闲时不留空位。
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 200),
                   child: _isRefreshing
-                      ? const SizedBox(
-                          key: ValueKey('refreshing'),
-                          width: 48,
-                          height: 48,
-                          child: Center(child: LoadingSpinner(size: 18)),
+                      ? SizedBox.square(
+                          key: const ValueKey('refreshing'),
+                          dimension: theme.density.minTarget,
+                          child: const Center(child: FluxSpinner(size: 18)),
                         )
                       : isOffline
-                      ? SizedBox(
+                      ? SizedBox.square(
                           key: const ValueKey('offline'),
-                          width: 48,
-                          height: 48,
-                          child: AppIcon(
-                            AppIcons.cloudOff,
-                            color: theme.colorScheme.outline,
+                          dimension: theme.density.minTarget,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.cloudOff,
+                              color: theme.colorScheme.outline,
+                            ),
                           ),
                         )
-                      : const SizedBox(key: ValueKey('idle'), width: 0),
+                      : const SizedBox.shrink(key: ValueKey('idle')),
                 ),
-                IconButton(
+                FluxIconButton(
                   icon: AppIcon(AppIcons.manageAccount),
-                  tooltip: context.l10n.profile_editProfile,
+                  label: context.l10n.profile_editProfile,
                   onPressed: _openProfileEdit,
                 ),
                 // 侧栏模式下通知角标已在侧栏头像上显示
                 if (!Responsive.showNavigationRail(context))
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8.0),
-                    child: NotificationIconButton(icon:AppIcon(AppIcons.notification)),
-                  ),
+                  const NotificationIconButton(),
               ]
             : null,
       ),
@@ -505,13 +490,31 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               master: _buildLeftPanel(theme),
               emptyDetail: _buildRightPanel(theme),
             )
-          : _buildMobileBody(theme),
+          : null,
+      scrollBody: mobileRows == null
+          ? null
+          : (topInset) => DesktopRefreshIndicator(
+              edgeOffset: topInset,
+              refreshNotifier: masterRefreshNotifier,
+              shouldRefresh: () => widget.isActive,
+              onRefresh: () => _refreshData(showAppBarIndicator: false),
+              child: ListView(
+                controller: _scrollController,
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  12 + topInset,
+                  12,
+                  12 + MediaQuery.paddingOf(context).bottom,
+                ),
+                children: mobileRows,
+              ),
+            ),
     );
     return scaffold;
   }
 
-  /// 手机端：保持原有单列布局
-  Widget _buildMobileBody(ThemeData theme) {
+  // 数据订阅留在页面构建阶段，布局时只调整列表和刷新位置。
+  List<Widget> _buildMobileRows(FluxThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
     final user = userState.value;
@@ -519,58 +522,38 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final hasError = userState.hasError && !userState.hasValue;
     final errorMessage = userState.error?.toString() ?? '';
 
-    return DesktopRefreshIndicator(
-      refreshNotifier: masterRefreshNotifier,
-      shouldRefresh: () => widget.isActive,
-      onRefresh: () => _refreshData(showAppBarIndicator: false),
-      child: ListView(
-        controller: _scrollController,
-        // 底部让出 extendBody 注入的底栏高度
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 12,
-          bottom: 12 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          const _ProfileHeader(),
-          const SizedBox(height: 24),
+    return [
+      const _ProfileHeader(),
+      const SizedBox(height: 24),
 
-          if (isLoadingInitial)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(64),
-                child: LoadingSpinner(),
-              ),
-            )
-          else if (hasError)
-            _buildError(theme, errorMessage)
-          else if (isLoggedIn)
-            _buildStatsCardWithGuide(),
+      if (isLoadingInitial)
+        const Center(
+          child: Padding(padding: EdgeInsets.all(64), child: FluxSpinner()),
+        )
+      else if (hasError)
+        _buildError(theme, errorMessage)
+      else if (isLoggedIn)
+        _buildStatsCardWithGuide(),
 
-          _buildBalanceCards(),
+      _buildBalanceCards(),
 
-          if (isLoggedIn) ...[
-            _buildContentCard(theme),
-            const SizedBox(height: 20),
-            _buildCommunityCard(
-              theme,
-              canAccessInviteLinks: (user?.trustLevel ?? 0) >= 3,
-            ),
-            const SizedBox(height: 20),
-          ],
+      if (isLoggedIn) ...[
+        _buildContentCard(theme),
+        const SizedBox(height: 12),
+        ..._communityRows(canAccessInviteLinks: (user?.trustLevel ?? 0) >= 3),
+        const SizedBox(height: 12),
+      ],
 
-          _buildSystemAndToolsCard(theme),
-          const SizedBox(height: 32),
-          _buildAuthButton(theme, isLoggedIn),
-          const SizedBox(height: 48),
-        ],
-      ),
-    );
+      if (isLoggedIn) _sectionLabel(context.l10n.settings_tools),
+      _buildSystemAndToolsCard(),
+      const SizedBox(height: 32),
+      _buildAuthButton(theme, isLoggedIn),
+      const SizedBox(height: 48),
+    ];
   }
 
   /// 左面板：资料卡 + 统计 + 余额卡片 + 登录/退出按钮固定底部
-  Widget _buildLeftPanel(ThemeData theme) {
+  Widget _buildLeftPanel(FluxThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
     final isLoadingInitial = userState.isLoading && !userState.hasValue;
@@ -591,7 +574,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   const Center(
                     child: Padding(
                       padding: EdgeInsets.all(64),
-                      child: LoadingSpinner(),
+                      child: FluxSpinner(),
                     ),
                   )
                 else if (hasError)
@@ -618,7 +601,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   /// 右面板：功能菜单卡片
-  Widget _buildRightPanel(ThemeData theme) {
+  Widget _buildRightPanel(FluxThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
     final user = userState.value;
@@ -632,13 +615,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
           if (isLoggedIn) ...[
-            _buildCommunityCard(
-              theme,
+            ..._communityRows(
               canAccessInviteLinks: (user?.trustLevel ?? 0) >= 3,
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
           ],
-          _buildSystemAndToolsCard(theme),
+          if (isLoggedIn) _sectionLabel(context.l10n.settings_tools),
+          _buildSystemAndToolsCard(),
           const SizedBox(height: 48),
         ],
       ),
@@ -653,14 +636,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return Consumer(
       builder: (context, ref, _) {
         final prefs = ref.watch(sharedPreferencesProvider);
-        final ldcEnabled = prefs.getBool(LdcUserInfoNotifier.enabledKey) ?? false;
-        final cdkEnabled = prefs.getBool(CdkUserInfoNotifier.enabledKey) ?? false;
+        final ldcEnabled =
+            prefs.getBool(LdcUserInfoNotifier.enabledKey) ?? false;
+        final cdkEnabled =
+            prefs.getBool(CdkUserInfoNotifier.enabledKey) ?? false;
 
         if (!ldcEnabled && !cdkEnabled) return const SizedBox.shrink();
 
         return Column(
           children: [
-            SegmentedCardGroup(
+            FluxListGroup(
               children: [
                 if (ldcEnabled)
                   LdcBalanceCard(
@@ -683,10 +668,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  Widget _buildError(ThemeData theme, String error) {
-    return Card(
+  Widget _buildError(FluxThemeData theme, String error) {
+    return FluxCard(
       color: theme.colorScheme.errorContainer.withValues(alpha: 0.3),
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(20)),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(20),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -699,7 +686,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 style: theme.textTheme.bodySmall,
               ),
             ),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () => ref.invalidate(currentUserProvider),
               child: Text(context.l10n.common_retry),
             ),
@@ -735,12 +723,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  Widget _buildContentCard(ThemeData theme) {
+  Widget _buildContentCard(FluxThemeData theme) {
     final actions = [
       (
         icon: AppIcons.article,
-        iconColor: context.appColors.blue,
-        title: context.l10n.profile_myTopics,
+        title: context.l10n.topic_filterNewTopicsShort,
         onTap: () => Navigator.push(
           context,
           InteractionPageRoute(builder: (_) => const MyTopicsPage()),
@@ -748,8 +735,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
       (
         icon: AppIcons.bookmark,
-        iconColor: context.appColors.orange,
-        title: context.l10n.profile_myBookmarks,
+        title: context.l10n.nav_bookmarks,
         onTap: () => Navigator.push(
           context,
           InteractionPageRoute(builder: (_) => const BookmarksPage()),
@@ -757,14 +743,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
       (
         icon: AppIcons.draft,
-        iconColor: context.appColors.teal,
-        title: context.l10n.profile_myDrafts,
+        title: context.l10n.nav_drafts,
         onTap: _openDrafts,
       ),
       (
         icon: AppIcons.history,
-        iconColor: context.appColors.purple,
-        title: context.l10n.profile_browsingHistory,
+        title: context.l10n.settings_history,
         onTap: () => Navigator.push(
           context,
           InteractionPageRoute(builder: (_) => const BrowsingHistoryPage()),
@@ -772,8 +756,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
     ];
 
-    return Card(
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(20)),
+    return FluxCard(
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(20),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -798,7 +784,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                     child: _buildCompactActionItem(
                       theme,
                       action.icon,
-                      action.iconColor,
                       action.title,
                       action.onTap,
                     ),
@@ -812,15 +797,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Widget _buildCompactActionItem(
-    ThemeData theme,
+    FluxThemeData theme,
     AppIconSpec icon,
-    Color iconColor,
     String title,
     VoidCallback onTap,
   ) {
-    return InkWell(
+    return FluxPressable(
       onTap: onTap,
-      customBorder: RoundedSuperellipseBorder(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(12),
       ),
       child: Padding(
@@ -830,16 +814,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: ShapeDecoration(
-                  color: iconColor.withValues(alpha: 0.1),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(12),
-                  ),
-                ),
-                child: AppIcon(icon, color: iconColor, size: 22),
-              ),
+              AppIcon(icon, color: context.emphasis.accent, size: 23),
               const SizedBox(height: 6),
               Text(
                 title,
@@ -848,7 +823,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 textAlign: TextAlign.center,
                 style: theme.textTheme.labelMedium?.copyWith(
                   fontWeight: FontWeight.w500,
-                  fontSize: 12,
+                  fontSize: 14,
                 ),
               ),
             ],
@@ -858,31 +833,43 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  Widget _buildCommunityCard(
-    ThemeData theme, {
-    required bool canAccessInviteLinks,
-  }) {
-    return SegmentedCardGroup(
+  Widget _sectionLabel(String label) => Semantics(
+    header: true,
+    child: Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
+      child: Text(
+        label,
+        style: FluxTheme.of(context).text.body.copyWith(
+          fontWeight: FontWeight.w600,
+          color: FluxTheme.of(context).colors.secondary,
+        ),
+      ),
+    ),
+  );
+
+  List<Widget> _communityRows({required bool canAccessInviteLinks}) => [
+    FluxListGroup(
       children: [
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.connection,
           icon: AppIcons.mail,
-          iconColor: context.appColors.indigo,
           title: context.l10n.profile_privateMessages,
           onTap: () => Navigator.push(
             context,
             InteractionPageRoute(builder: (_) => const PrivateMessagesPage()),
           ),
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.connection,
           icon: AppIcons.chat,
-          iconColor: context.appColors.teal,
           title: context.l10n.chat_title,
           onTap: () => Navigator.push(
             context,
             InteractionPageRoute(builder: (_) => const ChatListPage()),
           ),
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.connection,
           icon: AppIcons.followingFeed,
           title: context.l10n.followingFeed_profileEntry,
           onTap: () => Navigator.push(
@@ -890,7 +877,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             InteractionPageRoute(builder: (_) => const FollowingFeedPage()),
           ),
         ),
-        _buildOptionTile(
+      ],
+    ),
+    const SizedBox(height: 12),
+    _sectionLabel(context.l10n.settings_community),
+    FluxListGroup(
+      children: [
+        DirectoryRow(
+          role: DirectoryRole.connection,
           icon: AppIcons.people,
           title: context.l10n.userProfile_groups,
           onTap: () => Navigator.push(
@@ -898,27 +892,37 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             InteractionPageRoute(builder: (_) => const GroupsPage()),
           ),
         ),
-        _buildOptionTile(
-          icon: AppIcons.pending,
-          iconColor: context.appColors.amber,
-          title: context.l10n.review_myPending,
+        if (canAccessInviteLinks)
+          DirectoryRow(
+            role: DirectoryRole.connection,
+            icon: AppIcons.link,
+            title: context.l10n.profile_inviteLinks,
+            onTap: () => Navigator.push(
+              context,
+              InteractionPageRoute(builder: (_) => const InviteLinksPage()),
+            ),
+          ),
+        DirectoryRow(
+          role: DirectoryRole.connection,
+          icon: AppIcons.metaverse,
+          title: context.l10n.profile_metaverse,
           onTap: () => Navigator.push(
             context,
-            InteractionPageRoute(builder: (_) => const PendingPostsPage()),
+            InteractionPageRoute(builder: (_) => const MetaversePage()),
           ),
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.personal,
           icon: AppIcons.medal,
-          iconColor: context.appColors.amber[700]!,
           title: context.l10n.profile_myBadges,
           onTap: () => Navigator.push(
             context,
             InteractionPageRoute(builder: (_) => const MyBadgesPage()),
           ),
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.personal,
           icon: AppIcons.verifiedUser,
-          iconColor: context.appColors.green,
           title: context.l10n.profile_trustRequirements,
           onTap: () => Navigator.push(
             context,
@@ -927,39 +931,29 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ),
         ),
-        if (canAccessInviteLinks)
-          _buildOptionTile(
-            icon: AppIcons.link,
-            iconColor: context.appColors.cyan,
-            title: context.l10n.profile_inviteLinks,
-            onTap: () => Navigator.push(
-              context,
-              InteractionPageRoute(builder: (_) => const InviteLinksPage()),
-            ),
+        DirectoryRow(
+          role: DirectoryRole.management,
+          icon: AppIcons.pending,
+          title: context.l10n.review_myPending,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(builder: (_) => const PendingPostsPage()),
           ),
-        _buildOptionTile(
+        ),
+        DirectoryRow(
+          role: DirectoryRole.management,
           icon: AppIcons.exportHistory,
-          iconColor: context.appColors.pink,
           title: context.l10n.exportHistory_title,
           onTap: () => Navigator.push(
             context,
             InteractionPageRoute(builder: (_) => const ExportHistoryPage()),
           ),
         ),
-        _buildOptionTile(
-          icon: AppIcons.metaverse,
-          iconColor: context.appColors.deepOrange,
-          title: context.l10n.profile_metaverse,
-          onTap: () => Navigator.push(
-            context,
-            InteractionPageRoute(builder: (_) => const MetaversePage()),
-          ),
-        ),
       ],
-    );
-  }
+    ),
+  ];
 
-  Widget _buildSystemAndToolsCard(ThemeData theme) {
+  Widget _buildSystemAndToolsCard() {
     final browserTabs = ref.watch(browserTabsProvider);
     final activeDownloads = ref.watch(
       downloadProvider.select(
@@ -968,9 +962,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             .length,
       ),
     );
-    return SegmentedCardGroup(
+    return FluxListGroup(
       children: [
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.management,
           icon: AppIcons.miniApps,
           title: context.l10n.miniApp_title,
           onTap: () => openMiniAppGallery(context),
@@ -979,27 +974,23 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           listenable: browserTabs,
           builder: (context, _) {
             final count = browserTabs.minimizedBrowserPageCount;
-            return _buildOptionTile(
+            return DirectoryRow(
+              role: DirectoryRole.management,
               icon: AppIcons.webView,
-              iconColor: context.appColors.blue,
               title: context.l10n.profile_myBrowser,
-              subtitle: count > 0
-                  ? context.l10n.webview_continueBrowsing
-                  : null,
-              status: count > 0
+              value: count > 0
                   ? context.l10n.webview_minimizedCount(count)
                   : null,
-              onTap: () => WebViewPage.openBrowser(
-                context, entry: BrowserEntry.profile,
-              ),
+              onTap: () =>
+                  WebViewPage.openBrowser(context, entry: BrowserEntry.profile),
             );
           },
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.management,
           icon: AppIcons.download,
-          iconColor: context.appColors.teal,
           title: context.l10n.webview_downloadEntry,
-          status: activeDownloads > 0
+          value: activeDownloads > 0
               ? context.l10n.webview_downloadActiveCount(activeDownloads)
               : null,
           onTap: () => Navigator.push(
@@ -1007,9 +998,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             InteractionPageRoute(builder: (_) => const DownloadListPage()),
           ),
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.management,
           icon: AppIcons.assistant,
-          iconColor: context.appColors.cyan,
           title: context.l10n.profile_aiModelService,
           onTap: () => Navigator.push(
             context,
@@ -1031,9 +1022,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ),
         ),
-        _buildOptionTile(
+        DirectoryRow(
+          role: DirectoryRole.management,
           icon: AppIcons.settings,
-          iconColor: context.appColors.blueGrey,
           title: context.l10n.profile_settings,
           // 导航枢纽语义:开新页面(本页无 EmbeddedStackScope,
           // openSettings 自然走全屏 push,与其他入口一致)。
@@ -1043,100 +1034,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  Widget _buildOptionTile({
-    required AppIconSpec icon,
-    Color? iconColor,
-    required String title,
-    String? subtitle,
-    String? status,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    final finalIconColor = iconColor ?? theme.colorScheme.primary;
-
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        child: Row(
-          children: [
-            // iOS 风格的图标容器保留，因为这不违和且好看
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: ShapeDecoration(
-                color: finalIconColor.withValues(alpha: 0.1),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(10),
-                ),
-              ),
-              child: AppIcon(icon, color: finalIconColor, size: 20),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  if (subtitle != null)
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (status != null)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Text(
-                    status,
-                    textAlign: TextAlign.end,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: context.emphasis.accent,
-                    ),
-                  ),
-                ),
-              ),
-            AppIcon(
-              AppIcons.chevronRight,
-              color: theme.colorScheme.outline.withValues(alpha: 0.4),
-              size: 20,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAuthButton(ThemeData theme, bool isLoggedIn) {
+  Widget _buildAuthButton(FluxThemeData theme, bool isLoggedIn) {
     if (isLoggedIn) {
       return Center(
-        child: TextButton.icon(
+        child: FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: _logout,
           icon: AppIcon(
             AppIcons.logout,
             size: 18,
             color: theme.colorScheme.error.withValues(alpha: 0.8),
           ),
-          label: Text(
-            context.l10n.profile_logoutCurrentAccount,
-            style: TextStyle(
-              color: theme.colorScheme.error.withValues(alpha: 0.8),
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          style: TextButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             backgroundColor: theme.colorScheme.errorContainer.withValues(
               alpha: 0.1,
@@ -1145,24 +1054,31 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               borderRadius: context.shapes.borderRadius(20),
             ),
           ),
+          child: Text(
+            context.l10n.profile_logoutCurrentAccount,
+            style: TextStyle(
+              color: theme.colorScheme.error.withValues(alpha: 0.8),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
       );
     } else {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: FilledButton.icon(
+        child: FluxButton(
           onPressed: _goToLogin,
           icon: AppIcon(AppIcons.login, size: 20),
-          label: Text(
-            context.l10n.profile_loginLinuxDo,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
-          ),
-          style: FilledButton.styleFrom(
+          style: FluxButtonStyle.fixed(
             minimumSize: const Size(double.infinity, 52),
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(16),
             ),
+          ),
+          child: Text(
+            context.l10n.profile_loginLinuxDo,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           ),
         ),
       );
@@ -1203,15 +1119,15 @@ class _ProfileHeader extends ConsumerWidget {
           const Expanded(child: _ProfileInfoSection()),
           if (isLoggedIn) ...[
             const SizedBox(width: 4),
-            IconButton(
-              tooltip: context.l10n.login_qrShowCode,
+            FluxIconButton(
+              label: context.l10n.login_qrShowCode,
               onPressed: () => showQrLoginSheet(context, username: username),
               icon: AppIcon(AppIcons.qrCode, size: 20),
             ),
             AppIcon(
               AppIcons.chevronRight,
               size: 16,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
             ),
           ],
         ],
@@ -1262,7 +1178,7 @@ class _ProfileInfoSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final name = ref.watch(
       currentUserProvider.select((value) => value.value?.name),
     );
@@ -1300,7 +1216,7 @@ class _ProfileInfoSection extends ConsumerWidget {
             ),
             if (isLoggedIn) ...[
               const SizedBox(width: 8),
-              Tooltip(
+              FluxTooltip(
                 message: _getTrustLevelLabel(trustLevel),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -1356,7 +1272,7 @@ class _ProfileStatusSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final status = ref.watch(
       currentUserProvider.select((value) => value.value?.status),
     );
@@ -1384,9 +1300,10 @@ class _ProfileStatusSection extends ConsumerWidget {
         ),
       );
     }
-    return TextButton(
+    return FluxButton(
+      variant: FluxButtonVariant.plain,
       key: const ValueKey('my-profile-status'),
-      style: TextButton.styleFrom(
+      style: FluxButtonStyle.fixed(
         foregroundColor: theme.colorScheme.onSurfaceVariant,
         textStyle: theme.textTheme.bodyMedium,
         alignment: AlignmentDirectional.centerStart,
@@ -1459,7 +1376,7 @@ class _ProfileAvatarState extends State<_ProfileAvatar>
     }
     _cachedSignature = signature;
 
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
 
     _cachedAvatarWithFlair = AvatarWithFlair(
       key: ValueKey('profile-avatar-flair-${widget.userId}-${widget.flairUrl}'),

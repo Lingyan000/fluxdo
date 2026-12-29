@@ -1,6 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../theme/theme_style.dart';
@@ -24,16 +26,16 @@ class ComposerActionButton extends StatelessWidget {
   final bool busy;
   final Color? color;
 
-  static ButtonStyle get buttonStyle => IconButton.styleFrom(
+  static FluxButtonStyle get buttonStyle => FluxButtonStyle.fixed(
     minimumSize: const Size(44, 44),
     maximumSize: const Size(44, 44),
-    visualDensity: VisualDensity.standard,
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    density: FluxDensity.touch,
+    target: FluxDensity.compact,
   );
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: label,
+  Widget build(BuildContext context) => FluxIconButton(
+    label: label,
     onPressed: onPressed,
     color: color,
     constraints: const BoxConstraints.tightFor(width: 44, height: 44),
@@ -42,18 +44,13 @@ class ComposerActionButton extends StatelessWidget {
     icon: busy
         ? const SizedBox.square(
             dimension: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: FluxCircularProgress(size: 36, strokeWidth: 2),
           )
         : AppIcon(icon, size: 21),
   );
 }
 
-/// 顶栏胶囊：顶栏只有渐隐遮罩、没有实底，返回键、标题和操作落在实色胶囊
-/// 上，内容从下面滚过时仍然清楚。内容滚到顶栏下面时胶囊再浮起（加阴影），
-/// 阴影跟随主题的阴影开关，关闭时改用发丝描边勾出轮廓。
-///
-/// 布局见 [ComposerPageGrid]：返回键、标题、「操作 + 提交」各一块胶囊，
-/// 桌面端的分类 / 标签另成一块。
+/// 桌面编辑器的分类和标签容器，内容滚入顶栏时强调轮廓。
 class ComposerBarCapsule extends StatelessWidget {
   const ComposerBarCapsule({
     super.key,
@@ -89,9 +86,9 @@ class ComposerBarCapsule extends StatelessWidget {
 
   /// [t]：0 静止、1 浮起（只影响阴影 / 描边，底色始终保留）
   Widget _build(BuildContext context, double t) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final shadows = context.themeStyle.shadows;
-    return Material(
+    return FluxSurface(
       color: colors.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(9999),
@@ -101,7 +98,7 @@ class ComposerBarCapsule extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       elevation: shadows ? 2 * t : 0,
-      shadowColor: Colors.black26,
+      shadowColor: FluxSwatches.black26,
       animationDuration: Duration.zero,
       child: SizedBox(
         height: height,
@@ -114,126 +111,74 @@ class ComposerBarCapsule extends StatelessWidget {
   }
 }
 
-/// 编辑页的布局网格，顶栏与正文共用：
-///
-/// - 宽屏（≥ [expandedWidth]）：顶栏横跨全宽、两侧边距 24，分类 / 标签内联在
-///   标题后；正文居中到阅读栏，不与顶栏对齐；
-/// - 窄屏桌面：正文左侧是把手栏（[ComposerReadingGutter.pageGutter]），返回键
-///   与正文的块把手同在这一栏，标题、分类 / 标签与正文共用把手栏右侧这条边；
-/// - 窄屏手机：标准页边距 16，返回键与正文同一条左边，标题跟在返回键后。
-class ComposerPageGrid {
-  const ComposerPageGrid._({
-    required this.expanded,
-    required this.hasBack,
-    required this.backStart,
-    required this.titleStart,
-    required this.contentStart,
-    required this.end,
-  });
+const _metadataHeight = 56.0;
 
-  factory ComposerPageGrid.of(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    final hasBack = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
-    double after(double start) => hasBack ? start + _backSize + _gap : start;
-    if (width >= expandedWidth) {
-      return ComposerPageGrid._(
-        expanded: true,
-        hasBack: hasBack,
-        backStart: _expandedMargin,
-        titleStart: after(_expandedMargin),
-        contentStart: _expandedMargin,
-        end: _expandedMargin,
-      );
-    }
-    if (PlatformUtils.isDesktop) {
-      final gutter = ComposerReadingGutter.pageGutter(width);
-      return ComposerPageGrid._(
-        expanded: false,
-        hasBack: hasBack,
-        backStart: (gutter - _backSize) / 2,
-        titleStart: gutter,
-        contentStart: gutter,
-        end: _compactMargin,
-      );
-    }
-    return ComposerPageGrid._(
-      expanded: false,
-      hasBack: hasBack,
-      backStart: _compactMargin,
-      titleStart: after(_compactMargin),
-      contentStart: _compactMargin,
-      end: _compactMargin,
-    );
-  }
+bool _separateMetadata(BuildContext context) =>
+    PlatformUtils.isDesktop &&
+    MediaQuery.sizeOf(context).width < ComposerBlockHover.expandedControlWidth;
 
-  static const double expandedWidth = ComposerBlockHover.expandedControlWidth;
-  static const double _compactMargin = 16;
-  static const double _expandedMargin = 24;
-  static const double _backSize = ComposerBarCapsule.defaultHeight;
-  static const double _gap = 8;
+double _toolbarHeight(BuildContext context) =>
+    FluxBarTheme.of(context).toolbarHeight ?? FluxPageBar.standardHeight;
 
-  /// 宽屏：分类 / 标签内联进顶栏，不再单占一行
-  final bool expanded;
-  final bool hasBack;
+/// 写作区避让的高度与顶栏实际使用的行数一致。
+double composerTopInset(BuildContext context, {required bool hasMetadata}) =>
+    MediaQuery.paddingOf(context).top +
+    _toolbarHeight(context) +
+    (hasMetadata && _separateMetadata(context) ? _metadataHeight : 0);
 
-  /// 返回键胶囊左缘
-  final double backStart;
-
-  /// 标题胶囊左缘
-  final double titleStart;
-
-  /// 顶栏第二行（窄屏桌面的分类 / 标签）左缘
-  final double contentStart;
-
-  /// 顶栏右边距
-  final double end;
-
-  /// AppBar 的 leading / leadingWidth / titleSpacing：返回键放进 leading 并
-  /// 按网格定位，标题紧接在 leading 之后
-  Widget? get leading => hasBack
-      ? Padding(
-          padding: EdgeInsetsDirectional.only(start: backStart),
-          child: const Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ComposerBarBack(),
-          ),
-        )
-      : null;
-  double? get leadingWidth => hasBack ? titleStart : null;
-  double get titleSpacing => hasBack ? 0 : titleStart;
-}
-
-/// 顶栏的返回 / 关闭键，单独一块圆形胶囊。关闭键与 AppBar 自动推导的规则
-/// 一致（全屏弹出的页面用关闭）。
-class ComposerBarBack extends StatelessWidget {
-  const ComposerBarBack({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final route = ModalRoute.of(context);
-    final close = route is PageRoute && route.fullscreenDialog;
-    return ComposerBarCapsule(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: close
-          ? CloseButton(style: ComposerActionButton.buttonStyle)
-          : BackButton(style: ComposerActionButton.buttonStyle),
-    );
-  }
-}
-
-/// 顶栏的页面标题胶囊。可点的标题（[ComposerTopicKindPicker]）自己铺满
-/// 胶囊并带上 [padding]，悬停 / 水波纹才是整块；纯文字标题由胶囊留白
-class ComposerBarTitle extends StatelessWidget {
-  const ComposerBarTitle({super.key, required this.child});
-
-  static const EdgeInsets padding = EdgeInsets.symmetric(horizontal: 16);
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ComposerBarCapsule(
-    padding: child is ComposerTopicKindPicker ? EdgeInsets.zero : padding,
-    child: child,
+/// 创建与编辑共用页面顶栏。桌面属性行跟随窗口宽度换行，手机在编辑器底部选择属性。
+PreferredSizeWidget buildComposerPageBar(
+  BuildContext context, {
+  required Widget title,
+  required Widget actions,
+  required ValueListenable<bool> scrolledUnder,
+  bool? centerTitle,
+  Widget? metadata,
+}) {
+  final properties = metadata == null
+      ? null
+      : TextFieldTapRegion(child: metadata);
+  final separate = properties != null && _separateMetadata(context);
+  final inline = properties != null && !separate;
+  return ComposerAutoHideAppBar(
+    child: FluxPageBar(
+      toolbarHeight: _toolbarHeight(context),
+      scrolledUnder: scrolledUnder,
+      centerTitle: inline ? false : centerTitle,
+      title: inline
+          ? Row(
+              children: [
+                title,
+                const SizedBox(width: 20),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 390),
+                    child: properties,
+                  ),
+                ),
+              ],
+            )
+          : title,
+      actions: [actions],
+      bottom: separate
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(_metadataHeight),
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: ComposerReadingGutter.pageGutter(
+                    MediaQuery.sizeOf(context).width,
+                  ),
+                  end: 16,
+                  bottom: 12,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: properties,
+                ),
+              ),
+            )
+          : null,
+    ),
   );
 }
 
@@ -253,38 +198,25 @@ class ComposerTopicKindPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final label = question
         ? S.current.composer_kindQuestion
         : S.current.composer_kindTopic;
-    return SwipeDismissiblePopupMenuButton<bool>(
+    return FluxMenuButton<bool>(
       enabled: enabled && !locked,
-      position: PopupMenuPosition.under,
+      position: FluxMenuPosition.under,
       offset: const Offset(0, 6),
       padding: EdgeInsets.zero,
       borderRadius: context.shapes.borderRadius(8),
       tooltip: '',
       constraints: const BoxConstraints(minWidth: 180, maxWidth: 220),
-      color: colors.surfaceContainer,
-      elevation: 3,
-      shadowColor: colors.shadow.withValues(alpha: .24),
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(12),
-        side: BorderSide(
-          color: colors.outlineVariant.withValues(alpha: .45),
-          width: .6,
-        ),
-      ),
-      // 不传 initialValue：Flutter 会用它将选中行居中到触发点，从而覆盖入口。
-      // 当前项的勾选标识由菜单内容自行绘制。
       onSelected: (value) {
         if (value != question) onChanged(value);
       },
       itemBuilder: (_) => [
         for (final value in [false, true])
-          PopupMenuItem<bool>(
+          FluxMenuItem<bool>(
             key: ValueKey('composer-kind-option-$value'),
             value: value,
             height: 48,
@@ -307,13 +239,12 @@ class ComposerTopicKindPicker extends StatelessWidget {
             ),
           ),
       ],
-      // 触发区铺满整块标题胶囊（左右留白也在点按 / 悬停范围内）
-      child: Container(
+      // 标题保留整行高度的点击区，横向按内容占位。
+      child: SizedBox(
         key: const ValueKey('composer-kind-trigger'),
-        height: ComposerBarCapsule.defaultHeight,
-        padding: ComposerBarTitle.padding,
+        height: theme.density.minTarget,
         child: Align(
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           widthFactor: 1,
           // 箭头参与标题的自然省略，窄屏优先保留标题文字。
           child: Text.rich(
@@ -325,7 +256,7 @@ class ComposerTopicKindPicker extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.only(left: 6),
                     child: AppIcon(
-                      locked ? AppIcons.topicClosed : AppIcons.chevronDown,
+                      locked ? AppIcons.topicClosed : AppIcons.unfold,
                       size: 16,
                       color: colors.onSurfaceVariant,
                     ),

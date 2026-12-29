@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../helpers/flux_button_finder.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxdo/l10n/s.dart';
@@ -117,7 +120,7 @@ Future<void> _pumpApp(
     }
   });
 
-  Widget body = Scaffold(resizeToAvoidBottomInset: false, body: child);
+  Widget body = FluxScaffold(resizeToAvoidBottomInset: false, body: child);
   if (tickerEnabled != null) {
     body = ValueListenableBuilder<bool>(
       valueListenable: tickerEnabled,
@@ -138,12 +141,11 @@ Future<void> _pumpApp(
           categoryMapProvider.overrideWithValue(AsyncValue.data(categoryMap)),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           locale: const Locale('zh'),
           navigatorKey: navigatorKey,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
-          theme: ThemeData(
+          theme: FluxThemeData.standard(
             platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
           ),
           home: body,
@@ -273,7 +275,7 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => ElevatedButton(
+          builder: (context) => FluxButton(
             onPressed: () async {
               result = await showLinkInsertDialog(context, hideTextInput: true);
             },
@@ -287,16 +289,16 @@ void main() {
       await tester.pumpAndSettle();
 
       // hideTextInput: true 时仅渲染 1 个输入框（URL）
-      expect(find.byType(TextFormField), findsOneWidget);
+      expect(find.byType(FluxTextFormField), findsOneWidget);
 
-      await tester.enterText(find.byType(TextFormField), 'javascript:alert(1)');
-      await tester.tap(find.byType(FilledButton));
+      await tester.enterText(find.byType(FluxTextFormField), 'javascript:alert(1)');
+      await tester.tap(find.descendant(of:find.byType(LinkInsertDialog),matching:find.text(S.current.common_confirm)));
       await tester.pumpAndSettle();
       expect(find.text(S.current.editor_invalidLinkUrl), findsOneWidget);
       expect(result, isNull);
 
-      await tester.enterText(find.byType(TextFormField), 'example.com/a b');
-      await tester.tap(find.byType(FilledButton));
+      await tester.enterText(find.byType(FluxTextFormField), 'example.com/a b');
+      await tester.tap(find.descendant(of:find.byType(LinkInsertDialog),matching:find.text(S.current.common_confirm)));
       await tester.pumpAndSettle();
       expect(result?['url'], 'https://example.com/a%20b');
     });
@@ -314,7 +316,7 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => ElevatedButton(
+          builder: (context) => FluxButton(
             onPressed: () {
               showLinkInsertDialog(
                 context,
@@ -343,7 +345,7 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextFormField).first, '富文本架构');
+      await tester.enterText(find.byType(FluxTextFormField).first, '富文本架构');
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pumpAndSettle();
 
@@ -355,12 +357,12 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('富文本编辑器架构设计'), findsNothing);
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(FluxAlertDialog), findsOneWidget);
 
       // 第二次按 Esc：关闭弹窗
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
     });
   });
 
@@ -454,10 +456,10 @@ void main() {
       await tester.tap(find.byTooltip('编辑链接'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.byType(TextFormField).first,
+        find.byType(FluxTextFormField).first,
         'https://example.com/v2',
       );
-      await tester.tap(find.byType(FilledButton));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled));
       await tester.pumpAndSettle();
 
       final blockAfterEdit = editor.textBlockById(blockId)!;
@@ -629,14 +631,14 @@ void main() {
 
       expect(find.byType(LinkInsertDialog), findsOneWidget);
       await tester.enterText(
-        find.byType(TextFormField).at(0),
+        find.byType(FluxTextFormField).at(0),
         'https://linux.do/t/1',
       );
       await tester.enterText(
-        find.byType(TextFormField).at(1),
+        find.byType(FluxTextFormField).at(1),
         '[求助] 标题',
       );
-      await tester.tap(find.byType(FilledButton));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled));
       await tester.pumpAndSettle();
 
       expect(key.currentState!.flushToController(), isTrue);
@@ -1104,10 +1106,10 @@ void main() {
 
       // 提交链接对话框
       await tester.enterText(
-        find.byType(TextFormField).first,
+        find.byType(FluxTextFormField).first,
         'https://linux.do',
       );
-      await tester.tap(find.byType(FilledButton));
+      await tester.tap(findFluxButton(FluxButtonVariant.filled));
       await tester.pumpAndSettle();
       await linkFuture;
 
@@ -1200,7 +1202,7 @@ void main() {
       await _pumpApp(
         tester,
         Builder(
-          builder: (context) => ElevatedButton(
+          builder: (context) => FluxButton(
             onPressed: () {
               showPollBuilderDialog(
                 context,
@@ -1223,11 +1225,13 @@ void main() {
       await tester.tap(find.text('open-poll'));
       await tester.pumpAndSettle();
 
-      // 编辑态已展开高级区，点击过期关闭时间按钮弹出 DatePickerDialog 不崩溃
+      // 编辑态已展开高级区，点击过期关闭时间按钮弹出 FluxDatePicker 不崩溃
       expect(find.text('2020-01-01 10:30'), findsOneWidget);
+      await tester.ensureVisible(find.text('2020-01-01 10:30'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('2020-01-01 10:30'));
       await tester.pumpAndSettle();
-      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(find.byType(FluxDatePicker), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

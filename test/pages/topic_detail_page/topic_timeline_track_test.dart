@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/topic_post_excerpt.dart';
@@ -16,7 +19,6 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -75,9 +77,9 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
-            home: Scaffold(body: body),
+            home: FluxScaffold(body: body),
           ),
         ),
       ),
@@ -289,11 +291,46 @@ void main() {
     expect(tester.getRect(reply), rest);
   });
 
+  testWidgets('窄屏短帖共用弹层标题栏，滑杆和输入共用选中楼层', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await show(tester, const SizedBox(key: ValueKey('host')));
+    showTopicTimelineSheet(
+      context: tester.element(find.byKey(const ValueKey('host'))),
+      infoSource: info,
+      currentIndex: current.value,
+      onJumpToIndex: jump,
+    );
+    await tester.pumpAndSettle();
+    final slider = find.byType(FluxSlider);
+    expect(slider, findsOneWidget);
+    expect(find.byType(FluxSheetScaffold), findsOneWidget);
+    final l10n = tester.element(slider).l10n;
+    final trackBefore = tester.getRect(slider);
+    await tester.tap(find.text(l10n.topic_timelineLatest));
+    await tester.pump();
+    expect(tester.getRect(slider), trackBefore, reason: '等待摘要时滑杆保持原位');
+    await tester.pumpAndSettle();
+    expect(tester.getRect(slider), trackBefore, reason: '摘要返回后滑杆保持原位');
+    expect(tester.widget<FluxSlider>(slider).value, 101);
+    await tester.tap(find.text('101 / 101', findRichText: true));
+    await tester.pump();
+    await tester.enterText(find.byType(FluxTextField), '28');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+    await tester.pumpAndSettle();
+    expect(jumps, isEmpty);
+    await tester.tap(find.text(l10n.topic_jump));
+    await tester.pumpAndSettle();
+    expect(jumps, [28]);
+  });
+
   testWidgets('弹框点选和拖动只改预览，确认才跳转，仍可精确输入楼层', (tester) async {
     await show(
       tester,
       Builder(
-        builder: (context) => TextButton(
+        builder: (context) => FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => showTopicTimelineSheet(
             context: context,
             infoSource: info,
@@ -331,7 +368,7 @@ void main() {
     expect(jumps, isEmpty);
     await tester.tap(find.text('1 / 101', findRichText: true));
     await tester.pump();
-    await tester.enterText(find.byType(TextField), '37');
+    await tester.enterText(find.byType(FluxTextField), '37');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(tester.widget<TopicTimelineTrack>(timeline).selectedIndex, 37);

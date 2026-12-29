@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../theme/theme_style.dart';
 
@@ -33,11 +34,11 @@ class ColorUtils {
 
   /// 分类色 / 标签色在当前主题下的显示色：解析 [hex]（无效取 [fallback]，
   /// 缺省灰色），再按主题的数据色风格处理。
-  static Color category(String? hex, ThemeData theme, {Color? fallback}) =>
-      themed(parseHex(hex) ?? fallback ?? Colors.grey, theme);
+  static Color category(String? hex, FluxThemeData theme, {Color? fallback}) =>
+      themed(parseHex(hex) ?? fallback ?? FluxSwatches.grey, theme);
 
   /// 按主题的数据色风格（[ThemeStyle.dataColors]）处理一个数据色。
-  static Color themed(Color color, ThemeData theme) {
+  static Color themed(Color color, FluxThemeData theme) {
     final style = theme.extension<ThemeStyle>()?.dataColors;
     switch (style) {
       case null || DataColorStyle.vivid:

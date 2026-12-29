@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/hero_visibility_controller.dart';
 
@@ -31,9 +33,9 @@ void main() {
 
   Widget buildApp(GlobalKey<NavigatorState> nav) {
     shuttleDirections = [];
-    return MaterialApp(
+    return AppWindow(
       navigatorKey: nav,
-      home: Scaffold(
+      home: FluxScaffold(
         body: Center(
           // 与 hero_image.dart 的源端结构同构
           child: ListenableBuilder(

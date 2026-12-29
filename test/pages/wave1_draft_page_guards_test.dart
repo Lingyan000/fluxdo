@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/draft.dart';
@@ -32,7 +35,6 @@ import 'package:fluxdo/widgets/markdown_editor/uploads/task_controller.dart';
 import 'package:fluxdo/widgets/post/reply_sheet.dart';
 import 'package:fluxdo/widgets/topic/topic_editor_helpers.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/memory_draft_store.dart';
@@ -440,10 +442,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: const CreateTopicPage(
                 draftKey: 'new_topic_box_clear',
@@ -525,12 +526,11 @@ void main() {
             ),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: ReplySheet(
                   topicId: 88,
                   topicTitle: '抢先输入测试',
@@ -563,10 +563,10 @@ void main() {
       // 在草稿返回前（<450ms，遮罩尚未盖住）直接往源码编辑框抢先输入。
       final field = find.descendant(
         of: find.byType(MarkdownEditor),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
       expect(field, findsOneWidget);
-      tester.widget<TextField>(field).controller!.text = '用户抢先输入的新回复';
+      tester.widget<FluxTextField>(field).controller!.text = '用户抢先输入的新回复';
       await tester.pump();
 
       // 放行旧草稿返回
@@ -577,7 +577,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(tester.widget<TextField>(field).controller!.text, '用户抢先输入的新回复');
+      expect(tester.widget<FluxTextField>(field).controller!.text, '用户抢先输入的新回复');
       expect(find.byKey(const ValueKey('reply-draft-banner')), findsOneWidget);
 
       // 点击丢弃：关闭横幅，保留用户抢先输入
@@ -586,7 +586,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byKey(const ValueKey('reply-draft-banner')), findsNothing);
-      expect(tester.widget<TextField>(field).controller!.text, '用户抢先输入的新回复');
+      expect(tester.widget<FluxTextField>(field).controller!.text, '用户抢先输入的新回复');
       expect(tester.takeException(), isNull);
       await _drainAndDispose(tester);
     });
@@ -608,9 +608,9 @@ void main() {
 
       final field = find.descendant(
         of: find.byType(MarkdownEditor),
-        matching: find.byType(TextField),
+        matching: find.byType(FluxTextField),
       );
-      tester.widget<TextField>(field).controller!.text = '临时新内容';
+      tester.widget<FluxTextField>(field).controller!.text = '临时新内容';
       await tester.pump();
 
       draftCompleter.complete(oldDraft);
@@ -627,7 +627,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byKey(const ValueKey('reply-draft-banner')), findsNothing);
-      expect(tester.widget<TextField>(field).controller!.text, '云端旧草稿内容');
+      expect(tester.widget<FluxTextField>(field).controller!.text, '云端旧草稿内容');
       expect(tester.takeException(), isNull);
       await _drainAndDispose(tester);
     });
@@ -684,10 +684,9 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
                 locale: const Locale('zh'),
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
                 supportedLocales: AppLocaleUtils.supportedLocales,
                 home: const CreateTopicPage(
                   initialTitle: '预览测试标题',
@@ -787,10 +786,9 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
                 locale: const Locale('zh'),
-                localizationsDelegates: GlobalMaterialLocalizations.delegates,
                 supportedLocales: AppLocaleUtils.supportedLocales,
                 home: EditTopicPage(topicDetail: topic, firstPost: firstPost),
               ),
@@ -841,12 +839,11 @@ void main() {
     }) async {
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
-            home: Scaffold(
+            home: FluxScaffold(
               body: ListenableBuilder(
                 listenable: controller,
                 builder: (context, _) {
@@ -1036,12 +1033,11 @@ void main() {
             localDraftStoreProvider.overrideWithValue(MemoryDraftStore()),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: ReplySheet(
                   key: sheetKey,
                   topicId: 99,
@@ -1108,12 +1104,11 @@ void main() {
             localDraftStoreProvider.overrideWithValue(MemoryDraftStore()),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: ReplySheet(
                   key: sheetKey,
                   topicId: 99,
@@ -1198,10 +1193,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: const CreateTopicPage(draftKey: 'new_topic_upload_guard'),
             ),
@@ -1303,10 +1297,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: EditTopicPage(
                 topicDetail: topic,
@@ -1369,12 +1362,11 @@ void main() {
             localDraftStoreProvider.overrideWithValue(MemoryDraftStore()),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: ReplySheet(
                   topicId: 77,
                   preloadedDraftFuture: Future.value(null),
@@ -1471,10 +1463,9 @@ void main() {
         UncontrolledProviderScope(
           container: createContainer,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: const CreateTopicPage(draftKey: 'new_topic_source_upload'),
             ),
@@ -1533,10 +1524,9 @@ void main() {
         UncontrolledProviderScope(
           container: editContainer,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: EditTopicPage(
                 topicDetail: topic,
@@ -1582,12 +1572,11 @@ void main() {
             localDraftStoreProvider.overrideWithValue(MemoryDraftStore()),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               locale: const Locale('zh'),
               navigatorKey: navigatorKey,
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              home: Scaffold(
+              home: FluxScaffold(
                 body: ReplySheet(
                   topicId: 78,
                   preloadedDraftFuture: Future.value(null),
@@ -1689,10 +1678,9 @@ void main() {
         UncontrolledProviderScope(
           container: createContainer,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: const CreateTopicPage(
                 initialTitle: '异步卸载测试标题',
@@ -1789,10 +1777,9 @@ void main() {
         UncontrolledProviderScope(
           container: editContainer,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               locale: const Locale('zh'),
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: EditTopicPage(
                 topicDetail: topic,

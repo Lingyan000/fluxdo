@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -12,7 +13,7 @@ import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/widgets/user/user_profile_skeleton.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -35,14 +36,14 @@ void main() {
               sharedPreferencesProvider.overrideWithValue(preferences),
             ],
             child: TranslationProvider(
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
                 builder: (context, child) => MediaQuery(
                   data: MediaQuery.of(context)
                       .copyWith(textScaler: TextScaler.linear(scale)),
                   child: child!,
                 ),
-                home: Scaffold(
+                home: FluxScaffold(
                   body: Column(
                     children: [
                       Expanded(
@@ -157,13 +158,13 @@ void main() {
             closeTo(tester.getSize(content).height, 1),
           );
         }
-        final skeletonShell = tester.widget<SegmentedCardItem>(
+        final skeletonShell = tester.widget<FluxListItem>(
           find
-              .ancestor(of: skeleton, matching: find.byType(SegmentedCardItem))
+              .ancestor(of: skeleton, matching: find.byType(FluxListItem))
               .first,
         );
-        final actualShell = tester.widget<SegmentedCardItem>(
-          find.descendant(of: actual, matching: find.byType(SegmentedCardItem)),
+        final actualShell = tester.widget<FluxListItem>(
+          find.descendant(of: actual, matching: find.byType(FluxListItem)),
         );
         expect(skeletonShell.color, actualShell.color);
         expect(skeletonShell.gap, actualShell.gap);
@@ -191,16 +192,16 @@ void main() {
 
   testWidgets('徽章骨架使用分组双行条目', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: UserBadgeListSkeleton())),
+      const AppWindow(home: FluxScaffold(body: UserBadgeListSkeleton())),
     );
     expect(
       tester.widget<ListView>(find.byType(ListView)).padding,
       const EdgeInsets.all(20),
     );
     expect(find.byType(UserActionItemSkeleton), findsNothing);
-    expect(find.byType(SegmentedCardGroup), findsOneWidget);
-    expect(find.byType(ListTile), findsNWidgets(4));
-    for (final tile in tester.widgetList<ListTile>(find.byType(ListTile))) {
+    expect(find.byType(FluxListGroup), findsOneWidget);
+    expect(find.byType(FluxListRow), findsNWidgets(4));
+    for (final tile in tester.widgetList<FluxListRow>(find.byType(FluxListRow))) {
       expect(
         tile.contentPadding,
         const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

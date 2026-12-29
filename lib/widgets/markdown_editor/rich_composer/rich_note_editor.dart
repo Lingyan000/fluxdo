@@ -1,7 +1,8 @@
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show NodeFactory;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../utils/dialog_utils.dart';
@@ -34,7 +35,7 @@ Future<SemanticNode?> showRichNoteEditor(
   }
   return showAppDialog<SemanticNode>(
     context: context,
-    builder: (_) => Dialog(child: SizedBox(width: 420, child: panel)),
+    builder: (_) => FluxDialog(child: SizedBox(width: 420, child: panel)),
   );
 }
 
@@ -86,7 +87,7 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
   Widget build(BuildContext context) {
     final s = context.l10n;
     final editor = _session.editor;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final number = widget.number;
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -116,9 +117,9 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
                   children: [
                     for (final tool in selectionFormatTools)
                       if (tool.inlineMark case final mark?)
-                        IconButton(
-                          tooltip: tool.label,
-                          isSelected: snapshot.has(mark),
+                        FluxIconButton(
+                          label: tool.label,
+                          selected: snapshot.has(mark),
                           onPressed: () {
                             editor.toggleMark(mark);
                             _focus.requestFocus();
@@ -133,7 +134,7 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
               );
             },
           ),
-          const Divider(height: 1),
+          const FluxDivider(height: 1),
           Flexible(
             child: SizedBox(
               height: 136,
@@ -149,7 +150,7 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
                                   ? s.editor_excerptPlaceholder
                                   : s.editor_footnoteHint,
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.hintColor,
+                                color: theme.colors.secondary,
                               ),
                             ),
                           )
@@ -171,13 +172,14 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
             alignment: MainAxisAlignment.end,
             spacing: 8,
             children: [
-              TextButton(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(s.common_cancel),
               ),
               ListenableBuilder(
                 listenable: editor,
-                builder: (context, _) => FilledButton(
+                builder: (context, _) => FluxButton(
                   onPressed: editor.isEmptyDocument
                       ? null
                       : () => Navigator.of(context).pop(_session.exportTree()),

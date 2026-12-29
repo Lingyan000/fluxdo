@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../constants.dart';
@@ -362,8 +363,8 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   }
 
   String _inlineHtml({required bool compact}) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final surface = Theme.of(context).colorScheme.surface
+    final dark = FluxTheme.of(context).brightness == Brightness.dark;
+    final surface = FluxTheme.of(context).colorScheme.surface
         .toARGB32()
         .toRadixString(16)
         .padLeft(8, '0')

@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:jovial_svg/jovial_svg.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../metaverse_plugin_icons.dart';
 
@@ -34,7 +35,7 @@ class MetaversePluginIcon extends StatelessWidget {
     final effectiveSize = size ?? iconTheme.size ?? 24.0;
     final opacity = iconTheme.opacity ?? 1.0;
     final baseColor =
-        color ?? iconTheme.color ?? Theme.of(context).colorScheme.onSurface;
+        color ?? iconTheme.color ?? FluxTheme.of(context).colorScheme.onSurface;
 
     if (resolved == null) {
       return AppIcon(

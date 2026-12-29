@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_target.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_tool_action.dart';
@@ -11,7 +12,7 @@ import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_block_commands
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_editor_tools.dart';
 import 'package:fluxdo/widgets/markdown_editor/source_autocomplete.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 import 'rich_tool_test_host.dart';
@@ -78,7 +79,7 @@ void main() {
       addTearDown(state.dispose);
       await pumpApp(
         tester,
-        Scaffold(
+        FluxScaffold(
           body: MarkdownToolbar(
             key: key,
             controller: text,

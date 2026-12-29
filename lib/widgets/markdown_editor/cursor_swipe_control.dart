@@ -15,7 +15,8 @@ import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:app_icons/app_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -135,13 +136,13 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
     final top = box.localToGlobal(Offset.zero).dy;
     _hint = OverlayEntry(
       builder: (ctx) {
-        final scheme = Theme.of(ctx).colorScheme;
+        final scheme = FluxTheme.of(ctx).colorScheme;
         return Positioned(
           // 滑钮在工具栏右侧:右对齐屏缘,永不溢出
           right: 12,
           top: top - 42,
           child: IgnorePointer(
-            child: Material(
+            child: FluxSurface(
               color: scheme.inverseSurface,
               shape: RoundedSuperellipseBorder(
                 borderRadius: context.shapes.borderRadius(8),
@@ -278,7 +279,7 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
       context: context,
       items: [
         for (var i = 0; i < entries.length; i++)
-          PopupMenuItem(
+          FluxMenuItem(
             value: i,
             child: Row(
               children: [
@@ -317,7 +318,7 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final active = _dragging || _selecting;
     final l10n = context.l10n;
     final hasMenu = widget.onMoveVertical != null;
@@ -361,7 +362,7 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
                 ? context.emphasis.accent.withValues(
                     alpha: _dragging ? 0.18 : 0.12,
                   )
-                : Colors.transparent,
+                : FluxSwatches.transparent,
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(11),
             ),

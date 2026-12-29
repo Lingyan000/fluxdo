@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -193,7 +194,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final screenSize = MediaQuery.of(context).size;
     final maxWidth = screenSize.width * 0.9;
     final maxHeight = screenSize.height * 0.7;
@@ -260,8 +261,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
           // 一镜到底模式的底色/圆角/阴影/裁剪全由飞行壳提供,这里只留
           // transparency Material 作 InkWell 载体,避免双层壳叠加
           child: morphing
-              ? Material(type: MaterialType.transparency, child: sheetBody)
-              : Material(
+              ? FluxSurface(kind: FluxSurfaceKind.clear, child: sheetBody)
+              : FluxSurface(
                   color: theme.colorScheme.surface,
                   shape: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(20),
@@ -291,7 +292,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  Widget _buildPostContent(BuildContext context, ThemeData theme) {
+  Widget _buildPostContent(BuildContext context, FluxThemeData theme) {
     if (_isLoading) return _buildBodySkeleton();
 
     if (_firstPostCooked != null &&
@@ -372,7 +373,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  Widget _buildExcerptFallback(ThemeData theme) {
+  Widget _buildExcerptFallback(FluxThemeData theme) {
     final cleanExcerpt = emojiImagesToShortcodes(topic.excerpt!)
         .replaceAll(RegExp(r'<[^>]*>'), '')
         .replaceAll('&hellip;', '...')
@@ -401,7 +402,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  Widget _buildTitle(BuildContext context, ThemeData theme) {
+  Widget _buildTitle(BuildContext context, FluxThemeData theme) {
     // 17pt w600:卡片标题 15pt → 预览 17pt,一镜到底换皮更顺滑;
     // 最多 3 行防爆版。状态图标(lock/pin/answered)随文字同档缩小
     final titleStyle = theme.textTheme.titleMedium?.copyWith(
@@ -464,7 +465,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   /// 叠头像(>1 人时)。与话题卡第 2/3 行同构,一镜到底换皮更顺
   Widget _buildMetaRow(
     BuildContext context,
-    ThemeData theme,
+    FluxThemeData theme,
     Category? category,
   ) {
     String? avatarUrl;
@@ -557,7 +558,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   }
 
   /// 参与者叠头像(紧凑版):18px,最多 4 个,行尾右对齐
-  Widget _buildParticipantsStack(ThemeData theme) {
+  Widget _buildParticipantsStack(FluxThemeData theme) {
     final participants = topic.posters.take(4).toList();
     return SizedBox(
       height: 18,
@@ -587,7 +588,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
 
   /// 标签轻文本行:与话题卡片(CategoryTagsLine)同款 —— "#" 前缀
   /// 60% 透明度 + 中性色名,可点跳标签页
-  Widget _buildTagsLine(BuildContext context, ThemeData theme) {
+  Widget _buildTagsLine(BuildContext context, FluxThemeData theme) {
     final metaColor = theme.colorScheme.onSurfaceVariant;
     final style = theme.textTheme.labelSmall?.copyWith(color: metaColor);
     final hashStyle = theme.textTheme.labelSmall?.copyWith(
@@ -621,7 +622,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  Widget _buildStats(ThemeData theme) {
+  Widget _buildStats(FluxThemeData theme) {
     final metaColor = theme.colorScheme.onSurfaceVariant;
     final statStyle = theme.textTheme.labelSmall?.copyWith(
       color: metaColor,
@@ -655,21 +656,21 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
         (items) => items.any((e) => e.topicId == topic.id),
       ),
     );
-    return IconButton(
+    return FluxIconButton(
       onPressed: _toggleReadLater,
       icon: AppIcon(AppIcons.readLater, size: 20, fill: saved ? 1 : 0),
-      tooltip: saved
+      label: saved
           ? context.l10n.topicDetail_removeFromReadLater
           : context.l10n.topicDetail_addToReadLater,
-      visualDensity: VisualDensity.compact,
+      density: FluxDensity.compact,
     );
   }
 
   /// 操作固定在预览底部，主楼未加载或加载失败时也能直接加入。
-  Widget _buildBottomBar(BuildContext context, ThemeData theme) {
-    final details = FilledButton.icon(
+  Widget _buildBottomBar(BuildContext context, FluxThemeData theme) {
+    final details = FluxButton(
       style: _canReadLater
-          ? FilledButton.styleFrom(
+          ? FluxButtonStyle.fixed(
               padding: const EdgeInsets.symmetric(horizontal: 12),
             )
           : null,
@@ -678,7 +679,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
         widget.onOpen?.call();
       },
       icon: AppIcon(AppIcons.openInNew, size: 18),
-      label: Text(context.l10n.common_viewDetails),
+      child: Text(context.l10n.common_viewDetails),
     );
 
     return Container(
@@ -695,7 +696,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
         children: [
           if (!_canReadLater) Expanded(child: _buildStats(theme)),
           // 分享
-          IconButton(
+          FluxIconButton(
             onPressed: () {
               final user = ref.read(currentUserProvider).value;
               final prefs = ref.read(preferencesProvider);
@@ -707,8 +708,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               SharePlus.instance.share(ShareParams(text: url));
             },
             icon: AppIcon(AppIcons.share, size: 20),
-            tooltip: context.l10n.common_share,
-            visualDensity: VisualDensity.compact,
+            label: context.l10n.common_share,
+            density: FluxDensity.compact,
           ),
           if (_canReadLater) ...[
             _buildReadLaterButton(context),
@@ -728,8 +729,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  Widget _buildCustomActions(BuildContext context, ThemeData theme) {
-    return Material(
+  Widget _buildCustomActions(BuildContext context, FluxThemeData theme) {
+    return FluxSurface(
       color: theme.colorScheme.surface,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(14),
@@ -746,14 +747,14 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (index > 0)
-                Divider(
+                FluxDivider(
                   height: 0.5,
                   thickness: 0.5,
                   color: theme.colorScheme.outlineVariant.withValues(
                     alpha: 0.4,
                   ),
                 ),
-              InkWell(
+              FluxPressable(
                 onTap: () {
                   Navigator.of(context).pop();
                   action.onTap();
@@ -787,13 +788,13 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   /// 分类色标:与话题卡片(CategoryTagsLine)同款 8px 圆角方形色块,
   /// 颜色经 ColorUtils.readableOn 按主题亮度适配
   Widget _buildCategoryDot(BuildContext context, Category category) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return Container(
       width: 8,
       height: 8,
       decoration: ShapeDecoration(
         color: ColorUtils.readableOn(
-          ColorUtils.category(category.color, Theme.of(context)),
+          ColorUtils.category(category.color, FluxTheme.of(context)),
           theme.brightness,
         ),
         shape: RoundedSuperellipseBorder(

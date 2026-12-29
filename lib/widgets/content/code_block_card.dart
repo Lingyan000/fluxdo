@@ -4,9 +4,10 @@ import 'dart:typed_data';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:fluxdo_render/fluxdo_render.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../services/highlighter_service.dart';
@@ -50,7 +51,7 @@ class _CodeBlockCopyButtonState extends State<CodeBlockCopyButton> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final selectedColor = context.emphasis.selected;
     final tooltip = _copied
         ? context.l10n.codeBlock_copied
@@ -90,18 +91,18 @@ class _CodeHeaderIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final selectedColor = context.emphasis.selected;
     final radius = context.shapes.borderRadius(6);
-    return Tooltip(
+    return FluxTooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
-      child: Material(
+      child: FluxSurface(
         color: active
             ? selectedColor.withValues(alpha: 0.12)
-            : Colors.transparent,
+            : FluxSwatches.transparent,
         shape: RoundedSuperellipseBorder(borderRadius: radius),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FluxPressable(
           onTap: onTap,
-          customBorder: RoundedSuperellipseBorder(borderRadius: radius),
+          shape: RoundedSuperellipseBorder(borderRadius: radius),
           child: SizedBox(
             width: 28,
             height: 28,
@@ -357,7 +358,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final screenshotMode = ScreenshotMode.of(context);
@@ -561,7 +562,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                 bottom: 6,
                 child: Center(
                   child: SelectionContainer.disabled(
-                    child: Material(
+                    child: FluxSurface(
                       color: Color.alphaBlend(
                         scheme.onSurface.withValues(
                           alpha: isDark ? 0.08 : 0.06,
@@ -573,7 +574,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                         side: BorderSide(color: borderColor),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: InkWell(
+                      child: FluxPressable(
                         onTap: () => _setView(expanded: true),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(

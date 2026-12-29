@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../l10n/s.dart';
@@ -65,8 +65,8 @@ class _DevelopmentScanState extends State<DevelopmentScanPage>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.l10n.metaverse_scanPairing)),
+  Widget build(BuildContext context) => FluxScaffold(
+    appBar: FluxPageBar(title: Text(context.l10n.metaverse_scanPairing)),
     body: Column(
       children: [
         Expanded(
@@ -74,7 +74,7 @@ class _DevelopmentScanState extends State<DevelopmentScanPage>
             child: MobileScanner(
               controller: controller,
               onDetect: detect,
-              errorBuilder: (_, _) => AppEmptyState(
+              errorBuilder: (_, _) => FluxEmptyState(
                 icon: AppIcon(AppIcons.cameraOff),
                 title: context.l10n.metaverse_cameraUnavailable,
                 message: context.l10n.metaverse_pairingPasteFallback,
@@ -90,7 +90,7 @@ class _DevelopmentScanState extends State<DevelopmentScanPage>
               invalid
                   ? context.l10n.metaverse_devInvalidPairing
                   : context.l10n.metaverse_scanPairingNote,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: FluxTheme.of(context).textTheme.bodyMedium,
             ),
           ),
         ),

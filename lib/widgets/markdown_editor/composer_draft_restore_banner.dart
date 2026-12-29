@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/draft.dart';
@@ -124,7 +125,7 @@ String _cleanInlineMarkdown(String text) {
 /// 编辑器未发送草稿恢复提示卡。
 ///
 /// - 移动端：独立悬浮在底部工具岛上方，采用实色表面与 36dp 触控按钮。
-/// - 桌面端：底部居中玻璃浮岛（与桌面工具栏同源的 [ComposerIsland] 材质），
+/// - 桌面端：底部居中浮岛（与桌面工具栏同源的 [ComposerIsland] 材质），
 ///   保留完整双行信息层级（「未发送的草稿」+ 摘要）与明确的「丢弃」「恢复」按钮。
 class ComposerDraftRestoreBanner extends StatelessWidget {
   const ComposerDraftRestoreBanner({
@@ -148,7 +149,7 @@ class ComposerDraftRestoreBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final preview = formatComposerDraftPreview(draft);
@@ -224,11 +225,12 @@ class ComposerDraftRestoreBanner extends StatelessWidget {
                     ),
             ),
             const SizedBox(width: 8),
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               key: discardKey,
-              style: TextButton.styleFrom(
+              style: FluxButtonStyle.fixed(
                 foregroundColor: colorScheme.onSurfaceVariant,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                target: FluxDensity.compact,
                 minimumSize: Size(0, buttonHeight),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -244,10 +246,11 @@ class ComposerDraftRestoreBanner extends StatelessWidget {
               child: Text(context.l10n.common_discard),
             ),
             const SizedBox(width: 4),
-            FilledButton.tonal(
+            FluxButton(
+              variant: FluxButtonVariant.tonal,
               key: restoreKey,
-              style: FilledButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              style: FluxButtonStyle.fixed(
+                target: FluxDensity.compact,
                 minimumSize: Size(0, buttonHeight),
                 padding: EdgeInsets.symmetric(
                   horizontal: desktop ? 14 : 16,
@@ -292,12 +295,12 @@ class ComposerDraftRestoreBanner extends StatelessWidget {
             ),
     );
 
-    return Material(
+    return FluxSurface(
       key: bannerKey,
       color: colorScheme.surfaceContainerHigh,
       shape: cardShape,
       elevation: shadows ? 2 : 0,
-      shadowColor: Colors.black.withValues(alpha: isDark ? 0.3 : 0.12),
+      shadowColor: FluxSwatches.black.withValues(alpha: isDark ? 0.3 : 0.12),
       clipBehavior: Clip.antiAlias,
       child: content,
     );

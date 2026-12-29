@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/providers/core_providers.dart';
@@ -16,7 +19,6 @@ import 'package:fluxdo/widgets/post/post_interaction_scope.dart';
 import 'package:fluxdo/widgets/post/quote_navigation_scope.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:html/parser.dart' as html;
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Posts extends Fake implements DiscourseService {
@@ -64,8 +66,8 @@ Future<ProviderContainer> _show(
         discourseServiceProvider.overrideWithValue(posts),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: EmbeddedStackScope(
               stackProvider: selectedTopicProvider,
               child: QuoteNavigationScope(

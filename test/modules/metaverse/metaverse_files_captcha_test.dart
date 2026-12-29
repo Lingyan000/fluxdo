@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_captcha_request.dart';
@@ -19,7 +22,6 @@ import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_captcha_sheet.dart'
 import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:fluxdo/widgets/common/captcha_panel.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'metaverse_navigation_forum_test.dart' show Engine;
@@ -286,7 +288,7 @@ void main() {
     });
     final surface = await host.open(kind: 'card');
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: Builder(
           builder: (context) {
             host.attachSurface(surface, context);
@@ -413,9 +415,10 @@ void main() {
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             home: Builder(
-              builder: (context) => TextButton(
+              builder: (context) => FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () async {
                   result = await showCaptchaSheet<String>(
                     context: context,

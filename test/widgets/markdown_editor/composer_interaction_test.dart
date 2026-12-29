@@ -1,6 +1,9 @@
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,10 +34,9 @@ Future<void> pumpApp(
     ProviderScope(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,
           home: child,
         ),
@@ -50,9 +52,10 @@ Future<void> openPalette(
 ) async {
   await pumpApp(
     tester,
-    Scaffold(
+    FluxScaffold(
       body: Builder(
-        builder: (context) => TextButton(
+        builder: (context) => FluxButton(
+          variant: FluxButtonVariant.plain,
           onPressed: () => showComposerQuickPanel(context, commands),
           child: const Text('Open'),
         ),
@@ -72,7 +75,7 @@ ComposerToolAction command(
 }) => ComposerToolAction(
   label: label,
   searchText: alias,
-  icon: const Icon(Icons.code),
+  icon: const Icon(Symbols.code),
   run: run,
   enabled: enabled,
 );
@@ -102,7 +105,7 @@ void main() {
           var ran = false;
           await pumpApp(
             tester,
-            Scaffold(
+            FluxScaffold(
               body: Align(
                 alignment: Alignment.bottomCenter,
                 child: Builder(
@@ -118,7 +121,7 @@ void main() {
                       ComposerToolAction(
                         id: 'table',
                         label: '表格',
-                        icon: const Icon(Icons.table_chart),
+                        icon: const Icon(Symbols.table_chart),
                         group: ComposerToolGroup.insert,
                         run: () => ran = true,
                         isPinned: () => pinned,
@@ -127,7 +130,7 @@ void main() {
                       ComposerToolAction(
                         id: 'italic',
                         label: '斜体',
-                        icon: const Icon(Icons.format_italic),
+                        icon: const Icon(Symbols.format_italic),
                         run: () {},
                       ),
                     ], anchor: anchor);
@@ -142,7 +145,7 @@ void main() {
                               anchor: anchor,
                               child: Row(
                                 children: [
-                                  IconButton(
+                                  FluxIconButton(
                                     onPressed: () {},
                                     icon: FaIcon(symbol, size: 16),
                                   ),
@@ -150,10 +153,10 @@ void main() {
                               ),
                             ),
                           ),
-                          IconButton(
-                            tooltip: 'Tools',
+                          FluxIconButton(
+                            label: 'Tools',
                             onPressed: open,
-                            icon: const Icon(Icons.tune),
+                            icon: const Icon(Symbols.tune),
                           ),
                         ],
                       ),
@@ -239,13 +242,13 @@ void main() {
             findsNWidgets(barrierCount),
             reason: '展开态属于浮岛，不能新起遮罩',
           );
-          expect(find.byType(Dialog), findsNothing);
+          expect(find.byType(FluxDialog), findsNothing);
           final moving = anchor.rect!;
           expect(moving.top, lessThan(origin.top));
           expect(moving.bottom, closeTo(origin.bottom, .1));
           await tester.pumpAndSettle();
           expect(anchor.rect!.top, lessThan(moving.top));
-          expect(find.byType(TextField), findsNothing);
+          expect(find.byType(FluxTextField), findsNothing);
           expect(
             find.byKey(const ValueKey('composer-quick-panel')),
             findsNothing,
@@ -435,9 +438,9 @@ void main() {
     }
     await tester.pump();
     await tester.pump();
-    final selected = find.widgetWithText(ListTile, 'Command 30');
+    final selected = find.widgetWithText(FluxListRow, 'Command 30');
     expect(selected, findsOneWidget);
-    expect(tester.widget<ListTile>(selected).selected, isTrue);
+    expect(tester.widget<FluxListRow>(selected).selected, isTrue);
     expect(
       tester.getRect(selected).bottom,
       lessThanOrEqualTo(tester.getRect(find.byType(ListView)).bottom + 1),
@@ -459,10 +462,10 @@ void main() {
       tester,
       ComposerChromeScope(
         controller: chrome,
-        child: Scaffold(
+        child: FluxScaffold(
           extendBodyBehindAppBar: true,
           appBar: ComposerAutoHideAppBar(
-            child: AppBar(title: const Text('Title')),
+            child: FluxPageBar(title: const Text('Title')),
           ),
           body: ListView(
             controller: scroll,
@@ -506,7 +509,7 @@ void main() {
       tester,
       ComposerChromeScope(
         controller: chrome,
-        child: Scaffold(
+        child: FluxScaffold(
           body: ListView(
             controller: scroll,
             physics: const BouncingScrollPhysics(),
@@ -536,9 +539,9 @@ void main() {
       tester,
       ComposerChromeScope(
         controller: chrome,
-        child: Scaffold(
+        child: FluxScaffold(
           appBar: ComposerAutoHideAppBar(
-            child: AppBar(title: const Text('Title')),
+            child: FluxPageBar(title: const Text('Title')),
           ),
           body: Stack(
             children: [

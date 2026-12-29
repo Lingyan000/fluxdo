@@ -1,9 +1,10 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/editor.dart' show serializeLocalDate;
 import 'package:fluxdo_render/fluxdo_render.dart'
     show PluginBlockNode, LocalDateRun;
-import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
@@ -146,10 +147,10 @@ class _CalendarViewState extends State<CalendarView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final s = context.l10n;
-    final localizations = MaterialLocalizations.of(context);
+    final localizations = ControlLocalizations.of(context);
     final post = widget.post;
     final actions = CalendarPostScope.forPost(context, post);
     final EditCalendar? edit =
@@ -202,7 +203,7 @@ class _CalendarViewState extends State<CalendarView> {
         ? '${localizations.formatShortMonthDay(week)} – ${localizations.formatShortMonthDay(end)}'
         : localizations.formatMonthYear(_day);
     final today = _schedule.today;
-    return Material(
+    return FluxSurface(
       color: PageBackgroundScope.contentColor(
         context,
         colors.surfaceContainerLow,
@@ -234,7 +235,7 @@ class _CalendarViewState extends State<CalendarView> {
                 },
               ),
             ],
-            const Divider(height: 16),
+            const FluxDivider(height: 16),
             if (monthView)
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
@@ -260,14 +261,15 @@ class _CalendarViewState extends State<CalendarView> {
             for (final event in _expanded ? agenda : agenda.take(4))
               _entry(event, actions, edit, showDate: yearView || weekView),
             if (agenda.length > 4)
-              TextButton.icon(
+              FluxButton(
+                variant: FluxButtonVariant.plain,
                 onPressed: () => setState(() => _expanded = !_expanded),
                 icon: AppIcon(
                   _expanded
                       ? AppIcons.chevronUp
                       : AppIcons.chevronDown,
                 ),
-                label: Text(
+                child: Text(
                   _expanded
                       ? s.post_quoteCollapse
                       : '${s.editor_calendarMore} (+${agenda.length - 4})',
@@ -286,7 +288,7 @@ class _CalendarViewState extends State<CalendarView> {
     VoidCallback? add,
   ) {
     final s = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final views = calendarViews(s)..remove('');
     final zone = _schedule.zone;
     final heading = Expanded(
@@ -302,11 +304,12 @@ class _CalendarViewState extends State<CalendarView> {
         AppIcons.chevronLeft,
         () => _move(-1),
       ),
-      TextButton(
-        style: TextButton.styleFrom(
+      FluxButton(
+        variant: FluxButtonVariant.plain,
+        style: FluxButtonStyle.fixed(
           minimumSize: const Size(40, 36),
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          target: FluxDensity.compact,
         ),
         onPressed: () => _select(_schedule.nextVisible(today)),
         child: Text(s.time_today),
@@ -317,13 +320,13 @@ class _CalendarViewState extends State<CalendarView> {
         () => _move(1),
       ),
     ];
-    final dropdown = AppDropdown<String>(
+    final dropdown = FluxDropdown<String>(
       value: _view,
       compact: true,
       isDense: true,
       items: [
         for (final view in views.entries)
-          AppDropdownItem(value: view.key, label: view.value),
+          FluxDropdownItem(value: view.key, label: view.value),
       ],
       onChanged: (value) {
         if (value == null) return;
@@ -335,7 +338,7 @@ class _CalendarViewState extends State<CalendarView> {
     );
     final timezone = zone == null
         ? const SizedBox.shrink()
-        : Tooltip(
+        : FluxTooltip(
             message: zone,
             child: Text(
               zone,
@@ -404,14 +407,14 @@ class _CalendarViewState extends State<CalendarView> {
   }
 
   Widget _button(String label, AppIconSpec icon, VoidCallback? onTap) =>
-      IconButton(
-        tooltip: label,
+      FluxIconButton(
+        label: label,
         constraints: const BoxConstraints.tightFor(width: 36, height: 36),
         padding: EdgeInsets.zero,
-        style: IconButton.styleFrom(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        style: FluxButtonStyle.fixed(
+          target: FluxDensity.compact,
         ),
-        visualDensity: VisualDensity.standard,
+        density: FluxDensity.touch,
         iconSize: 19,
         onPressed: onTap,
         icon: AppIcon(icon),
@@ -424,7 +427,7 @@ class _CalendarViewState extends State<CalendarView> {
     required bool showDate,
   }) {
     final s = context.l10n;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final number = event.postNumber;
     final source = number == null ? null : actions?.find(number);
     final canEditReply = actions?.onEdit != null && source?.canEdit == true;
@@ -446,7 +449,7 @@ class _CalendarViewState extends State<CalendarView> {
         : _schedule.isStatic && edit != null
         ? () => _run(() => edit(null))
         : null;
-    return InkWell(
+    return FluxPressable(
       borderRadius: context.shapes.borderRadius(8),
       onTap: open,
       child: Padding(
@@ -520,8 +523,8 @@ class _CalendarGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = MaterialLocalizations.of(context);
-    final theme = Theme.of(context);
+    final l = ControlLocalizations.of(context);
+    final theme = FluxTheme.of(context);
     return LayoutBuilder(
       builder: (context, bounds) {
         final wide = bounds.maxWidth / days.length >= 78;
@@ -569,7 +572,7 @@ class _CalendarGrid extends StatelessWidget {
   Widget _cell(BuildContext context, DateTime date, bool wide) {
     final selected = date == active;
     final current = date == today;
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final emphasis = context.emphasis.selected;
     final entries = events.where((e) => e.includes(date)).toList();
@@ -577,20 +580,20 @@ class _CalendarGrid extends StatelessWidget {
     final radius = context.shapes.borderRadius(9);
     return Semantics(
       label: [
-        MaterialLocalizations.of(context).formatFullDate(date),
+        ControlLocalizations.of(context).formatFullDate(date),
         for (final e in entries) e.title,
       ].join(', '),
       selected: selected,
       button: true,
       child: Padding(
         padding: const EdgeInsets.all(1),
-        child: Ink(
+        child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: radius,
             color: selected ? emphasis.withValues(alpha: .15) : null,
             border: current ? Border.all(color: emphasis) : null,
           ),
-          child: InkWell(
+          child: FluxPressable(
             key: ValueKey('calendar-day-${TimeUtils.formatIsoDate(date)}'),
             onTap: () => onSelect(date),
             borderRadius: radius,
@@ -671,14 +674,14 @@ class _CalendarGrid extends StatelessWidget {
               title.isEmpty ? context.l10n.editor_event : title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall
+              style: FluxTheme.of(context).textTheme.labelSmall
                   ?.copyWith(color: color),
             ),
           ),
           if (entries.length > 1)
             Text(
               ' +${entries.length - 1}',
-              style: Theme.of(context).textTheme.labelSmall,
+              style: FluxTheme.of(context).textTheme.labelSmall,
             ),
         ],
       ),

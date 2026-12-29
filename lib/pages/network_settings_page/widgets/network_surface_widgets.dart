@@ -1,7 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/core/net_core_service.dart';
@@ -12,7 +12,7 @@ import '../../../utils/dialog_utils.dart';
 enum NetworkTone { neutral, primary, success, warning, error }
 
 /// 网络中心统一 M3 Tonal 卡片容器：
-/// 遵循项目 `cardTheme / surfaceContainerLow` 与 `SegmentedCardStyle`，
+/// 遵循项目 `cardTheme / surfaceContainerLow` 与 `FluxListGroupStyle`，
 /// 常规状态不画生硬外框，仅在描边主题或告警态下叠加柔和细线。
 class NetworkSurfaceCard extends StatelessWidget {
   const NetworkSurfaceCard({
@@ -32,9 +32,9 @@ class NetworkSurfaceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
-    final cardStyle = SegmentedCardStyle.of(context);
+    final cardStyle = FluxListGroupStyle.of(context);
     final defaultBg =
         theme.cardTheme.color ?? colors.surfaceContainerLow;
     final baseSurface = PageBackgroundScope.contentColor(context, defaultBg);
@@ -62,7 +62,7 @@ class NetworkSurfaceCard extends StatelessWidget {
       NetworkTone.warning => BorderSide(
         color: colors.tertiary.withValues(alpha: 0.28),
       ),
-      _ when cardStyle.mode == SegmentedCardMode.outlined => BorderSide(
+      _ when cardStyle.mode == FluxListMode.outlined => BorderSide(
         color: colors.outlineVariant.withValues(alpha: 0.45),
       ),
       _ => BorderSide.none,
@@ -74,13 +74,13 @@ class NetworkSurfaceCard extends StatelessWidget {
     );
 
     final body = Padding(padding: padding, child: child);
-    return Material(
+    return FluxSurface(
       color: background,
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: onTap == null
           ? body
-          : InkWell(customBorder: shape, onTap: onTap, child: body),
+          : FluxPressable(shape: shape, onTap: onTap, child: body),
     );
   }
 }
@@ -100,7 +100,7 @@ class NetworkInsetPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     return Container(
       padding: padding,
       decoration: ShapeDecoration(
@@ -129,7 +129,7 @@ class NetworkIconBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = FluxTheme.of(context).colorScheme;
     final (Color fg, Color bg) = switch (tone) {
       NetworkTone.error => (
         colors.error,
@@ -186,7 +186,7 @@ class NetworkCompactAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final disabled = onPressed == null;
 
@@ -210,12 +210,12 @@ class NetworkCompactAction extends StatelessWidget {
       borderRadius: context.shapes.borderRadius(10),
     );
 
-    return Material(
+    return FluxSurface(
       color: bg,
       shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        customBorder: shape,
+      child: FluxPressable(
+        shape: shape,
         onTap: onPressed,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
@@ -256,20 +256,20 @@ class NetworkFilterPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final shape = RoundedSuperellipseBorder(
       borderRadius: context.shapes.borderRadius(10),
     );
 
-    return Material(
+    return FluxSurface(
       color: selected
           ? colors.primaryContainer
           : colors.surfaceContainerLow,
       shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        customBorder: shape,
+      child: FluxPressable(
+        shape: shape,
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -303,7 +303,7 @@ class NetworkStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final (Color fg, Color bg) = switch (tone) {
       NetworkTone.error => (
@@ -404,12 +404,12 @@ Future<void> showNetworkDetailSheet(
                   padding: const EdgeInsets.only(left: 8),
                   child: Text(
                     title,
-                    style: Theme.of(dialogContext).textTheme.titleMedium,
+                    style: FluxTheme.of(dialogContext).textTheme.titleMedium,
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: dialogContext.l10n.common_close,
+              FluxIconButton(
+                label: dialogContext.l10n.common_close,
                 onPressed: () => Navigator.pop(dialogContext),
                 icon: AppIcon(AppIcons.close),
               ),
@@ -425,7 +425,6 @@ Future<void> showNetworkDetailSheet(
   if (MediaQuery.sizeOf(context).width < 600) {
     await showAppBottomSheet<void>(
       context: context,
-      blur: false,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
@@ -437,7 +436,7 @@ Future<void> showNetworkDetailSheet(
   } else {
     await showAppDialog<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
+      builder: (dialogContext) => FluxDialog(
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: 520,

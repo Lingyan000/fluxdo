@@ -12,6 +12,8 @@
     }
   },
   "chat_searchUserHint": "Search users",
+  "chat_userSearchNoMatchHint": "Check the username or try another keyword.",
+  "chat_userSearchFailed": "Search is temporarily unavailable",
   "chat_empty": "No conversations yet",
   "chat_noMessages": "No messages yet. Say something!",
   "chat_previewImage": "[Image]",

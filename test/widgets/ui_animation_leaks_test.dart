@@ -1,6 +1,9 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/chat/chat_message.dart';
 import 'package:fluxdo/models/chat/chat_user.dart';
@@ -11,7 +14,6 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/floating_widget_mixin.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _CountingAnimationController extends AnimationController {
@@ -125,8 +127,8 @@ void main() {
 
       final floatingKey = GlobalKey<_TestFloatingWidgetState>();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        AppWindow(
+          home: FluxScaffold(
             body: SizedBox(
               width: 400,
               height: 800,
@@ -246,7 +248,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
+            child: AppWindow(
               navigatorKey: navigatorKey,
               home: ValueListenableBuilder<Animation<double>>(
                 valueListenable: activeController,
@@ -305,120 +307,102 @@ void main() {
       }
     });
 
-    testWidgets('ChatMessageMenu 长按浮层多次 rebuild 不累积 CurvedAnimation 且关闭后全部释放', (
-      tester,
-    ) async {
-      final topPadding = ValueNotifier<double>(24.0);
+    testWidgets('聊天长按菜单随安全区重排不累积动画，返回后释放控制器', (tester) async {
+      final topPadding = ValueNotifier<double>(24);
       addTearDown(topPadding.dispose);
-
       final observer = _RecordingNavigatorObserver();
-      late BuildContext pageContext;
+      late Future<ChatMessageMenuResult?> result;
+      const message = ChatMessage(
+        id: 100,
+        channelId: 1,
+        message: 'hello',
+        cooked: '<p>hello</p>',
+        user: ChatUser(id: 1, username: 'alice', name: 'Alice'),
+      );
 
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             navigatorObservers: [observer],
-            builder: (context, child) {
-              return ValueListenableBuilder<double>(
-                valueListenable: topPadding,
-                builder: (context, padTop, _) {
-                  final media = MediaQuery.of(context);
-                  return MediaQuery(
-                    data: media.copyWith(
-                      padding: media.padding.copyWith(top: padTop),
-                    ),
-                    child: child!,
-                  );
-                },
-              );
-            },
-            home: Scaffold(
-              body: Builder(
-                builder: (context) {
-                  pageContext = context;
-                  return const SizedBox.expand();
-                },
+            builder: (context, child) => ValueListenableBuilder<double>(
+              valueListenable: topPadding,
+              builder: (context, padTop, _) {
+                final media = MediaQuery.of(context);
+                return MediaQuery(
+                  data: media.copyWith(
+                    padding: media.padding.copyWith(top: padTop),
+                  ),
+                  child: child!,
+                );
+              },
+            ),
+            home: FluxScaffold(
+              body: Center(
+                child: FluxContextMenuSource(
+                  onShowMenu: (context, press) {
+                    result = showChatMessageActionsOverlay(
+                      context: context,
+                      press: press,
+                      bubbleBuilder: (context) =>
+                          Text('预览 ${MediaQuery.paddingOf(context).top}'),
+                      message: message,
+                      caps: ChatMessageCaps.compute(
+                        message: message,
+                        isSelf: true,
+                        channel: null,
+                      ),
+                      quickReactions: const [],
+                    );
+                  },
+                  child: const Text('hello'),
+                ),
               ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
-
-      final createdCurves = <CurvedAnimation>[];
-      final disposedCurves = <CurvedAnimation>{};
-
+      final page = observer.lastPushedRoute!;
+      // 菜单属于当前页的 Overlay。只记录菜单打开后新建的动画。
+      final live = <Object>{};
+      var created = 0;
       void onAllocation(ObjectEvent event) {
-        if (event is ObjectCreated && event.object is CurvedAnimation) {
-          createdCurves.add(event.object as CurvedAnimation);
-        } else if (event is ObjectDisposed && event.object is CurvedAnimation) {
-          disposedCurves.add(event.object as CurvedAnimation);
+        final object = event.object;
+        if (object is! AnimationController && object is! CurvedAnimation) {
+          return;
+        }
+        if (event is ObjectCreated) {
+          created++;
+          live.add(object);
+        } else if (event is ObjectDisposed) {
+          live.remove(object);
         }
       }
 
       FlutterMemoryAllocations.instance.addListener(onAllocation);
-      addTearDown(() => FlutterMemoryAllocations.instance.removeListener(onAllocation));
-
-      var bubbleBuildCount = 0;
-      final message = ChatMessage(
-        id: 100,
-        channelId: 1,
-        message: 'hello',
-        cooked: '<p>hello</p>',
-        user: const ChatUser(id: 1, username: 'alice', name: 'Alice'),
+      addTearDown(
+        () => FlutterMemoryAllocations.instance.removeListener(onAllocation),
       );
-      const caps = ChatMessageCaps(
-        canReply: true,
-        canEdit: true,
-        canFlag: false,
-        canDelete: true,
-        canRestore: false,
-      );
-
-      final overlayFuture = showChatMessageActionsOverlay(
-        context: pageContext,
-        bubbleRect: const Rect.fromLTWH(24, 240, 220, 48),
-        bubbleBuilder: (_) {
-          bubbleBuildCount++;
-          return const SizedBox(width: 220, height: 48, child: Text('hello'));
-        },
-        message: message,
-        caps: caps,
-        quickReactions: const [],
-      );
+      await tester.longPress(find.text('hello'));
       await tester.pumpAndSettle();
-
-      final routeAnimation = observer.lastPushedRoute?.animation;
-      expect(routeAnimation, isNotNull);
-
-      List<CurvedAnimation> curvesOnRoute() => createdCurves
-          .where((c) => identical(c.parent, routeAnimation))
-          .toList();
-
-      final baselineCurveCount = curvesOnRoute().length;
-      final baselineBuildCount = bubbleBuildCount;
-      expect(baselineCurveCount, greaterThanOrEqualTo(5));
-
-      // 连续修改 MediaQuery 触发 _MessageActionsOverlay 多次 rebuild
+      expect(observer.lastPushedRoute, same(page));
+      expect(page.willHandlePopInternally, isTrue);
+      expect(live.whereType<AnimationController>(), isNotEmpty);
+      final baseline = created;
       for (var i = 1; i <= 10; i++) {
         topPadding.value = 24.0 + i;
         await tester.pump();
+        expect(find.text('预览 ${topPadding.value}'), findsOneWidget);
       }
+      expect(created, baseline);
 
-      // 确认浮层确实重建了 10 次，但路由动画上的 CurvedAnimation 零新增
-      expect(bubbleBuildCount, equals(baselineBuildCount + 10));
-      expect(curvesOnRoute().length, equals(baselineCurveCount));
-
-      // 关闭浮层后所有挂载在路由动画上的 CurvedAnimation 均被释放
-      Navigator.of(pageContext, rootNavigator: true).pop();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      await overlayFuture;
-
-      for (final curve in curvesOnRoute()) {
-        expect(disposedCurves.contains(curve), isTrue);
-        expect(curve.isDisposed, isTrue);
-      }
+      expect(await result, isNull);
+      expect(page.willHandlePopInternally, isFalse);
+      expect(FluxContextMenu.activeSource.value, isNull);
+      expect(live, isEmpty);
     });
   });
 }

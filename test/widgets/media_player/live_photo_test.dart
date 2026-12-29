@@ -1,13 +1,15 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:image/image.dart' as img;
-import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 // 测试替换播放器后端，不依赖本机解码器或网络。
 // ignore: depend_on_referenced_packages
@@ -227,9 +229,9 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorObservers: [appRouteObserver],
-            home: Scaffold(
+            home: FluxScaffold(
               body: SizedBox(
                 width: 240,
                 child:
@@ -447,8 +449,8 @@ void main() {
     late StateSetter update;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
+        child: AppWindow(
+          home: FluxScaffold(
             body: StatefulBuilder(
               builder: (context, setState) {
                 update = setState;

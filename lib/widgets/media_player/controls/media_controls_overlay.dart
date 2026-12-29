@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart' show UiShapesContext;
 import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../l10n/s.dart';
@@ -512,7 +512,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                         children: [
                           AppIcon(
                             AppIcons.history,
-                            color: Colors.white70,
+                            color: FluxSwatches.white70,
                             size: 15,
                           ),
                           const SizedBox(width: 6),
@@ -544,7 +544,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                       shape: BoxShape.circle,
                     ),
                     padding: const EdgeInsets.all(12),
-                    child: const LoadingSpinner(size: 28, color: Colors.white),
+                    child: const FluxSpinner(size: 28, color: FluxSwatches.white),
                   ),
                 ),
               ),
@@ -647,13 +647,13 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
             child: AnimatedOpacity(
               opacity: visible ? 1 : 0,
               duration: MediaOverlayStyle.barDuration,
-              child: Material(
+              child: FluxSurface(
                 color: const Color(0x8A000000),
                 shape: const CircleBorder(
                   side: BorderSide(color: Color(0x24FFFFFF)),
                 ),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
+                child: FluxPressable(
+                  shape: const CircleBorder(),
                   onTap: _toggleLock,
                   child: Padding(
                     padding: const EdgeInsets.all(11),
@@ -682,10 +682,10 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
         bottom: false,
         child: Row(
           children: [
-            IconButton(
+            FluxIconButton(
               icon: AppIcon(AppIcons.back),
               color: MediaOverlayStyle.foreground,
-              tooltip: S.current.mediaPlayer_exitFullscreen,
+              label: S.current.mediaPlayer_exitFullscreen,
               onPressed: widget.onFullscreenToggle,
             ),
           ],
@@ -717,10 +717,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
             _CompactIconButton(
               icon: value.isCompleted && !value.isPlaying
                   ? AppIcon(AppIcons.replay)
-                  : AnimatedIcon(
-                      icon: AnimatedIcons.play_pause,
-                      progress: _playPauseIcon,
-                    ),
+                  : AppPlaybackIcon(progress: _playPauseIcon),
               size: 22,
               tooltip: value.isPlaying
                   ? S.current.mediaPlayer_pause
@@ -834,17 +831,14 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
   }
 
   Widget _buildPlayButton(VideoPlayerValue value, {required double iconSize}) {
-    return IconButton(
+    return FluxIconButton(
       icon: value.isCompleted && !value.isPlaying
           ? AppIcon(AppIcons.replay)
-          : AnimatedIcon(
-              icon: AnimatedIcons.play_pause,
-              progress: _playPauseIcon,
-            ),
+          : AppPlaybackIcon(progress: _playPauseIcon),
       color: MediaOverlayStyle.foreground,
       iconSize: iconSize,
-      visualDensity: VisualDensity.compact,
-      tooltip: value.isPlaying
+      density: FluxDensity.compact,
+      label: value.isPlaying
           ? S.current.mediaPlayer_pause
           : S.current.mediaPlayer_play,
       onPressed: _togglePlay,
@@ -853,9 +847,10 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
 
   Widget _buildSpeedButton(VideoPlayerValue value) {
     return Builder(
-      builder: (buttonContext) => TextButton(
+      builder: (buttonContext) => FluxButton(
+        variant: FluxButtonVariant.plain,
         onPressed: () => _pickSpeed(buttonContext),
-        style: TextButton.styleFrom(
+        style: FluxButtonStyle.fixed(
           minimumSize: const Size(40, 32),
           padding: const EdgeInsets.symmetric(horizontal: 6),
         ),
@@ -880,14 +875,14 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
+          FluxIconButton(
             icon: AppIcon(
               value.volume > 0 ? AppIcons.volumeHigh : AppIcons.volumeOff,
             ),
             color: MediaOverlayStyle.foreground,
             iconSize: 22,
-            visualDensity: VisualDensity.compact,
-            tooltip: value.volume > 0
+            density: FluxDensity.compact,
+            label: value.volume > 0
                 ? S.current.mediaPlayer_mute
                 : S.current.mediaPlayer_unmute,
             onPressed: _toggleMute,
@@ -920,12 +915,12 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
   }
 
   Widget _buildFullscreenButton({required double iconSize}) {
-    return IconButton(
+    return FluxIconButton(
       icon: AppIcon(widget.isFullscreen ? AppIcons.collapse : AppIcons.expand),
       color: MediaOverlayStyle.foreground,
       iconSize: iconSize,
-      visualDensity: VisualDensity.compact,
-      tooltip: widget.isFullscreen
+      density: FluxDensity.compact,
+      label: widget.isFullscreen
           ? S.current.mediaPlayer_exitFullscreen
           : S.current.mediaPlayer_fullscreen,
       onPressed: widget.onFullscreenToggle,
@@ -985,8 +980,8 @@ class _CompactIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget button = InkWell(
-      customBorder: const CircleBorder(),
+    Widget button = FluxPressable(
+      shape: FluxTheme.of(context).shapes.circle(),
       onTap: onTap,
       child: SizedBox(
         width: 36,
@@ -998,7 +993,7 @@ class _CompactIconButton extends StatelessWidget {
       ),
     );
     if (tooltip != null) {
-      button = Tooltip(message: tooltip!, child: button);
+      button = FluxTooltip(message: tooltip!, child: button);
     }
     return button;
   }
@@ -1143,7 +1138,7 @@ class _MiniSliderPainter extends CustomPainter {
 
     paint.color = const Color(0x4DFFFFFF);
     canvas.drawRSuperellipse(track(0, 1), paint);
-    paint.color = Colors.white;
+    paint.color = FluxSwatches.white;
     canvas.drawRSuperellipse(track(0, fraction), paint);
     canvas.drawCircle(
       Offset(size.width * fraction, centerY),

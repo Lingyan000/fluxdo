@@ -3,7 +3,8 @@ import 'dart:io' show Platform;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -12,7 +13,6 @@ import '../l10n/s.dart';
 import '../services/qr_login_service.dart';
 import '../services/toast_service.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// 待登录设备:扫描另一台已登录设备展示的登录二维码。
 ///
@@ -134,16 +134,16 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(
+    return FluxScaffold(
+      appBar: FluxPageBar(
         title: Text(context.l10n.login_qrScanTitle),
         actions: [
           if (_cameraSupported)
-            IconButton(
-              tooltip: context.l10n.login_qrPickImage,
+            FluxIconButton(
+              label: context.l10n.login_qrPickImage,
               onPressed: _handling ? null : _pickFromGallery,
               icon: AppIcon(AppIcons.gallery),
             ),
@@ -158,7 +158,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
             _buildGalleryOnlyBody(theme, scheme),
           if (_handling || _statusMessage != null)
             ColoredBox(
-              color: Colors.black.withValues(alpha: 0.45),
+              color: FluxSwatches.black.withValues(alpha: 0.45),
               child: Center(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -174,7 +174,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const LoadingSpinner(),
+                      const FluxSpinner(),
                       if (_statusMessage != null) ...[
                         const SizedBox(height: 16),
                         Text(
@@ -192,7 +192,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
     );
   }
 
-  Widget _buildCameraBody(ThemeData theme, ColorScheme scheme) {
+  Widget _buildCameraBody(FluxThemeData theme, FluxPalette scheme) {
     return Column(
       children: [
         Expanded(
@@ -220,7 +220,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
                         shape: RoundedSuperellipseBorder(
                           borderRadius: context.shapes.borderRadius(20),
                           side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.85),
+                            color: FluxSwatches.white.withValues(alpha: 0.85),
                             width: 2.5,
                           ),
                         ),
@@ -246,10 +246,11 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
+                FluxButton(
+                  variant: FluxButtonVariant.outlined,
                   onPressed: _handling ? null : _pickFromGallery,
                   icon: AppIcon(AppIcons.gallery, size: 20),
-                  label: Text(context.l10n.login_qrPickImage),
+                  child: Text(context.l10n.login_qrPickImage),
                 ),
               ],
             ),
@@ -259,7 +260,7 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
     );
   }
 
-  Widget _buildGalleryOnlyBody(ThemeData theme, ColorScheme scheme) {
+  Widget _buildGalleryOnlyBody(FluxThemeData theme, FluxPalette scheme) {
     return SafeArea(
       child: Center(
         child: Padding(
@@ -275,11 +276,11 @@ class _QrLoginScanPageState extends State<QrLoginScanPage> {
                 style: theme.textTheme.bodyLarge,
               ),
               const SizedBox(height: 28),
-              FilledButton.icon(
+              FluxButton(
                 onPressed: _handling ? null : _pickFromGallery,
                 icon: AppIcon(AppIcons.gallery),
-                label: Text(context.l10n.login_qrPickImage),
-                style: FilledButton.styleFrom(minimumSize: const Size(220, 52)),
+                style: FluxButtonStyle.fixed(minimumSize: const Size(220, 52)),
+                child: Text(context.l10n.login_qrPickImage),
               ),
             ],
           ),
@@ -297,9 +298,9 @@ class _CameraErrorPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     return ColoredBox(
-      color: Colors.black,
+      color: FluxSwatches.black,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -308,7 +309,7 @@ class _CameraErrorPane extends StatelessWidget {
             children: [
               AppIcon(
                 AppIcons.cameraOff,
-                color: Colors.white70,
+                color: FluxSwatches.white70,
                 size: 48,
               ),
               const SizedBox(height: 12),
@@ -316,7 +317,7 @@ class _CameraErrorPane extends StatelessWidget {
                 context.l10n.login_qrCameraUnavailable,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: Colors.white,
+                  color: FluxSwatches.white,
                 ),
               ),
               const SizedBox(height: 8),
@@ -324,14 +325,14 @@ class _CameraErrorPane extends StatelessWidget {
                 message,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: Colors.white70,
+                  color: FluxSwatches.white70,
                 ),
               ),
               const SizedBox(height: 20),
-              FilledButton.icon(
+              FluxButton(
                 onPressed: onPickImage,
                 icon: AppIcon(AppIcons.gallery),
-                label: Text(context.l10n.login_qrPickImage),
+                child: Text(context.l10n.login_qrPickImage),
               ),
             ],
           ),

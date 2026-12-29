@@ -3,7 +3,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
     show PluginBlockKind, PluginBlockNode;
 import 'package:fluxdo_render/semantic_editor.dart'
     show SemanticEditorProjection;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../l10n/s.dart';
 import '../../services/toast_service.dart';

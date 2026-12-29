@@ -5,11 +5,12 @@ import 'dart:io' as io;
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show ValueListenable, visibleForTesting;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants.dart';
 import 'network/cookie/boundary_sync_service.dart';
@@ -34,8 +35,6 @@ import 'webview_settings.dart';
 import '../widgets/browser/app_webview.dart';
 import 'windows_webview_environment_service.dart';
 import '../l10n/s.dart';
-import '../providers/preferences_provider.dart';
-import '../utils/blur_config.dart';
 import '../widgets/common/cf_startup_verification.dart';
 import '../widgets/common/cf_verification_dialog.dart';
 import '../widgets/common/cloudflare_mark.dart';
@@ -580,8 +579,8 @@ class CfChallengeService {
       context: context,
       useRootNavigator: true,
       builder: (dialogContext) {
-        final theme = Theme.of(dialogContext);
-        return AlertDialog(
+        final theme = FluxTheme.of(dialogContext);
+        return FluxAlertDialog(
           title: Text(S.current.cf_sessionCompatTitle),
           // 三个动作横排放不下(中文约 360px、英文约 500px,而对话框可用宽度
           // 只有 280~320px,OverflowBar 会自动竖排,把"取消"顶到最上面、
@@ -595,12 +594,13 @@ class CfChallengeService {
               const SizedBox(height: 16),
               Align(
                 alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  style: TextButton.styleFrom(
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
+                  style: FluxButtonStyle.fixed(
                     padding: EdgeInsets.zero,
                     minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
+                    target: FluxDensity.compact,
+                    density: FluxDensity.compact,
                   ),
                   onPressed: () =>
                       Navigator.of(dialogContext)
@@ -618,14 +618,15 @@ class CfChallengeService {
             ],
           ),
           actions: [
-            TextButton(
+            FluxButton(
+              variant: FluxButtonVariant.plain,
               onPressed: () =>
                   Navigator.of(dialogContext).pop(_CompatPromptChoice.dismiss),
               child: Text(
-                MaterialLocalizations.of(dialogContext).cancelButtonLabel,
+                ControlLocalizations.of(dialogContext).cancelButtonLabel,
               ),
             ),
-            FilledButton(
+            FluxButton(
               onPressed: () =>
                   Navigator.of(dialogContext)
                       .pop(_CompatPromptChoice.enableCompat),
@@ -713,6 +714,14 @@ class CfChallengeService {
 
   static bool _isChallengeHeader(String value) =>
       value.trim().toLowerCase() == 'challenge';
+
+  static bool hasWebViewChallengeHeader(Map<String, String>? headers) =>
+      headers?.entries.any(
+        (entry) =>
+            entry.key.toLowerCase() == 'cf-mitigated' &&
+            _isChallengeHeader(entry.value),
+      ) ??
+      false;
 
   /// 检测是否是 CF 验证页面（用于 403 响应体判断）
   static bool isCfChallenge(dynamic responseData) {
@@ -985,7 +994,7 @@ class CfChallengeService {
       final route = InteractionPageRouteBuilder<void>(
         settings: const RouteSettings(arguments: ExternalStateRoute()),
         opaque: false,
-        barrierColor: Colors.transparent,
+        barrierColor: FluxSwatches.transparent,
         predictiveBack: false,
         pageBuilder: (context, _, _) {
           // canPop 由 cleanup 在验证结束时放行：验证期间拦截系统返回键
@@ -1880,7 +1889,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   /// 取当前主题的 surface 色作为页面内 mask 颜色，深色模式下不会闪白。
   String _resolveMaskColorHex() =>
-      mounted ? _cssColor(Theme.of(context).colorScheme.surface) : '#ffffff';
+      mounted ? _cssColor(FluxTheme.of(context).colorScheme.surface) : '#ffffff';
 
   @override
   void didChangeDependencies() {
@@ -1893,7 +1902,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     if (controller == null || _hasPopped || _finishingFromVerifyResponse) {
       return;
     }
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final palette = (
       document: _loadGeneration,
       surface: scheme.surface,
@@ -1916,7 +1925,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     }
   }
 
-  String _pagePaletteScript(ColorScheme scheme) =>
+  String _pagePaletteScript(FluxPalette scheme) =>
       cfVerificationPagePaletteScript(
         page: _verifyUri,
         surface: _cssColor(scheme.surface),
@@ -1924,7 +1933,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
       );
 
   UnmodifiableListView<UserScript> _initialChallengeScripts() {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     return UnmodifiableListView([
       UserScript(
         source: _documentStartMaskScript(_cssColor(scheme.surface)),
@@ -2620,14 +2629,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
         !_isVerifyUrl(url)) {
       return false;
     }
-    final challenged =
-        headers?.entries.any(
-          (entry) =>
-              entry.key.toLowerCase() == 'cf-mitigated' &&
-              CfChallengeService._isChallengeHeader(entry.value),
-        ) ??
-        false;
-    if (challenged) {
+    if (CfChallengeService.hasWebViewChallengeHeader(headers)) {
       _documentResponseBlocked = true;
       _observeChallenge(CfChallengeEvidence.responseHeader, status: statusCode);
       return false;
@@ -3284,57 +3286,44 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     );
   }
 
-  Widget _buildContextualBarrier(ThemeData theme, bool dialogBlur) {
-    final barrierColor = dialogBlur
-        ? blurBarrierColor(theme.brightness, scene: ModalBlurScene.dialog)
-        : theme.colorScheme.scrim.withValues(
-            alpha: theme.brightness == Brightness.dark ? 0.48 : 0.36,
-          );
+  Widget _buildContextualBarrier(FluxThemeData theme) {
+    final barrierColor = theme.colorScheme.scrim.withValues(
+      alpha: theme.brightness == Brightness.dark ? 0.48 : 0.36,
+    );
     final secondary =
         _dialogSection != CfVerificationDialogSection.verification;
-    final barrier = ModalBarrier(
+    return ModalBarrier(
       dismissible: secondary,
       onDismiss: secondary
           ? () => _setDialogSection(CfVerificationDialogSection.verification)
           : null,
       semanticsLabel: secondary
-          ? MaterialLocalizations.of(context).modalBarrierDismissLabel
+          ? ControlLocalizations.of(context).modalBarrierDismissLabel
           : null,
       color: barrierColor,
     );
-
-    if (!dialogBlur) return barrier;
-
-    return BackdropFilter(filter: createBlurFilter(blurSigma), child: barrier);
   }
 
-  Widget _buildContextualVerifyLayer(ThemeData theme) {
-    return Consumer(
-      builder: (context, ref, _) {
-        final blur = ref.watch(
-          preferencesProvider.select((prefs) => prefs.dialogBlur),
-        );
-        final media = MediaQuery.of(context);
-        return Material(
-          type: MaterialType.transparency,
-          child: LayoutBuilder(
-            builder: (context, constraints) => CfVerificationDialog(
-              bounds: _panelBounds(constraints.biggest, media),
-              entryAnchor: _panelRevealFrom,
-              barrier: _buildContextualBarrier(theme, blur),
-              showPage: _showVerificationPage,
-              verification: _observation,
-              onReload: _hasPopped || _finishingFromVerifyResponse
-                  ? null
-                  : _refresh,
-              section: _dialogSection,
-              onSectionChanged: _setDialogSection,
-              onExit: _confirmExit,
-              webView: _buildChallengeWebView(),
-            ),
-          ),
-        );
-      },
+  Widget _buildContextualVerifyLayer(FluxThemeData theme) {
+    final media = MediaQuery.of(context);
+    return FluxSurface(
+      kind: FluxSurfaceKind.clear,
+      child: LayoutBuilder(
+        builder: (context, constraints) => CfVerificationDialog(
+          bounds: _panelBounds(constraints.biggest, media),
+          entryAnchor: _panelRevealFrom,
+          barrier: _buildContextualBarrier(theme),
+          showPage: _showVerificationPage,
+          verification: _observation,
+          onReload: _hasPopped || _finishingFromVerifyResponse
+              ? null
+              : _refresh,
+          section: _dialogSection,
+          onSectionChanged: _setDialogSection,
+          onExit: _confirmExit,
+          webView: _buildChallengeWebView(),
+        ),
+      ),
     );
   }
 
@@ -3375,7 +3364,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final showUi = !_isBackground && !_startupActive;
     final host = _startupHost;
     final media = MediaQuery.of(context);
@@ -3406,7 +3395,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
               emphasized: _needsInteraction,
               mark: _needsInteraction
                   ? const CloudflareMark(width: 20)
-                  : Tooltip(
+                  : FluxTooltip(
                       message: context.l10n.cf_backgroundVerifying,
                       child: const CloudflareMark(width: 15),
                     ),

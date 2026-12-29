@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
 import 'package:rfw/formats.dart';
@@ -52,15 +54,15 @@ void main() {
           '''));
         addTearDown(runtime.dispose);
         final key = GlobalKey();
-        await tester.pumpWidget(TranslationProvider(child: MaterialApp(
-          theme: ThemeData(fontFamily: 'PluginBaseline', colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo, brightness: brightness), extensions: const [UiShapes.standard]),
+        await tester.pumpWidget(TranslationProvider(child: AppWindow(
+          theme: FluxThemeData.standard(fontFamily: 'PluginBaseline', colorScheme: buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness), extensions: const [UiShapes.standard]),
           builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(width == 320 ? 1.4 : 1)), child: child!),
-          home: RepaintBoundary(key: key, child: Scaffold(body: RemoteWidget(runtime: runtime,
+          home: RepaintBoundary(key: key, child: FluxScaffold(body: RemoteWidget(runtime: runtime,
             widget: const FullyQualifiedWidgetName(metaversePluginLibraryName, 'Main'), data: DynamicContent()))),
         )));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(tester.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(480));
+        expect(tester.getRect(find.byType(FluxTextField)).bottom, lessThanOrEqualTo(480));
         if (Platform.environment['PLUGIN_GOLDENS'] == '1') {
           await expectLater(find.byKey(key), matchesGoldenFile('goldens/timeline-${brightness.name}-${width.toInt()}.png'));
         }
@@ -100,18 +102,18 @@ void main() {
           final key = GlobalKey();
           await tester.pumpWidget(
             TranslationProvider(
-              child: MaterialApp(
-                theme: ThemeData(
+              child: AppWindow(
+                theme: FluxThemeData.standard(
                   fontFamily: 'PluginBaseline',
-                  colorScheme: ColorScheme.fromSeed(
-                    seedColor: Colors.indigo,
+                  colorScheme: buildSeedPalette(
+                    seedColor: FluxSwatches.indigo,
                     brightness: brightness,
                   ),
                   extensions: const [UiShapes.standard],
                 ),
                 home: RepaintBoundary(
                   key: key,
-                  child: Scaffold(
+                  child: FluxScaffold(
                     body: RemoteWidget(
                       runtime: runtime,
                       widget: const FullyQualifiedWidgetName(

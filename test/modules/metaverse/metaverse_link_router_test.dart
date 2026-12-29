@@ -7,12 +7,13 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/constants.dart';
@@ -381,10 +382,10 @@ void main() {
       plugins.change([_plugin('example.one'), _plugin('example.two')]);
       final brightness = dark ? Brightness.dark : Brightness.light;
       var theme = buildAppTheme(
-        ColorScheme.fromSeed(seedColor: Colors.indigo, brightness: brightness),
+        buildSeedPalette(seedColor: FluxSwatches.indigo, brightness: brightness),
         AppColors.material(brightness),
         UiShapes.standard,
-        const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+        const ThemeState(mode: FluxThemeMode.system, seedColor: FluxSwatches.indigo),
         fullscreenSwipeBack: false,
         pageBackground: false,
       );
@@ -400,7 +401,7 @@ void main() {
           child: TranslationProvider(
             child: RepaintBoundary(
               key: boundary,
-              child: MaterialApp(
+              child: AppWindow(
                 navigatorKey: navigatorKey,
                 theme: theme,
                 debugShowCheckedModeBanner: false,
@@ -410,8 +411,9 @@ void main() {
                   child: child!,
                 ),
                 home: Builder(
-                  builder: (context) => Scaffold(
-                    body: TextButton(
+                  builder: (context) => FluxScaffold(
+                    body: FluxButton(
+                      variant: FluxButtonVariant.plain,
                       onPressed: () =>
                           openMetaverseLink(context, uri.toString()),
                       child: const Text('open'),
@@ -444,8 +446,8 @@ void main() {
           ).writeAsBytes(png!.buffer.asUint8List());
         });
       }
-      await tester.ensureVisible(find.byType(M3eSwitchListTile));
-      await tester.tap(find.byType(M3eSwitchListTile));
+      await tester.ensureVisible(find.byType(FluxSwitchRow));
+      await tester.tap(find.byType(FluxSwitchRow));
       await tester.ensureVisible(find.text('example.two'));
       await tester.tap(find.text('example.two'));
       await tester.pumpAndSettle();
@@ -464,11 +466,12 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
+          child: AppWindow(
             navigatorKey: navigatorKey,
             home: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
+              builder: (context) => FluxScaffold(
+                body: FluxButton(
+                  variant: FluxButtonVariant.plain,
                   child: const Text('open'),
                   onPressed: () => openMetaverseLink(context, uri.toString()),
                 ),
@@ -488,7 +491,7 @@ void main() {
     expect(opened, isEmpty);
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(M3eSwitchListTile));
+    await tester.tap(find.byType(FluxSwitchRow));
     await tester.pumpAndSettle();
     await tester.tap(find.text('example.two'));
     await tester.pumpAndSettle();

@@ -1,7 +1,6 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/chat/chat_message.dart';
@@ -10,8 +9,7 @@ import '../../services/discourse/discourse_service.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
-import '../../utils/fluxdo_render_callbacks.dart';
-import '../../widgets/common/app_bottom_sheet.dart';
+import '../../widgets/common/flag_reason_list.dart';
 
 /// 举报聊天消息(结构对齐 PostFlagSheet;类型按消息 available_flags 过滤)
 Future<void> showChatFlagSheet({
@@ -21,7 +19,7 @@ Future<void> showChatFlagSheet({
   return showAppBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    backgroundColor: FluxSwatches.transparent,
     enableDrag: false, // 举报表单:禁止下滑误关丢失输入
     builder: (context) => _ChatFlagSheet(message: message),
   );
@@ -42,18 +40,6 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
   bool _isSubmitting = false;
   List<FlagType> _flagTypes = [];
   bool _isLoading = true;
-
-  // 分组:notify_user(私下发消息给作者)与通知管理员两组(PostFlagSheet 同款)
-  List<FlagType> get _notifyUserTypes =>
-      _flagTypes.where((f) => f.nameKey == 'notify_user').toList();
-  List<FlagType> get _moderatorTypes =>
-      _flagTypes.where((f) => f.nameKey != 'notify_user').toList();
-
-  String get _username => widget.message.user?.username ?? '';
-
-  /// 替换文案中的 %{username} 占位符(标题/描述都可能带)
-  String _replacePlaceholders(String text) =>
-      text.replaceAll('%{username}', _username);
 
   @override
   void initState() {
@@ -117,11 +103,11 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final needMessage = _selectedType?.requireMessage == true;
 
-    return AppSheetScaffold(
-      style: AppSheetStyle.card,
+    return FluxSheetScaffold(
+      style: FluxSheetVariant.card,
       maxHeightFactor: 0.7,
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
@@ -140,7 +126,7 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: SizedBox(
           width: double.infinity,
-          child: FilledButton(
+          child: FluxButton(
             onPressed:
                 _selectedType == null ||
                     _isSubmitting ||
@@ -149,7 +135,7 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
                 ? null
                 : _submit,
             child: _isSubmitting
-                ? const LoadingSpinner(size: 20)
+                ? const FluxSpinner(size: 20)
                 : Text(context.l10n.chat_flagSubmit),
           ),
         ),
@@ -163,7 +149,7 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
               const Center(
                 child: Padding(
                   padding: EdgeInsets.all(20),
-                  child: LoadingSpinner(),
+                  child: FluxSpinner(),
                 ),
               )
             else if (_flagTypes.isEmpty)
@@ -173,127 +159,27 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               )
-            else ...[
-              if (_notifyUserTypes.isNotEmpty) ...[
-                _buildSectionHeader(
-                  context.l10n.post_flagMessageUser(_username),
-                  theme,
-                ),
-                ..._notifyUserTypes.map(
-                  (type) => _buildFlagOption(type, theme),
-                ),
-                const SizedBox(height: 16),
-                Divider(color: theme.colorScheme.outlineVariant),
-                const SizedBox(height: 16),
-              ],
-              if (_moderatorTypes.isNotEmpty) ...[
-                _buildSectionHeader(
-                  context.l10n.post_flagNotifyModerators,
-                  theme,
-                ),
-                ..._moderatorTypes.map((type) => _buildFlagOption(type, theme)),
-              ],
-            ],
+            else
+              FlagReasonList(
+                namespace: 'chat',
+                username: widget.message.user?.username ?? '',
+                types: _flagTypes,
+                selected: _selectedType,
+                onChanged: (type) => setState(() => _selectedType = type),
+              ),
             if (needMessage) ...[
               const SizedBox(height: 16),
-              TextField(
+              FluxTextField(
                 controller: _messageController,
                 minLines: 2,
                 maxLines: 4,
-                decoration: InputDecoration(
+                decoration: FluxInputDecoration(
                   hintText: context.l10n.chat_flagMessageHint,
                   contentPadding: const EdgeInsets.all(12),
                 ),
               ),
             ],
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSectionHeader(String title, ThemeData theme) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        title,
-        style: theme.textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFlagOption(FlagType type, ThemeData theme) {
-    final isSelected = _selectedType?.id == type.id;
-
-    // Material 承载底色+圆角,InkWell hover/水波被同一圆角裁剪,
-    // 不会在 margin 区域再画一层矩形高亮(双层感来源)
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: isSelected
-            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(12),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => setState(() => _selectedType = type),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: ShapeDecoration(
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(12),
-                side: BorderSide(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : Colors.transparent,
-                ),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AppIcon(
-                  isSelected ? AppIcons.radioButton : AppIcons.radioButtonOff,
-                  size: 20,
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (type.name.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Text(
-                            _replacePlaceholders(type.name),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      // 描述带 HTML(社区准则/推广规则链接),走新引擎渲染
-                      FluxdoRenderCallbacks.generic(
-                        heroTagNamespace: 'chat_flag_desc',
-                      ).render(
-                        cookedHtml: _replacePlaceholders(type.description),
-                        baseTextStyle: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        selectionEnabled: false,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
         ),
       ),
     );

@@ -1,6 +1,7 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('翻页途中更换滚动物理效果，保留已拖过的距离', (tester) async {
@@ -10,7 +11,7 @@ void main() {
     final controller = ExtendedPageController(initialPage: 1, pageSpacing: 50);
     addTearDown(controller.dispose);
     Future<void> pumpGallery(ScrollPhysics physics) => tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: ExtendedImageGesturePageView(
           controller: controller,
           physics: physics,
@@ -53,7 +54,7 @@ void main() {
       (index) => SizedBox.expand(key: ValueKey(index)),
     );
     await tester.pumpWidget(
-      MaterialApp(
+      AppWindow(
         home: ExtendedImageGesturePageView(
           controller: controller,
           children: pages,

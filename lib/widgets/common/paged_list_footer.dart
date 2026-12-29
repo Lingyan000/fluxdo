@@ -1,9 +1,8 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import '../../theme/app_colors.dart';
 
 class PagedListFooter extends StatelessWidget {
@@ -44,7 +43,7 @@ class PagedListFooter extends StatelessWidget {
         ),
       );
     } else if (isLoadingMore) {
-      child = const LoadingSpinner.standard();
+      child = const FluxSpinner.standard();
     } else if (!hasMore) {
       child = Text(
         context.l10n.common_noMore,

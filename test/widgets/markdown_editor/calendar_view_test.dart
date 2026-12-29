@@ -1,5 +1,6 @@
-import 'package:common_ui/common_ui.dart' show AppDropdown;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/widgets/content/calendar/calendar_post_scope.dart';
@@ -8,7 +9,6 @@ import 'package:fluxdo/widgets/content/calendar/calendar_view.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_element_dialog.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_elements.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show PluginBlockNode;
-import 'package:material_ui/material_ui.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 import 'plugin_block_test.dart' show choose;
@@ -55,12 +55,12 @@ void main() {
     DateTime? selected;
     await pumpApp(
       tester,
-      Scaffold(
+      FluxScaffold(
         body: SingleChildScrollView(
           child: SizedBox(
             width: 296,
-            child: Theme(
-              data: ThemeData.dark(),
+            child: FluxTheme(
+              data: FluxThemeData.standard(brightness: Brightness.dark, ),
               child: CalendarView(
                 node: node,
                 onEdit: (value) async {
@@ -87,7 +87,7 @@ void main() {
     await tester.tap(find.byTooltip(s.editor_calendarNext));
     await tester.pumpAndSettle();
     expect(day('2027-01-02'), findsOneWidget);
-    expect(find.byType(AppDropdown<String>), findsOneWidget);
+    expect(find.byType(FluxDropdown<String>), findsOneWidget);
     await choose(tester, 0, s.editor_calendarWeek);
     expect(day('2027-01-02'), findsOneWidget);
     expect(day('2027-01-10'), findsNothing);
@@ -106,9 +106,9 @@ void main() {
       '原文 [date=2026-12-25]',
       attrs: 'type=static defaultTimezone="Asia/Shanghai" hiddenDays="6"',
     );
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
     final result = composeElement(
-      tester.element(find.byType(Scaffold)),
+      tester.element(find.byType(FluxScaffold)),
       ComposerElement.calendar,
       node.body,
       initial: node,
@@ -116,7 +116,7 @@ void main() {
       saveToPost: true,
     );
     await tester.pumpAndSettle();
-    final name = find.byType(TextFormField).first;
+    final name = find.byType(FluxTextFormField).first;
     await tester.ensureVisible(name);
     await tester.enterText(name, '聚餐');
     await tester.tap(find.text(S.current.editor_calendarSavePost));
@@ -136,23 +136,23 @@ void main() {
       '聚餐 [date=2026-12-23]',
       attrs: 'type="static" fullDay="false" weekends="false"',
     );
-    await pumpApp(tester, const Scaffold(body: SizedBox()));
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
     final s = S.current;
     final result = composeElement(
-      tester.element(find.byType(Scaffold)),
+      tester.element(find.byType(FluxScaffold)),
       ComposerElement.calendar,
       node.body,
       initial: node,
     );
     await tester.pumpAndSettle();
-    final name = find.byType(TextFormField).first;
+    final name = find.byType(FluxTextFormField).first;
     await tester.ensureVisible(name);
     await tester.enterText(name, '评审');
     final remove = find.byTooltip(s.common_delete).last;
     await tester.ensureVisible(remove);
     await tester.tap(remove);
     await tester.pumpAndSettle();
-    expect(find.byType(TextFormField), findsOneWidget);
+    expect(find.byType(FluxTextFormField), findsOneWidget);
     await tester.tap(find.text(s.common_confirm));
     await tester.pumpAndSettle();
     expect(
@@ -193,7 +193,7 @@ void main() {
     Post? edit;
     String? reply;
     int? jump;
-    Widget view({required bool writable}) => Scaffold(
+    Widget view({required bool writable}) => FluxScaffold(
       body: CalendarPostScope(
         detail: detail,
         onJump: (number) => jump = number,

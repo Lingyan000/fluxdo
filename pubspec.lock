@@ -313,14 +313,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.2"
-  cupertino_ui:
-    dependency: "direct main"
-    description:
-      name: cupertino_ui
-      sha256: c3eaf7f5bdfee36deb0b14a4cbf7602f1b6b8d8b8576b81f38fc08c25881c94c
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.7"
   dart_console:
     dependency: "direct dev"
     description:
@@ -394,10 +386,9 @@ packages:
   dynamic_color:
     dependency: "direct main"
     description:
-      name: dynamic_color
-      sha256: "869b3bce0100eb519768ecd71c0111f0b5ea679f5f62e1f59c49d80067e730c5"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".tooling/patched_packages/dynamic_color"
+      relative: true
+    source: path
     version: "2.1.0"
   elk:
     dependency: transitive
@@ -836,10 +827,9 @@ packages:
   flutter_riverpod:
     dependency: "direct main"
     description:
-      name: flutter_riverpod
-      sha256: "2ae1a93a868ae5f2d5358f521a4bfae0da7a3bfe77a60515ab5c28953b50557f"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".tooling/patched_packages/flutter_riverpod"
+      relative: true
+    source: path
     version: "3.5.0"
   flutter_rust_bridge:
     dependency: "direct main"
@@ -1010,14 +1000,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.23.3"
-  hive_ce_flutter:
-    dependency: "direct main"
-    description:
-      name: hive_ce_flutter
-      sha256: "7853fb2924c5dd6715c81f7a5cc4574afe4aac3c2d7ecd657fdeba409505f1d1"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.5.0"
   hooks:
     dependency: transitive
     description:
@@ -1419,7 +1401,7 @@ packages:
     source: hosted
     version: "0.12.20"
   material_color_utilities:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: material_color_utilities
       sha256: "9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b"
@@ -1442,14 +1424,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.2960.0"
-  material_ui:
-    dependency: "direct main"
-    description:
-      name: material_ui
-      sha256: a6b19012df437a356cbc01f8ea22a105e07194c47c9a6009da0032a0ce35c4ab
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.11.1"
   media_kit:
     dependency: transitive
     description:
@@ -1737,7 +1711,7 @@ packages:
     source: hosted
     version: "2.2.2"
   path_provider_platform_interface:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: path_provider_platform_interface
       sha256: "484838772624c3a4b94f1e44a3e19897fee738f2d5c4ce448443b0417f7c9dda"
@@ -1824,14 +1798,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.5.4"
-  pro_image_editor:
-    dependency: "direct main"
-    description:
-      name: pro_image_editor
-      sha256: "5912cb004275e7dae5026ddd9596fb355e4f99dabcd87e137dcd95be3cab04db"
-      url: "https://pub.dev"
-    source: hosted
-    version: "14.29.0"
   process:
     dependency: transitive
     description:
@@ -1994,10 +1960,9 @@ packages:
   rfw:
     dependency: "direct main"
     description:
-      name: rfw
-      sha256: "5e82ce64039a70de2c2db1381a055da8c1fdf45cc0069823797720f7847a281e"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".tooling/patched_packages/rfw"
+      relative: true
+    source: path
     version: "2.0.0"
   riverpod:
     dependency: transitive

@@ -4,7 +4,8 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user.dart';
@@ -146,7 +147,7 @@ class UserProfileHeader extends StatelessWidget {
     double width,
     double topInset,
   ) {
-    final style = Theme.of(context).textTheme.titleLarge!
+    final style = FluxTheme.of(context).textTheme.titleLarge!
         .copyWith(fontWeight: FontWeight.w700);
     final titleHeight = ProfileTextMeasureCache.measure(
       text: user.name ?? user.username,
@@ -157,7 +158,7 @@ class UserProfileHeader extends StatelessWidget {
       maxLines: 1,
     ).height;
     final coverHeight = math.max(
-      topInset + kToolbarHeight + 32,
+      topInset + FluxPageBar.standardHeight + 32,
       (width / 3).clamp(112.0, 224.0),
     );
     return _ProfileHeaderLayout(
@@ -183,10 +184,10 @@ class UserProfileHeader extends StatelessWidget {
     double pullExtent = 0,
     Widget Function(double titleOpacity, bool shareCollapsed)? toolbarBuilder,
   }) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = FluxTheme.of(context).colorScheme;
     final toolbarHeight = toolbarBuilder == null
         ? 0.0
-        : topInset + kToolbarHeight;
+        : topInset + FluxPageBar.standardHeight;
     final height = math.max(
       toolbarHeight,
       layout.height + pullExtent - shrinkOffset,
@@ -323,7 +324,7 @@ class UserProfileHeader extends StatelessWidget {
                             '@${user.username}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodyMedium
+                            style: FluxTheme.of(context).textTheme.bodyMedium
                                 ?.copyWith(color: scheme.onSurfaceVariant),
                           ),
                         ),
@@ -338,31 +339,9 @@ class UserProfileHeader extends StatelessWidget {
                 left: 0,
                 right: 0,
                 height: toolbarHeight,
-                child: IconButtonTheme(
-                  data: IconButtonThemeData(
-                    style:
-                        (Theme.of(context).iconButtonTheme.style ??
-                                const ButtonStyle())
-                            .copyWith(
-                              fixedSize: const WidgetStatePropertyAll(
-                                Size.square(40),
-                              ),
-                              shape: WidgetStatePropertyAll(
-                                context.shapes.circle() as OutlinedBorder,
-                              ),
-                              foregroundColor: WidgetStatePropertyAll(
-                                scheme.onSurface,
-                              ),
-                              backgroundColor: WidgetStatePropertyAll(
-                                scheme.surface.withValues(alpha: 0.72),
-                              ),
-                            ),
-                  ),
-                  child: toolbarBuilder(
-                    titleOpacity,
-                    layout.coverHeight + 8 + pullExtent - shrinkOffset <=
-                        coverHeight,
-                  ),
+                child: toolbarBuilder(
+                  titleOpacity,
+                  layout.coverHeight + 8 + pullExtent - shrinkOffset <= coverHeight,
                 ),
               ),
           ],
@@ -390,7 +369,7 @@ class UserProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
   final _ProfileHeaderLayout _layout;
 
   @override
-  double get minExtent => topInset + kToolbarHeight;
+  double get minExtent => topInset + FluxPageBar.standardHeight;
   @override
   double get maxExtent => _layout.height + pullExtent;
 
@@ -475,7 +454,7 @@ class UserProfileDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
@@ -524,7 +503,7 @@ class UserProfileDetails extends StatelessWidget {
           if (user.bio?.isNotEmpty == true)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: InkWell(
+              child: FluxPressable(
                 onTap: onAbout,
                 borderRadius: context.shapes.borderRadius(8),
                 child: Padding(
@@ -599,7 +578,7 @@ class UserProfileDetails extends StatelessWidget {
         child: AppIcon(
           icon,
           size: 16,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
       const SizedBox(width: 4),
@@ -613,10 +592,11 @@ class UserProfileDetails extends StatelessWidget {
     String label,
     VoidCallback onTap,
   ) {
-    final theme = Theme.of(context);
-    return TextButton(
+    final theme = FluxTheme.of(context);
+    return FluxButton(
+      variant: FluxButtonVariant.plain,
       onPressed: onTap,
-      style: TextButton.styleFrom(
+      style: FluxButtonStyle.fixed(
         padding: EdgeInsets.zero,
         foregroundColor: theme.colorScheme.onSurface,
         minimumSize: const Size(48, 48),

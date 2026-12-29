@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../l10n/s.dart';
@@ -16,7 +17,7 @@ class PostSolutionStamp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final color = accepted ? context.appColors.green : theme.colorScheme.outline;
     return IgnorePointer(
       child: Opacity(

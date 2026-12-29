@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../common/skeleton.dart';
@@ -10,59 +11,60 @@ class TrustLevelSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     return Skeleton(
       child: CustomScrollView(
         slivers: [
           // AppBar 骨架
-          SliverAppBar.large(
+          FluxSliverBar.large(
             title: const Text('信任要求'),
-            centerTitle: false,
             expandedHeight: 200,
-            flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      colorScheme.surface,
-                      colorScheme.surfaceContainerHighest.withValues(
-                        alpha: 0.5,
-                      ),
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+            expandedContent: Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 20 + MediaQuery.paddingOf(context).left,
+                  right: 20 + MediaQuery.paddingOf(context).right,
+                  bottom: 20,
                 ),
-                child: Stack(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Positioned(
-                      right: -20,
-                      top: -20,
-                      child: AppIcon(
-                        AppIcons.verifiedUser,
-                        size: 200,
-                        color: context.emphasis.accent.withValues(alpha: 0.05),
-                      ),
-                    ),
-                    Positioned(
-                      left: 20 + MediaQuery.of(context).padding.left,
-                      bottom: 20,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SkeletonBox(width: 120, height: 16),
-                          const SizedBox(height: 8),
-                          SkeletonBox(width: 180, height: 28),
-                          const SizedBox(height: 12),
-                          SkeletonBox(width: 60, height: 20, borderRadius: 20),
-                        ],
-                      ),
-                    ),
+                    SkeletonBox(width: 120, height: 16),
+                    const SizedBox(height: 8),
+                    SkeletonBox(width: 180, height: 28),
+                    const SizedBox(height: 12),
+                    SkeletonBox(width: 60, height: 20, borderRadius: 20),
                   ],
                 ),
+              ),
+            ),
+            background: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    colorScheme.surface,
+                    colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: -20,
+                    top: -20,
+                    child: AppIcon(
+                      AppIcons.verifiedUser,
+                      size: 200,
+                      color: context.emphasis.accent.withValues(alpha: 0.05),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -142,7 +144,7 @@ class TrustLevelSkeleton extends StatelessWidget {
     required double height,
     required Widget child,
   }) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
 
     return Container(

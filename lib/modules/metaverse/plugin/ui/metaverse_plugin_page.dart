@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../l10n/s.dart';
@@ -62,7 +63,7 @@ class MetaversePluginPage extends ConsumerStatefulWidget {
       if (MediaQuery.sizeOf(context).width >= 600) {
         await showAppDialog<void>(
           context: context,
-          builder: (_) => Dialog(
+          builder: (_) => FluxDialog(
             clipBehavior: Clip.antiAlias,
             child: SizedBox(width: 560, height: 640, child: content),
           ),
@@ -73,7 +74,7 @@ class MetaversePluginPage extends ConsumerStatefulWidget {
           useRootNavigator: true,
           useSafeArea: true,
           isScrollControlled: true,
-          backgroundColor: Colors.transparent,
+          backgroundColor: FluxSwatches.transparent,
           builder: (context) => Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.viewInsetsOf(context).bottom,
@@ -174,7 +175,8 @@ class _MetaversePluginPageState extends ConsumerState<MetaversePluginPage> {
             valueListenable: host.dnsRetryHost,
             builder: (context, name, _) => name == null
                 ? const SizedBox.shrink()
-                : OutlinedButton(
+                : FluxButton(
+                    variant: FluxButtonVariant.outlined,
                     onPressed: () => host.enableDohForFailedHost(name),
                     child: Text(context.l10n.metaverse_pluginUseDoh(name)),
                   ),
@@ -208,25 +210,24 @@ class MetaversePluginPageFrame extends StatelessWidget {
   Widget _build(BuildContext context, double width) {
     final titleWidget = customTitle == null ? Text(
       title,
-      style: Theme.of(context).textTheme.titleMedium,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-    ) : ClipRect(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: kToolbarHeight), child: customTitle));
+    ) : ClipRect(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: FluxPageBar.standardHeight), child: customTitle));
     final buttons = <Widget>[
       if (actions != null)
         ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: width * .5, maxHeight: kToolbarHeight),
+          constraints: BoxConstraints(maxWidth: width * .5, maxHeight: FluxPageBar.standardHeight),
           child: SingleChildScrollView(primary: false, scrollDirection: Axis.horizontal, child: actions),
         ),
       if (sourceUrl != null && actions == null)
-        IconButton(
-          tooltip: context.l10n.metaverse_pluginOpen,
+        FluxIconButton(
+          label: context.l10n.metaverse_pluginOpen,
           icon: AppIcon(AppIcons.openInNew),
           onPressed: () => launchExternalLink(context, sourceUrl!),
         ),
     ];
     if (modal) {
-      return AppSheetScaffold(
+      return FluxSheetScaffold(
         titleWidget: titleWidget,
         actions: buttons,
         showDragHandle: MediaQuery.sizeOf(context).width < 600,
@@ -237,8 +238,13 @@ class MetaversePluginPageFrame extends StatelessWidget {
         child: MetaverseInsetFrame(child: child),
       );
     }
-    return Scaffold(
-      appBar: AppBar(title: titleWidget, actions: buttons, automaticallyImplyLeading: !workspace),
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        title: titleWidget,
+        centerTitle: workspace && customTitle == null ? false : null,
+        actions: buttons,
+        automaticallyImplyLeading: !workspace,
+      ),
       body: MetaverseInsetFrame(child: child),
     );
   }

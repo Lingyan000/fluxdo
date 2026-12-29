@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 
@@ -122,7 +123,7 @@ void main() {
   group('aspectRatio:让 Hero 盒子 ≡ 画面', () {
     testWidgets('给了比例:盒子按比例收拢,不铺满外层', (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
+        const AppWindow(
           home: Center(
             child: SizedBox(
               width: 400,
@@ -146,7 +147,7 @@ void main() {
 
     testWidgets('未给比例:盒子就是 child 的尺寸(旧行为)', (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
+        const AppWindow(
           home: Center(
             child: SizedBox(
               width: 400,

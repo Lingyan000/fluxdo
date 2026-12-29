@@ -2,8 +2,9 @@ import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show RenderStateSlot;
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../../models/topic.dart';
@@ -20,7 +21,7 @@ import '../../../../l10n/s.dart';
 Widget buildPoll({
   required BuildContext context,
   String? nodeId,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
   required Post post,
 }) {
@@ -72,7 +73,7 @@ Widget buildPoll({
 /// 压缩为范围摘要行。
 Widget buildPollStaticPreview({
   required BuildContext context,
-  required ThemeData theme,
+  required FluxThemeData theme,
   required dynamic element,
 }) {
   final attrs = element.attributes;
@@ -216,13 +217,14 @@ Widget buildPollStaticPreview({
                       ),
                       child: Row(
                         children: [
-                          AppIcon(
-                            type == 'multiple'
-                                ? AppIcons.boxUnchecked
-                                : AppIcons.radioButtonOff,
-                            size: 20,
-                            color: scheme.onSurfaceVariant,
-                          ),
+                          if (type == 'multiple')
+                            const FluxCheckboxIndicator(value: false, size: 20)
+                          else
+                            AppIcon(
+                              AppIcons.radioButtonOff,
+                              size: 20,
+                              color: scheme.onSurfaceVariant,
+                            ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
@@ -487,7 +489,7 @@ class _PollWidgetState extends State<_PollWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     final isClosed = _poll.status == 'closed';
     final hasVoted = _submittedVotes.isNotEmpty;
 
@@ -553,9 +555,10 @@ class _PollWidgetState extends State<_PollWidget> {
                 const Spacer(),
                 // 多选投票按钮
                 if (_isMultiple && !_showResults && _selected.isNotEmpty)
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => _submit(_selected),
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 32),
                       backgroundColor: theme.colorScheme.primary,
@@ -570,9 +573,10 @@ class _PollWidgetState extends State<_PollWidget> {
                   ),
                 // 撤销投票按钮
                 if (!isClosed && hasVoted && !_showResults && !_isMultiple)
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () => _submit(const []),
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 32),
                     ),
@@ -585,12 +589,13 @@ class _PollWidgetState extends State<_PollWidget> {
                   ),
                 // 切换显示模式按钮
                 if (_showResults && _poll.voters > 0)
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () {
                       setState(() => _showPercentage = !_showPercentage);
                       _saveView();
                     },
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 32),
                     ),
@@ -602,12 +607,13 @@ class _PollWidgetState extends State<_PollWidget> {
                     ),
                   ),
                 if (_canToggleResults)
-                  TextButton(
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
                     onPressed: () {
                       setState(() => _showResults = !_showResults);
                       _saveView();
                     },
-                    style: TextButton.styleFrom(
+                    style: FluxButtonStyle.fixed(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 32),
                     ),
@@ -626,7 +632,7 @@ class _PollWidgetState extends State<_PollWidget> {
     );
   }
 
-  Widget _buildOptions(ThemeData theme) {
+  Widget _buildOptions(FluxThemeData theme) {
     return ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -636,10 +642,12 @@ class _PollWidgetState extends State<_PollWidget> {
       itemBuilder: (context, index) {
         final option = _poll.options[index];
         final isUserVoted = _selected.contains(option.id);
+        final onTap = _isVoting ? null : () => _vote(option.id);
 
-        return InkWell(
-          onTap: _isVoting ? null : () => _vote(option.id),
-          customBorder: RoundedSuperellipseBorder(
+        final row = FluxPressable(
+          onTap: onTap,
+          excludeFromSemantics: _isMultiple,
+          shape: RoundedSuperellipseBorder(
             borderRadius: context.shapes.borderRadius(6),
           ),
           child: Container(
@@ -659,20 +667,20 @@ class _PollWidgetState extends State<_PollWidget> {
             ),
             child: Row(
               children: [
-                // 单选/多选图标
-                AppIcon(
-                  _isMultiple
-                      ? (isUserVoted
-                            ? AppIcons.boxChecked
-                            : AppIcons.boxUnchecked)
-                      : (isUserVoted
-                            ? AppIcons.radioButton
-                            : AppIcons.radioButtonOff),
-                  size: 20,
-                  color: isUserVoted
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
+                if (_isMultiple)
+                  FluxCheckboxIndicator(
+                    value: isUserVoted,
+                    enabled: onTap != null,
+                    size: 20,
+                  )
+                else
+                  AppIcon(
+                    isUserVoted ? AppIcons.radioButton : AppIcons.radioButtonOff,
+                    size: 20,
+                    color: isUserVoted
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -686,11 +694,19 @@ class _PollWidgetState extends State<_PollWidget> {
             ),
           ),
         );
+        if (!_isMultiple) return row;
+        return Semantics(
+          container: true,
+          checked: isUserVoted,
+          enabled: onTap != null,
+          onTap: onTap,
+          child: row,
+        );
       },
     );
   }
 
-  Widget _buildResults(ThemeData theme) {
+  Widget _buildResults(FluxThemeData theme) {
     // chartType=pie(官方 poll 插件的饼图形态):结果区换饼图 + 图例。
     // 判定主源是 API poll.chart_type(serializer 直接下发,可靠);
     // cooked 的 data-poll-charttype 只作兜底(旧缓存数据无此字段时)。
@@ -709,7 +725,7 @@ class _PollWidgetState extends State<_PollWidget> {
   /// 显隐(chart.js toggleDataVisibility 同款,隐藏项图例淡显 0.2、
   /// 扇区剔除后占比重算);桌面 hover / 触屏点按扇区出「标签+票数」
   /// 气泡。
-  Widget _buildPieResults(ThemeData theme) {
+  Widget _buildPieResults(FluxThemeData theme) {
     final colors = _pieColors(theme, _poll.options.length);
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -721,7 +737,7 @@ class _PollWidgetState extends State<_PollWidget> {
               options: _poll.options,
               colors: colors,
               // 扇区描边:chart.js 默认白描边,官方暗色主题同样是白
-              gapColor: Colors.white,
+              gapColor: FluxSwatches.white,
               showPercentage: _showPercentage,
               totalVoters: _poll.voters,
               hiddenIndexes: _pieHidden,
@@ -743,12 +759,12 @@ class _PollWidgetState extends State<_PollWidget> {
     );
   }
 
-  Widget _buildPieLegendItem(ThemeData theme, int index, Color color) {
+  Widget _buildPieLegendItem(FluxThemeData theme, int index, Color color) {
     final option = _poll.options[index];
     final isUserVoted = _submittedVotes.contains(option.id);
     final hidden = _pieHidden.contains(index);
-    return InkWell(
-      customBorder: RoundedSuperellipseBorder(
+    return FluxPressable(
+      shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(6),
       ),
       onTap: () => setState(() {
@@ -806,7 +822,7 @@ class _PollWidgetState extends State<_PollWidget> {
   /// 官方 chart-colors.js 的 cool 渐变移植:5 个锚点
   /// (白 → 浅绿 → 蓝 → 深藏青 → 黑),第 i 项取样位置
   /// (i+1)*100/(count+1),两端留白避免纯白/纯黑。与网页版同图同色。
-  static List<Color> _pieColors(ThemeData theme, int count) {
+  static List<Color> _pieColors(FluxThemeData theme, int count) {
     if (count <= 0) return const [];
     const anchors = <(double, int, int, int)>[
       (0, 255, 255, 255),
@@ -837,7 +853,7 @@ class _PollWidgetState extends State<_PollWidget> {
     ];
   }
 
-  Widget _buildBarResults(ThemeData theme) {
+  Widget _buildBarResults(FluxThemeData theme) {
     return ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -909,15 +925,13 @@ class _PollWidgetState extends State<_PollWidget> {
               const SizedBox(height: 8),
               ClipRSuperellipse(
                 borderRadius: context.shapes.borderRadius(2),
-                child: LinearProgressIndicator(
+                child: FluxLinearProgress(
                   value: percentage / 100,
                   minHeight: 4,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  valueColor: AlwaysStoppedAnimation(
-                    isUserVoted
+                  trackColor: theme.colorScheme.surfaceContainerHighest,
+                  color: isUserVoted
                         ? theme.colorScheme.primary
                         : theme.colorScheme.primary.withValues(alpha: 0.6),
-                  ),
                 ),
               ),
             ],
@@ -1013,7 +1027,7 @@ class _PieChartInteractiveState extends State<_PieChartInteractive> {
 
   /// chart.js tooltip 形态:黑底圆角、标题行 + 色块+票数行,跟随指针
   /// (右下偏移,越界翻转/夹取)。
-  Widget _tooltip(ThemeData theme, int index, int total) {
+  Widget _tooltip(FluxThemeData theme, int index, int total) {
     final option = widget.options[index];
     final percentage = widget.showPercentage && total > 0
         ? ' (${(option.votes / total * 100).toStringAsFixed(0)}%)'
@@ -1021,7 +1035,7 @@ class _PieChartInteractiveState extends State<_PieChartInteractive> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: ShapeDecoration(
-        color: Colors.black.withValues(alpha: 0.8),
+        color: FluxSwatches.black.withValues(alpha: 0.8),
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(6),
         ),
@@ -1033,7 +1047,7 @@ class _PieChartInteractiveState extends State<_PieChartInteractive> {
           Text(
             option.html.replaceAll(RegExp(r'<[^>]*>'), ''),
             style: const TextStyle(
-              color: Colors.white,
+              color: FluxSwatches.white,
               fontSize: 12,
               fontWeight: FontWeight.w700,
             ),
@@ -1047,13 +1061,13 @@ class _PieChartInteractiveState extends State<_PieChartInteractive> {
                 height: 10,
                 decoration: BoxDecoration(
                   color: widget.colors[index % widget.colors.length],
-                  border: Border.all(color: Colors.white, width: 1),
+                  border: Border.all(color: FluxSwatches.white, width: 1),
                 ),
               ),
               const SizedBox(width: 5),
               Text(
                 '${option.votes}$percentage',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                style: const TextStyle(color: FluxSwatches.white, fontSize: 12),
               ),
             ],
           ),
@@ -1064,7 +1078,7 @@ class _PieChartInteractiveState extends State<_PieChartInteractive> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxTheme.of(context);
     // hover 优先于点按锁定(桌面移动即时反馈;触屏无 hover 走 selected)
     final active = _hovered ?? _selected;
     final total = _visibleTotal;

@@ -4,6 +4,7 @@ import 'package:slang/src/builder/builder/slang_file_collection_builder.dart';
 import 'package:slang/src/runner/generate.dart';
 
 import '_workspace_cli.dart';
+import 'gen_control_labels.dart';
 import 'gen_settings.dart';
 import 'gen_slang_compat.dart' as compat;
 
@@ -39,6 +40,7 @@ Future<bool> runGenL10n({bool checkOnly = false, bool force = false}) async {
         : '==> 生成 AppLocalizations 兼容层...',
   );
   compat.main(checkOnly ? ['--check'] : const []);
+  generateControlLabels(checkOnly: checkOnly);
   generateSettings(checkOnly: checkOnly);
 
   if (!checkOnly) {

@@ -1,4 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import '../../../helpers/flux_button_finder.dart';
+
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/app_localizations.dart';
 import 'package:fluxdo/models/topic.dart';
@@ -228,22 +232,41 @@ void main() {
 
       expect(find.text('举报 Boost'), findsOneWidget);
       expect(find.textContaining('@bob'), findsOneWidget);
-      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(FluxTextField), findsNothing);
 
-      await tester.tap(
-        find.byKey(const ValueKey('boost-flag-option-notify_moderators')),
+      final author = find.byKey(
+        const ValueKey('boost-flag-option-notify_user'),
       );
+      final moderators = find.byKey(
+        const ValueKey('boost-flag-option-notify_moderators'),
+      );
+      expect(find.byType(RadioGroup<FlagType>), findsOneWidget);
+      expect(find.byType(FluxRadioRow<FlagType>), findsNWidgets(2));
+      await tester.tap(author);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(author),
+        isSemantics(isInMutuallyExclusiveGroup: true, isChecked: true),
+      );
+      expect(find.byType(FluxTextField), findsNothing);
+      await tester.tap(moderators);
       await tester.pumpAndSettle();
 
-      expect(find.byType(TextField), findsOneWidget);
+      expect(tester.getSemantics(author), isSemantics(isChecked: false));
+      expect(tester.getSemantics(moderators), isSemantics(isChecked: true));
+      expect(find.byType(FluxTextField), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester
+            .widget<FluxButton>(findFluxButton(FluxButtonVariant.filled))
+            .onPressed,
         isNull,
       );
-      await tester.enterText(find.byType(TextField), '请版主看一下');
+      await tester.enterText(find.byType(FluxTextField), '请版主看一下');
       await tester.pumpAndSettle();
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester
+            .widget<FluxButton>(findFluxButton(FluxButtonVariant.filled))
+            .onPressed,
         isNotNull,
       );
       await tester.tap(find.text('提交举报'));
@@ -259,11 +282,10 @@ void main() {
 
 Widget _buildTestApp({required Widget child}) {
   return TranslationProvider(
-    child: MaterialApp(
+    child: AppWindow(
       locale: const Locale('zh'),
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: AppLocaleUtils.supportedLocales,
-      home: Scaffold(body: child),
+      home: FluxScaffold(body: child),
     ),
   );
 }
@@ -287,7 +309,7 @@ class _BoostFlagSheetHost extends StatefulWidget {
 
 class _BoostFlagSheetHostState extends State<_BoostFlagSheetHost> {
   Future<void> openSheet() {
-    return showModalBottomSheet<void>(
+    return showInteractionBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => BoostFlagSheet(

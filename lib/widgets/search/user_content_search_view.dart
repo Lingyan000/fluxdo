@@ -1,7 +1,9 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../l10n/s.dart';
 import '../../models/search_filter.dart';
 import '../../providers/user_content_search_provider.dart';
@@ -18,6 +20,9 @@ import '../../providers/preferences_provider.dart';
 /// 用户内容搜索结果视图
 /// 封装通用的搜索结果展示逻辑，避免在各个页面中重复代码
 class UserContentSearchView extends ConsumerStatefulWidget {
+  /// 宿主实测的遮挡高度。仅手机结果列表把它作为可滚动内边距。
+  final double topInset;
+
   /// 搜索范围类型
   final SearchInType inType;
 
@@ -34,6 +39,7 @@ class UserContentSearchView extends ConsumerStatefulWidget {
 
   const UserContentSearchView({
     super.key,
+    required this.topInset,
     required this.inType,
     required this.emptySearchHint,
     this.onOpenTopic,
@@ -45,7 +51,7 @@ class UserContentSearchView extends ConsumerStatefulWidget {
 }
 
 class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
-  final ScrollController _scrollController = ScrollController();
+  final _scrollController = ScrollController(keepScrollOffset: false);
   final LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
 
   @override
@@ -161,158 +167,193 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     );
   }
 
+  List<Widget> _buildTools(
+    UserContentSearchState state,
+    FluxThemeData theme,
+    bool phone,
+  ) {
+    final filters = state.filter.isEmpty
+        ? null
+        : ActiveSearchFiltersBar(
+            filter: state.filter,
+            compact: phone,
+            onClearCategory: _onClearCategory,
+            onRemoveTag: _onRemoveTag,
+            onClearStatus: _onClearStatus,
+            onClearDateRange: _onClearDateRange,
+            onClearAll: _onClearAll,
+          );
+    final count = state.results.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                context.l10n.search_resultCount(
+                  state.results.length,
+                  state.hasMore ? '+' : '',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
+              ),
+            ),
+          );
+    if (!phone) return [?filters, ?count];
+    // 筛选入口固定在右侧，条件较多时只横滑左侧，计数另起一行。
+    return [
+      Padding(
+        padding: const EdgeInsetsDirectional.only(end: 12),
+        child: Row(
+          children: [
+            Expanded(child: filters ?? count ?? const SizedBox.shrink()),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width / 2,
+              ),
+              child: Semantics(
+                selected: filters != null,
+                child: FluxButton(
+                  variant: filters == null
+                      ? FluxButtonVariant.tonal
+                      : FluxButtonVariant.filled,
+                  style: FluxButtonStyle.fixed(
+                    density: FluxDensity.compact,
+                    target: FluxDensity.touch,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: AppIcon(AppIcons.tune, size: 16),
+                  onPressed: () =>
+                      showSearchFilterPanel(context, ref, widget.inType),
+                  child: Text(context.l10n.common_filter),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (filters != null && count != null) count,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final searchState = ref.watch(userContentSearchProvider(widget.inType));
-
-    // 显示过滤条件
-    Widget? filterBar;
-    if (searchState.filter.isNotEmpty) {
-      filterBar = ActiveSearchFiltersBar(
-        filter: searchState.filter,
-        onClearCategory: _onClearCategory,
-        onRemoveTag: _onRemoveTag,
-        onClearStatus: _onClearStatus,
-        onClearDateRange: _onClearDateRange,
-        onClearAll: _onClearAll,
-      );
-    }
-    final filterWidgets = filterBar == null
-        ? const <Widget>[]
-        : <Widget>[filterBar];
+    final theme = FluxTheme.of(context);
+    final provider = userContentSearchProvider(widget.inType);
+    final searchState = ref.watch(provider);
+    // 命中缓存时，清空和新结果可在同一帧内到达，旧列表未必有机会卸载。
+    ref.listen(provider, (previous, next) {
+      if (next.isSearchMode &&
+          previous?.results.isNotEmpty == true &&
+          next.results.isEmpty &&
+          _scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+    });
+    final phone = FluxAdaptive.isPortraitPhone(context);
+    final tools = _buildTools(searchState, theme, phone);
+    final scrollResults = phone && searchState.results.isNotEmpty;
+    // 只有一个筛选操作时也放在底部尾端。提交、加载或清空时保持同一落点。
+    Widget layout(Widget content) => Column(
+      children: [
+        if (!scrollResults) SizedBox(height: widget.topInset),
+        if (!phone) ...tools,
+        Expanded(child: content),
+        if (phone)
+          SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: tools),
+          ),
+      ],
+    );
 
     // 未搜索状态
     if (searchState.query.isEmpty && searchState.results.isEmpty) {
-      return Column(
-        children: [
-          ...filterWidgets,
-          Expanded(
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AppIcon(
-                    AppIcons.magnifier,
-                    size: 64,
-                    color: theme.colorScheme.outline,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    widget.emptySearchHint,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+      return layout(
+        Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AppIcon(
+                AppIcons.magnifier,
+                size: 64,
+                color: theme.colorScheme.outline,
               ),
-            ),
+              const SizedBox(height: 16),
+              Text(
+                widget.emptySearchHint,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       );
     }
 
     // 加载中（首次搜索）
     if (searchState.isLoading && searchState.results.isEmpty) {
-      return Column(
-        children: [
-          ...filterWidgets,
-          const Expanded(
-            child: SearchListSkeleton(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            ),
-          ),
-        ],
+      return layout(
+        const SearchListSkeleton(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        ),
       );
     }
 
     // 错误状态
     if (searchState.error != null && searchState.results.isEmpty) {
-      return Column(
-        children: [
-          ...filterWidgets,
-          Expanded(
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AppIcon(
-                    AppIcons.error,
-                    size: 48,
-                    color: theme.colorScheme.error,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.search_error,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    searchState.error!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+      return layout(
+        Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AppIcon(AppIcons.error, size: 48, color: theme.colorScheme.error),
+              const SizedBox(height: 16),
+              Text(
+                context.l10n.search_error,
+                style: theme.textTheme.titleMedium,
               ),
-            ),
+              const SizedBox(height: 8),
+              Text(
+                searchState.error!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
-        ],
+        ),
       );
     }
 
     // 无结果
     if (searchState.results.isEmpty) {
-      return Column(
-        children: [
-          ...filterWidgets,
-          Expanded(
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AppIcon(
-                    AppIcons.searchEmpty,
-                    size: 64,
-                    color: theme.colorScheme.outline,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.search_noResults,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    context.l10n.search_tryOtherKeywords,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    // 搜索结果
-    return Column(
-      children: [
-        ...filterWidgets,
-        // 结果数量
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
+      return layout(
+        Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              AppIcon(
+                AppIcons.searchEmpty,
+                size: 64,
+                color: theme.colorScheme.outline,
+              ),
+              const SizedBox(height: 16),
               Text(
-                context.l10n.search_resultCount(
-                  searchState.results.length,
-                  searchState.hasMore ? '+' : '',
+                context.l10n.search_noResults,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                context.l10n.search_tryOtherKeywords,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.outline,
                 ),
@@ -320,65 +361,72 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
             ],
           ),
         ),
-        Expanded(
-          child: SearchPostPrewarmScope(
-            posts: searchState.results,
-            child: ListView.builder(
-              controller: _scrollController,
-              addAutomaticKeepAlives: false,
-              padding: const EdgeInsets.all(16),
-              itemCount: searchState.results.length + 1,
-              itemBuilder: (context, index) {
-                if (index == searchState.results.length) {
-                  return PagedListFooter(
-                    hasMore: searchState.hasMore,
-                    isLoadingMore:
-                        searchState.isLoading && searchState.results.isNotEmpty,
-                    isLoadMoreFailed: searchState.isLoadMoreFailed,
-                    onRetry: _retryLoadMore,
+      );
+    }
+
+    // 搜索结果
+    return layout(
+      SearchPostPrewarmScope(
+        posts: searchState.results,
+        child: ListView.builder(
+          controller: _scrollController,
+          addAutomaticKeepAlives: false,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16 + (scrollResults ? widget.topInset : 0),
+            16,
+            16,
+          ),
+          itemCount: searchState.results.length + 1,
+          itemBuilder: (context, index) {
+            if (index == searchState.results.length) {
+              return PagedListFooter(
+                hasMore: searchState.hasMore,
+                isLoadingMore:
+                    searchState.isLoading && searchState.results.isNotEmpty,
+                isLoadMoreFailed: searchState.isLoadMoreFailed,
+                onRetry: _retryLoadMore,
+              );
+            }
+
+            final post = searchState.results[index];
+            final enableLongPress = ref
+                .watch(preferencesProvider)
+                .longPressPreview;
+
+            return SearchPostCard(
+              post: post,
+              onTap: () {
+                final topic = post.topic;
+                if (topic != null) {
+                  _openTopic(
+                    topicId: topic.id,
+                    title: topic.title,
+                    scrollToPostNumber: post.postNumber,
                   );
                 }
-
-                final post = searchState.results[index];
-                final enableLongPress = ref
-                    .watch(preferencesProvider)
-                    .longPressPreview;
-
-                return SearchPostCard(
-                  post: post,
-                  onTap: () {
-                    final topic = post.topic;
-                    if (topic != null) {
-                      _openTopic(
-                        topicId: topic.id,
-                        title: topic.title,
-                        scrollToPostNumber: post.postNumber,
-                      );
-                    }
-                  },
-                  onLongPress: enableLongPress
-                      ? (cardContext) => SearchPreviewDialog.show(
-                          context,
-                          post: post,
-                          onOpen: () {
-                            final topic = post.topic;
-                            if (topic != null) {
-                              _openTopic(
-                                topicId: topic.id,
-                                title: topic.title,
-                                scrollToPostNumber: post.postNumber,
-                              );
-                            }
-                          },
-                          sourceContext: cardContext,
-                        )
-                      : null,
-                );
               },
-            ),
-          ),
+              onLongPress: enableLongPress
+                  ? (cardContext) => SearchPreviewDialog.show(
+                      context,
+                      post: post,
+                      onOpen: () {
+                        final topic = post.topic;
+                        if (topic != null) {
+                          _openTopic(
+                            topicId: topic.id,
+                            title: topic.title,
+                            scrollToPostNumber: post.postNumber,
+                          );
+                        }
+                      },
+                      sourceContext: cardContext,
+                    )
+                  : null,
+            );
+          },
         ),
-      ],
+      ),
     );
   }
 }
@@ -393,38 +441,34 @@ void showSearchFilterPanel(
   showAppBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (context) => DraggableScrollableSheet(
-      initialChildSize: 0.85,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) => SearchFilterPanel(
-        filter: searchState.filter,
-        onFilterChanged: (newFilter) {
-          final notifier = ref.read(userContentSearchProvider(inType).notifier);
-          notifier.setTags(newFilter.tags);
-          if (newFilter.categoryId != null) {
-            notifier.setCategory(
-              categoryId: newFilter.categoryId,
-              categorySlug: newFilter.categorySlug,
-              categoryName: newFilter.categoryName,
-              parentCategorySlug: newFilter.parentCategorySlug,
-            );
-          } else {
-            notifier.setCategory();
-          }
-          notifier.setStatus(newFilter.status);
-          notifier.setDateRange(
-            after: newFilter.afterDate,
-            before: newFilter.beforeDate,
+    useSafeArea: true,
+    enableDrag: false,
+    backgroundColor: FluxSwatches.transparent,
+    builder: (context) => SearchFilterPanel(
+      filter: searchState.filter,
+      onFilterChanged: (newFilter) {
+        final notifier = ref.read(userContentSearchProvider(inType).notifier);
+        notifier.setTags(newFilter.tags);
+        if (newFilter.categoryId != null) {
+          notifier.setCategory(
+            categoryId: newFilter.categoryId,
+            categorySlug: newFilter.categorySlug,
+            categoryName: newFilter.categoryName,
+            parentCategorySlug: newFilter.parentCategorySlug,
           );
-          // 如果有搜索词，重新搜索
-          if (searchState.query.isNotEmpty) {
-            notifier.refreshWithCurrentFilters();
-          }
-        },
-      ),
+        } else {
+          notifier.setCategory();
+        }
+        notifier.setStatus(newFilter.status);
+        notifier.setDateRange(
+          after: newFilter.afterDate,
+          before: newFilter.beforeDate,
+        );
+        // 如果有搜索词，重新搜索
+        if (searchState.query.isNotEmpty) {
+          notifier.refreshWithCurrentFilters();
+        }
+      },
     ),
   );
 }
