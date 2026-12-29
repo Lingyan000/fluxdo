@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.os.Message
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -32,10 +33,35 @@ class FluxWebView(context: Context) : WebView(context) {
     internal var frameRevision = 0L
         private set
 
+    // 只给正在取样的嵌入网页发送通知。静止时不轮询，连续播放合并为
+    // 最多每半秒一次，最后一帧也会送达。回调本身不请求网页重绘。
+    private var scheduled = false
+    private var lastNotification = 0L
+    private val notifyFrame = Runnable {
+        scheduled = false
+        if (isShown && !isInFullscreen) {
+            lastNotification = SystemClock.uptimeMillis()
+            frameChanged?.invoke()
+        }
+    }
+    internal var frameChanged: (() -> Unit)? = null
+        set(value) {
+            field = value
+            if (value == null && scheduled) {
+                main.removeCallbacks(notifyFrame)
+                scheduled = false
+            }
+        }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         // 原尺寸软件截图也会进这里，不能把它当作网页产生了新画面。
-        if (canvas.isHardwareAccelerated) frameRevision++
+        if (!canvas.isHardwareAccelerated) return
+        frameRevision++
+        if (frameChanged != null && !scheduled) {
+            scheduled = true
+            main.postAtTime(notifyFrame, maxOf(SystemClock.uptimeMillis() + 32, lastNotification + 500))
+        }
     }
 
     private var restore: (() -> Unit)? = null
@@ -202,6 +228,9 @@ internal class BrowserPage(
                 "progress" -> return reply.success(view.progress)
                 "frameRevision" -> return reply.success(
                     view.frameRevision.takeIf { view.isHardwareAccelerated && it > 0 })
+                "watchFrames" -> view.frameChanged = if (arg == true) {
+                    { emit("frameChanged") }
+                } else null
                 "canBack" -> return reply.success(view.canGoBack())
                 "canForward" -> return reply.success(view.canGoForward())
                 "back" -> view.goBack()
@@ -271,6 +300,7 @@ internal class BrowserPage(
     fun close(crashed: Boolean = false) {
         if (closed) return
         closed = true
+        view.frameChanged = null
         channel.setMethodCallHandler(null)
         decisions.toList().forEach { it.run() }
         plugin.cancel(id)

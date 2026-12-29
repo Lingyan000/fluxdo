@@ -6,6 +6,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.view.PixelCopy
+import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -25,6 +27,9 @@ internal class WebViewCapture(private val view: FluxWebView) {
         if (raw && (!view.isShown || view.isInFullscreen || args.number("pixelWidth") < 1)) {
             return reply.success(null)
         }
+        val guardOverlay = raw && args.flag("guardOverlay")
+        // 顶栏取样禁止退回主线程整页绘制。
+        if (guardOverlay && Build.VERSION.SDK_INT < 26) return reply.success(null)
         val dpi = view.resources.displayMetrics.density.toDouble()
         val region = Rect(0, 0, width, height)
         if (args["width"] != null && args["height"] != null) {
@@ -50,7 +55,7 @@ internal class WebViewCapture(private val view: FluxWebView) {
                     !view.getLocalVisibleRect(visible)) return finish(reply)
                 // getLocalVisibleRect 包括网页自己的滚动偏移，region 相对于可视区域。
                 visible.offset(-view.scrollX, -view.scrollY)
-                if (!visible.contains(region)) return finish(reply)
+                if (!visible.contains(region) || guardOverlay && covered(source)) return finish(reply)
                 val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 try {
                     PixelCopy.request(window, source, bitmap, { status ->
@@ -58,7 +63,8 @@ internal class WebViewCapture(private val view: FluxWebView) {
                         view.getLocationInWindow(position)
                         if (status == PixelCopy.SUCCESS && view.isShown && !view.isInFullscreen &&
                             view.width == width && view.height == height &&
-                            position.contentEquals(origin) && view.rootView === window.decorView) {
+                            position.contentEquals(origin) && view.rootView === window.decorView &&
+                            (!guardOverlay || !covered(source))) {
                             deliver(bitmap, args, reply, raw)
                         } else {
                             bitmap.recycle()
@@ -87,6 +93,27 @@ internal class WebViewCapture(private val view: FluxWebView) {
         } catch (e: RuntimeException) {
             finish(reply)
         }
+    }
+
+    // 普通混合合成的前景是网页上方的兄弟视图。可见矩形只反映父级裁切，
+    // 不包含这些遮挡。仅在停稳取样时检查，位置均按窗口坐标计算。
+    private fun covered(source: Rect): Boolean {
+        val origin = IntArray(2)
+        var child: View = view
+        while (child.parent is ViewGroup) {
+            val parent = child.parent as ViewGroup
+            val index = parent.indexOfChild(child)
+            for (i in 0 until parent.childCount) {
+                val other = parent.getChildAt(i)
+                if (other === child || other.visibility != View.VISIBLE || other.alpha == 0f) continue
+                if (other.z < child.z || (other.z == child.z && i < index)) continue
+                other.getLocationInWindow(origin)
+                if (source.intersects(origin[0], origin[1],
+                        origin[0] + other.width, origin[1] + other.height)) return true
+            }
+            child = parent
+        }
+        return false
     }
 
     private fun finish(reply: Reply, value: Any? = null) {

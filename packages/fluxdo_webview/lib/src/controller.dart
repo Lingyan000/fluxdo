@@ -47,6 +47,7 @@ class WebViewController {
   final _replies = <Completer<dynamic>>{};
   final _devTools = <String, void Function(Map<String, dynamic>)>{};
   final _cursor = ValueNotifier<String>('basic');
+  StreamController<void>? _frames;
 
   void _bind(WebViewConfig config) {
     final previous = _config?.findInteractionController;
@@ -74,6 +75,7 @@ class WebViewController {
     _channel.setMethodCallHandler(null);
     _unbind();
     _cursor.dispose();
+    unawaited(_frames?.close());
   }
 
   // 进程退出时，原生脚本求值、截图等操作未必还会回调。只登记尚未完成的请求，
@@ -137,6 +139,28 @@ class WebViewController {
   Future<String?> getTitle() => _call<String>('title');
   Future<int?> getProgress() => _call<int>('progress');
 
+  /// Android 硬件重绘合并后的通知，仅在首个订阅到最后一个订阅期间启用。
+  Stream<void> get frameChanges {
+    if (defaultTargetPlatform != TargetPlatform.android || _closed) {
+      return const Stream.empty();
+    }
+    final frames = _frames ??= StreamController<void>.broadcast(
+      onListen: () => unawaited(_watchFrames(true)),
+      onCancel: () => unawaited(_watchFrames(false)),
+    );
+    return frames.stream;
+  }
+
+  Future<void> _watchFrames(bool enabled) async {
+    try {
+      await _call<void>('watchFrames', enabled);
+    } on MissingPluginException {
+      // 不支持帧通知的平台仍可使用一次性取样。
+    } on PlatformException {
+      // 关闭或切换页面时原生视图可能已经释放。
+    }
+  }
+
   /// 已显示画面的版本。平台无法观测绘制时返回 null，调用方按常规频率取样。
   Future<int?> getFrameRevision() async {
     if (!WebView.usesTexture &&
@@ -169,6 +193,26 @@ class WebViewController {
   late final Future<bool> _separateOverlay =
       HybridAndroidViewController.checkIfSupported().onError((_, _) => false);
 
+  /// 顶栏只异步复制窗口。前景与网页同层时，由原生端在复制前后检查遮挡。
+  Future<WebViewPixels?> captureBackground({
+    required int width,
+    required Rect region,
+  }) async {
+    if (_closed ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        width < 1 ||
+        !region.isFinite ||
+        region.isEmpty) {
+      return null;
+    }
+    return _readPixels(
+      width,
+      region,
+      window: true,
+      guardOverlay: !await _separateOverlay,
+    );
+  }
+
   /// Android 的原始取样，走当前页面的通道，不依赖保活或平台视图编号。
   /// [region] 是视口内的逻辑坐标，仅在没有同层控件遮挡时允许直接复制窗口。
   Future<WebViewPixels?> capturePixels({
@@ -181,9 +225,24 @@ class WebViewController {
         width < 1) {
       return null;
     }
+    return _readPixels(
+      width,
+      region,
+      window: unobscured || await _separateOverlay,
+    );
+  }
+
+  Future<WebViewPixels?> _readPixels(
+    int width,
+    Rect? region, {
+    required bool window,
+    bool guardOverlay = false,
+  }) async {
+    if (_closed) return null;
     final result = await _call<Map<Object?, Object?>>('pixels', {
       'pixelWidth': width,
-      'window': unobscured || await _separateOverlay,
+      'window': window,
+      if (guardOverlay) 'guardOverlay': true,
       if (region != null) ...{
         'x': region.left,
         'y': region.top,
@@ -363,6 +422,8 @@ class WebViewController {
     if (_closed || config == null) return null;
     final a = event.arguments;
     switch (event.method) {
+      case 'frameChanged':
+        _frames?.add(null);
       case 'message':
         return _bridge.receive(a as _Map);
       case 'port':
