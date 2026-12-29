@@ -5,6 +5,13 @@ namespace flux {
 namespace {
 constexpr UINT_PTR kPopup = UINT_PTR(1) << 31;
 
+bool isHttpErrorResponse(ICoreWebView2NavigationCompletedEventArgs* args) {
+  auto response = hold(args).try_as<ICoreWebView2NavigationCompletedEventArgs2>();
+  int status = 0;
+  if (!response || FAILED(response->get_HttpStatusCode(&status))) return false;
+  return status >= 400 && status < 600;
+}
+
 const char* errorName(COREWEBVIEW2_WEB_ERROR_STATUS status) {
   if (status >= COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT &&
       status <= COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID)
@@ -186,13 +193,17 @@ void Page::listen() {
         UINT64 id = 0;
         a->get_NavigationId(&id);
         if (id != p.navigation_) return;
-        BOOL ok = FALSE;
-        a->get_IsSuccess(&ok);
-        if (ok) p.beginDocument();
-        p.progress(100);
-        if (ok) return p.emit("stop", V(p.source()));
+        BOOL loaded = FALSE;
+        a->get_IsSuccess(&loaded);
         COREWEBVIEW2_WEB_ERROR_STATUS status{};
-        a->get_WebErrorStatus(&status);
+        // HTTP 错误页和正文传输中断都可能返回 IsSuccess=false、错误码 0。
+        // 当前文档已解析时，4xx/5xx 由 Page::response 上报，不再重复报网络错误。
+        if (!loaded && SUCCEEDED(a->get_WebErrorStatus(&status)) &&
+            status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN && p.domReadyNavigation_ == id)
+          loaded = isHttpErrorResponse(a);
+        if (loaded) p.beginDocument();
+        p.progress(100);
+        if (loaded) return p.emit("stop", V(p.source()));
         p.emit("error", V(Map{{V("main"), V(true)},
                               {V("url"), V(p.location_)},
                               {V("type"), V(errorName(status))},
@@ -260,7 +271,9 @@ void Page::listen() {
         watch<ICoreWebView2DOMContentLoadedEventHandler>([](Page& p, auto* a) {
           UINT64 id = 0;
           a->get_NavigationId(&id);
-          if (id == p.navigation_) p.progress(75);
+          if (id != p.navigation_) return;
+          p.domReadyNavigation_ = id;
+          p.progress(75);
         }).Get(),
         &token);
     if (flag(options_, "response") || flag(options_, "httpError"))

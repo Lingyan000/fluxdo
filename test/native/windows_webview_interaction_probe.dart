@@ -55,6 +55,18 @@ Future<void> _verify() async {
       response.headers.set(HttpHeaders.locationHeader, '/done');
     } else {
       response.headers.contentType = ContentType.html;
+      if (request.uri.pathSegments case ['status', final code]) {
+        response.statusCode = int.parse(code);
+        if (request.uri.queryParameters.containsKey('truncated')) {
+          // 先送达 HTTP 状态和部分正文，再模拟传输中断。
+          response.contentLength = 8192;
+          final socket = await response.detachSocket();
+          socket.write('<!doctype html><body>${'x' * 2048}');
+          await socket.flush();
+          socket.destroy();
+          return;
+        }
+      }
       response.write('''<!doctype html>
         <style>body{width:3000px;height:3000px}button{position:fixed;inset:0;width:200px;height:160px}</style>
         <button id="b">test</button><script>
@@ -81,9 +93,10 @@ Future<void> _verify() async {
     final ready = Completer<WebViewController>();
     final cancelled = Completer<void>();
     final done = Completer<void>();
-    final failed = Completer<void>();
     final starts = <String>[];
     final errors = <Object>[];
+    final httpErrors = <int?>[];
+    final results = <Uri, Completer<bool>>{};
     runApp(
       Directionality(
         textDirection: TextDirection.ltr,
@@ -99,11 +112,15 @@ Future<void> _verify() async {
               cancelled.complete();
               return NavigationActionPolicy.cancel;
             },
+            onReceivedHttpError: (_, request, response) {
+              if (request.isForMainFrame == true) {
+                httpErrors.add(response.statusCode);
+              }
+            },
             onReceivedError: (_, request, error) {
               errors.add(error.description);
-              if (request.isForMainFrame == true &&
-                  request.url.path == '/offline') {
-                failed.complete();
+              if (request.isForMainFrame == true) {
+                results[request.url]?.complete(false);
               }
             },
             onLoadStart: (_, url) => starts.add(url!.path),
@@ -112,6 +129,7 @@ Future<void> _verify() async {
                 ready.complete(controller);
               }
               if (url?.path == '/done') done.complete();
+              results[url]?.complete(true);
             },
           ),
         ),
@@ -152,12 +170,43 @@ Future<void> _verify() async {
       '重定向应只更换一次文档，收到 $starts $errors',
     );
 
-    // 拦截跳转不能让真正的断网错误也被吞掉。
-    await controller.loadUrl(
-      urlRequest: URLRequest(url: entry.resolve('/offline')),
+    Future<bool> load(String path) async {
+      final url = entry.resolve(path);
+      final result = Completer<bool>();
+      results[url] = result;
+      await controller.loadUrl(urlRequest: URLRequest(url: url));
+      return result.future;
+    }
+
+    // HTTP 错误页仍是可运行的文档，不能再收到一次主框架网络错误。
+    for (final code in [403, 404, 500]) {
+      final loaded = await load('/status/$code');
+      _check(loaded && errors.isEmpty, 'HTTP $code 被误报为网络错误 $errors');
+      _check(
+        httpErrors.length == 1 && httpErrors.single == code,
+        'HTTP $code 回调异常 $httpErrors',
+      );
+      httpErrors.clear();
+      final running = await controller.evaluateJavascript(
+        source: "location.pathname === '/status/$code' && window.clicks === 0",
+      );
+      _check(running == true, 'HTTP $code 页面脚本没有运行');
+    }
+
+    // 有无响应头都应识别真正的网络错误，不能复用上次导航的文档状态。
+    for (final path in [
+      '/offline',
+      '/status/200?truncated=1',
+      '/status/403?truncated=1',
+    ]) {
+      final loaded = await load(path);
+      _check(!loaded && errors.length == 1, '$path 网络错误回调异常 $errors');
+      errors.clear();
+    }
+    _check(
+      httpErrors.length == 1 && httpErrors.single == 403,
+      '正文中断前的 HTTP 错误回调异常 $httpErrors',
     );
-    await failed.future;
-    _check(errors.length == 1, '网络错误回调次数不符 $errors');
   } finally {
     WidgetsBinding.instance.removeObserver(observer);
     await Future.wait([token.close(), token.close()]);

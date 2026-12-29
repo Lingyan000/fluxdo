@@ -87,7 +87,7 @@ class Page : public std::enable_shared_from_this<Page> {
   std::string location_;
   std::string virtualUri_, virtualBody_;
   bool gesture_ = false;
-  uint64_t navigation_ = 0, document_ = 0;
+  uint64_t navigation_ = 0, document_ = 0, domReadyNavigation_ = 0;
   com_ptr<ICoreWebView2Find> find_;
   struct Subscription {
     com_ptr<ICoreWebView2DevToolsProtocolEventReceiver> receiver;
