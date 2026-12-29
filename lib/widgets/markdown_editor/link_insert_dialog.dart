@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo_render/semantic_editor.dart' show isSafeSemanticUrl;
 
-import '../../../../../l10n/s.dart';
+import '../../l10n/s.dart';
 import '../../models/category.dart';
 import '../../models/search_result.dart';
 import '../../providers/category_provider.dart';
@@ -18,15 +18,8 @@ import '../../utils/dialog_utils.dart';
 import '../../utils/url_helper.dart';
 import '../common/emoji_text.dart';
 
-/// 链接插入/编辑对话框(官方 upsert-hyperlink 对齐):
-/// - URL 框输入非 http 文字(≥4 字符)→ 站内话题搜索联想,选中回填
-///   URL + 标题(引用站内帖高频);
-/// - 提交时 URL 规范化:无协议补 https://, 编码散落 `%` 与空格/非 ASCII 字符;
-/// - 校验链接协议安全性，拦截 `javascript:`/`vbscript:`/`data:` 等危险协议;
-/// - [editing] = 编辑既有链接(标题/按钮文案切换);
-/// - [hideTextInput] = 非空选区套链时隐藏文本框，保护选区内已有富格式。
-/// 返回 {text: '链接文本', url: 'https://...'};text 可空(调用方
-/// 兜底用 url 当显示文字 —— 官方同语义)。
+/// 网址和站内话题共用输入框。选择话题时只补全未手动编辑的链接文字。
+/// 为已有富文本选区套链时，使用 [hideTextInput] 保留选区内容和格式。
 class LinkInsertDialog extends StatefulWidget {
   final String? initialText;
   final String? initialUrl;
@@ -49,6 +42,23 @@ class LinkInsertDialog extends StatefulWidget {
   static final _strayPercentRe = RegExp(r'%(?![0-9A-Fa-f]{2})');
   static final _percentOrChunkRe = RegExp(r'%[0-9A-Fa-f]{2}|[^%]+');
   static final _controlCharsRe = RegExp(r'[\x00-\x1F\x7F]');
+
+  /// 不把关键词补成单段域名，也不将网址、路径或邮件地址发送给搜索接口。
+  static bool _isTopicQuery(String text) {
+    if (text.isEmpty ||
+        text.startsWith('#') ||
+        text.contains('/') ||
+        text.contains('@') ||
+        _schemePrefixRe.hasMatch(text) ||
+        _controlCharsRe.hasMatch(text)) {
+      return false;
+    }
+    final host = text.split(RegExp(r'[?#]')).first;
+    if (host.contains(RegExp(r'\s'))) return true;
+    return !host.contains('.') &&
+        host.toLowerCase() != 'localhost' &&
+        !host.startsWith('[');
+  }
 
   /// 规范化链接 URL：
   /// 1. 去除首尾空白；无显式协议且非 `#`/`/` 相对路径时补 `https://`；
@@ -76,14 +86,18 @@ class LinkInsertDialog extends StatefulWidget {
   /// 校验链接 URL 经规范化后是否合法且安全。
   static bool isValidUrl(String raw) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty || _controlCharsRe.hasMatch(trimmed)) return false;
+    if (trimmed.isEmpty ||
+        _controlCharsRe.hasMatch(trimmed) ||
+        _isTopicQuery(trimmed)) {
+      return false;
+    }
     final normalized = normalizeUrl(trimmed);
     if (!isSafeSemanticUrl(normalized, requireValidUri: true)) return false;
     final uri = Uri.tryParse(normalized);
     if (uri == null) return false;
     final scheme = uri.scheme.toLowerCase();
     if (scheme == 'http' || scheme == 'https') {
-      return uri.host.isNotEmpty;
+      return uri.host.isNotEmpty && !uri.host.contains('%20');
     }
     if (scheme == 'mailto') {
       return uri.path.contains('@') && uri.path.trim().length > 2;
@@ -98,11 +112,16 @@ class LinkInsertDialog extends StatefulWidget {
 class _LinkInsertDialogState extends State<LinkInsertDialog> {
   late final TextEditingController _textController;
   late final TextEditingController _urlController;
-  final _formKey = GlobalKey<FormState>();
+  final _urlFocus = FocusNode();
+  final _textFocus = FocusNode();
+  final _urlKey = GlobalKey<FormFieldState<String>>();
+  String? _autoTitle;
+  late String _query;
 
   Timer? _searchDebounce;
-  List<SearchTopic> _results = const [];
+  List<SearchTopic>? _results;
   bool _searching = false;
+  bool _searchFailed = false;
   int _searchSeq = 0;
 
   @override
@@ -110,17 +129,19 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
     super.initState();
     _textController = TextEditingController(text: widget.initialText);
     _urlController = TextEditingController(text: widget.initialUrl);
+    _query = _urlController.text.trim();
+    _urlController.addListener(_onUrlChanged);
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _urlFocus.dispose();
+    _textFocus.dispose();
     _textController.dispose();
     _urlController.dispose();
     super.dispose();
   }
-
-  static String normalizeUrl(String url) => LinkInsertDialog.normalizeUrl(url);
 
   Map<int, Category> _readCategoryMap(BuildContext context) {
     try {
@@ -134,35 +155,41 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
     }
   }
 
+  bool get _hasLookup =>
+      _searchDebounce != null ||
+      _searching ||
+      _results != null ||
+      _searchFailed;
+
   void _dismissResults() {
     _searchDebounce?.cancel();
+    _searchDebounce = null;
     _searchSeq++;
-    if (_results.isNotEmpty || _searching) {
-      setState(() {
-        _results = const [];
-        _searching = false;
-      });
-    }
+    setState(() {
+      _results = null;
+      _searching = false;
+      _searchFailed = false;
+    });
   }
 
-  void _onUrlChanged(String value) {
-    _searchDebounce?.cancel();
-    final q = value.trim();
-    // 官方口径:<4 字符或 http 开头不搜(已是 URL)
-    if (q.length < 4 || q.startsWith('http')) {
-      if (_results.isNotEmpty || _searching) {
-        setState(() {
-          _results = const [];
-          _searching = false;
-        });
-      }
-      return;
+  void _onUrlChanged() {
+    final value = _urlController.value;
+    final q = value.composing.isCollapsed ? value.text.trim() : '';
+    if (_query == q) return;
+    _query = q;
+    // 输入、清空和选中话题都会立即作废上一轮响应，包括防抖等待期间。
+    _dismissResults();
+    if (_autoTitle != null && _textController.text == _autoTitle) {
+      _textController.clear();
+      _autoTitle = null;
     }
+    if (!LinkInsertDialog._isTopicQuery(q) || q.characters.length < 2) return;
+    final seq = _searchSeq;
     _searchDebounce = Timer(const Duration(milliseconds: 400), () async {
-      final seq = ++_searchSeq;
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
+      _searchDebounce = null;
       setState(() => _searching = true);
-      List<SearchTopic> topics = const [];
+      List<SearchTopic>? topics;
       try {
         if (widget.searchTopics != null) {
           topics = await widget.searchTopics!(q);
@@ -178,37 +205,50 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
               if (p.topic != null && seen.add(p.topic!.id)) p.topic!,
           ];
         }
-      } catch (_) {
-        // 搜索失败静默(纯联想,不挡手动输入)
+      } on Exception {
+        // 联想失败时仍可手动填入网址。
       }
       if (!mounted || seq != _searchSeq) return;
       setState(() {
         _searching = false;
-        _results = topics.take(6).toList();
+        _searchFailed = topics == null;
+        _results = topics?.take(6).toList();
       });
     });
   }
 
   void _selectTopic(SearchTopic t) {
-    _searchDebounce?.cancel();
-    _searchSeq++; // 作废在途搜索
     _urlController.text = UrlHelper.resolveUrl('/t/${t.slug}/${t.id}');
     if (!widget.hideTextInput && _textController.text.trim().isEmpty) {
       _textController.text = t.title;
+      _autoTitle = t.title;
     }
-    setState(() {
-      _results = const [];
-      _searching = false;
-    });
+  }
+
+  String? _validateUrl(String? input) {
+    final text = input?.trim() ?? '';
+    if (text.isEmpty) return context.l10n.link_urlRequired;
+    if (LinkInsertDialog._isTopicQuery(text)) {
+      return context.l10n.link_chooseTopic;
+    }
+    return LinkInsertDialog.isValidUrl(text)
+        ? null
+        : context.l10n.editor_invalidLinkUrl;
   }
 
   void _submit() {
-    if (_formKey.currentState!.validate()) {
-      Navigator.of(context).pop({
-        'text': _textController.text,
-        'url': normalizeUrl(_urlController.text),
-      });
+    if (!_urlController.value.composing.isCollapsed ||
+        !_textController.value.composing.isCollapsed) {
+      return;
     }
+    if (!_urlKey.currentState!.validate()) {
+      fluxFocusInvalidField(_urlFocus);
+      return;
+    }
+    Navigator.of(context).pop({
+      'text': _textController.text,
+      'url': LinkInsertDialog.normalizeUrl(_urlController.text),
+    });
   }
 
   Widget _buildTopicMetaRow(
@@ -272,155 +312,210 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = FluxTheme.of(context).colorScheme;
-    final categoryMap = _results.isEmpty
-        ? const <int, Category>{}
-        : _readCategoryMap(context);
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onKeyEvent: (_, event) {
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.escape &&
-            _results.isNotEmpty) {
-          _dismissResults();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: FluxAlertDialog(
-        title: Text(widget.editing ? '编辑链接' : S.current.link_insertTitle),
-        content: Form(
-          key: _formKey,
-          child: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FluxTextFormField(
-                  controller: _urlController,
-                  decoration: FluxInputDecoration(
-                    labelText: 'URL / 搜索站内话题',
-                    hintText: 'https://… 或输入关键词搜话题',
-                    suffixIcon: _searching
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: FluxCircularProgress(size: 36, strokeWidth: 2),
-                            ),
-                          )
-                        : null,
-                  ),
-                  keyboardType: TextInputType.url,
-                  autofocus: true,
-                  textInputAction: widget.hideTextInput
-                      ? TextInputAction.done
-                      : TextInputAction.next,
-                  onChanged: _onUrlChanged,
-                  onFieldSubmitted: widget.hideTextInput
-                      ? (_) => _submit()
-                      : null,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return S.current.link_urlRequired;
-                    }
-                    if (!LinkInsertDialog.isValidUrl(value)) {
-                      return S.current.editor_invalidLinkUrl;
-                    }
-                    return null;
-                  },
-                ),
-                // 站内话题联想(官方 internal-link-results 同位)
-                if (_results.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.only(top: 6),
-                    constraints: const BoxConstraints(maxHeight: 210),
-                    decoration: ShapeDecoration(
-                      color: scheme.surfaceContainerLow,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(8),
-                        side: BorderSide(
-                          color: scheme.outlineVariant.withValues(alpha: 0.5),
-                        ),
-                      ),
-                    ),
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      itemCount: _results.length,
-                      itemBuilder: (c, i) {
-                        final t = _results[i];
-                        return FluxPressable(
-                          onTap: () => _selectTopic(t),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  children: [
-                                    if (t.closed || t.archived) ...[
-                                      AppIcon(
-                                        AppIcons.topicClosed,
-                                        size: 13,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                      const SizedBox(width: 4),
-                                    ],
-                                    Expanded(
-                                      child: EmojiText(
-                                        t.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                _buildTopicMetaRow(c, t, categoryMap),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                if (!widget.hideTextInput) ...[
-                  const SizedBox(height: 16),
-                  FluxTextFormField(
-                    controller: _textController,
-                    decoration: FluxInputDecoration(
-                      labelText: S.current.link_textLabel,
-                      hintText: '可空,默认用 URL',
-                    ),
-                    textInputAction: TextInputAction.done,
-                    onFieldSubmitted: (_) => _submit(),
-                  ),
-                ],
-              ],
+  Widget _topicTitle(BuildContext context, String title) {
+    final theme = FluxTheme.of(context);
+    final style = theme.text.body.copyWith(color: theme.colors.foreground);
+    final match = RegExp(
+      RegExp.escape(_query),
+      caseSensitive: false,
+    ).firstMatch(title);
+    if (match == null || title.contains(':')) {
+      return EmojiText(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: title.substring(0, match.start)),
+          TextSpan(
+            text: match[0],
+            style: TextStyle(
+              color: context.emphasis.selected,
+              fontWeight: FontWeight.w600,
             ),
           ),
-        ),
-        actions: [
-          FluxButton(
-            variant: FluxButtonVariant.plain,
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(S.current.common_cancel),
-          ),
-          FluxButton(
-            onPressed: _submit,
-            child: Text(widget.editing ? '保存' : S.current.common_confirm),
-          ),
+          TextSpan(text: title.substring(match.end)),
         ],
+      ),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+
+  Widget _suggestions(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final topics = _results;
+    if (topics == null || topics.isEmpty) {
+      return Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 0),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(
+            _searchFailed
+                ? context.l10n.search_suggestionsFailed
+                : context.l10n.search_noResults,
+            style: theme.text.body.copyWith(color: theme.colors.secondary),
+          ),
+        ),
+      );
+    }
+    final categories = _readCategoryMap(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (index, topic) in topics.indexed) ...[
+            if (index != 0) const FluxDivider(height: 1, indent: 36),
+            FluxPressable(
+              onTap: () => _selectTopic(topic),
+              borderRadius: context.shapes.borderRadius(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    AppIcon(
+                      topic.closed || topic.archived
+                          ? AppIcons.topicClosed
+                          : AppIcons.comment,
+                      size: 18,
+                      color: theme.colors.secondary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _topicTitle(context, topic.title),
+                          _buildTopicMetaRow(context, topic, categories),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return LocalEscapeGuard(
+      canHandle: () => _hasLookup,
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape &&
+              _hasLookup) {
+            _dismissResults();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: FluxAlertDialog(
+          scrollable: true,
+          title: Text(
+            widget.editing ? l10n.link_editTitle : l10n.link_insertTitle,
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FluxTextFormField(
+                key: _urlKey,
+                controller: _urlController,
+                focusNode: _urlFocus,
+                decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
+                  labelText: l10n.link_urlOrTopic,
+                  hintText: l10n.link_urlHint,
+                  errorMaxLines: 3,
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : FluxIconButton(
+                          label: l10n.common_clear,
+                          onPressed: () {
+                            _urlController.clear();
+                            _urlFocus.requestFocus();
+                          },
+                          icon: AppIcon(AppIcons.cancelCircle, size: 18),
+                        ),
+                ),
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofocus: true,
+                textInputAction: widget.hideTextInput
+                    ? TextInputAction.done
+                    : TextInputAction.next,
+                onFieldSubmitted: (_) {
+                  if (widget.hideTextInput) {
+                    _submit();
+                  } else {
+                    _textFocus.requestFocus();
+                  }
+                },
+                validator: _validateUrl,
+                autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+              ),
+              if (_searching)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: FluxLinearProgress(),
+                )
+              else if (_searchFailed || _results != null)
+                _suggestions(context),
+              if (!widget.hideTextInput) ...[
+                const SizedBox(height: 12),
+                FluxTextFormField(
+                  controller: _textController,
+                  focusNode: _textFocus,
+                  decoration: FluxInputDecoration(
+                    floatingLabelBehavior: FluxLabelBehavior.inside,
+                    labelText: l10n.link_textLabel,
+                  ),
+                  onChanged: (_) => _autoTitle = null,
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _submit(),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            FluxDialogAction.cancel(
+              child: FluxButton(
+                variant: FluxButtonVariant.plain,
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(l10n.common_cancel),
+              ),
+            ),
+            FluxButton(
+              onPressed: _submit,
+              child: Text(
+                widget.editing
+                    ? l10n.common_save
+                    : widget.hideTextInput
+                    ? l10n.common_confirm
+                    : l10n.composer_toolsInsert,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
