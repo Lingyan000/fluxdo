@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
@@ -5,14 +7,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/models/search_filter.dart';
 import 'package:fluxdo/models/search_result.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/my_topics_page.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/providers/user_content_search_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/widgets/common/topic_badges.dart';
 import 'package:fluxdo/widgets/search/search_filter_panel.dart';
 import 'package:fluxdo/widgets/search/search_post_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +26,7 @@ import '../helpers/app_icon_finder.dart';
 
 class _Topics extends Fake implements DiscourseService {
   final queries = <String>[];
+  Completer<void>? pending;
 
   @override
   Future<TopicListResponse> getUserCreatedTopics({int page = 0}) async =>
@@ -33,6 +39,7 @@ class _Topics extends Fake implements DiscourseService {
     String? typeFilter,
   }) async {
     queries.add(query);
+    if (pending != null) await pending!.future;
     return SearchResult.fromJson({
       'posts': [
         for (var i = 1; i <= 20; i++)
@@ -43,7 +50,10 @@ class _Topics extends Fake implements DiscourseService {
 }
 
 void main() {
-  testWidgets('手机搜索结果滚入栏下才模糊，计数与筛选固定在底部安全区上方', (tester) async {
+  Future<void> withSearch(
+    WidgetTester tester,
+    Future<void> Function(_Topics, ProviderContainer) run,
+  ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.display.devicePixelRatio = 1;
@@ -81,6 +91,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(findAppIconButton(AppIcons.magnifier));
       await tester.pumpAndSettle();
+      await run(service, container);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(Duration.zero);
+    }
+  }
+
+  testWidgets('手机搜索结果滚入栏下才模糊，计数与筛选固定在底部安全区上方', (tester) async {
+    await withSearch(tester, (service, _) async {
       final bar = find.byType(FluxPageBar);
       final top = tester.getRect(bar).bottom;
       final blur = find.descendant(
@@ -147,9 +166,113 @@ void main() {
       await tester.pumpAndSettle();
       expect(blur, findsNothing);
       expect(tester.takeException(), isNull);
-    } finally {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(Duration.zero);
-    }
+    });
+  });
+
+  testWidgets('编辑关键词后取消筛选保留列表，应用时只提交一次新词和条件', (tester) async {
+    await withSearch(tester, (service, _) async {
+      final field = find.byType(FluxSearchBar);
+      final filter = find.text(S.current.common_filter);
+      await tester.enterText(field, 'Flutter');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      final cards = find.byType(SearchPostCard);
+      final position = Scrollable.of(tester.element(cards.first)).position;
+      position.jumpTo(180);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '  Dart  ');
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(S.current.search_statusClosed));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(service.queries, ['Flutter in:created']);
+      expect(
+        Scrollable.of(tester.element(cards.first)).position,
+        same(position),
+      );
+      expect(position.pixels, 180);
+      expect(find.byType(ActiveSearchFiltersBar), findsNothing);
+
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(S.current.search_statusClosed));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(S.current.search_applyFilter));
+      await tester.pumpAndSettle();
+      expect(service.queries, [
+        'Flutter in:created',
+        'Dart in:created status:closed',
+      ]);
+      expect(Scrollable.of(tester.element(cards.first)).position.pixels, 0);
+      await tester.enterText(field, 'Rust');
+      await tester.tap(find.text(S.current.search_statusClosed));
+      await tester.pumpAndSettle();
+      expect(service.queries.last, 'Rust in:created');
+    });
+  });
+
+  testWidgets('清空输入后迟到的搜索结果不能重新出现在列表里', (tester) async {
+    await withSearch(tester, (service, _) async {
+      service.pending = Completer<void>();
+      final field = find.byType(FluxSearchBar);
+      await tester.enterText(field, 'Flutter');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(service.queries, ['Flutter in:created']);
+      await tester.tap(findAppIconButton(AppIcons.cancelCircle));
+      await tester.pump();
+      service.pending!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.widget<FluxSearchBar>(field).controller!.text, isEmpty);
+      expect(find.byType(SearchPostCard), findsNothing);
+      expect(find.text(S.current.myTopics_emptySearchHint), findsOneWidget);
+    });
+  });
+
+  testWidgets('手机筛选条分类和标签可点边缘移除，横滑不误删', (tester) async {
+    await withSearch(tester, (service, container) async {
+      final provider = userContentSearchProvider(SearchInType.created);
+      const tags = ['dart', 'flutter', 'mobile', 'android'];
+      await container
+          .read(provider.notifier)
+          .applyFilter(
+            const SearchFilter(
+              categoryId: 2,
+              categoryName: '开发',
+              categorySlug: 'dev',
+              status: SearchStatus.closed,
+              tags: tags,
+            ),
+          );
+      await tester.pumpAndSettle();
+      final category = find.byType(RemovableCategoryBadge);
+      final tag = find.byType(RemovableTagBadge).last;
+      final scroll = Scrollable.of(tester.element(category)).position;
+      for (final badge in [category, tag]) {
+        expect(
+          tester.getSize(badge).height,
+          greaterThanOrEqualTo(FluxSpacing.touchTarget),
+        );
+      }
+      await tester.drag(category, const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, greaterThan(0));
+      expect(container.read(provider).filter.tags, tags);
+      expect(container.read(provider).filter.categoryId, 2);
+      for (final badge in [tag, category]) {
+        await tester.ensureVisible(badge);
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(badge);
+        await tester.tapAt(rect.topCenter + const Offset(0, 2));
+        await tester.pumpAndSettle();
+      }
+      final filter = container.read(provider).filter;
+      expect(filter.tags, tags.take(3));
+      expect(filter.categoryId, isNull);
+      expect(filter.status, SearchStatus.closed);
+      expect(service.queries, isEmpty);
+    });
   });
 }

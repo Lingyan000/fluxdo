@@ -126,6 +126,7 @@ class RemovableTagBadge extends StatelessWidget {
   final String name;
   final VoidCallback onDeleted;
   final BadgeSize size;
+  final double? minimumTarget;
   final Color? backgroundColor;
 
   const RemovableTagBadge({
@@ -133,6 +134,7 @@ class RemovableTagBadge extends StatelessWidget {
     required this.name,
     required this.onDeleted,
     this.size = BadgeSize.compact,
+    this.minimumTarget,
     this.backgroundColor,
   });
 
@@ -148,6 +150,7 @@ class RemovableTagBadge extends StatelessWidget {
       color: FluxSwatches.transparent,
       child: FluxPressable(
         onTap: onDeleted,
+        minimumTarget: minimumTarget,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(size.radius),
         ),
@@ -198,12 +201,14 @@ class RemovableCategoryBadge extends StatelessWidget {
   final String name;
   final VoidCallback onDeleted;
   final BadgeSize size;
+  final double? minimumTarget;
 
   const RemovableCategoryBadge({
     super.key,
     required this.name,
     required this.onDeleted,
     this.size = BadgeSize.compact,
+    this.minimumTarget,
   });
 
   @override
@@ -215,6 +220,7 @@ class RemovableCategoryBadge extends StatelessWidget {
       color: FluxSwatches.transparent,
       child: FluxPressable(
         onTap: onDeleted,
+        minimumTarget: minimumTarget,
         shape: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(size.radius),
         ),

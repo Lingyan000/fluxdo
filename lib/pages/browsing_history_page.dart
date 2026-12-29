@@ -194,9 +194,8 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
           onCloseSearch: () => ref
               .read(userContentSearchProvider(SearchInType.seen).notifier)
               .exitSearchMode(),
-          onSearch: (query) => ref
-              .read(userContentSearchProvider(SearchInType.seen).notifier)
-              .search(query),
+          onSearch: _searchNotifier.search,
+          onSearchChanged: _searchNotifier.updateQuery,
           filterActive: searchState.filter.isNotEmpty,
           onFilterPressed: () =>
               showSearchFilterPanel(context, ref, SearchInType.seen),

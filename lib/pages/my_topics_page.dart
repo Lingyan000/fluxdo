@@ -143,9 +143,8 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
           onCloseSearch: () => ref
               .read(userContentSearchProvider(SearchInType.created).notifier)
               .exitSearchMode(),
-          onSearch: (query) => ref
-              .read(userContentSearchProvider(SearchInType.created).notifier)
-              .search(query),
+          onSearch: _searchNotifier.search,
+          onSearchChanged: _searchNotifier.updateQuery,
           filterActive: searchState.filter.isNotEmpty,
           onFilterPressed: () =>
               showSearchFilterPanel(context, ref, SearchInType.created),

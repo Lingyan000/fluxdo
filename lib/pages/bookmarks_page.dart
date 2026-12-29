@@ -576,9 +576,8 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
         onCloseSearch: () => ref
             .read(userContentSearchProvider(SearchInType.bookmarks).notifier)
             .exitSearchMode(),
-        onSearch: (query) => ref
-            .read(userContentSearchProvider(SearchInType.bookmarks).notifier)
-            .search(query),
+        onSearch: _searchNotifier.search,
+        onSearchChanged: _searchNotifier.updateQuery,
         filterActive: searchState.filter.isNotEmpty,
         onFilterPressed: () =>
             showSearchFilterPanel(context, ref, SearchInType.bookmarks),

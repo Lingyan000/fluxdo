@@ -52,7 +52,7 @@ class UserContentSearchView extends ConsumerStatefulWidget {
 
 class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
   final _scrollController = ScrollController(keepScrollOffset: false);
-  final LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
+  LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
 
   @override
   void initState() {
@@ -77,10 +77,11 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
 
   Future<void> _loadMore() async {
     final provider = userContentSearchProvider(widget.inType);
-    await _loadMoreCoordinator.loadMore(
+    final coordinator = _loadMoreCoordinator;
+    await coordinator.loadMore(
       loadMore: ref.read(provider.notifier).loadMore,
       hasMore: () => ref.read(provider).hasMore,
-      isActive: () => mounted,
+      isActive: () => mounted && coordinator == _loadMoreCoordinator,
       progressCount: () => ref.read(provider).results.length,
     );
   }
@@ -97,7 +98,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       userContentSearchProvider(widget.inType).notifier,
     );
     notifier.setCategory();
-    _refreshIfHasQuery();
+    notifier.refreshWithCurrentFilters();
   }
 
   void _onRemoveTag(String tag) {
@@ -105,7 +106,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       userContentSearchProvider(widget.inType).notifier,
     );
     notifier.removeTag(tag);
-    _refreshIfHasQuery();
+    notifier.refreshWithCurrentFilters();
   }
 
   void _onClearStatus() {
@@ -113,7 +114,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       userContentSearchProvider(widget.inType).notifier,
     );
     notifier.setStatus(null);
-    _refreshIfHasQuery();
+    notifier.refreshWithCurrentFilters();
   }
 
   void _onClearDateRange() {
@@ -121,7 +122,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       userContentSearchProvider(widget.inType).notifier,
     );
     notifier.setDateRange();
-    _refreshIfHasQuery();
+    notifier.refreshWithCurrentFilters();
   }
 
   void _onClearAll() {
@@ -129,16 +130,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       userContentSearchProvider(widget.inType).notifier,
     );
     notifier.clearFilters();
-    _refreshIfHasQuery();
-  }
-
-  void _refreshIfHasQuery() {
-    final state = ref.read(userContentSearchProvider(widget.inType));
-    if (state.query.isNotEmpty) {
-      ref
-          .read(userContentSearchProvider(widget.inType).notifier)
-          .refreshWithCurrentFilters();
-    }
+    notifier.refreshWithCurrentFilters();
   }
 
   void _openTopic({
@@ -249,9 +241,10 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     ref.listen(provider, (previous, next) {
       if (next.isSearchMode &&
           previous?.results.isNotEmpty == true &&
-          next.results.isEmpty &&
-          _scrollController.hasClients) {
-        _scrollController.jumpTo(0);
+          next.results.isEmpty) {
+        // 上轮分页还在等待时，新列表也可以独立加载下一页。
+        _loadMoreCoordinator = LoadMoreCoordinator();
+        if (_scrollController.hasClients) _scrollController.jumpTo(0);
       }
     });
     final phone = FluxAdaptive.isPortraitPhone(context);
@@ -446,29 +439,9 @@ void showSearchFilterPanel(
     backgroundColor: FluxSwatches.transparent,
     builder: (context) => SearchFilterPanel(
       filter: searchState.filter,
-      onFilterChanged: (newFilter) {
-        final notifier = ref.read(userContentSearchProvider(inType).notifier);
-        notifier.setTags(newFilter.tags);
-        if (newFilter.categoryId != null) {
-          notifier.setCategory(
-            categoryId: newFilter.categoryId,
-            categorySlug: newFilter.categorySlug,
-            categoryName: newFilter.categoryName,
-            parentCategorySlug: newFilter.parentCategorySlug,
-          );
-        } else {
-          notifier.setCategory();
-        }
-        notifier.setStatus(newFilter.status);
-        notifier.setDateRange(
-          after: newFilter.afterDate,
-          before: newFilter.beforeDate,
-        );
-        // 如果有搜索词，重新搜索
-        if (searchState.query.isNotEmpty) {
-          notifier.refreshWithCurrentFilters();
-        }
-      },
+      onFilterChanged: (filter) => ref
+          .read(userContentSearchProvider(inType).notifier)
+          .applyFilter(filter),
     ),
   );
 }

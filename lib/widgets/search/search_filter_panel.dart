@@ -654,11 +654,14 @@ class ActiveSearchFiltersBar extends StatelessWidget {
   Widget build(BuildContext context) {
     if (compact) {
       if (filter.isEmpty) return const SizedBox.shrink();
+      final target = FluxAdaptive.isPortraitPhone(context)
+          ? FluxSpacing.touchTarget
+          : null;
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           children: [
-            Expanded(child: _buildChips()),
+            Expanded(child: _buildChips(minimumTarget: target)),
             if (onClearAll != null && filter.activeFilterCount > 1)
               FluxIconButton(
                 label: context.l10n.search_clearAll,
@@ -731,7 +734,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
     );
   }
 
-  Widget _buildChips() => SingleChildScrollView(
+  Widget _buildChips({double? minimumTarget}) => SingleChildScrollView(
     scrollDirection: Axis.horizontal,
     child: Row(
       children: [
@@ -740,6 +743,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: _RemovableChip(
               label: S.current.search_titleOnly,
+              minimumTarget: minimumTarget,
               onDeleted: onClearTitleOnly,
             ),
           ),
@@ -748,6 +752,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: _RemovableChip(
               label: S.current.search_myBookmarks,
+              minimumTarget: minimumTarget,
               onDeleted: onClearBookmarks,
             ),
           ),
@@ -757,6 +762,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: RemovableCategoryBadge(
               name: filter.categoryName ?? S.current.search_category,
+              minimumTarget: minimumTarget,
               onDeleted: onClearCategory!,
               size: const BadgeSize(
                 padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -772,6 +778,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: _RemovableChip(
               label: filter.status!.label,
+              minimumTarget: minimumTarget,
               onDeleted: onClearStatus,
             ),
           ),
@@ -781,6 +788,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: _RemovableChip(
               label: _dateSummary(filter),
+              minimumTarget: minimumTarget,
               icon: AppIcons.calendar,
               onDeleted: onClearDateRange,
             ),
@@ -791,6 +799,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: RemovableTagBadge(
               name: tag,
+              minimumTarget: minimumTarget,
               onDeleted: () => onRemoveTag?.call(tag),
               size: const BadgeSize(
                 padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -811,8 +820,14 @@ class _RemovableChip extends StatelessWidget {
   final String label;
   final AppIconSpec? icon;
   final VoidCallback? onDeleted;
+  final double? minimumTarget;
 
-  const _RemovableChip({required this.label, this.icon, this.onDeleted});
+  const _RemovableChip({
+    required this.label,
+    this.icon,
+    this.onDeleted,
+    this.minimumTarget,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -821,6 +836,7 @@ class _RemovableChip extends StatelessWidget {
 
     return FluxPressable(
       onTap: onDeleted,
+      minimumTarget: minimumTarget,
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(10),
       ),

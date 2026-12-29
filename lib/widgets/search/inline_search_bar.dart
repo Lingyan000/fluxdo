@@ -74,6 +74,7 @@ abstract final class InlineSearchBar {
     ValueChanged<String>? onSubmitted,
     required VoidCallback onClose,
     ValueChanged<String>? onChanged,
+    List<Widget> actions = const [],
     PreferredSizeWidget? bottom,
     Color? backgroundColor,
     bool scrollResults = false,
@@ -97,6 +98,7 @@ abstract final class InlineSearchBar {
         onChanged: onChanged,
       ),
       actions: [
+        ...actions,
         FluxIconButton(
           icon: AppIcon(AppIcons.close),
           label: context.l10n.common_close,

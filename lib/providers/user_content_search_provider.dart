@@ -10,7 +10,7 @@ class UserContentSearchState {
   /// 是否处于搜索模式
   final bool isSearchMode;
 
-  /// 当前搜索关键词
+  /// 已提交的关键词，翻页时仍沿用该值。
   final String query;
 
   /// 搜索过滤条件
@@ -76,6 +76,8 @@ class UserContentSearchState {
 class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
   final Ref _ref;
   final SearchInType _inType;
+  int _requestGeneration = 0;
+  String _draft = '';
 
   UserContentSearchNotifier(this._ref, this._inType)
       : super(UserContentSearchState(filter: SearchFilter(inType: _inType)));
@@ -87,14 +89,20 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
 
   /// 退出搜索模式，清除搜索状态
   void exitSearchMode() {
+    if (!mounted) return;
+    _requestGeneration++;
+    _draft = '';
     state = UserContentSearchState(
       filter: SearchFilter(inType: _inType),
     );
   }
 
-  /// 更新搜索关键词（不执行搜索）
+  /// 编辑时保留已提交的列表及其位置，删空时立即作废旧请求。
   void updateQuery(String query) {
-    state = state.copyWith(query: query);
+    _draft = query;
+    if (query.trim().isEmpty && state.query.isNotEmpty) {
+      _submit('', state.filter);
+    }
   }
 
   /// 设置分类过滤
@@ -171,24 +179,23 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
     );
   }
 
-  /// 执行搜索
-  Future<void> search(String query) async {
+  /// 面板应用时一次提交当前草稿和筛选条件，保留所在页面的搜索范围。
+  Future<void> applyFilter(SearchFilter filter) =>
+      _submit(_draft, filter.copyWith(inType: _inType));
+
+  Future<void> search(String query) => _submit(query, state.filter);
+
+  Future<void> _submit(String query, SearchFilter filter) async {
+    final generation = ++_requestGeneration;
+    _draft = query;
     final trimmedQuery = query.trim();
-
-    state = state.copyWith(
+    state = UserContentSearchState(
+      isSearchMode: state.isSearchMode,
       query: trimmedQuery,
-      isLoading: true,
-      page: 1,
-      results: [],
-      hasMore: false,
-      isLoadMoreFailed: false,
-      clearError: true,
+      filter: filter,
+      isLoading: trimmedQuery.isNotEmpty,
     );
-
-    if (trimmedQuery.isEmpty) {
-      state = state.copyWith(isLoading: false);
-      return;
-    }
+    if (trimmedQuery.isEmpty) return;
 
     try {
       final service = _ref.read(discourseServiceProvider);
@@ -205,6 +212,7 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
       }
 
       final result = await service.search(query: fullQuery, page: 1, typeFilter: 'topic');
+      if (!mounted || generation != _requestGeneration) return;
 
       state = state.copyWith(
         results: result.posts,
@@ -212,6 +220,7 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
         isLoading: false,
       );
     } catch (e) {
+      if (!mounted || generation != _requestGeneration) return;
       state = state.copyWith(
         isLoading: false,
         error: e.toString(),
@@ -228,6 +237,7 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
       return;
     }
 
+    final generation = _requestGeneration;
     final nextPage = state.page + 1;
     state = state.copyWith(
       isLoading: true,
@@ -251,6 +261,7 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
       }
 
       final result = await service.search(query: fullQuery, page: nextPage, typeFilter: 'topic');
+      if (!mounted || generation != _requestGeneration) return;
 
       state = state.copyWith(
         results: [...state.results, ...result.posts],
@@ -258,6 +269,7 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
         isLoading: false,
       );
     } catch (e) {
+      if (!mounted || generation != _requestGeneration) return;
       state = state.copyWith(
         isLoading: false,
         page: state.page - 1, // 恢复页码
@@ -273,12 +285,8 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
     await loadMore();
   }
 
-  /// 使用当前过滤条件重新搜索
-  Future<void> refreshWithCurrentFilters() async {
-    if (state.query.isNotEmpty) {
-      await search(state.query);
-    }
-  }
+  /// 删除已选条件与面板应用使用相同的输入草稿。
+  Future<void> refreshWithCurrentFilters() => applyFilter(state.filter);
 }
 
 /// 用户内容搜索 Provider
