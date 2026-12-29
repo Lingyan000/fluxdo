@@ -11,6 +11,7 @@ Future<T?> showInteractionBottomSheet<T>({
   bool useSafeArea = true,
   Color? backgroundColor,
   bool? showDragHandle,
+  bool respectPopScopeOnDrag = false,
 }) {
   final navigator = Navigator.of(context);
   return navigator.push(
@@ -26,6 +27,7 @@ Future<T?> showInteractionBottomSheet<T>({
       useSafeArea: useSafeArea,
       backgroundColor: backgroundColor,
       showDragHandle: showDragHandle,
+      respectPopScopeOnDrag: respectPopScopeOnDrag,
     ),
   );
 }
@@ -149,6 +151,7 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
     this.isDismissible = true,
     this.enableDrag = true,
     this.showDragHandle,
+    this.respectPopScopeOnDrag = false,
     required this.isScrollControlled,
     super.settings,
     this.transitionAnimationController,
@@ -170,6 +173,7 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
   final bool isDismissible;
   final bool enableDrag;
   final bool? showDragHandle;
+  final bool respectPopScopeOnDrag;
   final bool isScrollControlled;
   final AnimationController? transitionAnimationController;
   final Offset? anchorPoint;
@@ -215,8 +219,49 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
     return external;
   }
 
+  // 路由在首次构建前就开始入场。减弱动态时在本帧绘制后完成已有过渡，
+  // 不打断手指直接控制的进度，也不改写调用方提供的控制器。
+  void _syncMotion(bool reduced) {
+    if (transitionAnimationController != null) return;
+    final control = controller!;
+    control.duration = reduced ? Duration.zero : transitionDuration;
+    control.reverseDuration = reduced
+        ? Duration.zero
+        : reverseTransitionDuration;
+    if (!reduced || !control.isAnimating) return;
+    Future.microtask(() {
+      if (navigator == null ||
+          !control.isAnimating ||
+          control.duration != Duration.zero) {
+        return;
+      }
+      control.value = control.status == AnimationStatus.reverse ? 0 : 1;
+    });
+  }
+
+  bool get _blocksDragDismiss =>
+      respectPopScopeOnDrag && popDisposition == RoutePopDisposition.doNotPop;
+
   void _close() {
-    if (isCurrent) navigator?.pop<T>();
+    if (!isCurrent) return;
+    if (_blocksDragDismiss) {
+      // 普通面板此时已开始退场，先复位再触发页面的未保存确认。
+      controller?.forward();
+      navigator?.maybePop();
+      return;
+    }
+    navigator?.pop<T>();
+  }
+
+  bool _onSheetDismiss(FluxSheetDismissNotification notification) {
+    if (!isCurrent || !_blocksDragDismiss) return false;
+    // 可伸缩面板在自己的滚动控制器中收起，路由动画尚未开始。
+    Future.microtask(() {
+      if (!isCurrent) return;
+      notification.restore?.call();
+      navigator?.maybePop();
+    });
+    return true;
   }
 
   @override
@@ -228,13 +273,16 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
     Widget content = Builder(
       builder: (context) {
         final theme = FluxTheme.of(context);
+        final reduced = isReducedMotionEnabled(context);
+        _syncMotion(reduced);
         final bounds =
             constraints ??
             theme.bottomSheetTheme.constraints ??
             const BoxConstraints(maxWidth: 640);
         return _SheetPlacement(
           animation: animation,
-          slideOffset: () => sheetSlideOffset,
+          slideOffset: () =>
+              reduced && controller!.isAnimating ? 0 : sheetSlideOffset,
           bounds: bounds,
           fullHeight: isScrollControlled,
           child: FluxBottomSheet(
@@ -248,7 +296,13 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
             constraints: bounds,
             onDragStart: (_) => _linear = true,
             onClosing: _close,
-            builder: builder,
+            builder: respectPopScopeOnDrag
+                ? (context) =>
+                      NotificationListener<FluxSheetDismissNotification>(
+                        onNotification: _onSheetDismiss,
+                        child: builder(context),
+                      )
+                : builder,
           ),
         );
       },

@@ -14,7 +14,10 @@ import 'sheet_scroll_edge.dart';
 
 /// 面板自身滑到关闭位置后，交由最近的弹层宿主退出。
 class FluxSheetDismissNotification extends Notification {
-  const FluxSheetDismissNotification();
+  const FluxSheetDismissNotification({this.restore});
+
+  /// 宿主拦截关闭时让已被拖至零高度的面板回到预览档。
+  final VoidCallback? restore;
 }
 
 /// 直接打开到大档的面板。由路由负责下滑关闭，内容自行避让键盘和底部手势区。
@@ -219,7 +222,9 @@ class _FluxResizableSheetState extends State<FluxResizableSheet>
       if (widget.onClose case final close?) {
         close();
       } else {
-        const FluxSheetDismissNotification().dispatch(context);
+        FluxSheetDismissNotification(
+          restore: () => _settle(_rest),
+        ).dispatch(context);
       }
       return;
     }

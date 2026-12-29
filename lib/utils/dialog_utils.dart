@@ -639,7 +639,6 @@ Future<T?> showAppBottomSheet<T>({
 
 class _AppModalBottomSheetRoute<T> extends InteractionModalBottomSheetRoute<T> {
   final VoidCallback? onDisposed;
-  final bool respectPopScopeOnDrag;
 
   _AppModalBottomSheetRoute({
     required super.builder,
@@ -661,23 +660,8 @@ class _AppModalBottomSheetRoute<T> extends InteractionModalBottomSheetRoute<T> {
     super.useSafeArea,
     super.sheetAnimationStyle,
     this.onDisposed,
-    this.respectPopScopeOnDrag = false,
+    super.respectPopScopeOnDrag,
   });
-
-  @override
-  bool didPop(T? result) {
-    if (respectPopScopeOnDrag &&
-        controller?.status == AnimationStatus.reverse &&
-        popDisposition == RoutePopDisposition.doNotPop) {
-      // 下拉关闭已经启动退场，恢复高度并在导航锁释放后通知内容确认。
-      controller?.forward();
-      Future.microtask(() {
-        if (isCurrent) onPopInvokedWithResult(false, result);
-      });
-      return false;
-    }
-    return super.didPop(result);
-  }
 
   @override
   void dispose() {

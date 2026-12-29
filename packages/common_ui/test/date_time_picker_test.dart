@@ -1,4 +1,5 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -41,15 +42,20 @@ void main() {
   });
 
   late BuildContext window;
-  Future<void> setup(WidgetTester tester, {bool use24Hours = false}) async {
+  Future<void> setup(
+    WidgetTester tester, {
+    bool use24Hours = false,
+    TargetPlatform platform = TargetPlatform.windows,
+    TextScaler? textScaler,
+  }) async {
     await tester.pumpWidget(
       AppWindow(
-        theme: FluxThemeData.standard(platform: TargetPlatform.windows),
+        theme: FluxThemeData.standard(platform: platform),
         locale: const Locale('en', 'US'),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,
-          ).copyWith(alwaysUse24HourFormat: use24Hours),
+          ).copyWith(alwaysUse24HourFormat: use24Hours, textScaler: textScaler),
           child: child!,
         ),
         home: Builder(
@@ -74,6 +80,134 @@ void main() {
     await tester.sendKeyEvent(key);
     await tester.pumpAndSettle();
   }
+
+  Finder icon(String label) =>
+      find.byWidgetPredicate((w) => w is FluxIconButton && w.label == label);
+
+  testWidgets('手输跨月日期切回日历时校验并定位，确认前保留草稿', (tester) async {
+    await setup(tester, platform: TargetPlatform.android);
+    final labels = ControlLocalizations.datePicker(window);
+    final date = DateTime(2024, 2, 29);
+    final result = showInteractionDialog<DateTime>(
+      context: window,
+      builder: (_) => FluxDatePicker(
+        labels: labels,
+        initialDate: DateTime(2024, 1, 1),
+        firstDate: DateTime(2024, 1, 1),
+        lastDate: date,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, icon(labels.edit));
+    final field = find.byType(EditableText);
+    for (final (input, error) in [
+      ('abc', labels.invalid),
+      (labels.shortDate(DateTime(2024, 3, 1)), labels.outOfRange),
+    ]) {
+      await tester.enterText(field, input);
+      await tap(tester, icon(labels.calendar));
+      expect(find.text(error), findsOneWidget);
+      expect(tester.widget<EditableText>(field).controller.text, input);
+    }
+    await tester.enterText(field, labels.shortDate(date));
+    await tap(tester, icon(labels.calendar));
+    expect(find.text(labels.monthName(date)), findsOneWidget);
+    expect(find.text(labels.fullDate(date)), findsOneWidget);
+    await tap(tester, icon(labels.edit));
+    expect(
+      tester.widget<EditableText>(field).controller.text,
+      labels.shortDate(date),
+    );
+    await tap(tester, icon(labels.calendar));
+    await tap(tester, find.text(labels.confirm));
+    expect(await result, date);
+  });
+
+  testWidgets('范围输入切回日历保留起止日期，反序保持编辑，缺结束日期可继续点选', (tester) async {
+    late FluxDateLabels labels;
+    final first = DateTime(2024, 2);
+    final last = DateTime(2024, 2, 29);
+    final start = DateTime(2024, 2, 14);
+    final results = <FluxDateRange>[];
+    await tester.pumpWidget(
+      AppWindow(
+        theme: FluxThemeData.standard(platform: TargetPlatform.iOS),
+        locale: const Locale('en', 'US'),
+        home: Builder(
+          builder: (context) {
+            labels = ControlLocalizations.datePicker(context);
+            return FluxDatePickerView.range(
+              labels: labels,
+              initialRange: (start: first, end: last),
+              firstDate: first,
+              lastDate: last,
+              onConfirm: results.add,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, icon(labels.edit));
+    final fields = find.byType(EditableText);
+    await tester.enterText(fields.first, labels.shortDate(start));
+    await tester.enterText(fields.last, labels.shortDate(first));
+    await tap(tester, icon(labels.calendar));
+    expect(find.text(labels.invalidRange), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(fields.last).controller.text,
+      labels.shortDate(first),
+    );
+    await tester.enterText(fields.last, '');
+    await tap(tester, icon(labels.calendar));
+    expect(find.text(labels.invalidRange), findsNothing);
+    final confirm = find.widgetWithText(FluxButton, labels.confirm);
+    expect(tester.widget<FluxButton>(confirm).onPressed, isNull);
+    await tap(tester, find.text('16'));
+    await tap(tester, icon(labels.edit));
+    await tester.enterText(fields.last, labels.shortDate(last));
+    await tap(tester, icon(labels.calendar));
+    expect(results, isEmpty);
+    await tap(tester, confirm);
+    expect(results.single, (start: start, end: last));
+  });
+
+  testWidgets('窄屏大字号下两位日期完整显示在同一行并保留整格触控', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await setup(
+      tester,
+      platform: TargetPlatform.android,
+      textScaler: TextScaler.linear(2),
+    );
+    final labels = ControlLocalizations.datePicker(window);
+    final last = DateTime(2024, 2, 29);
+    final result = showInteractionDialog<DateTime>(
+      context: window,
+      builder: (_) => FluxDatePicker(
+        labels: labels,
+        initialDate: DateTime(2024, 2),
+        firstDate: DateTime(2024, 2),
+        lastDate: last,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final date = find.text('29');
+    await tester.ensureVisible(date);
+    await tester.pumpAndSettle();
+    final paragraph = tester.renderObject<RenderParagraph>(date);
+    final boxes = paragraph.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: 2),
+    );
+    expect(boxes, hasLength(1));
+    final cell = find.ancestor(of: date, matching: find.byType(FluxPressable));
+    final area = tester.getRect(cell);
+    expect(tester.getRect(date).width, lessThanOrEqualTo(area.width + .01));
+    await tester.tapAt(area.centerLeft + const Offset(2, 0));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text(labels.confirm));
+    expect(await result, last);
+  });
 
   testWidgets('日历按键在闰日跨月，可选边界和提交值一致', (tester) async {
     await setup(tester);

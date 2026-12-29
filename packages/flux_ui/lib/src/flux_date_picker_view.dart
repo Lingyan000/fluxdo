@@ -195,45 +195,53 @@ class _FluxDatePickerViewState extends State<FluxDatePickerView> {
   }
 
   void _toggleInput() {
+    if (_typing) {
+      _applyInput(showCalendar: true);
+      return;
+    }
     setState(() {
-      if (_typing && !_pages.hasClients) {
-        _pages.dispose();
-        _pages = PageController(initialPage: _index(_cursor), keepPage: false);
-      }
-      _typing = !_typing;
+      _typing = true;
       _years = false;
       _error = null;
-      if (_typing) {
-        _startText.text = labels.shortDate(_start);
-        _endText.text = _end == null ? '' : labels.shortDate(_end!);
-      }
+      _startText.text = labels.shortDate(_start);
+      _endText.text = _end == null ? '' : labels.shortDate(_end!);
     });
   }
 
-  void _confirm() {
-    if (_typing) {
-      final start = labels.parse(_startText.text.trim());
-      final end = widget._range ? labels.parse(_endText.text.trim()) : null;
-      if (start == null || (widget._range && end == null)) {
-        setState(() => _error = labels.invalid);
-        return;
-      }
-      if (_limit(start) != _day(start) ||
-          (end != null && _limit(end) != _day(end))) {
-        setState(() => _error = labels.outOfRange);
-        return;
-      }
-      if (end != null && end.isBefore(start)) {
-        setState(() => _error = labels.invalidRange);
-        return;
-      }
-      // 宿主可以在确认后保留输入区，摘要、校验提示和日历光标应同步更新。
-      setState(() {
-        _error = null;
-        _cursor = _start = _day(start);
-        _end = end == null ? null : _day(end);
-      });
+  // 切回日历只更新草稿。范围还未选完时，可以继续在日历上选结束日期。
+  bool _applyInput({bool showCalendar = false}) {
+    final start = labels.parse(_startText.text.trim());
+    final endText = _endText.text.trim();
+    final end = widget._range ? labels.parse(endText) : null;
+    final needsEnd = widget._range && (!showCalendar || endText.isNotEmpty);
+    if (start == null || (needsEnd && end == null)) {
+      setState(() => _error = labels.invalid);
+      return false;
     }
+    if (_limit(start) != _day(start) ||
+        (end != null && _limit(end) != _day(end))) {
+      setState(() => _error = labels.outOfRange);
+      return false;
+    }
+    if (end != null && end.isBefore(start)) {
+      setState(() => _error = labels.invalidRange);
+      return false;
+    }
+    setState(() {
+      _error = null;
+      _cursor = _start = _day(start);
+      _end = end == null ? null : _day(end);
+      if (showCalendar) {
+        _typing = false;
+        _pages.dispose();
+        _pages = PageController(initialPage: _index(_cursor), keepPage: false);
+      }
+    });
+    return true;
+  }
+
+  void _confirm() {
+    if (_typing && !_applyInput()) return;
     if (widget._confirmDate case final confirm?) {
       confirm(_start);
     } else if (_end case final end?) {
@@ -526,16 +534,20 @@ class _FluxDatePickerViewState extends State<FluxDatePickerView> {
                       : null,
                 ),
                 child: Center(
-                  child: Text(
-                    day.day.toString(),
-                    style: theme.text.body.copyWith(
-                      color: !valid
-                          ? colors.disabled
-                          : active
-                          ? colors.onSelected
-                          : inside
-                          ? colors.onTonal
-                          : colors.foreground,
+                  // 每周固定七列，大字号时让两位日期整体适配圆形格子。
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      day.day.toString(),
+                      style: theme.text.body.copyWith(
+                        color: !valid
+                            ? colors.disabled
+                            : active
+                            ? colors.onSelected
+                            : inside
+                            ? colors.onTonal
+                            : colors.foreground,
+                      ),
                     ),
                   ),
                 ),

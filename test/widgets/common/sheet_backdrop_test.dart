@@ -363,6 +363,84 @@ void main() {
     });
   }
 
+  for (final reduceMotion in [true, false]) {
+    testWidgets('${reduceMotion ? '减弱动态' : '禁用动画'}时普通底部弹层即时进出，保留跟手和取消', (
+      tester,
+    ) async {
+      await _host(
+        tester,
+        reduced: reduceMotion,
+        disableAnimations: !reduceMotion,
+      );
+      showAppBottomSheet<void>(
+        context: tester.element(_page),
+        suspendDynamicContent: false,
+        builder: (_) => const SizedBox(height: 300),
+      );
+      await tester.pump();
+      final sheet = find.byType(FluxBottomSheet);
+      final original = tester.getRect(sheet);
+      expect(original.bottom, _phone.height);
+      await tester.pump();
+      expect(ModalRoute.of(tester.element(sheet))!.animation!.value, 1);
+
+      final drag = await tester.startGesture(
+        original.topCenter + const Offset(0, 20),
+      );
+      await drag.moveBy(const Offset(0, 32));
+      await drag.moveBy(const Offset(0, 48));
+      await tester.pump();
+      expect(tester.getRect(sheet).top, greaterThan(original.top));
+      await drag.cancel();
+      await tester.pump();
+      expect(tester.getRect(sheet), original);
+      await tester.drag(sheet, const Offset(0, 220));
+      await tester.pump();
+      expect(sheet, findsNothing);
+      expect(_page, findsOneWidget);
+    });
+  }
+
+  testWidgets('入场中启用减弱动态后停止位移，下拉关闭被拒绝时恢复高度', (tester) async {
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(
+      AppWindow(home: const SizedBox.expand(key: _pageKey)),
+    );
+    await tester.pumpAndSettle();
+    var blocked = 0;
+    showAppBottomSheet<void>(
+      context: tester.element(_page),
+      respectPopScopeOnDrag: true,
+      suspendDynamicContent: false,
+      builder: (_) => PopScope<void>(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) blocked++;
+        },
+        child: const SizedBox(height: 300),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    final sheet = find.byType(FluxBottomSheet);
+    final route = ModalRoute.of(tester.element(sheet))!;
+    expect(route.animation!.value, inExclusiveRange(0, 1));
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    await tester.pump();
+    await tester.pump();
+    expect(route.animation!.value, 1);
+    final original = tester.getRect(sheet);
+    await tester.drag(sheet, const Offset(0, 220));
+    await tester.pump();
+    expect(blocked, 1);
+    expect(tester.getRect(sheet), original);
+    expect(route.isCurrent, isTrue);
+    Navigator.of(tester.element(sheet)).pop();
+    await tester.pump();
+    expect(sheet, findsNothing);
+  });
+
   testWidgets('普通弹层的内层视口不接管底页，拉到底仍可关闭', (tester) async {
     await _host(tester, platform: TargetPlatform.android);
     final original = tester.getRect(_page);
