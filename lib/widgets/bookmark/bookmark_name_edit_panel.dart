@@ -10,6 +10,7 @@ class BookmarkNameEditPanel extends StatefulWidget {
     this.initialSuggestions = const <String>[],
     this.suggestionsLoader,
     this.onSave,
+    this.onCancel,
     this.isSaving = false,
   });
 
@@ -17,6 +18,7 @@ class BookmarkNameEditPanel extends StatefulWidget {
   final List<String> initialSuggestions;
   final Future<List<String>> Function()? suggestionsLoader;
   final Future<void> Function(String? value)? onSave;
+  final VoidCallback? onCancel;
   final bool isSaving;
 
   @override
@@ -58,6 +60,7 @@ class _BookmarkNameEditPanelState extends State<BookmarkNameEditPanel> {
       controller: widget.controller,
       suggestions: _suggestions,
       onSave: widget.onSave,
+      onCancel: widget.onCancel,
       isSaving: widget.isSaving,
     );
   }

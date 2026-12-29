@@ -1,7 +1,16 @@
 {
   "@@locale": "zh",
+  "bookmarks_deletedCount": "已删除 {count} 条书签",
+  "@bookmarks_deletedCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "cloudBookmark_deletedCount": "已移除 {count} 条本地收藏",
+  "@cloudBookmark_deletedCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "bookmark_deleteConfirm": "确定要删除这个书签吗？",
   "bookmark_editBookmark": "编辑书签",
+  "bookmark_editName": "修改书签名称",
   "bookmark_nameHint": "为书签添加备注...",
   "bookmark_nameLabel": "书签名称（可选）",
   "bookmark_reminderCustom": "自定义",
@@ -50,7 +59,7 @@
     }
   },
   "bookmarks_syncUpToDate": "书签已是最新",
-  "bookmarks_syncFailed": "同步失败，请稍后重试",
+  "bookmarks_syncFailed": "书签同步失败",
   "cloudBookmark_tabOfficial": "论坛书签",
   "cloudBookmark_tabCloud": "云端书签",
   "cloudBookmark_notionName": "Notion",
@@ -244,8 +253,8 @@
       }
     }
   },
-  "bookmarkSync_localEmpty": "本地收藏暂无条目",
-  "bookmarkSync_localEmptyDesc": "在帖子「导出」菜单中可随时收入本地收藏，或直接从论坛书签挑选导入",
+  "bookmarkSync_localEmpty": "还没有本地收藏",
+  "bookmarkSync_localEmptyDesc": "导入书签后，可另存正文供离线阅读。",
   "bookmarkSync_behaviorSection": "收藏行为",
   "bookmarkSync_autoCollectTitle": "收藏论坛书签时自动收入本地收藏",
   "bookmarkSync_autoCollectDesc": "在帖子中点击论坛书签时，静默同步一份到本地收藏（默认关闭）",
@@ -314,6 +323,7 @@
   "bookmarkSync_webdavSubtitle": "支持坚果云、Nextcloud、Alist 等标准 WebDAV 服务",
   "bookmarkSync_webdavIntro": "同步书签索引（bookmarks.json）及离线正文（articles/*.md）到你的 WebDAV 目录，跨设备按最新修改自动合并。",
   "bookmarkSync_webdavUrlLabel": "服务器地址",
+  "bookmarkSync_webdavInvalidUrl": "请输入以 http:// 或 https:// 开头的完整地址",
   "bookmarkSync_webdavUserLabel": "用户名",
   "bookmarkSync_webdavPasswordLabel": "密码 / 应用专用密码",
   "bookmarkSync_webdavPasswordHint": "坚果云请在网页端「安全选项 → 第三方应用管理」生成应用密码",

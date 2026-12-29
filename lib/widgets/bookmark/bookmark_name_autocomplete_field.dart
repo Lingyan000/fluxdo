@@ -4,7 +4,6 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
-
 class _RefreshableTextEditingController extends TextEditingController {
   _RefreshableTextEditingController.fromValue(super.value) : super.fromValue();
 
@@ -19,17 +18,23 @@ class BookmarkNameAutocompleteField extends StatefulWidget {
     required this.controller,
     required this.suggestions,
     required this.labelText,
-    required this.hintText,
+    this.hintText,
     this.maxLength = 100,
     this.maxOptions,
+    this.onInlineSubmit,
+    this.enabled = true,
   });
 
   final TextEditingController controller;
   final Iterable<String> suggestions;
   final String labelText;
-  final String hintText;
+  final String? hintText;
   final int maxLength;
   final int? maxOptions;
+  final bool enabled;
+
+  /// 原位编辑时 Enter 接受候选或提交，Tab 留给表单遍历。
+  final VoidCallback? onInlineSubmit;
 
   @override
   State<BookmarkNameAutocompleteField> createState() =>
@@ -50,6 +55,10 @@ class _BookmarkNameAutocompleteFieldState
     );
     widget.controller.addListener(_syncFromExternalController);
     _internalController.addListener(_syncToExternalController);
+    // F2 触发时卡片仍持有焦点，单靠 autofocus 不会切换到输入框。
+    if (widget.onInlineSubmit != null && widget.enabled) {
+      _focusNode.requestFocus();
+    }
   }
 
   @override
@@ -64,6 +73,11 @@ class _BookmarkNameAutocompleteFieldState
   @override
   void didUpdateWidget(covariant BookmarkNameAutocompleteField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!oldWidget.enabled && widget.enabled && widget.onInlineSubmit != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_syncFromExternalController);
       widget.controller.addListener(_syncFromExternalController);
@@ -144,6 +158,8 @@ class _BookmarkNameAutocompleteFieldState
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
+    final inline = widget.onInlineSubmit != null;
+    var acceptedOption = false;
 
     return RawAutocomplete<String>(
       // 这里的 ValueKey 是必需的：RawAutocomplete 内部缓存了 optionsBuilder
@@ -157,16 +173,46 @@ class _BookmarkNameAutocompleteFieldState
       key: ValueKey(_suggestionsFingerprint()),
       textEditingController: _internalController,
       focusNode: _focusNode,
+      optionsViewOpenDirection: inline
+          ? OptionsViewOpenDirection.mostSpace
+          : OptionsViewOpenDirection.down,
       optionsBuilder: _buildOptions,
       onSelected: (value) {
+        acceptedOption = true;
         _internalController.value = TextEditingValue(
           text: value,
           selection: TextSelection.collapsed(offset: value.length),
         );
       },
       fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+        void submit() {
+          // 让 RawAutocomplete 自己判断浮层是否可见并取当前高亮项。
+          // Esc 收起后仍有匹配项，此时 Enter 应保存用户输入的原文。
+          acceptedOption = false;
+          onFieldSubmitted();
+          if (!acceptedOption) widget.onInlineSubmit?.call();
+        }
+
         return Focus(
+          skipTraversal: true,
           onKeyEvent: (_, event) {
+            if (!widget.enabled) {
+              return KeyEventResult.ignored;
+            }
+            if (inline) {
+              final enter =
+                  event.logicalKey == LogicalKeyboardKey.enter ||
+                  event.logicalKey == LogicalKeyboardKey.numpadEnter;
+              if ((enter || event.logicalKey == LogicalKeyboardKey.escape) &&
+                  !controller.value.composing.isCollapsed) {
+                return KeyEventResult.skipRemainingHandlers;
+              }
+              if (enter) {
+                if (event is KeyDownEvent) submit();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            }
             if (event is! KeyDownEvent ||
                 event.logicalKey != LogicalKeyboardKey.tab) {
               return KeyEventResult.ignored;
@@ -185,9 +231,11 @@ class _BookmarkNameAutocompleteFieldState
           child: FluxTextFormField(
             controller: controller,
             focusNode: focusNode,
-            autofocus: false,
+            enabled: widget.enabled,
+            onFieldSubmitted: inline ? (_) => submit() : null,
             maxLength: widget.maxLength,
             decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: widget.labelText,
               hintText: widget.hintText,
               border: FluxOutlineBorder(
@@ -206,7 +254,8 @@ class _BookmarkNameAutocompleteFieldState
         }
 
         return Align(
-          alignment: Alignment.topLeft,
+          alignment: AlignmentDirectional.topStart,
+          heightFactor: 1,
           child: FluxSurface(
             elevation: 6,
             color: theme.colorScheme.surface,
@@ -224,6 +273,9 @@ class _BookmarkNameAutocompleteFieldState
                   final option = optionList[index];
                   return FluxListRow(
                     dense: true,
+                    selected:
+                        inline &&
+                        AutocompleteHighlightedOption.of(context) == index,
                     title: Text(option),
                     onTap: () => onSelected(option),
                   );

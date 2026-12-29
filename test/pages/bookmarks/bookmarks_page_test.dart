@@ -261,7 +261,7 @@ void main() {
 
       final tabBar = tester.widget<FluxTabBar>(find.byType(FluxTabBar));
       final category = find.text('image (1)');
-      final localEmpty = find.text('本地收藏暂无条目');
+      final localEmpty = find.text('还没有本地收藏');
       final summary = find.byKey(const ValueKey('bookmark-summary-dropdown'));
       final bar = find.byType(FluxPageBar);
       final top = tester.getBottomLeft(bar).dy;

@@ -1,25 +1,31 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fluxdo/l10n/slang/strings.g.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/bookmarks/bookmarks_models.dart';
+import 'package:fluxdo/providers/bookmark_sync_controller.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/bookmark/bookmark_inline_edit_card.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
 import 'package:fluxdo/widgets/common/recent_items_list_view.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Topic _topic({
   required int id,
   required String title,
+  int? bookmarkId,
   String? bookmarkName,
   DateTime? reminderAt,
   List<TopicPoster> posters = const [],
@@ -34,6 +40,7 @@ Topic _topic({
     views: 0,
     likeCount: 0,
     categoryId: '1',
+    bookmarkId: bookmarkId,
     bookmarkName: bookmarkName,
     bookmarkReminderAt: reminderAt,
     posters: posters,
@@ -67,6 +74,210 @@ void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
+  });
+
+  Future<_BookmarksListTestHostState> emptyHost(WidgetTester tester) async {
+    final key = GlobalKey<_BookmarksListTestHostState>();
+    await _pumpList(
+      tester,
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          categoryMapProvider.overrideWith(
+            (ref) => const AsyncValue.data(<int, Category>{}),
+          ),
+        ],
+        child: _BookmarksListTestHost(key: key, topics: const []),
+      ),
+    );
+    return key.currentState!;
+  }
+
+  Future<_BookmarksListTestHostState> startEditing(
+    WidgetTester tester, {
+    String? name,
+    DateTime? reminderAt,
+    List<String> suggestions = const [],
+  }) async {
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    final state = await emptyHost(tester);
+    state.suggestions = suggestions;
+    state.updateSync(
+      AsyncValue.data([
+        _topic(
+          id: 8,
+          title: '主题',
+          bookmarkId: 21,
+          bookmarkName: name,
+          reminderAt: reminderAt,
+        ),
+      ]),
+      BookmarkSyncPhase.idle,
+    );
+    await tester.pumpAndSettle();
+    final card = find.byType(PaintedTopicCard);
+    final bounds = tester.getRect(card);
+    final button = find.descendant(
+      of: find.byType(BookmarkInlineEditCard),
+      matching: find.byType(FluxIconButton),
+    );
+    expect(button, findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: bounds.center);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(card), bounds);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(state.opens, 0);
+    expect(find.byType(FluxInlineEditActions), findsOneWidget);
+    expect(find.text('主题'), findsOneWidget);
+    expect(find.byType(PaintedTopicCard), findsNothing);
+    return state;
+  }
+
+  testWidgets('桌面未命名书签原位补全，Enter 先选候选再提交，失败保留草稿', (tester) async {
+    final state = await startEditing(tester, suggestions: ['design', 'dart']);
+    final field = find.byType(EditableText);
+    EditableText editor() => tester.widget<EditableText>(field);
+    expect(editor().focusNode.hasFocus, isTrue);
+    await tester.enterText(field, 'd');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(state.savedNames, isEmpty);
+    expect(editor().controller.text, 'dart');
+
+    state.acceptSave = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(state.savedNames, ['dart']);
+    expect(editor().controller.text, 'dart');
+    state.acceptSave = true;
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(state.savedNames, ['dart', 'dart']);
+    expect(field, findsNothing);
+    await tester.tap(find.byType(PaintedTopicCard));
+    expect(state.opens, 1);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
+  testWidgets('桌面改名时 Tab 移动焦点，Esc 先收起候选再取消，保留原值', (tester) async {
+    final state = await startEditing(
+      tester,
+      name: '原名',
+      reminderAt: DateTime.utc(2020),
+      suggestions: ['开发', '开源'],
+    );
+    expect(
+      find.textContaining(
+        tester
+            .element(find.byType(BookmarkInlineEditCard))
+            .l10n
+            .bookmarks_expired,
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    final field = find.byType(EditableText);
+    final editor = tester.widget<EditableText>(field);
+    expect(editor.controller.text, '原名');
+    await tester.enterText(field, '开');
+    await tester.pumpAndSettle();
+    expect(find.text('开源'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(editor.focusNode.hasFocus, isFalse);
+    expect(editor.controller.text, '开');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(editor.focusNode.hasFocus, isTrue);
+    expect(find.text('开源'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('开源'), findsNothing);
+    expect(field, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(state.savedNames, isEmpty);
+    expect(find.byType(PaintedTopicCard), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
+  testWidgets('窄窗口可用 F2 给无名称的书签命名，取消不打开话题', (tester) async {
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final state = await emptyHost(tester);
+    state.hideSummaryBar();
+    state.updateSync(
+      AsyncValue.data([
+        _topic(id: 8, title: '主题', bookmarkId: 21, bookmarkName: '？'),
+      ]),
+      BookmarkSyncPhase.idle,
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.controller.text, isEmpty);
+    expect(field.focusNode.hasFocus, isTrue);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditableText), findsNothing);
+    expect(state.savedNames, isEmpty);
+    expect(state.opens, 0);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
+  testWidgets('空缓存转入首轮同步沿用同一倒计时，骨架和书签第一行对齐', (tester) async {
+    final state = await emptyHost(tester);
+    state.updateSync(const AsyncValue.loading(), BookmarkSyncPhase.idle);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    state.updateSync(const AsyncValue.data([]), BookmarkSyncPhase.syncing);
+    await tester.pump();
+    expect(find.byType(FluxEmptyState), findsNothing);
+    expect(find.byType(TopicListSkeleton), findsNothing);
+    await tester.pump(const Duration(milliseconds: 150));
+    final firstPlaceholder = find
+        .descendant(
+          of: find.byType(TopicListSkeleton),
+          matching: find.byType(FluxCard),
+        )
+        .first;
+    final top = tester.getTopLeft(firstPlaceholder).dy;
+    final data = AsyncValue.data([_topic(id: 1, title: '同步到的第一条书签')]);
+    state.updateSync(data, BookmarkSyncPhase.syncing);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(find.byType(TopicListSkeleton), findsOneWidget);
+    expect(tester.getTopLeft(_findBookmarkInList(1)).dy, closeTo(top, .1));
+    await tester.pumpAndSettle();
+    expect(find.byType(TopicListSkeleton), findsNothing);
+    expect(_findBookmarkInList(1), findsOneWidget);
+  });
+
+  testWidgets('书签同步失败可重试，确认没有数据后再显示空态', (tester) async {
+    final state = await emptyHost(tester);
+    state.updateSync(const AsyncValue.data([]), BookmarkSyncPhase.failed);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppStateIllustration), findsOneWidget);
+    await tester.tap(find.byType(FluxButton));
+    await tester.pump();
+    expect(state.retries, 1);
+    expect(find.byType(FluxEmptyState), findsNothing);
+    state.updateSync(const AsyncValue.data([]), BookmarkSyncPhase.idle);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppEmptyIcon), findsOneWidget);
+    expect(find.byType(FluxButton), findsNothing);
   });
 
   testWidgets('反向快滑复用书签，离屏缓存有上限，内存紧张时释放', (tester) async {
@@ -397,6 +608,20 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
   final ScrollController _scrollController = ScrollController();
   String? _selectedBookmarkName;
   bool _showSummaryBar = true;
+  AsyncValue<List<Topic>>? _snapshot;
+  BookmarkSyncState _sync = const BookmarkSyncState();
+  int retries = 0;
+  int opens = 0;
+  List<String> suggestions = const [];
+  final savedNames = <String?>[];
+  bool acceptSave = true;
+
+  void updateSync(AsyncValue<List<Topic>> snapshot, BookmarkSyncPhase phase) {
+    setState(() {
+      _snapshot = snapshot;
+      _sync = BookmarkSyncState(phase: phase, isInitialSync: true);
+    });
+  }
 
   void hideSummaryBar() {
     setState(() => _showSummaryBar = false);
@@ -434,12 +659,17 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
         supportedLocales: AppLocaleUtils.supportedLocales,
         home: FluxScaffold(
           body: BookmarksListContent(
-            bookmarksAsync: AsyncValue.data(topics),
-            bookmarkNameSuggestions: const <String>[],
-            bookmarkNameSuggestionsLoader: _emptySuggestionsLoader,
+            bookmarksAsync: _snapshot ?? AsyncValue.data(topics),
+            syncState: _sync,
+            onRetrySync: () {
+              retries++;
+              updateSync(const AsyncValue.data([]), BookmarkSyncPhase.syncing);
+            },
+            bookmarkNameSuggestions: suggestions,
+            bookmarkNameSuggestionsLoader: () async => suggestions,
             scrollController: _scrollController,
             onRefresh: () async {},
-            onTap: (_) {},
+            onTap: (_) => opens++,
             onMiddleClick: (_) {},
             enableLongPress: false,
             showSummaryBar: _showSummaryBar,
@@ -452,7 +682,10 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
             isLoadingMore: false,
             onRetryLoadMore: () {},
             onEditBookmark: (_) async {},
-            onQuickRenameBookmark: (_, _) async => true,
+            onQuickRenameBookmark: (_, name) async {
+              savedNames.add(name);
+              return acceptSave;
+            },
             onClearReminder: (_) async {},
             onDeleteBookmark: (_) async {},
           ),
@@ -461,5 +694,3 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
     );
   }
 }
-
-Future<List<String>> _emptySuggestionsLoader() async => const <String>[];

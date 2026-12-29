@@ -8,6 +8,8 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/toast_service.dart';
+import 'package:fluxdo/widgets/bookmark/bookmark_undo_delete.dart';
+import 'package:fluxdo/l10n/s.dart';
 
 // 计时用例留出足够余量。中间帧和交互用例单独按过渡时间推进。
 const _enter = Duration(milliseconds: 700);
@@ -42,26 +44,109 @@ Future<void> _pumpHost(
   double textScale = 1,
 }) {
   return tester.pumpWidget(
-    AppWindow(
-      navigatorKey: navigatorKey,
-      theme: FluxThemeData.standard(brightness: brightness),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(textScale),
-          reduceMotion: reduceMotion,
-          highContrast: highContrast,
+    TranslationProvider(
+      child: AppWindow(
+        navigatorKey: navigatorKey,
+        theme: FluxThemeData.standard(brightness: brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            reduceMotion: reduceMotion,
+            highContrast: highContrast,
+          ),
+          child: BlurSettingsScope(
+            settings: BlurSettings(enabled: blur),
+            child: child!,
+          ),
         ),
-        child: BlurSettingsScope(
-          settings: BlurSettings(enabled: blur),
-          child: child!,
-        ),
+        home: const FluxScaffold(body: SizedBox.expand()),
       ),
-      home: const FluxScaffold(body: SizedBox.expand()),
     ),
   );
 }
 
 void main() {
+  testWidgets('连续删除书签可以一次撤销，其他消息和下载不会挤走撤销入口', (tester) async {
+    await _pumpHost(tester);
+    final commits = <int>[];
+    Future<bool> remove(int id) => runUndoableDelete(
+      message: S.current.bookmarks_deleted,
+      commit: () async {
+        commits.add(id);
+        return true;
+      },
+    );
+    final first = remove(1);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    final second = remove(2);
+    final third = remove(3);
+    final download = ToastService.showDownload('document.pdf');
+    ToastService.showInfo('已复制');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(commits, isEmpty);
+    expect(find.text(S.current.bookmarks_deletedCount(3)), findsOneWidget);
+    expect(find.text('已复制'), findsOneWidget);
+    expect(download.isActive, isTrue);
+    final undo = tester.getRect(_frame(S.current.bookmarks_deletedCount(3)));
+    expect(undo.top, greaterThan(tester.getBottomLeft(_frame('document.pdf')).dy));
+    expect(undo.bottom, lessThan(tester.getTopLeft(_frame('已复制')).dy));
+    await tester.tap(find.text(S.current.common_undo));
+    await tester.pump();
+    expect(await Future.wait([first, second, third]), [false, false, false]);
+    download.dismiss();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(commits, isEmpty);
+  });
+
+  testWidgets('连续删除从最后一次重新计时，到期只提交一次', (tester) async {
+    await _pumpHost(tester);
+    final commits = <int>[];
+    Future<bool> remove(int id) => runUndoableDelete(
+      message: S.current.bookmarks_deleted,
+      commit: () async {
+        commits.add(id);
+        return true;
+      },
+    );
+    final first = remove(1);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    final second = remove(2);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(commits, isEmpty);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(commits, [1, 2]);
+    expect(await Future.wait([first, second]), [true, true]);
+    expect(find.text(S.current.common_undo), findsNothing);
+  });
+
+  testWidgets('同组倒序恢复，其他操作仍可单独撤销', (tester) async {
+    await _pumpHost(tester);
+    final restored = <int>[];
+    for (final id in [1, 2, 3]) {
+      ToastService.showUndo(
+        '移除 $id',
+        group: id == 3 ? 'history' : 'later',
+        duration: const Duration(seconds: 4),
+        batchMessage: (n) => '移除 $n 条',
+        actionLabel: id == 3 ? '恢复历史' : '恢复清单',
+        onUndo: () => restored.add(id),
+      );
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复清单'));
+    await tester.pumpAndSettle();
+    expect(restored, [2, 1]);
+    await tester.tap(find.text('恢复历史'));
+    await tester.pumpAndSettle();
+    expect(restored, [2, 1, 3]);
+  });
+
   testWidgets('短提示扩展为可操作提示，首帧保留旧文案且只播报新内容', (tester) async {
     await _pumpHost(tester);
     ToastService.showSuccess('复制成功');

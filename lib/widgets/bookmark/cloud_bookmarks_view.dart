@@ -390,7 +390,9 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
 
     Widget emptyState() {
       final empty = FluxEmptyState(
-        icon: AppEmptyIcon(AppIcons.bookmarks),
+        icon: filter.hasActiveFilters
+            ? AppEmptyIcon(AppIcons.searchEmpty)
+            : AppEmptyIcon.bookmarks(),
         title: filter.hasActiveFilters
             ? context.l10n.cloudBookmark_emptyFiltered
             : context.l10n.bookmarkSync_localEmpty,
@@ -419,9 +421,9 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       );
       // 桌面让空状态占满剩余空间，高度不足时由组件内部滚动。
       if (PlatformUtils.isDesktop) return empty;
-      return ListView(
+      return CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: [const SizedBox(height: 64), empty],
+        slivers: [SliverFillRemaining(hasScrollBody: false, child: empty)],
       );
     }
 

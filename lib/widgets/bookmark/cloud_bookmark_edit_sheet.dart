@@ -167,6 +167,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
           FluxTextField(
             controller: _categoryController,
             decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: context.l10n.cloudBookmark_categoryLabel,
               hintText: context.l10n.cloudBookmark_categoryHint,
               prefixIcon: AppIcon(AppIcons.folder, size: 18),

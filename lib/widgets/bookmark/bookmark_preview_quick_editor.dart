@@ -9,12 +9,16 @@ class BookmarkPreviewQuickEditor extends StatefulWidget {
     this.initialName,
     this.suggestions = const <String>[],
     this.suggestionsLoader,
+    this.closeInline,
   });
 
   final String? initialName;
   final List<String> suggestions;
   final Future<List<String>> Function()? suggestionsLoader;
   final Future<bool> Function(String? value) onSave;
+
+  /// 在列表内使用时只收起当前行，不关闭所在路由。
+  final VoidCallback? closeInline;
 
   @override
   State<BookmarkPreviewQuickEditor> createState() =>
@@ -30,6 +34,7 @@ class _BookmarkPreviewQuickEditorState
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.initialName ?? '');
+    if (widget.closeInline != null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         FocusManager.instance.primaryFocus?.unfocus();
@@ -49,7 +54,11 @@ class _BookmarkPreviewQuickEditorState
     try {
       final saved = await widget.onSave(value);
       if (saved && mounted) {
-        Navigator.maybePop(context);
+        if (widget.closeInline case final close?) {
+          close();
+        } else {
+          Navigator.maybePop(context);
+        }
       }
     } finally {
       if (mounted) {
@@ -66,6 +75,7 @@ class _BookmarkPreviewQuickEditorState
       suggestionsLoader: widget.suggestionsLoader,
       isSaving: _isSaving,
       onSave: _save,
+      onCancel: widget.closeInline,
     );
   }
 }
