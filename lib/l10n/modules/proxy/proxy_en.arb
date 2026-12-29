@@ -31,6 +31,7 @@
   "httpProxy_port": "Port",
   "httpProxy_portHint": "e.g. 8080 or 1080",
   "httpProxy_portInvalid": "Invalid port",
+  "httpProxy_portRange": "Enter a whole number from 1 to 65535",
   "httpProxy_protocol": "Protocol",
   "httpProxy_proxyAutoTest": "Will auto-test after save, or test manually",
   "httpProxy_requireAuth": "Require Authentication",

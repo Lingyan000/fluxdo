@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -293,6 +294,17 @@ void main() {
     final field = find.byType(FluxTextField);
     String url() => tester.widget<FluxTextField>(field).controller!.text;
     expect(url(), EdgeSelectConstants.atlasRoutesUrl);
+    expect(
+      tester.widget<FluxTextField>(field).decoration?.floatingLabelBehavior,
+      FluxLabelBehavior.inside,
+    );
+    await tester.enterText(field, customUrl);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(l.forumPrefs_leaveTitle), findsOneWidget);
+    await tap(l.common_discard);
+    expect(url(), EdgeSelectConstants.atlasRoutesUrl);
+    expect(detail.currentState!.canPop(), isTrue);
     await tester.enterText(field, 'http://invalid.example.org');
     await tap(l.common_save);
     expect(find.text(l.edgeSelect_atlasUrlInvalid), findsOneWidget);

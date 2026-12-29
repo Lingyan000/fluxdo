@@ -15,6 +15,7 @@ import '../../services/network/doh/network_settings_service.dart';
 import '../../services/network/core/net_core_service.dart';
 import '../../services/toast_service.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
+import '../../widgets/common/adaptive_text_edit.dart';
 
 import 'package:common_ui/common_ui.dart';
 
@@ -71,20 +72,36 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                 children: [
                   FluxListGroup(
                     children: [
-                      FluxListRow(
-                        leading: AppIcon(AppIcons.storage),
-                        title: Text(l10n.dohDetail_serverIp),
-                        value: Text(
-                          hasServerIp ? serverIp : l10n.common_notSet,
-                        ),
-                        trailing: hasServerIp
-                            ? FluxIconButton(
-                                icon: AppIcon(AppIcons.close, size: 20),
-                                label: l10n.common_clear,
-                                onPressed: () => _service.setServerIp(null),
-                              )
-                            : null,
-                        onTap: _showServerIpDialog,
+                      AdaptiveTextEdit(
+                        label: l10n.dohDetail_serverIp,
+                        dialogLabel: l10n.dohDetail_ipAddress,
+                        initialValue: serverIp ?? '',
+                        hintText: l10n.dohDetail_serverIpHint,
+                        resetLabel: hasServerIp ? l10n.common_clear : null,
+                        padding: const EdgeInsets.all(12),
+                        onSave: (value) async {
+                          await _service.setServerIp(value);
+                          return (_service.current.serverIp ?? '') ==
+                              value.trim();
+                        },
+                        builder: (edit, editor) =>
+                            editor ??
+                            FluxListRow(
+                              leading: AppIcon(AppIcons.storage),
+                              title: Text(l10n.dohDetail_serverIp),
+                              value: Text(
+                                hasServerIp ? serverIp : l10n.common_notSet,
+                              ),
+                              trailing: hasServerIp
+                                  ? FluxIconButton(
+                                      icon: AppIcon(AppIcons.close, size: 20),
+                                      label: l10n.common_clear,
+                                      onPressed: () =>
+                                          _service.setServerIp(null),
+                                    )
+                                  : null,
+                              onTap: edit,
+                            ),
                       ),
                     ],
                   ),
@@ -144,7 +161,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           ),
           FluxButton(
             variant: FluxButtonVariant.plain,
-            onPressed: _showAddServerDialog,
+            onPressed: _showServerDialog,
             icon: AppIcon(AppIcons.add, size: 16),
             style: style,
             child: Text(context.l10n.common_add),
@@ -265,7 +282,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                   Clipboard.setData(ClipboardData(text: server.url));
                   ToastService.showInfo(S.current.dohDetail_dohAddressCopied);
                 case 'edit':
-                  _showEditServerDialog(server);
+                  _showServerDialog(server);
                 case 'delete':
                   _confirmDeleteServer(server);
               }
@@ -546,114 +563,35 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     }
   }
 
-  Future<void> _showAddServerDialog() async {
-    final nameController = TextEditingController();
-    final urlController = TextEditingController();
-    final bootstrapIpsController = TextEditingController();
-
-    final result = await showAppDialog<DohServer>(
-      context: context,
-      builder: (context) {
-        return FluxAlertDialog(
-          scrollable: true,
-          title: Text(context.l10n.dohDetail_addServer),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FluxTextField(
-                controller: nameController,
-                decoration: FluxInputDecoration(
-                  labelText: context.l10n.common_name,
-                  hintText: context.l10n.dohDetail_exampleDns,
-                ),
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 12),
-              FluxTextField(
-                controller: urlController,
-                decoration: FluxInputDecoration(
-                  labelText: context.l10n.dohDetail_dohAddress,
-                  hintText: 'https://dns.example.com/dns-query',
-                ),
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 12),
-              FluxTextField(
-                controller: bootstrapIpsController,
-                decoration: FluxInputDecoration(
-                  labelText: context.l10n.dohDetail_bootstrapIpOptional,
-                  hintText: context.l10n.dohDetail_bootstrapIpHint,
-                  helperText: context.l10n.dohDetail_bootstrapIpHelper,
-                  helperMaxLines: 2,
-                ),
-                keyboardType: TextInputType.text,
-                textInputAction: TextInputAction.done,
-              ),
-            ],
-          ),
-          actions: [
-            FluxButton(
-              variant: FluxButtonVariant.plain,
-              onPressed: () => Navigator.pop(context),
-              child: Text(context.l10n.common_cancel),
-            ),
-            FluxButton(
-              onPressed: () {
-                final name = nameController.text.trim();
-                final url = urlController.text.trim();
-                if (name.isEmpty || url.isEmpty) {
-                  ToastService.showInfo(S.current.common_fillComplete);
-                  return;
-                }
-                if (!url.startsWith('https://')) {
-                  ToastService.showError(S.current.dohDetail_urlMustHttps);
-                  return;
-                }
-                final bootstrapIps = _parseBootstrapIps(
-                  bootstrapIpsController.text,
-                );
-                Navigator.pop(
-                  context,
-                  DohServer(
-                    name: name,
-                    url: url,
-                    isCustom: true,
-                    bootstrapIps: bootstrapIps,
-                  ),
-                );
-              },
-              child: Text(context.l10n.common_add),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (result != null) {
-      await _service.addCustomServer(result);
-    }
-  }
-
-  Future<void> _showEditServerDialog(DohServer server) async {
-    final nameController = TextEditingController(text: server.name);
-    final urlController = TextEditingController(text: server.url);
+  Future<void> _showServerDialog([DohServer? server]) async {
+    final nameController = TextEditingController(text: server?.name);
+    final urlController = TextEditingController(text: server?.url);
     final bootstrapIpsController = TextEditingController(
-      text: server.bootstrapIps.join(', '),
+      text: server?.bootstrapIps.join(', '),
     );
 
     final result = await showAppDialog<DohServer>(
       context: context,
+      onDisposed: () {
+        nameController.dispose();
+        urlController.dispose();
+        bootstrapIpsController.dispose();
+      },
       builder: (context) {
         return FluxAlertDialog(
           scrollable: true,
-          title: Text(context.l10n.dohDetail_editServer),
+          title: Text(
+            server == null
+                ? context.l10n.dohDetail_addServer
+                : context.l10n.dohDetail_editServer,
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               FluxTextField(
                 controller: nameController,
                 decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: context.l10n.common_name,
                   hintText: context.l10n.dohDetail_exampleDns,
                 ),
@@ -663,6 +601,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
               FluxTextField(
                 controller: urlController,
                 decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: context.l10n.dohDetail_dohAddress,
                   hintText: 'https://dns.example.com/dns-query',
                 ),
@@ -673,6 +612,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
               FluxTextField(
                 controller: bootstrapIpsController,
                 decoration: FluxInputDecoration(
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
                   labelText: context.l10n.dohDetail_bootstrapIpOptional,
                   hintText: context.l10n.dohDetail_bootstrapIpHint,
                   helperText: context.l10n.dohDetail_bootstrapIpHelper,
@@ -714,62 +654,22 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                   ),
                 );
               },
-              child: Text(context.l10n.common_save),
+              child: Text(
+                server == null
+                    ? context.l10n.common_add
+                    : context.l10n.common_save,
+              ),
             ),
           ],
         );
       },
     );
 
-    if (result != null) {
+    if (result == null) return;
+    if (server == null) {
+      await _service.addCustomServer(result);
+    } else {
       await _service.updateCustomServer(server, result);
-    }
-  }
-
-  Future<void> _showServerIpDialog() async {
-    final settings = _service.current;
-    final controller = TextEditingController(text: settings.serverIp ?? '');
-
-    final result = await showAppDialog<String?>(
-      context: context,
-      builder: (context) {
-        return FluxAlertDialog(
-          scrollable: true,
-          title: Text(context.l10n.dohDetail_serverIp),
-          content: FluxTextField(
-            controller: controller,
-            decoration: FluxInputDecoration(
-              hintText: context.l10n.dohDetail_serverIpHint,
-              labelText: context.l10n.dohDetail_ipAddress,
-            ),
-            keyboardType: TextInputType.text,
-            autofocus: true,
-          ),
-          actions: [
-            FluxButton(
-              onPressed: () => Navigator.pop(context, controller.text),
-              child: Text(context.l10n.common_confirm),
-            ),
-            if (settings.serverIp != null && settings.serverIp!.isNotEmpty)
-              FluxButton(
-                variant: FluxButtonVariant.plain,
-                onPressed: () => Navigator.pop(context, ''),
-                child: Text(context.l10n.common_clear),
-              ),
-            FluxDialogAction.cancel(
-              child: FluxButton(
-                variant: FluxButtonVariant.plain,
-                onPressed: () => Navigator.pop(context),
-                child: Text(context.l10n.common_cancel),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (result != null) {
-      await _service.setServerIp(result.isEmpty ? null : result);
     }
   }
 

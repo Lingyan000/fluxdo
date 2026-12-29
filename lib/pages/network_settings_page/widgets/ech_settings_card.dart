@@ -111,20 +111,55 @@ class EchDomainsEditor extends StatefulWidget {
 
 class _EchDomainsEditorState extends State<EchDomainsEditor> {
   late final List<String> _domains = [...widget.initialDomains];
+  // 末尾索引表示新增。编辑期间锁定其他行，防止删除导致索引偏移。
+  int? _editingIndex;
+
+  List<String> _existingDomains(int? index) => [
+    ...EchDnsPolicy.builtinDomains,
+    for (var i = 0; i < _domains.length; i++)
+      if (i != index) _domains[i],
+  ];
 
   Future<void> _editDomain([int? index]) async {
+    if (SettingsPresentation.defaultContentWidthOf(context) != null) {
+      setState(() => _editingIndex = index ?? _domains.length);
+      return;
+    }
     final result = await showAppDialog<String>(
       context: context,
       builder: (_) => EchDomainDialog(
         initialDomain: index == null ? null : _domains[index],
-        existingDomains: [
-          ...EchDnsPolicy.builtinDomains,
-          for (var i = 0; i < _domains.length; i++)
-            if (i != index) _domains[i],
-        ],
+        existingDomains: _existingDomains(index),
       ),
     );
     if (result == null || !mounted) return;
+    _stageDomain(index, result);
+  }
+
+  Widget _domainEditor(int? index) {
+    final l10n = context.l10n;
+    final existing = _existingDomains(index);
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: FluxInlineTextEditor(
+        label: l10n.dohDetail_domain,
+        initialValue: index == null ? '' : _domains[index],
+        keyboardType: TextInputType.url,
+        hintText: 'example.com',
+        helperText: l10n.dohDetail_domainHelper,
+        saveLabel: index == null ? l10n.common_add : l10n.common_confirm,
+        cancelLabel: l10n.common_cancel,
+        validator: (value) => _validateDomain(context, value, existing),
+        onSave: (value) async {
+          _stageDomain(index, EchDnsPolicy.normalizeDomain(value));
+          return true;
+        },
+        onClose: () => setState(() => _editingIndex = null),
+      ),
+    );
+  }
+
+  void _stageDomain(int? index, String result) {
     setState(() {
       if (index == null) {
         _domains.add(result);
@@ -137,15 +172,16 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
         if (!mounted) return;
         final controller = widget.scrollController;
         if (controller == null || !controller.hasClients) return;
-        controller.animateTo(
-          controller.position.maxScrollExtent,
-          duration:
-              (MediaQuery.disableAnimationsOf(context) ||
-                  MediaQuery.reduceMotionOf(context))
-              ? Duration.zero
-              : const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-        );
+        final end = controller.position.maxScrollExtent;
+        if (isReducedMotionEnabled(context)) {
+          controller.jumpTo(end);
+        } else {
+          controller.animateTo(
+            end,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+          );
+        }
       });
     }
   }
@@ -155,6 +191,8 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
     final inset = SettingsPresentation.pageInsetOf(context);
     final l10n = context.l10n;
     final changed = !listEquals(widget.initialDomains, _domains);
+    final editing = _editingIndex != null;
+    final adding = _editingIndex == _domains.length;
     return Column(
       children: [
         Expanded(
@@ -181,27 +219,33 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
                 wrapActions: true,
                 trailing: FluxButton(
                   variant: FluxButtonVariant.plain,
-                  onPressed: () => _editDomain(),
+                  onPressed: editing ? null : () => _editDomain(),
                   icon: AppIcon(AppIcons.add, size: 20),
                   child: Text(l10n.common_add),
                 ),
               ),
-              if (_domains.isEmpty)
+              if (_domains.isEmpty && !adding)
                 SettingsSectionNote(l10n.dohDetail_noCustomDomains)
               else
                 FluxListGroup(
                   children: [
+                    if (adding) _domainEditor(null),
                     for (var index = 0; index < _domains.length; index++)
-                      FluxListRow(
-                        title: Text(_domains[index]),
-                        onTap: () => _editDomain(index),
-                        trailing: FluxIconButton(
-                          icon: AppIcon(AppIcons.trash),
-                          label: l10n.common_delete,
-                          onPressed: () =>
-                              setState(() => _domains.removeAt(index)),
+                      if (index == _editingIndex)
+                        _domainEditor(index)
+                      else
+                        FluxListRow(
+                          title: Text(_domains[index]),
+                          onTap: editing ? null : () => _editDomain(index),
+                          trailing: FluxIconButton(
+                            icon: AppIcon(AppIcons.trash),
+                            label: l10n.common_delete,
+                            onPressed: editing
+                                ? null
+                                : () =>
+                                      setState(() => _domains.removeAt(index)),
+                          ),
                         ),
-                      ),
                   ],
                 ),
             ],
@@ -214,7 +258,7 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
             child: SizedBox(
               width: double.infinity,
               child: FluxButton(
-                onPressed: changed
+                onPressed: changed && !editing
                     ? () => widget.onSave(List.unmodifiable(_domains))
                     : null,
                 child: Text(l10n.common_save),
@@ -225,6 +269,23 @@ class _EchDomainsEditorState extends State<EchDomainsEditor> {
       ],
     );
   }
+}
+
+String? _validateDomain(
+  BuildContext context,
+  String value,
+  List<String> existingDomains,
+) {
+  if (!EchDnsPolicy.isValidDomain(value)) {
+    return context.l10n.dohDetail_invalidDomain;
+  }
+  final domain = EchDnsPolicy.normalizeDomain(value);
+  if (existingDomains.any(
+    (existing) => EchDnsPolicy.covers(existing, domain),
+  )) {
+    return context.l10n.dohDetail_domainAlreadyCovered;
+  }
+  return null;
 }
 
 class EchDomainDialog extends StatefulWidget {
@@ -278,24 +339,15 @@ class _EchDomainDialogState extends State<EchDomainDialog> {
             textInputAction: TextInputAction.done,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             decoration: FluxInputDecoration(
+              floatingLabelBehavior: FluxLabelBehavior.inside,
               labelText: l10n.dohDetail_domain,
               hintText: 'example.com',
               helperText: l10n.dohDetail_domainHelper,
               helperMaxLines: 3,
               errorMaxLines: 3,
             ),
-            validator: (value) {
-              if (!EchDnsPolicy.isValidDomain(value ?? '')) {
-                return l10n.dohDetail_invalidDomain;
-              }
-              final domain = EchDnsPolicy.normalizeDomain(value!);
-              if (widget.existingDomains.any(
-                (existing) => EchDnsPolicy.covers(existing, domain),
-              )) {
-                return l10n.dohDetail_domainAlreadyCovered;
-              }
-              return null;
-            },
+            validator: (value) =>
+                _validateDomain(context, value ?? '', widget.existingDomains),
             onFieldSubmitted: (_) => _save(),
           ),
         ),

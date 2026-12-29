@@ -113,6 +113,49 @@ void main() {
     expect(policy.customDomains, ['images.example.net']);
   });
 
+  testWidgets(
+    '桌面 ECH 域名在列表内校验、新增与改名，整组保存后才应用',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      List<String>? saved;
+      await tester.pumpWidget(
+        host(
+          EchDomainsEditor(
+            initialDomains: const [],
+            onSave: (value) => saved = value,
+          ),
+        ),
+      );
+      final editor = find.byType(FluxInlineTextEditor);
+      final input = find.byType(EditableText);
+      await tester.tap(find.text('添加'));
+      await tester.pumpAndSettle();
+      expect(editor, findsOneWidget);
+      expect(find.byType(EchDomainDialog), findsNothing);
+      final add = find.descendant(of: editor, matching: find.text('添加'));
+      await tester.enterText(input, 'cdn.linux.do');
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.text('该域名已被现有规则覆盖'), findsOneWidget);
+      await tester.enterText(input, ' ExAmple.net. ');
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(saved, isNull);
+      await tester.tap(find.text('example.net'));
+      await tester.pumpAndSettle();
+      await tester.enterText(input, 'images.example.net');
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(saved, isNull);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(saved, ['images.example.net']);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
   testWidgets('删除暂存到保存时才应用，内置域名不可删除', (tester) async {
     List<String>? saved;
     await tester.pumpWidget(

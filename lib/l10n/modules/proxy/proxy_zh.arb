@@ -31,6 +31,7 @@
   "httpProxy_port": "端口",
   "httpProxy_portHint": "例如：8080 或 1080",
   "httpProxy_portInvalid": "端口无效",
+  "httpProxy_portRange": "请输入 1 到 65535 之间的整数",
   "httpProxy_protocol": "协议",
   "httpProxy_proxyAutoTest": "保存后会自动测试，也可以手动重新测试",
   "httpProxy_requireAuth": "需要认证",

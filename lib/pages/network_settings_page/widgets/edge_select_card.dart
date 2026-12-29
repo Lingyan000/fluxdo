@@ -397,6 +397,8 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
     final l10n = context.l10n;
     final theme = FluxTheme.of(context);
     final page = widget.mode == _ConfigurationMode.page;
+    final inlineAddress =
+        page || SettingsPresentation.defaultContentWidthOf(context) != null;
     final inset = SettingsPresentation.pageInsetOf(context);
     final configuration = AnimatedBuilder(
       animation: Listenable.merge([
@@ -415,7 +417,7 @@ class _EdgeSelectConfigurationState extends State<_EdgeSelectConfiguration> {
             value: settings.atlasEnabled,
             onChanged: _handleToggleAtlas,
           ),
-          if (settings.atlasEnabled && page)
+          if (settings.atlasEnabled && inlineAddress)
             _AtlasUrlEditor(
               key: _editorKey,
               inline: true,
@@ -783,6 +785,7 @@ class _EdgeSelectEnableConfirmDialogState
                       });
                     },
                     decoration: FluxInputDecoration(
+                      floatingLabelBehavior: FluxLabelBehavior.inside,
                       labelText: l10n.edgeSelect_atlasUrlTitle,
                       hintText: EdgeSelectConstants.atlasRoutesUrl,
                       helperText: l10n.edgeSelect_enableConfirmAtlasUrlHelper,
@@ -1039,9 +1042,17 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final invalid =
+        _errorText ??
+        (widget.inline &&
+                !_dirty &&
+                EdgeSelectConstants.parseValidAtlasUrl(_initial) == null
+            ? l10n.edgeSelect_atlasUrlPaused
+            : null);
     final field = FluxTextField(
       controller: _controller,
       autofocus: !widget.inline,
+      autocorrect: false,
       enabled: !_submitting,
       keyboardType: TextInputType.url,
       textInputAction: TextInputAction.done,
@@ -1052,12 +1063,13 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
         }
       },
       decoration: FluxInputDecoration(
-        labelText: widget.inline ? null : l10n.edgeSelect_atlasUrlTitle,
+        floatingLabelBehavior: FluxLabelBehavior.inside,
+        labelText: widget.inline ? l10n.edgeSelect_atlasUrlTitle : null,
         hintText: EdgeSelectConstants.atlasRoutesUrl,
-        helperText: widget.inline ? null : l10n.edgeSelect_atlasUrlHelper,
-        helperMaxLines: 2,
-        errorText: widget.inline ? null : _errorText,
-        errorMaxLines: 2,
+        helperText: l10n.edgeSelect_atlasUrlHelper,
+        helperMaxLines: 4,
+        errorText: invalid,
+        errorMaxLines: 4,
       ),
     );
     if (widget.inline) return _inlineField(context, field);
@@ -1088,13 +1100,7 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
 
   Widget _inlineField(BuildContext context, Widget field) {
     final l10n = context.l10n;
-    final theme = FluxTheme.of(context);
     final canSubmit = !_submitting && _dirty;
-    final invalid =
-        _errorText ??
-        (!_dirty && EdgeSelectConstants.parseValidAtlasUrl(_initial) == null
-            ? l10n.edgeSelect_atlasUrlPaused
-            : null);
     return SettingsDetailGuard(
       onWillLeave: _confirmDiscard,
       child: PopScope<void>(
@@ -1112,59 +1118,42 @@ class _AtlasUrlEditorState extends State<_AtlasUrlEditor> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                l10n.edgeSelect_atlasUrlTitle,
-                style: theme.textTheme.titleSmall,
-              ),
-              const SizedBox(height: 8),
-              FluxInputShell(
-                hasError: invalid != null,
-                color: theme.colorScheme.surface,
-                child: Semantics(
-                  label: l10n.edgeSelect_atlasUrlTitle,
+              LocalEscapeGuard(
+                canHandle: () => _dirty || _submitting,
+                child: Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: (_, event) {
+                    if (event.logicalKey != LogicalKeyboardKey.escape ||
+                        (!_dirty && !_submitting)) {
+                      return KeyEventResult.ignored;
+                    }
+                    if (!_controller.value.composing.isCollapsed) {
+                      return KeyEventResult.skipRemainingHandlers;
+                    }
+                    if (event is KeyDownEvent && !_submitting) {
+                      unawaited(_replaceDraft(_initial));
+                    }
+                    return KeyEventResult.handled;
+                  },
                   child: field,
                 ),
               ),
-              const SizedBox(height: 6),
-              if (invalid != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    invalid,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error,
-                    ),
-                  ),
-                )
-              else
-                SettingsNote(l10n.edgeSelect_atlasUrlHelper),
-              const SizedBox(height: 8),
-              OverflowBar(
-                alignment: MainAxisAlignment.end,
-                spacing: 8,
-                overflowSpacing: 4,
-                children: [
-                  FluxButton(
-                    variant: FluxButtonVariant.plain,
-                    onPressed:
-                        _submitting ||
-                            _controller.text ==
-                                EdgeSelectConstants.atlasRoutesUrl
-                        ? null
-                        : () =>
-                              _replaceDraft(EdgeSelectConstants.atlasRoutesUrl),
-                    child: Text(l10n.common_restoreDefault),
-                  ),
-                  FluxButton(
-                    variant: FluxButtonVariant.tonal,
-                    onPressed: canSubmit ? () => _replaceDraft(_initial) : null,
-                    child: Text(l10n.common_cancel),
-                  ),
-                  FluxButton(
-                    onPressed: canSubmit ? _submit : null,
-                    child: Text(l10n.common_save),
-                  ),
-                ],
+              const SizedBox(height: FluxSpacing.small),
+              FluxInlineEditActions(
+                saveLabel: l10n.common_save,
+                cancelLabel: l10n.common_cancel,
+                saving: _submitting,
+                onSave: canSubmit ? _submit : null,
+                onCancel: canSubmit ? () => _replaceDraft(_initial) : null,
+                leading: FluxButton(
+                  variant: FluxButtonVariant.plain,
+                  onPressed:
+                      _submitting ||
+                          _controller.text == EdgeSelectConstants.atlasRoutesUrl
+                      ? null
+                      : () => _replaceDraft(EdgeSelectConstants.atlasRoutesUrl),
+                  child: Text(l10n.common_restoreDefault),
+                ),
               ),
             ],
           ),

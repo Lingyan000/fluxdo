@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -10,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/pages/network_settings_page/network_settings_page.dart';
 import 'package:fluxdo/pages/network_settings_page/network_connections_page.dart';
+import 'package:fluxdo/pages/network_settings_page/doh_detail_settings_page.dart';
 import 'package:fluxdo/pages/network_settings_page/widgets/doh_settings_card.dart';
 import 'package:fluxdo/pages/network_settings_page/widgets/http_proxy_card.dart';
 import 'package:fluxdo/pages/network_settings_page/widgets/network_status_banner.dart';
@@ -51,7 +53,11 @@ Widget overview({
   onCompatibility: () => configure?.call('webview'),
 );
 
-Future<void> _pumpSettings(WidgetTester tester, {bool desktop = false}) async {
+Future<void> _pumpSettings(
+  WidgetTester tester, {
+  bool desktop = false,
+  Widget page = const NetworkSettingsPage(),
+}) async {
   final previous = PlatformUtils.debugDesktopOverride;
   PlatformUtils.debugDesktopOverride = desktop;
   addTearDown(() => PlatformUtils.debugDesktopOverride = previous);
@@ -70,7 +76,7 @@ Future<void> _pumpSettings(WidgetTester tester, {bool desktop = false}) async {
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: const NetworkSettingsPage(),
+          home: page,
         ),
       ),
     ),
@@ -337,12 +343,126 @@ void main() {
     await tester.tap(find.text(l.networkStatus_proxyApp));
     await tester.pumpAndSettle();
     expect(find.text(l.httpProxy_configTitle), findsOneWidget);
+    expect(find.byType(FluxAlertDialog), findsNothing);
     expect(find.byType(FluxSheetScaffold), findsNothing);
+    expect(find.byType(FluxInlineEditActions), findsOneWidget);
+    expect(proxy.current.enabled, isFalse);
     await tester.tap(find.text(l.common_cancel));
     await tester.pumpAndSettle();
     expect(proxy.current.enabled, isFalse);
     expect(find.text(l.httpProxy_server), findsNothing);
     expect(navigatorKey.currentState!.canPop(), isFalse);
+  });
+
+  testWidgets(
+    '桌面代理整组编辑时，Esc 丢弃地址与认证草稿，不改当前代理',
+    (tester) async {
+      final proxy = ProxySettingsService.instance;
+      final original = proxy.current;
+      addTearDown(() => proxy.notifier.value = original);
+      const saved = ProxySettings(host: 'proxy.example.com', port: 8080);
+      proxy.notifier.value = saved;
+      await _pumpSettings(tester, desktop: true);
+      final l = tester.element(find.byType(HttpProxyCard)).l10n;
+      await tester.tap(find.text(l.httpProxy_server));
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxAlertDialog), findsNothing);
+      final inputs = find.byType(EditableText);
+      expect(inputs, findsNWidgets(2));
+      await tester.enterText(inputs.first, 'changed.example.com');
+      await tester.tap(find.text(l.httpProxy_requireAuth));
+      await tester.pumpAndSettle();
+      expect(inputs, findsNWidgets(4));
+      await tester.enterText(inputs.last, 'draft');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxInlineEditActions), findsNothing);
+      expect(proxy.current, same(saved));
+      expect(find.text(l.httpProxy_server), findsOneWidget);
+      expect(navigatorKey.currentState!.canPop(), isFalse);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets(
+    '桌面服务端 IP 清除只改草稿，取消保留原值',
+    (tester) async {
+      final network = NetworkSettingsService.instance;
+      final original = network.current;
+      addTearDown(() => network.notifier.value = original);
+      const ip = '192.0.2.22';
+      network.notifier.value = original.copyWith(serverIp: () => ip);
+      await _pumpSettings(
+        tester,
+        desktop: true,
+        page: const DohDetailSettingsPage(),
+      );
+      final l = tester.element(find.byType(DohDetailSettingsPage)).l10n;
+      await tester.tap(find.text(l.dohDetail_serverIp));
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxInlineTextEditor), findsOneWidget);
+      expect(find.byType(FluxAlertDialog), findsNothing);
+      await tester.tap(find.text(l.common_clear));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<EditableText>(find.byType(EditableText));
+      expect(editor.controller.text, isEmpty);
+      await tester.tap(find.text(l.common_cancel));
+      await tester.pumpAndSettle();
+      expect(find.text(ip), findsOneWidget);
+      expect(network.current.serverIp, ip);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets('移动端服务端 IP 保留单项弹框，自定义 DNS 同时编辑三个字段', (tester) async {
+    await _pumpSettings(tester, page: const DohDetailSettingsPage());
+    final l = tester.element(find.byType(DohDetailSettingsPage)).l10n;
+    await tester.tap(find.text(l.dohDetail_serverIp));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxAlertDialog), findsOneWidget);
+    expect(find.text(l.dohDetail_ipAddress), findsOneWidget);
+    expect(find.byType(EditableText), findsOneWidget);
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.common_add));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+      of: find.byType(FluxAlertDialog),
+      matching: find.byType(FluxTextField),
+    );
+    expect(fields, findsNWidgets(3));
+    for (final field in tester.widgetList<FluxTextField>(fields)) {
+      expect(field.decoration?.floatingLabelBehavior, FluxLabelBehavior.inside);
+    }
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxAlertDialog), findsNothing);
+  });
+
+  testWidgets('代理地址和端口就地校验，纠正端口后保留其余草稿', (tester) async {
+    final proxy = ProxySettingsService.instance;
+    final original = proxy.current;
+    addTearDown(() => proxy.notifier.value = original);
+    proxy.notifier.value = const ProxySettings();
+    await _pumpSettings(tester);
+    final l = tester.element(find.byType(NetworkSettingsPage)).l10n;
+    await tester.tap(find.text(l.networkStatus_proxyApp));
+    await tester.pumpAndSettle();
+    final port = find.byType(EditableText).last;
+    await tester.enterText(port, '65536');
+    await tester.tap(find.text(l.common_save));
+    await tester.pumpAndSettle();
+    expect(find.text(l.settings_requiredField), findsOneWidget);
+    expect(find.text(l.httpProxy_portRange), findsOneWidget);
+    await tester.enterText(port, '8080');
+    await tester.pumpAndSettle();
+    expect(find.text(l.httpProxy_portRange), findsNothing);
+    expect(find.text(l.settings_requiredField), findsOneWidget);
+    expect(tester.widget<EditableText>(port).controller.text, '8080');
+    expect(proxy.current.hasServer, isFalse);
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('应用期间保留设置行与禁用的操作，隐藏未生效路径', (tester) async {
