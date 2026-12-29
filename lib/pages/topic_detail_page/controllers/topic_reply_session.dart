@@ -10,6 +10,7 @@ import '../../../services/draft_controller.dart';
 import '../../../services/local_draft_store.dart';
 import '../../../services/presence_service.dart';
 import '../../../widgets/common/emoji_text_editing_controller.dart';
+import '../../../widgets/markdown_editor/uploads/task_controller.dart';
 
 /// 正在写的回复里有内容时，又要回复另一楼的处理选择
 enum ReplyTargetSwitch {
@@ -51,7 +52,9 @@ class TopicReplySession extends ChangeNotifier {
     required this.topicId,
     required this.localStore,
     required this.confirmSwitch,
-  });
+  }) {
+    uploads.addListener(_onUploadsChanged);
+  }
 
   final int topicId;
   final LocalDraftStore localStore;
@@ -62,6 +65,82 @@ class TopicReplySession extends ChangeNotifier {
   /// 表情短代码显示成图片（文本值仍是原始短代码）
   final TextEditingController text = EmojiTextEditingController();
   final FocusNode focusNode = FocusNode();
+
+  /// 上传由会话持有，收起面板不打断任务。输入框始终只显示用户输入的文字。
+  final uploads = UploadTaskController();
+  final _uploaded = <String, String>{};
+  String _imageMarkdown = '';
+  bool _pendingUploads = false;
+
+  String _withImages(String body) {
+    if (_imageMarkdown.isEmpty) return body;
+    if (body.trim().isEmpty) return _imageMarkdown;
+    return '${_PendingPrefix.paragraph.format(body)}$_imageMarkdown';
+  }
+
+  /// 发送、草稿和完整编辑器使用同一份正文，图片按选择顺序附在末尾。
+  String get content => _withImages(text.text);
+  bool get hasImages => _pendingUploads || _imageMarkdown.isNotEmpty;
+  bool get canHandOff => !_submitting && !_handingOff && !_pendingUploads;
+  bool get canSend => canHandOff && hasContent;
+
+  String addImage({
+    required String path,
+    required String name,
+    required UploadExecutor execute,
+    String Function(UploadResult)? markdown,
+    UploadDisposed? onDispose,
+  }) {
+    final id = uploads.allocateId();
+    uploads.enqueue(
+      id,
+      UploadTaskRequest(
+        path: path,
+        name: name,
+        isImage: true,
+        execute: execute,
+        onCompleted: (task, result) {
+          _uploaded[id] =
+              markdown?.call(result) ?? result.toMarkdown(alt: name);
+        },
+        onDispose: () {
+          _uploaded.remove(id);
+          return onDispose?.call();
+        },
+      ),
+    );
+    return id;
+  }
+
+  void _onUploadsChanged() {
+    final pending = uploads.hasPending;
+    final images = uploads.tasks
+        .where((task) => task.phase == UploadTaskPhase.succeeded)
+        .map((task) => _uploaded[task.id]!)
+        .join('\n\n');
+    final changed = pending != _pendingUploads;
+    _pendingUploads = pending;
+    if (_imageMarkdown == images) {
+      // 进度只重绘缩略图，不重建输入框，也不触发草稿保存。
+      if (changed) notifyListeners();
+      return;
+    }
+    if (_loadingDraft != null && !hasContent && !_clearedByUser) {
+      _pendingPrefix ??= _PendingPrefix.paragraph;
+    }
+    _imageMarkdown = images;
+    _onTextChanged();
+  }
+
+  void _resetComposer() {
+    // 此前已移交正文或完成发送。批量移除不应把空快照写回旧草稿。
+    uploads.removeListener(_onUploadsChanged);
+    uploads.clearSucceeded();
+    uploads.addListener(_onUploadsChanged);
+    _imageMarkdown = '';
+    _replaceText('');
+    _lastText = '';
+  }
 
   Post? _target;
   ComposerMessageController? _composerMessage;
@@ -91,10 +170,11 @@ class TopicReplySession extends ChangeNotifier {
 
   bool get active => activeNotifier.value;
   bool get submitting => _submitting;
-  bool get hasContent => text.text.trim().isNotEmpty;
+  bool get hasContent =>
+      _imageMarkdown.isNotEmpty || text.text.trim().isNotEmpty;
 
   /// 底栏有未发内容时继续原回复，否则新开一条话题回复。
-  Post? get resumeTarget => hasContent ? _target : null;
+  Post? get resumeTarget => hasContent || _pendingUploads ? _target : null;
 
   /// 当前回复对象的草稿 key（底栏草稿预览按它读本地快照）
   String get draftKey =>
@@ -104,7 +184,12 @@ class TopicReplySession extends ChangeNotifier {
 
   /// 展开快捷回复（可指定回复对象）。已有内容且对象不同时按规则确认。
   Future<void> open({Post? target, String? initialContent}) async {
-    if (!await _selectTarget(target) || _disposed) return;
+    if (!await _selectTarget(target) ||
+        _disposed ||
+        _submitting ||
+        _handingOff) {
+      return;
+    }
     if (_draft == null) _bindDraft(load: true);
     if (initialContent != null && initialContent.isNotEmpty) {
       if (!hasContent && _loadingDraft != null && !_clearedByUser) {
@@ -116,28 +201,42 @@ class TopicReplySession extends ChangeNotifier {
   }
 
   Future<bool> _selectTarget(Post? target) async {
+    if (_submitting || _handingOff) return false;
     if (target?.id == _target?.id) return true;
+    if (_pendingUploads) {
+      _activate();
+      return false;
+    }
     if (hasContent) {
-      final choice = await confirmSwitch(_target, target);
-      if (choice == null || _disposed) return false;
+      final previous = _draft;
+      final from = _target;
+      final choice = await confirmSwitch(from, target);
+      if (choice == null ||
+          _disposed ||
+          previous != _draft ||
+          from != _target ||
+          !canHandOff) {
+        return false;
+      }
       if (choice == ReplyTargetSwitch.keepContent) {
         if (_draft == null) _bindDraft(load: true);
         // 若正文还缺原稿，先合并再迁移，不能只带走引用。
+        final draft = _draft;
         if (_pendingPrefix != null) await _loadingDraft;
-        if (_disposed) return false;
+        if (_disposed || draft != _draft || !canHandOff) return false;
         _retargetKeepingContent(target);
         return true;
       }
     }
     if (_draft != null) unawaited(_releaseDraftInBackground());
     _target = target;
-    _replaceText('');
+    _resetComposer();
     return true;
   }
 
   /// 只有新回复才以被引用楼层为回复对象，续写时保留原对象（包括回复话题）。
   Post? _targetForQuote(Post? source) {
-    if (active || hasContent) return _target;
+    if (active || hasContent || _pendingUploads) return _target;
     return source?.postNumber == 1 ? null : source;
   }
 
@@ -209,6 +308,7 @@ class TopicReplySession extends ChangeNotifier {
   /// 展开时保持输入框焦点，让完整编辑器接过键盘。正文与草稿控制器同时交出，
   /// 以免两步之间恰好恢复了草稿，完整编辑器又把引用拼一次。
   ReplyEditorHandoff prepareHandOff() {
+    assert(canHandOff);
     _handingOff = true;
     _leavePresence();
     return _takeDraft();
@@ -223,13 +323,17 @@ class TopicReplySession extends ChangeNotifier {
     assert(quote == null || initialContent == null);
     if (quote != null) target = _targetForQuote(target);
     if (!await _selectTarget(target) || _disposed) return null;
+    if (!canHandOff) {
+      if (_pendingUploads) _activate();
+      return null;
+    }
     final handed = _takeDraft(quote: quote, initialContent: initialContent);
     if (active) {
       activeNotifier.value = false;
       focusNode.unfocus();
       _leavePresence();
     }
-    _replaceText('');
+    _resetComposer();
     notifyListeners();
     return handed;
   }
@@ -237,9 +341,11 @@ class TopicReplySession extends ChangeNotifier {
   ReplyEditorHandoff _takeDraft({String? quote, String? initialContent}) {
     var content = quote ?? initialContent;
     if (hasContent) {
-      content = quote == null
-          ? '${initialContent ?? ''}${text.text}'
-          : withQuoteInserted(text.value, quote).text;
+      content = _withImages(
+        quote == null
+            ? '${initialContent ?? ''}${text.text}'
+            : withQuoteInserted(text.value, quote).text,
+      );
     }
     if (content != null) content = _pendingPrefix?.format(content) ?? content;
     _verbatimPrefill =
@@ -319,7 +425,7 @@ class TopicReplySession extends ChangeNotifier {
   /// 交接第二步：完整编辑器已接手，快捷回复退回空闲
   void finishHandOff() {
     if (!_handingOff) return;
-    _replaceText('');
+    _resetComposer();
     activeNotifier.value = false;
     _handingOff = false;
     notifyListeners();
@@ -330,23 +436,28 @@ class TopicReplySession extends ChangeNotifier {
     Future<bool> Function(String content, Post? target, DraftController? draft)
     send,
   ) async {
-    final content = text.text.trim();
-    if (_submitting || content.isEmpty) return;
+    if (!canSend) return;
+    final body = content.trim();
     _submitting = true;
     notifyListeners();
     try {
       // 等前一位编辑器的写入落定。等待时若合入了原稿，先让用户确认新的正文。
       final draft = _draft;
       if (_loadingDraft != null) await _loadingDraft;
-      if (_disposed || draft != _draft || content != text.text.trim()) return;
-      final ok = await send(content, _target, _draft);
+      if (_disposed ||
+          _pendingUploads ||
+          draft != _draft ||
+          body != content.trim()) {
+        return;
+      }
+      final ok = await send(body, _target, _draft);
       if (_disposed) return;
       if (ok) {
         // 发送成功：草稿已由发送流程删除，回到回复话题的空白状态
         _draft?.dispose();
         _draft = null;
         _target = null;
-        _replaceText('');
+        _resetComposer();
         activeNotifier.value = false;
         focusNode.unfocus();
         _leavePresence();
@@ -361,11 +472,11 @@ class TopicReplySession extends ChangeNotifier {
 
   /// 清除回复对象，改为回复话题（内容保留，不需要确认）
   Future<void> clearTarget() async {
-    if (_target == null) return;
+    if (_target == null || !canHandOff) return;
     if (_pendingPrefix != null) {
       final draft = _draft;
       await _loadingDraft;
-      if (_disposed || draft != _draft) return;
+      if (_disposed || draft != _draft || !canHandOff) return;
     }
     _retargetKeepingContent(null);
     if (active) _loadComposerMessage();
@@ -397,7 +508,7 @@ class TopicReplySession extends ChangeNotifier {
     _composerMessage = ComposerMessageController(
       topicId: topicId,
       postId: _target?.id,
-    )..bodyChanged(text.text, restoring: true);
+    )..bodyChanged(content, restoring: true);
   }
 
   void _activate() {
@@ -423,7 +534,7 @@ class TopicReplySession extends ChangeNotifier {
     _draft = controller;
     _clearedByUser = false;
     _pendingPrefix = prefix;
-    _lastText = text.text;
+    _lastText = content;
     text.removeListener(_onTextChanged);
     text.addListener(_onTextChanged);
     final saved = _pendingWrites[key];
@@ -453,7 +564,9 @@ class TopicReplySession extends ChangeNotifier {
         if (prefix != null) {
           _pendingPrefix = null;
           if (reply != null && reply.trim().isNotEmpty) {
-            _replaceText('${prefix.format(text.text)}$reply');
+            _replaceText(
+              text.text.isEmpty ? reply : '${prefix.format(text.text)}$reply',
+            );
             notifyListeners();
           }
           _scheduleSave();
@@ -487,7 +600,7 @@ class TopicReplySession extends ChangeNotifier {
   String _lastText = '';
 
   void _onTextChanged() {
-    final current = text.text;
+    final current = content;
     if (current == _lastText) return;
     final hadContent = _lastText.trim().isNotEmpty;
     _lastText = current;
@@ -538,7 +651,7 @@ class TopicReplySession extends ChangeNotifier {
   }
 
   DraftData _draftData() => DraftData(
-    reply: text.text,
+    reply: content,
     action: 'reply',
     replyToPostNumber: _target?.postNumber,
     archetypeId: 'regular',
@@ -568,6 +681,7 @@ class TopicReplySession extends ChangeNotifier {
     if (_draft != null) unawaited(_releaseDraftInBackground());
     _leavePresence();
     _lifecycle?.dispose();
+    uploads.dispose();
     text.dispose();
     focusNode.dispose();
     activeNotifier.dispose();

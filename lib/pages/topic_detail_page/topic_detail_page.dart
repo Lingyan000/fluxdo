@@ -2580,8 +2580,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   /// DraftsSignal.localRevision 触发
   void _refreshReplyDraftPreview() {
     final seq = ++_replyDraftReadSeq;
-    if (_replySession.hasContent) {
-      _replyDraftPreview.value = _draftPreviewOf(_replySession.text.text);
+    if (_replySession.hasContent || _replySession.hasImages) {
+      final text = _replySession.text.text;
+      _replyDraftPreview.value = text.trim().isEmpty
+          ? S.current.chat_previewImage
+          : _draftPreviewOf(text);
       return;
     }
     final draftKey = _replySession.draftKey;
@@ -2894,7 +2897,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   /// 是面板自己长成了编辑器。交接期间快捷回复的输入框保持焦点,完整
   /// 编辑器挂载后直接接过焦点,键盘不会先收起再弹出
   Future<void> _expandQuickReply(QuickReplyExpansion from) async {
-    if (_replySession.handingOff) {
+    if (!_replySession.canHandOff) {
       from.snapshot?.dispose();
       return;
     }

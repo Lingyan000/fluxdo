@@ -9,27 +9,34 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
 import '../../../l10n/s.dart';
+import '../../../services/app_error_handler.dart';
+import '../../../services/discourse/discourse_service.dart';
+import '../../../services/live_photo/live_photo_picker.dart';
 import '../../../utils/emoji_shortcodes.dart';
 import '../../../utils/markdown_block_format.dart';
 import '../../../widgets/common/app_bottom_sheet.dart';
 import '../../../widgets/common/emoji_text.dart';
+import '../../../widgets/content/discourse_html_content/image_utils.dart';
 import '../../../widgets/markdown_editor/composer_shortcuts.dart';
 import '../../../widgets/markdown_editor/composer_message_banner.dart';
 import '../../../widgets/markdown_editor/composer_panel_height.dart';
 import '../../../widgets/markdown_editor/emoji_picker.dart';
 import '../../../widgets/markdown_editor/emoji_sticker_panel.dart';
+import '../../../widgets/markdown_editor/image_upload_dialog.dart';
+import '../../../widgets/markdown_editor/live_photo_upload.dart';
 import '../../../widgets/common/character_counts_overlay.dart';
 import '../../../utils/platform_utils.dart';
 import '../../../utils/responsive.dart';
 import '../controllers/topic_reply_session.dart';
 import 'topic_bottom_bar.dart';
+import 'topic_reply_attachments.dart';
 
 /// 快捷回复层：整页（含顶栏）压暗，底部升起回复面板，随键盘上移。须挂在
 /// 话题页 Scaffold 之外的最上层，遮罩才能盖住整个页面。
 ///
 /// 面板从底栏的回复入口胶囊原地「长」出来（外形、圆角、底色连续变形），
 /// 收起时缩回胶囊；展开到完整编辑器时由完整编辑器从面板当前外形继续长大，
-/// 整个过程一镜到底。只承载纯文本与表情，其余交给完整编辑器。
+/// 整个过程一镜到底。支持文字、表情和图片，排版交给完整编辑器。
 class TopicQuickReplyLayer extends StatefulWidget {
   const TopicQuickReplyLayer({
     super.key,
@@ -107,6 +114,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
   _SourceGeometry? _source;
   List<String> _recentEmojis = const [];
   int? _minLength;
+  Object? _picker;
 
   /// 移动端表情面板：占据键盘的位置（键盘收起、面板顶上来，输入区不动）
   bool _emojiMode = false;
@@ -140,6 +148,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
   void didUpdateWidget(covariant TopicQuickReplyLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session != widget.session) {
+      _picker = null;
       oldWidget.session.activeNotifier.removeListener(_onActiveChanged);
       widget.session.activeNotifier.addListener(_onActiveChanged);
     }
@@ -160,6 +169,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
   }
 
   void _onActiveChanged() {
+    if (!_session.active) _picker = null;
     if (_session.active) {
       if (_handedOff) {
         _handedOff = false;
@@ -295,12 +305,121 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
     recordRecentEmoji(name);
   }
 
-  /// 守卫与发送按钮一致：有内容且不在发送中
+  Future<void> _pickImages() async {
+    if (_picker != null || _session.submitting || _session.handingOff) return;
+    final session = _session;
+    final draft = session.draftKey;
+    final picker = Object();
+    setState(() => _picker = picker);
+    bool isCurrent() =>
+        mounted &&
+        _picker == picker &&
+        session.active &&
+        !session.submitting &&
+        !session.handingOff &&
+        session.draftKey == draft;
+    final leases = <PickedPhotoLease>[];
+    try {
+      final photos = await LivePhotoPicker.pickImages();
+      leases.addAll(photos.map(PickedPhotoLease.new));
+      if (!mounted || !isCurrent() || leases.isEmpty) return;
+
+      void enqueue(
+        PickedPhotoLease lease,
+        ImageUploadResult image, [
+        PreparedLivePhotoUpload? live,
+      ]) {
+        session.addImage(
+          path: image.path,
+          name: image.originalName,
+          execute:
+              live?.execute ??
+              (token, progress) => DiscourseService().uploadImage(
+                image.path,
+                cancelToken: token,
+                onProgress: progress,
+              ),
+          markdown:
+              live?.markdown ??
+              (result) {
+                if (result.url case final url?) {
+                  DiscourseImageUtils.seedUploadUrl(result.shortUrl, url);
+                }
+                return result.toMarkdown(alt: image.originalName);
+              },
+          onDispose: () async {
+            await lease.release();
+            await (live?.releaseOwnedFiles() ?? image.releaseOwnedFiles());
+          },
+        );
+        lease.markClaimed();
+      }
+
+      if (photos.length > 1 && photos.every((p) => p.motionPath == null)) {
+        final results = await showMultiImageUploadDialog(
+          context,
+          imagePaths: [for (final photo in photos) photo.path],
+          imageNames: [for (final photo in photos) photo.name],
+        );
+        if (results == null) return;
+        try {
+          for (final image in results) {
+            if (!isCurrent()) return;
+            enqueue(leases[image.sourceIndex], image);
+          }
+        } finally {
+          for (final image in results) {
+            if (!leases[image.sourceIndex].isClaimed) {
+              unawaited(image.releaseOwnedFiles());
+            }
+          }
+        }
+        return;
+      }
+
+      // 实况照片需要单独确认是否保留短片，未转交给上传队列的文件随选图流程回收。
+      for (final lease in leases) {
+        if (!mounted || !isCurrent()) return;
+        final photo = lease.photo;
+        final image = await showImageUploadDialog(
+          context,
+          imagePath: photo.path,
+          imageName: photo.name,
+          motionPath: photo.motionPath,
+        );
+        if (image == null) continue;
+        PreparedLivePhotoUpload? live;
+        try {
+          if (!mounted || !isCurrent()) return;
+          if (image.motionPath != null) {
+            live = await prepareLivePhotoUpload(context, image);
+            if (!isCurrent()) return;
+            if (live == null) continue;
+          }
+          enqueue(lease, image, live);
+        } finally {
+          if (!lease.isClaimed) {
+            unawaited(live?.releaseOwnedFiles() ?? image.releaseOwnedFiles());
+          }
+        }
+      }
+    } catch (e, s) {
+      AppErrorHandler.handleUnexpected(e, s);
+    } finally {
+      unawaited(LivePhotoPicker.releaseUnclaimed(leases));
+      if (mounted && _picker == picker) {
+        if (isCurrent() && !_emojiMode) session.focusNode.requestFocus();
+        setState(() => _picker = null);
+      }
+    }
+  }
+
   void _submitFromShortcut() {
-    if (_session.hasContent && !_session.submitting) widget.onSend();
+    if (_picker == null && _session.canSend) widget.onSend();
   }
 
   void _expand() {
+    if (_picker != null || !_session.canHandOff) return;
     final boundary =
         _snapshotKey.currentContext?.findRenderObject()
             as RenderRepaintBoundary?;
@@ -349,7 +468,9 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _session.close,
-                child: ColoredBox(color: FluxSwatches.black.withValues(alpha: scrim)),
+                child: ColoredBox(
+                  color: FluxSwatches.black.withValues(alpha: scrim),
+                ),
               ),
             ),
             // 编辑器接替后面板只隐藏不卸载：输入框焦点与键盘保持，
@@ -448,7 +569,20 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                                   in composerSubmitActivators())
                                 activator: _submitFromShortcut,
                             },
-                            child: panel,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight:
+                                    (constraints.maxHeight -
+                                            panelBottom -
+                                            MediaQuery.paddingOf(context).top)
+                                        .clamp(0.0, constraints.maxHeight),
+                              ),
+                              child: SingleChildScrollView(
+                                primary: false,
+                                reverse: true,
+                                child: panel,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -469,7 +603,12 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
       listenable: _session,
       builder: (context, _) {
         final target = _session.target;
-        final canSend = _session.hasContent && !_session.submitting;
+        final canSend = _picker == null && _session.canSend;
+        final canExpand = _picker == null && _session.canHandOff;
+        final editing = !_session.submitting && !_session.handingOff;
+        final expandLabel = _session.uploads.hasPending
+            ? l10n.editorUploads_pendingSwitchMode
+            : l10n.topicDetail_quickReplyExpand;
         final suggestExpand =
             widget.richEditorAvailable &&
             markdownHasBlockFormatting(_session.text.text);
@@ -511,7 +650,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                       ),
                     ),
                     FluxIconButton(
-                      onPressed: _session.clearTarget,
+                      onPressed: canExpand ? _session.clearTarget : null,
                       label: l10n.common_cancel,
                       density: FluxDensity.compact,
                       iconSize: 16,
@@ -537,7 +676,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                   controller: _session.text,
                   focusNode: _session.focusNode,
                   // 表情面板打开时只读：系统键盘收起，焦点与光标保留
-                  readOnly: _emojiMode,
+                  readOnly: _emojiMode || _session.submitting,
                   showCursor: true,
                   onTap: _switchToKeyboard,
                   minLines: 3,
@@ -554,6 +693,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                   ).withoutBorder(),
                 ),
               ),
+              TopicReplyAttachments(controller: _session.uploads),
               if (suggestExpand)
                 Padding(
                   padding: const EdgeInsets.only(top: 6, left: 4),
@@ -565,12 +705,12 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                   ),
                 ),
               const SizedBox(height: 6),
-              // 工具条：表情、展开 …… 发送
+              // 工具条：表情、图片、展开 …… 发送
               Row(
                 children: [
                   // 表情面板打开时变为键盘按钮，点按切回键盘
                   FluxIconButton(
-                    onPressed: _toggleEmojiPanel,
+                    onPressed: editing ? _toggleEmojiPanel : null,
                     label: _emojiMode
                         ? l10n.topicDetail_quickReplyKeyboard
                         : l10n.topicDetail_quickReplyEmoji,
@@ -582,32 +722,41 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                         ? context.emphasis.selected
                         : theme.colorScheme.onSurfaceVariant,
                   ),
-                  // 内容含格式时突出展开按钮
-                  suggestExpand
-                      ? FluxIconButton(
-                          variant: FluxButtonVariant.tonal,
-                          onPressed: _expand,
-                          label: l10n.topicDetail_quickReplyExpand,
-                          icon: AppIcon(AppIcons.expand),
-                        )
-                      : FluxIconButton(
-                          onPressed: _expand,
-                          label: l10n.topicDetail_quickReplyExpand,
-                          icon: AppIcon(AppIcons.expand),
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                  // 最小字数计数（与完整编辑器同一组件与口径），放在发送按钮
-                  // 左侧，不独占一行；够字数后组件自身隐藏
+                  FluxIconButton(
+                    onPressed: editing && _picker == null ? _pickImages : null,
+                    label: l10n.editor_blockImage,
+                    icon: AppIcon(AppIcons.photo),
+                    variant: _session.hasImages
+                        ? FluxButtonVariant.tonal
+                        : FluxButtonVariant.plain,
+                    color: _session.hasImages
+                        ? context.emphasis.selected
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: CharacterCountsOverlay(
-                        length: _session.text.text.length,
+                        length: _session.content.length,
                         minimumLength: _minLength,
                         maxLines: 1,
                       ),
                     ),
                   ),
+                  // 内容含格式时突出展开按钮
+                  suggestExpand
+                      ? FluxIconButton(
+                          variant: FluxButtonVariant.tonal,
+                          onPressed: canExpand ? _expand : null,
+                          label: expandLabel,
+                          icon: AppIcon(AppIcons.expand),
+                        )
+                      : FluxIconButton(
+                          onPressed: canExpand ? _expand : null,
+                          label: expandLabel,
+                          icon: AppIcon(AppIcons.expand),
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                   FluxButton(
                     onPressed: canSend ? widget.onSend : null,
                     style: FluxButtonStyle.fixed(
@@ -637,13 +786,17 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
           ),
         );
         // 输入框在两种模式下使用同一个父节点，交接时保留 EditableText 的输入连接。
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            content,
-            if (_holdsPanel) SizedBox(height: _panelHeight, child: _emojiPanel),
-          ],
+        return IgnorePointer(
+          ignoring: !editing,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              content,
+              if (_holdsPanel)
+                SizedBox(height: _panelHeight, child: _emojiPanel),
+            ],
+          ),
         );
       },
     );

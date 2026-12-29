@@ -240,7 +240,13 @@ class ChatUploadStrip extends StatelessWidget {
 }
 
 class _ChatUploadTile extends StatelessWidget {
-  const _ChatUploadTile({required this.task, required this.controller});
+  const _ChatUploadTile({
+    required this.task,
+    required this.controller,
+    this.showSuccess = true,
+  });
+
+  final bool showSuccess;
 
   static final _retryShadow = ImageFilter.blur(
     sigmaX: const Shadow(blurRadius: 4).blurSigma,
@@ -293,11 +299,15 @@ class _ChatUploadTile extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               if (task.isImage)
-                Image.file(
-                  File(task.path),
+                Image(
+                  // 限制解码尺寸，同时保留原图比例。裁切由实际缩略图边界决定。
+                  image: ResizeImage(
+                    FileImage(File(task.path)),
+                    width: 192,
+                    height: 192,
+                    policy: ResizeImagePolicy.fit,
+                  ),
                   fit: BoxFit.cover,
-                  cacheWidth: 192,
-                  cacheHeight: 192,
                   errorBuilder: (_, _, _) => AppIcon(
                     AppIcons.photo,
                     color: theme.colorScheme.onSurfaceVariant,
@@ -382,7 +392,7 @@ class _ChatUploadTile extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (done)
+              if (done && showSuccess)
                 Positioned(
                   left: 5,
                   bottom: 5,
@@ -607,10 +617,15 @@ class UploadGridTile extends StatelessWidget {
     super.key,
     required this.controller,
     required this.task,
+    this.showSuccess = true,
   });
+  final bool showSuccess;
   final UploadTaskController controller;
   final UploadTask task;
   @override
-  Widget build(BuildContext context) =>
-      _ChatUploadTile(task: task, controller: controller);
+  Widget build(BuildContext context) => _ChatUploadTile(
+    task: task,
+    controller: controller,
+    showSuccess: showSuccess,
+  );
 }

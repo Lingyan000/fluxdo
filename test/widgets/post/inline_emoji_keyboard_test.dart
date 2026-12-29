@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
@@ -18,6 +20,7 @@ import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_message_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/emoji_picker.dart';
+import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
 import 'package:fluxdo/widgets/post/post_item/post_voting_comment_sheet.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
@@ -165,6 +168,96 @@ void main() {
     addTearDown(() => dio.interceptors.remove(mock));
   }
 
+  testWidgets('快捷回复增删缩略图平滑让位，上传时锁定发送和展开，删除后保留文字和键盘', (tester) async {
+    mockComposerMessage({});
+    final session = await _openQuickReply(
+      tester,
+      target: Post.fromJson({'id': 73, 'post_number': 2, 'username': 'alice'}),
+    );
+    session.insertText('文字');
+    await tester.pump();
+    final field = find.byType(FluxTextField);
+    final tiles = find.byType(UploadGridTile);
+    final expand = find.ancestor(
+      of: findAppIcon(AppIcons.expand),
+      matching: find.byType(FluxIconButton),
+    );
+    final send = find.ancestor(
+      of: find.text(S.current.common_send),
+      matching: find.byType(FluxButton),
+    );
+    final top = tester.getTopLeft(field).dy;
+    expect(find.byTooltip(S.current.editor_blockImage), findsOneWidget);
+    final first = Completer<UploadResult>();
+    session.addImage(
+      path: 'a.png',
+      name: 'a.png',
+      execute: (_, _) => first.future,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final middle = tester.getTopLeft(field).dy;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(middle, lessThan(top));
+    expect(middle, greaterThan(tester.getTopLeft(field).dy));
+    expect(tester.widget<FluxIconButton>(expand).onPressed, isNull);
+    expect(tester.widget<FluxButton>(send).onPressed, isNull);
+    expect(tiles, findsOneWidget);
+    final left = tester.getTopLeft(tiles).dx;
+    session.addImage(
+      path: 'b.png',
+      name: 'b.png',
+      execute: (_, _) async =>
+          UploadResult(shortUrl: 'upload://b.png', originalFilename: 'b.png'),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tiles, findsNWidgets(2));
+    final thumbnail = tester.widget<Image>(
+      find.descendant(of: tiles.last, matching: find.byType(Image)),
+    );
+    expect((thumbnail.image as ResizeImage).policy, ResizeImagePolicy.fit);
+    expect(thumbnail.fit, BoxFit.cover);
+    final right = tester.getTopLeft(tiles.last).dx;
+    await tester.tap(
+      find.descendant(of: tiles.first, matching: findAppIcon(AppIcons.close)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getTopLeft(tiles.last).dx, inExclusiveRange(left, right));
+    first.complete(
+      UploadResult(shortUrl: 'upload://a.png', originalFilename: 'a.png'),
+    );
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(tiles, findsOneWidget);
+    expect(tester.getTopLeft(tiles).dx, left);
+    expect(tester.widget<FluxIconButton>(expand).onPressed, isNotNull);
+    expect(tester.widget<FluxButton>(send).onPressed, isNotNull);
+    final remove = find.descendant(
+      of: tiles,
+      matching: findAppIcon(AppIcons.close),
+    );
+    final sending = Completer<bool>();
+    final submitted = session.submit((_, _, _) => sending.future);
+    await tester.pump();
+    expect(remove.hitTestable(), findsNothing);
+    sending.complete(false);
+    await submitted;
+    await tester.pump();
+    expect(remove.hitTestable(), findsOneWidget);
+    expect(session.content, contains('upload://b.png'));
+    await tester.tap(remove);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tiles, findsNothing);
+    expect(tester.getTopLeft(field).dy, top);
+    expect(session.content, '文字');
+    expect(tester.testTextInput.isVisible, isTrue);
+    session.close();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('快捷回复在输入框上方展示举报摘要，展开短原文和关闭后保留键盘', (tester) async {
     const html = '<p>该楼层已被举报</p>';
     mockComposerMessage({
@@ -276,7 +369,10 @@ void main() {
     expect(body, findsOneWidget);
     final scroll = find.ancestor(
       of: body,
-      matching: find.byType(SingleChildScrollView),
+      matching: find.descendant(
+        of: find.byType(ComposerMessageBanner),
+        matching: find.byType(SingleChildScrollView),
+      ),
     );
     expect(
       tester.getSize(scroll).height,

@@ -69,6 +69,241 @@ void main() {
     return session;
   }
 
+  UploadResult image(String name) => UploadResult(
+    originalFilename: '$name.png',
+    shortUrl: 'upload://$name.png',
+    width: 160,
+    height: 90,
+  );
+
+  testWidgets('回复图片按选择顺序传给完整编辑器，等待期间可继续编辑，收起和展开均不重复上传', (tester) async {
+    final session = createSession();
+    await session.open(target: post);
+    await tester.pump(const Duration(milliseconds: 10));
+    final first = Completer<UploadResult>();
+    var calls = 0;
+    var releases = 0;
+    session.addImage(
+      path: '/private/first.png',
+      name: 'a.png',
+      execute: (_, _) {
+        calls++;
+        return first.future;
+      },
+      onDispose: () {
+        releases++;
+      },
+    );
+    session.addImage(
+      path: '/private/second.png',
+      name: 'b.png',
+      execute: (_, _) async {
+        calls++;
+        return image('b');
+      },
+    );
+    await tester.pump();
+    session.insertText('正文');
+    expect(session.canSend, isFalse);
+    expect(session.canHandOff, isFalse);
+    await session.submit((_, _, _) async => fail('等待上传时不可发送'));
+    session.close();
+    expect(session.resumeTarget, post);
+    expect(await session.releaseForFullEditor(target: post), isNull);
+    expect(session.active, isTrue);
+    session.insertText('继续');
+    first.complete(image('a'));
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(session.text.text, '正文继续');
+    expect(session.canHandOff, isTrue);
+    final handed = session.prepareHandOff();
+    final expected =
+        '正文继续\n\n${image('a').toMarkdown()}\n\n${image('b').toMarkdown()}';
+    expect(handed.content, expected);
+    expect(handed.target, post);
+    expect(handed.complete, isTrue);
+    expect(releases, 0);
+    session.finishHandOff();
+    expect(releases, 1);
+    expect(session.uploads.tasks, isEmpty);
+    handed.composerMessage?.dispose();
+    await tester.pump(const Duration(milliseconds: 10));
+    await handed.released;
+    expect(
+      (session.localStore as MemoryDraftStore).entry?.data.reply,
+      expected,
+    );
+    session.resumeFromFullEditor(expected, Future.value());
+    expect(session.content, expected);
+    expect(calls, 2);
+  });
+
+  testWidgets('失败图片阻止发送和换楼，重试后可单独发图，发帖失败保留已有图片', (tester) async {
+    final session = createSession();
+    await session.open(target: post);
+    await tester.pump(const Duration(milliseconds: 10));
+    var attempts = 0;
+    final id = session.addImage(
+      path: '/private/image.png',
+      name: 'a.png',
+      execute: (_, _) async {
+        if (++attempts == 1) throw StateError('未连接');
+        return image('a');
+      },
+    );
+    await tester.pump();
+    expect(session.canSend, isFalse);
+    await session.open();
+    expect(session.target, post);
+    expect(session.hasImages, isTrue);
+    session.uploads.retry(id);
+    await tester.pump();
+    expect(session.canSend, isTrue);
+    await session.submit((content, target, _) async {
+      expect(target, post);
+      expect(content, image('a').toMarkdown());
+      return false;
+    });
+    expect(session.canSend, isTrue);
+    await session.submit((content, _, _) async => true);
+    expect(session.hasImages, isFalse);
+    expect(session.content, isEmpty);
+    expect(session.active, isFalse);
+    expect(attempts, 2);
+  });
+
+  testWidgets('删除已上传和进行中的图片都不影响光标，迟到结果不会重新加入，释放只执行一次', (tester) async {
+    final session = createSession();
+    await session.open();
+    await tester.pump(const Duration(milliseconds: 10));
+    session.text.value = at('原正文', 1);
+    final late = Completer<UploadResult>();
+    var releases = 0;
+    final a = session.addImage(
+      path: 'a.png',
+      name: 'a.png',
+      execute: (_, _) async => image('a'),
+    );
+    final b = session.addImage(
+      path: 'b.png',
+      name: 'b.png',
+      execute: (_, _) => late.future,
+      onDispose: () {
+        releases++;
+      },
+    );
+    await tester.pump();
+    session.uploads.remove(a);
+    session.uploads.remove(b);
+    expect(releases, 0);
+    late.complete(image('b'));
+    await tester.pump();
+    expect(session.text.value, at('原正文', 1));
+    expect(session.content, '原正文');
+    expect(session.canSend, isTrue);
+    expect(releases, 1);
+    session.close();
+    await tester.pump(const Duration(milliseconds: 10));
+  });
+
+  testWidgets('图片先于已有草稿到达时保留两者，换楼时一并带走', (tester) async {
+    final load = Completer<Draft?>();
+    final session = createSession(
+      remote: load.future,
+      confirmSwitch: (_, _) async => ReplyTargetSwitch.keepContent,
+    );
+    await session.open();
+    await tester.pump(const Duration(milliseconds: 10));
+    session.addImage(
+      path: 'a.png',
+      name: 'a.png',
+      execute: (_, _) async => image('a'),
+    );
+    await tester.pump();
+    load.complete(
+      const Draft(
+        draftKey: 'topic_1',
+        data: DraftData(reply: '原文'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(session.text.text, '原文');
+    final expected = '原文\n\n${image('a').toMarkdown()}';
+    expect(session.content, expected);
+    await session.open(target: post);
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(session.target, post);
+    expect(session.content, expected);
+    final handed = session.prepareHandOff();
+    expect(handed.target, post);
+    expect(handed.content, expected);
+    handed.composerMessage?.dispose();
+    session.finishHandOff();
+    await tester.pump(const Duration(milliseconds: 10));
+    await handed.released;
+  });
+
+  testWidgets('另开回复时原楼层的图片存入草稿，完整编辑器从空白开始', (tester) async {
+    final session = createSession(
+      confirmSwitch: (_, _) async => ReplyTargetSwitch.saveAndStartNew,
+    );
+    await session.open(target: post);
+    await tester.pump(const Duration(milliseconds: 10));
+    session.insertText('原文');
+    session.addImage(
+      path: 'a.png',
+      name: 'a.png',
+      execute: (_, _) async => image('a'),
+    );
+    await tester.pump();
+    final key = session.draftKey;
+    final next = await session.releaseForFullEditor(target: null);
+    expect(next, isNotNull);
+    expect(next!.content, isNull);
+    expect(session.hasImages, isFalse);
+    expect(session.text.text, isEmpty);
+    await tester.pump(const Duration(milliseconds: 10));
+    await session.pendingWrite(key);
+    final saved = (session.localStore as MemoryDraftStore).entry?.data;
+    expect(saved?.reply, '原文\n\n${image('a').toMarkdown()}');
+    expect(saved?.replyToPostNumber, post.postNumber);
+    next.composerMessage?.dispose();
+    session.close();
+    await tester.pump(const Duration(milliseconds: 10));
+  });
+
+  testWidgets('确认换楼后等草稿合并期间新增上传，保留原楼层和全部正文', (tester) async {
+    final load = Completer<Draft?>();
+    final session = createSession(
+      remote: load.future,
+      confirmSwitch: (_, _) async => ReplyTargetSwitch.keepContent,
+    );
+    await session.open(target: post, initialContent: '前文');
+    final switching = session.open();
+    await tester.pump(const Duration(milliseconds: 10));
+    final upload = Completer<UploadResult>();
+    session.addImage(
+      path: 'a.png',
+      name: 'a.png',
+      execute: (_, _) => upload.future,
+    );
+    load.complete(
+      const Draft(
+        draftKey: 'topic_1_post_2',
+        data: DraftData(reply: '原稿'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 10));
+    await switching;
+    expect(session.target, post);
+    expect(session.canHandOff, isFalse);
+    upload.complete(image('a'));
+    await tester.pump();
+    expect(session.content, '前文原稿\n\n${image('a').toMarkdown()}');
+    session.close();
+    await tester.pump(const Duration(milliseconds: 10));
+  });
+
   testWidgets('快捷回复更换对象后忽略旧楼层提示，展开编辑器保留关闭状态', (tester) async {
     final previous = Completer<String>();
     final requests = <int?>[];
