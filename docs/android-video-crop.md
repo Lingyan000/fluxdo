@@ -31,4 +31,4 @@
 
 - Android 单元测试：`third_party/video_player_android` 的 `TextureVideoPlayerTest` 与 `PlatformVideoViewTest` 覆盖上游直连行为、`ImageReader` 桥接下的尺寸/旋转/生命周期、HDR `ColorInfo` 同步、全屏同实例表面无缝交接与暂停态刷新帧、以及旋转回退防双转。
 - 插件与主工程 Flutter 测试：`third_party/video_player_android/test/android_video_player_test.dart` 覆盖 `AndroidHdrSurfaceScope` 作用域内外的 SDR/HDR 视图切换；`test/widgets/media_player/` 覆盖全平台纹理选择与 `VideoPlaybackSurface` 行为；`test/services/media_compressor_test.dart` 覆盖站点附件上限预算。
-- 真机验收：需在 Android 真机检查旋转压缩样本（边缘/方向/比例）、有视频时点击外链弹框的毛玻璃模糊与弹框内容完整性、HDR10/HLG 视频帖内色彩是否自然不发灰、进全屏是否触发屏幕 HDR 提亮及退回帖内（播放态与暂停态）是否无缝同步。
+- 真机验收：需在 Android 真机检查旋转压缩样本（边缘/方向/比例）、有视频时外链弹框的背景遮罩与内容完整性、HDR10/HLG 视频帖内色彩是否自然不发灰、进全屏是否触发屏幕 HDR 提亮及退回帖内（播放态与暂停态）是否无缝同步。

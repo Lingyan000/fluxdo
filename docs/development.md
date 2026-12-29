@@ -47,6 +47,29 @@ dart tool/cli.dart sync
 dart tool/cli.dart dev macos
 ```
 
+## Flux UI Gallery
+
+用[独立入口](../tool/flux_ui_gallery/main.dart)检查[组件规范](component-guidelines.md)。在 VS Code 选择 `Flux UI Gallery` 或 `Flux UI Gallery (profile mode)`，也可在仓库根目录运行以下命令。
+
+```sh
+mise dev windows --target=tool/flux_ui_gallery/main.dart
+mise dev windows --profile --target=tool/flux_ui_gallery/main.dart
+```
+
+将 `windows` 换成目标平台或用 `-d` 指定设备。Gallery 复用项目的原生宿主，安装到手机时沿用应用标识。示例值只保存在内存中。窄窗的目录与预览设置分别从两侧展开。
+
+在「设计对比」里选择桌面预设，左侧保留现版，右侧可切换方案。默认的标准组只改变底部操作，按住重置或保存可检查相邻按钮的反馈。窄窗用顶部选项切换现版和其他方案。支持预览的行距组可以横拖、悬停或用方向键试读，移出或按 Esc 取消，松手或按回车确认。临时行距只显示在当前面板，确认后各面板同步。这里的保存只记录预览值，不写入阅读器偏好。
+
+在「摘录卡片」里同时打开粗体和斜体，改变预览宽度或切换键鼠、混合输入，检查底部工具栏里的操作如何移入「更多」。点「保存」后更改格式，再用旁边的箭头还原或保存并预览。保存的样式仅在当前示例中有效。
+
+手机、平板和桌面预设分别使用 390 × 844、800 × 1100 和 1200 × 800 的逻辑视口。旋转按钮交换宽高，百分比按钮切换原尺寸和适应画布。平台、输入方式和交互密度可分别覆盖，切换预设会保留手动选择，选「自动」恢复联动。平台模拟只影响预览中的组件策略，系统窗口和原生能力仍由运行设备提供。
+
+在「输入与选择」里输入关键词、勾选「只搜标题」并展开排序菜单。方向键移动轮廓，回车才更新勾选，Esc 只关闭菜单。切换设备或缩放画布后应保留输入和选择，重置预览才清空。切到「进度指示器」可用同一个比例对照加载图案、进度环和进度条，切换未知进度后再检查减少动态效果。
+
+在「自适应布局」中选择手机预设，再将平台切到 Windows，可在同一宽度下检查锚点菜单和键鼠热区。将输入改成「触控和键鼠」后，锚点入口保留，自动密度恢复触控尺寸。使用「预览弹层」检查落点和退出焦点。需要验证真实设备热插拔、系统返回和触觉反馈时，使用应用宿主。
+
+慢放作用于 Gallery 整个窗口，刚度和阻尼只影响弹簧示例。曲线显示从静止出发的第一秒，重播按钮可在运动中反向。性能栏按秒统计整窗渲染帧数和两个阶段的 P95 耗时，空闲时显示短横线。调试模式另计预览区的组件重建次数。测量[性能预算](component-guidelines.md#性能预算)时恢复正常速度，在真实设备上使用 profile 模式。
+
 ## Flutter SDK、工具链与 UI 包
 
 项目通过根目录的 [mise.toml](../mise.toml) 统一固定 Flutter 3.50.3（Dart 3.14）、Rust 1.96.0 和 Android Gradle JDK（Temurin 21）。
@@ -59,7 +82,7 @@ dart tool/cli.dart dev macos
 
 首次使用已有 SDK 时执行 `mise r sdk:link`。安装、同步和构建流程也会自动应用[已登记的 Flutter 补丁](../tool/flutter_sdk_patch.dart)。脚本会修改当前 SDK 的框架源码，共用该安装的项目也会读到这些文件。需要隔离时，将 `FLUXDO_FLUTTER_HOME` 指向项目专用的同版本 SDK，再执行 `mise r sdk:link`。
 
-- [横滑识别](../tool/flutter_patches/horizontal_drag.patch)让分页和表格能把[方向识别器](../packages/common_ui/lib/src/directional_horizontal_drag.dart)交给原生 `Scrollable`，避免外层再抢一次手势。升级时检查 `RawGestureDetector` 的无障碍横滑操作能否找到同一个识别器。表格只复用方向判定，保留连续滚动的惯性和回弹。
+- [横滑识别](../tool/flutter_patches/horizontal_drag.patch)让分页和表格能把[方向识别器](../packages/flux_ui/lib/src/directional_horizontal_drag.dart)交给原生 `Scrollable`，避免外层再抢一次手势。升级时检查 `RawGestureDetector` 的无障碍横滑操作能否找到同一个识别器。表格只复用方向判定，保留连续滚动的惯性和回弹。
 - [无障碍语义更新](../tool/flutter_patches/semantics_action_blocking.patch)只在 Android 论坛书签和话题正文[标记的子树](../lib/utils/scroll_semantics.dart)内生效。滚动开始或结束时，框架可能暂时禁用或恢复点击等操作。仅当平台收到的内容和可用操作都不变时才省去重复通知，内部状态和回调照常更新。升级时核对 `SemanticsNode.updateWith`、合并节点和新传给平台的字段，确保读屏服务能收到所有实际变化。
 - [列表拖动](../tool/flutter_patches/scroll_view_drag.patch)在手势胜出后调用[应用滚动策略](../lib/utils/app_scroll_behavior.dart)。普通 `ScrollView` 和 `SingleChildScrollView` 保留自己的控制器和滚动物理。升级时检查松手速度经方向和动量修正后只判定一次，嵌套列表的内外层仍各自驱动惯性动画。局部需要调整滚动条或物理时，使用 `ScrollConfiguration.of(context).copyWith(...)` 继承应用策略。分页、编辑器、滚轮和自带拖动位置的可拖拽弹层保留原交互。
 
@@ -86,10 +109,8 @@ Android 还需单独检查应用侧的 [HCPP 帧调度](../android/app/src/main/
 
 需要给少量第三方 pub 包补充最小修复或扩展钩子时，仓库维护标准补丁文件在 `tool/package_patches/*.patch`，而不是整包复制进仓库。`mise init`、`mise r sync`、`mise dev`、`mise build`、`mise test` 会在 `pub get` 前自动运行 `dart tool/package_patch.dart`，从本地 `PUB_CACHE` 拷贝对应版本的原包到 `.tooling/patched_packages/<包名>`（已被 `.gitignore` 忽略，不修改全局 `PUB_CACHE`）并应用补丁；若直接运行 `flutter pub get` 报路径不存在，先执行一次 `mise r patches` 或 `dart tool/package_patch.dart` 即可。完整原理、新增补丁与升级上游版本步骤见 [第三方包补丁说明](../tool/package_patches/README.md)。
 
-应用、公共 UI 包与 `fluxdo_render` 使用独立的 `material_ui` / `cupertino_ui`。
-主窗口和小程序启动窗口通过官方兼容桥为尚未迁移的第三方组件提供旧主题和本地化。
-独立的 `devtools_extension` 仍跟随 `devtools_extensions` 宿主使用旧 Material，
-待宿主支持独立 UI 包后一起迁移，避免新旧主题上下文不匹配。
+应用和工作区组件使用 Flutter Widgets。[Flux UI](component-guidelines.md) 负责基础控件和主题，`common_ui` 提供窗口、路由、本地化及宿主交互。主窗口和小程序启动窗口通过 `AppThemeBridge` 接入正文与编辑器的主题和控件。
+独立的 `devtools_extension` 使用 `devtools_extensions` 自带的界面环境。
 
 Android 构建链与 Flutter 3.50 模板对齐：Gradle 9.5.0、AGP 9.3.1、Kotlin 2.4.20，Java/JVM 目标仍为 17。
 首次构建请在 SDK Manager 安装 Android SDK Platform 37，通知插件所用的 AndroidX 库要求至少用 API 37 编译。
@@ -147,7 +168,8 @@ mise l10n -- --force
 ## 国际化工作流
 
 - 协作源文件只保留 `lib/l10n/modules/**` 下的模块化 ARB
-- `lib/l10n/slang/` 和 `lib/l10n/generated/app_localizations_compat.g.dart` 不提交 Git
+- `lib/l10n/slang/`、`lib/l10n/generated/app_localizations_compat.g.dart` 和 `packages/common_ui/lib/src/control_labels.g.dart` 由 `mise l10n` 生成，不提交 Git
+- 通用控件复用 `common` 模块里标记为 `control` 的文案。在单独运行 `common_ui` 测试前，先在仓库根目录执行一次 `mise r sync`
 - 修改 ARB 后，执行 `mise r sync` 或 `mise r l10n`
 - 日常运行/构建入口会自动处理 l10n，未改动 ARB 时自动命中增量缓存跳过
 

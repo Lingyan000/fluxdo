@@ -5,7 +5,7 @@ description: 在修改 `packages/fluxdo_render`（帖子 HTML 解析、节点渲
 
 # fluxdo_render 渲染子包
 
-`packages/fluxdo_render` 是独立的 git 子模块，也是应用里唯一的 HTML 渲染引擎。子包只依赖 Flutter，不感知宿主的主题系统：宿主通过 `ThemeData.extensions` 注入 `FluxdoRenderPalette`（语义色）、`FluxdoRenderShapes`（圆角）、`FluxdoRenderStyle`（标题字体、引用块）。未注入时的外观必须与默认一致。
+`packages/fluxdo_render` 是独立的 git 子模块，也是应用里唯一的 HTML 渲染引擎。渲染层只依赖 Flutter 基础控件。应用通过 [AppRenderHost](../../../lib/theme/render_host.dart) 的 `ContentHost` 提供交互控件，通过 `RenderTheme.resolve` 按挂载位置读取主题。`RenderThemeData.extensions` 提供 `FluxdoRenderPalette`（语义色）、`FluxdoRenderShapes`（圆角）、`FluxdoRenderStyle`（标题字体、引用块）。未注入时的外观必须与默认一致。
 
 ## 验证
 

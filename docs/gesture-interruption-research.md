@@ -61,7 +61,7 @@ RNGH 源码还有两个值得区分的细节：其横向拖动设置了纵向失
 
 ### 4. 应用级统一接入
 
-规则收敛在 `packages/common_ui/lib/src/route_interaction.dart`，配合已有滚动 Binding 和 `InteractionGate`。统一的是输入所有权，组件继续使用各自的动画；无需修改 Flutter SDK。
+`packages/flux_ui/lib/src/route_interaction.dart` 管理输入所有权，`packages/common_ui/lib/src/route_interaction.dart` 将其接入页面转场。两者配合已有滚动 Binding 和 `InteractionGate`，组件沿用各自的动画。
 
 | 阶段 | 新输入规则 |
 | --- | --- |

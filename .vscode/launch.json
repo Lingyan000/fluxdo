@@ -32,6 +32,21 @@
             "args": [
                 "--dart-define=cronetHttpNoPlay=true"
             ]
+        },
+        {
+            "name": "Flux UI Gallery",
+            "request": "launch",
+            "type": "dart",
+            "program": "tool/flux_ui_gallery/main.dart",
+            "preLaunchTask": "Run Prepare (debug)"
+        },
+        {
+            "name": "Flux UI Gallery (profile mode)",
+            "request": "launch",
+            "type": "dart",
+            "program": "tool/flux_ui_gallery/main.dart",
+            "flutterMode": "profile",
+            "preLaunchTask": "Run Prepare (profile)"
         }
     ]
 }
