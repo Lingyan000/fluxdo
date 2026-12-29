@@ -2,16 +2,19 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
 
 void main() {
   Widget host({
     bool loading = true,
     Object identity = 'query',
     Widget? child,
+    Duration reveal = Duration.zero,
   }) => AppWindow(
     home: FluxLoadingSwitcher(
       loading: loading,
       identity: identity,
+      revealDuration: reveal,
       loadingBuilder: (_) => const Text('skeleton'),
       child: child ?? const Text('content'),
     ),
@@ -81,6 +84,43 @@ void main() {
       ),
     );
     expect(find.text('empty result'), findsOneWidget);
+  });
+
+  testWidgets('只有真实显示过的占位才参与淡入，切换账号中止旧账号的过渡', (tester) async {
+    const reveal = Duration(milliseconds: 180);
+    await tester.pumpWidget(host(reveal: reveal));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(host(loading: false, reveal: reveal));
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(find.text('skeleton'), findsOneWidget);
+    expect(find.text('content'), findsOneWidget);
+    await tester.pumpWidget(host(identity: 'other', reveal: reveal));
+    expect(find.text('skeleton'), findsNothing);
+    expect(find.text('content'), findsNothing);
+    await tester.pumpWidget(
+      host(identity: 'other', loading: false, reveal: reveal),
+    );
+    expect(find.text('content'), findsOneWidget);
+    expect(find.text('skeleton'), findsNothing);
+  });
+
+  testWidgets('骨架首帧已有光带，减少动态效果或停止计时时仅保留静态布局', (tester) async {
+    Widget skeleton({bool reduce = false, bool enabled = true}) => MediaQuery(
+      data: MediaQueryData(disableAnimations: reduce),
+      child: TickerMode(
+        enabled: enabled,
+        child: const Skeleton(child: SizedBox.expand()),
+      ),
+    );
+    await tester.pumpWidget(skeleton());
+    expect(find.byType(ShaderMask), findsOneWidget);
+    await tester.pumpWidget(skeleton(reduce: true));
+    expect(find.byType(ShaderMask), findsNothing);
+    await tester.pumpWidget(skeleton(enabled: false));
+    expect(find.byType(ShaderMask), findsNothing);
+    await tester.pumpWidget(skeleton());
+    expect(find.byType(ShaderMask), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('加载期间销毁取消计时器', (tester) async {

@@ -5,6 +5,7 @@ library;
 export 'src/app_navigation_actions.dart';
 export 'src/app_page_transitions.dart';
 export 'src/app_refresh_progress.dart';
+export 'src/app_state_illustration.dart';
 export 'src/app_svg_asset.dart';
 export 'src/app_window.dart';
 export 'src/control_localizations.dart';

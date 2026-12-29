@@ -102,6 +102,13 @@ abstract final class IntegrationGlyph {
     stroke: 1.68,
     selectedLineWeight: 1.68,
   );
+  static final cloudError = IconGlyph.figure(
+    SettingsGlyph.cloud._shape!,
+    detail: Path()
+      ..moveTo(12, 7.9)
+      ..lineTo(12, 11.7),
+    inlay: _disc(12, 14.85, 1.03),
+  );
   static final cloudDone = IconGlyph.figure(
     SettingsGlyph.cloud._shape!,
     detail: Path()

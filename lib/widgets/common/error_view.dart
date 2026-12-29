@@ -70,8 +70,11 @@ class ErrorView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _ErrorIconBadge(icon: icon ?? errorInfo.icon),
-              const SizedBox(height: 24),
+              if (icon == null && errorInfo.isNetworkError)
+                AppStateIllustration.network(iconSize: iconSize)
+              else
+                AppStateIllustration(icon ?? errorInfo.icon, iconSize: iconSize),
+              const SizedBox(height: FluxSpacing.medium),
               Text(
                 title ?? errorInfo.title,
                 textAlign: TextAlign.center,
@@ -404,39 +407,6 @@ class InlineErrorView extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// 错误图标徽章：圆角方形容器 + 淡色背景 + 主色图标。
-/// 给图标一个"家"，是整页的视觉焦点。
-class _ErrorIconBadge extends StatelessWidget {
-  const _ErrorIconBadge({required this.icon});
-
-  final Object icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    // 暗色模式下用更高对比的容器色，浅色用 errorContainer
-    final bgColor = isDark
-        ? theme.colorScheme.error.withValues(alpha: 0.12)
-        : theme.colorScheme.errorContainer.withValues(alpha: 0.6);
-    final fgColor = isDark
-        ? theme.colorScheme.error
-        : theme.colorScheme.onErrorContainer;
-
-    return Container(
-      width: 72,
-      height: 72,
-      decoration: ShapeDecoration(
-        color: bgColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(22),
-        ),
-      ),
-      child: AppIcon(icon, size: 36, color: fgColor),
     );
   }
 }

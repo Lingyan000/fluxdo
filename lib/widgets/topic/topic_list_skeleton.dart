@@ -2,6 +2,7 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../utils/responsive.dart';
 import '../common/skeleton.dart';
 import 'topic_card_appearance.dart';
 
@@ -20,13 +21,26 @@ class TopicListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final mobile = Responsive.isMobile(context);
+    final card = messageStyle
+        ? const _MessageCardSkeleton()
+        : const _TopicCardSkeleton();
     return Skeleton(
       child: ListView.builder(
+        primary: false,
+        physics: const NeverScrollableScrollPhysics(),
         padding: padding,
         itemCount: 8,
-        itemBuilder: (context, index) => messageStyle
-            ? const _MessageCardSkeleton()
-            : const _TopicCardSkeleton(),
+        itemBuilder: (context, index) => mobile
+            ? card
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: Breakpoints.maxContentWidth,
+                  ),
+                  child: card,
+                ),
+              ),
       ),
     );
   }

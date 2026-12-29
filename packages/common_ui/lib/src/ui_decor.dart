@@ -1,6 +1,8 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/widgets.dart';
 
+import 'app_state_illustration.dart';
+
 typedef UiEmptyIconBuilder = Widget Function(
   BuildContext context,
   Object icon, {
@@ -51,7 +53,8 @@ class UiDecor extends InheritedWidget {
       expandedRefreshIndicator != oldWidget.expandedRefreshIndicator;
 }
 
-/// 列表为空或详情待选时保留原有功能图标，允许宿主为它加上主题纹理。
+/// 整页空态使用插画，分栏待选和已指定尺寸或颜色的图标保留调用方样式。
+/// 节日主题优先接管图标，避免两套点缀叠加。
 /// 局部提示、错误、权限和自定义内容直接用原组件，不经过此插槽。
 class AppEmptyIcon extends StatelessWidget {
   const AppEmptyIcon(
@@ -60,17 +63,29 @@ class AppEmptyIcon extends StatelessWidget {
     this.detail = false,
     this.size,
     this.color,
+    this.illustration,
   }) : assert(icon is IconData || icon is AppIconSpec);
+
+  AppEmptyIcon.bookmarks({Key? key})
+    : this(
+        AppIcons.bookmarks,
+        key: key,
+        illustration: const AppStateIllustration.bookmarks(),
+      );
 
   final Object icon;
   final bool detail;
   final double? size;
   final Color? color;
+  final AppStateIllustration? illustration;
 
   @override
   Widget build(BuildContext context) {
     final builder = UiDecor.maybeOf(context)?.emptyIcon;
-    return builder?.call(context, icon, detail: detail) ??
-        AppIcon(icon, size: size, color: color);
+    if (builder != null) return builder(context, icon, detail: detail);
+    if (detail || size != null || color != null) {
+      return AppIcon(icon, size: size, color: color);
+    }
+    return illustration ?? AppStateIllustration(icon);
   }
 }

@@ -19,6 +19,7 @@ class FluxLoadingSwitcher extends StatefulWidget {
     required this.loadingBuilder,
     required this.child,
     this.delay = const Duration(milliseconds: 400),
+    this.revealDuration = Duration.zero,
   });
 
   final bool loading;
@@ -27,6 +28,9 @@ class FluxLoadingSwitcher extends StatefulWidget {
   final Widget child;
   final Duration delay;
 
+  /// 仅从已显示的占位过渡到内容。短请求和同一份内容的刷新直接呈现。
+  final Duration revealDuration;
+
   @override
   State<FluxLoadingSwitcher> createState() => _FluxLoadingSwitcherState();
 }
@@ -34,7 +38,7 @@ class FluxLoadingSwitcher extends StatefulWidget {
 class _FluxLoadingSwitcherState extends State<FluxLoadingSwitcher> {
   Timer? _timer;
   Widget? _content;
-  bool _showLoading = false;
+  bool _placeholderShown = false;
 
   @override
   void initState() {
@@ -50,7 +54,7 @@ class _FluxLoadingSwitcherState extends State<FluxLoadingSwitcher> {
       _timer?.cancel();
       _timer = null;
       _content = null;
-      _showLoading = false;
+      _placeholderShown = false;
     }
     _sync();
   }
@@ -59,24 +63,37 @@ class _FluxLoadingSwitcherState extends State<FluxLoadingSwitcher> {
     if (!widget.loading) {
       _timer?.cancel();
       _timer = null;
-      _showLoading = false;
       _content = widget.child;
-    } else if (_content == null && _timer == null && !_showLoading) {
+    } else if (_content == null && _timer == null && !_placeholderShown) {
       if (widget.delay == Duration.zero) {
-        _showLoading = true;
+        _placeholderShown = true;
       } else {
         _timer = Timer(widget.delay, () {
           _timer = null;
-          if (mounted) setState(() => _showLoading = true);
+          if (mounted) setState(() => _placeholderShown = true);
         });
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _content ??
-      (_showLoading ? widget.loadingBuilder(context) : const SizedBox.expand());
+  Widget build(BuildContext context) {
+    if (!_placeholderShown) return _content ?? const SizedBox.expand();
+    final child = _content ?? widget.loadingBuilder(context);
+    if (widget.revealDuration == Duration.zero) return child;
+
+    // 切换账号或查询时连同退场中的占位一起丢弃，避免短暂显示上一份结果。
+    return AnimatedSwitcher(
+      key: ValueKey(widget.identity),
+      duration: isReducedMotionEnabled(context)
+          ? Duration.zero
+          : widget.revealDuration,
+      switchInCurve: Curves.easeOutCubic,
+      child: _content == null
+          ? IgnorePointer(child: child)
+          : KeyedSubtree(key: const ValueKey('content'), child: child),
+    );
+  }
 
   @override
   void dispose() {

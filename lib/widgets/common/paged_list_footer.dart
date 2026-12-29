@@ -25,22 +25,11 @@ class PagedListFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget child;
     if (isLoadMoreFailed) {
-      child = GestureDetector(
-        onTap: onRetry,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(AppIcons.reload, size: 16, color: context.emphasis.accent),
-            const SizedBox(width: 6),
-            Text(
-              context.l10n.common_loadFailedTapRetry,
-              style: TextStyle(
-                fontSize: 14,
-                color: context.emphasis.accent,
-              ),
-            ),
-          ],
-        ),
+      child = FluxButton(
+        variant: FluxButtonVariant.plain,
+        onPressed: onRetry,
+        icon: AppIcon(AppIcons.reload, size: 16),
+        child: Text(context.l10n.common_loadFailedTapRetry),
       );
     } else if (isLoadingMore) {
       child = const FluxSpinner.standard();

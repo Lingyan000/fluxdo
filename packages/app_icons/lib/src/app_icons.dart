@@ -160,6 +160,10 @@ abstract final class AppIcons {
   );
   static final chip = AppCustomIcon(IntegrationGlyph.chip.painter);
   static final cloudDone = AppCustomIcon(IntegrationGlyph.cloudDone.painter);
+  static final cloudError = AppCustomIcon(IntegrationGlyph.cloudError.painter);
+
+  /// 与云状态图标轮廓一致的底层，避免叠放时后面的图案透过镂空。
+  static final cloudLayer = AppCustomIcon(SettingsGlyph.cloud.painter);
   static final cloudDownload = AppCustomIcon(
     IntegrationGlyph.cloudDownload.painter,
   );
