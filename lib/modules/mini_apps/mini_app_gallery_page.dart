@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import '../../services/toast_service.dart';
-
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
@@ -16,9 +14,12 @@ import '../../navigation/nav_action_bus.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/shortcut_provider.dart';
 import '../../services/auth_session.dart';
+import '../../services/toast_service.dart';
 import '../../utils/platform_utils.dart';
 import '../../widgets/common/error_view.dart';
+import '../../widgets/common/paged_list_footer.dart';
 import '../../widgets/desktop_refresh_indicator.dart';
+import '../../widgets/search/inline_search_bar.dart';
 import 'mini_app.dart';
 import 'mini_app_directory_controller.dart';
 import 'mini_app_detail_page.dart';
@@ -54,6 +55,7 @@ class MiniAppGalleryPage extends ConsumerStatefulWidget {
 
 class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
   late final MiniAppDirectoryController _directory;
+  bool _searching = false;
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
@@ -65,8 +67,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
   bool _windowUpdatesPending = false;
   StreamSubscription<String>? _windowUpdates;
   Timer? _windowRefresh;
-  final _cards =
-      <String, ({MiniApp app, bool opening, bool row, Widget widget})>{};
+  final _cards = <String, ({MiniApp app, bool opening, Widget widget})>{};
   List<MiniApp>? _cardApps;
 
   @override
@@ -116,7 +117,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
         if (!mounted) return;
         _shortcuts?.register(context, {
           ShortcutAction.refresh: _refresh,
-          ShortcutAction.openSearch: _searchFocus.requestFocus,
+          ShortcutAction.openSearch: _openSearch,
           ShortcutAction.closeOverlay: _leaveSearchOrPage,
         });
       });
@@ -131,13 +132,26 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
     return _directory.refresh();
   }
 
+  void _openSearch() {
+    if (!_searching) setState(() => _searching = true);
+    _searchFocus.requestFocus();
+  }
+
+  void _closeSearch() {
+    _searchFocus.unfocus();
+    if (_search.text.isNotEmpty || _directory.query.isNotEmpty) {
+      _search.clear();
+      _filter();
+    }
+    setState(() => _searching = false);
+  }
+
   void _leaveSearchOrPage() {
     if (_search.text.isNotEmpty) {
       _search.clear();
       _filter();
-      setState(() {});
-    } else if (_searchFocus.hasFocus) {
-      _searchFocus.unfocus();
+    } else if (_searching) {
+      _closeSearch();
     } else if (widget.workspace) {
       ref.requestNavDestination(NavEntryIds.home);
     } else {
@@ -145,7 +159,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
     }
   }
 
-  Widget _refreshArea({required Widget child}) {
+  Widget _refreshArea({required double topInset, required Widget child}) {
     if (PlatformUtils.isDesktop) {
       return ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -157,6 +171,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       );
     }
     return DesktopRefreshIndicator(
+      edgeOffset: topInset,
       shouldRefresh: () => _active,
       onRefresh: _refresh,
       child: child,
@@ -188,7 +203,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       _windowUpdatesPending = false;
       if (_reloadOnActivate) {
         _reloadOnActivate = false;
-        _directory.update(favorites: false, query: _search.text.trim());
+        _filter(favorites: false);
       } else {
         _directory.refresh();
       }
@@ -202,7 +217,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       _reloadOnActivate = true;
       return;
     }
-    _directory.update(favorites: false, query: _search.text.trim());
+    _filter(favorites: false);
   }
 
   void _nearEnd() {
@@ -215,9 +230,12 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
   }
 
   void _queryChanged(String value) {
+    if (value.isEmpty) {
+      _filter();
+      return;
+    }
     _debounce?.cancel();
     _directory.invalidate();
-    setState(() {});
     _debounce = Timer(const Duration(milliseconds: 350), () => _filter());
   }
 
@@ -229,8 +247,6 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       query: _search.text.trim(),
       favorites: favorites,
     );
-    // 搜索框清除按钮、最近使用区依赖输入内容，不再随目录通知顺带刷新。
-    if (mounted) setState(() {});
   }
 
   @override
@@ -272,257 +288,182 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
     ) {
       if (previous != next) _accountChanged();
     });
-    final l = context.l10n;
-    final theme = FluxTheme.of(context);
     final loggedIn = ref.watch(currentUserProvider).value != null;
     final recents = ref.watch(miniAppRecentsProvider);
-    final sorts = {
-      'latest': l.miniApp_latest,
-      'hot': l.miniApp_hot,
-      'rating': l.miniApp_rating,
-      'used': l.miniApp_used,
-    };
-    return FluxScaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 960),
-            // 各区只在自己依赖的目录状态变化时重建，翻页加载不波及整页。
-            child: Column(
-              children: [
-                _DirectorySelector(
-                  directory: _directory,
-                  select: (d) => d.loading,
-                  builder: (context) => MiniAppGalleryHeader(
-                    onClose: widget.workspace
-                        ? null
-                        : widget.onClose ?? () => Navigator.maybePop(context),
-                    isLayer: !PlatformUtils.isDesktop && widget.onClose != null,
-                    onRefresh: PlatformUtils.isDesktop ? _refresh : null,
-                    refreshing: _directory.loading,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: FluxSearchBar(
-                    controller: _search,
-                    focusNode: _searchFocus,
-                    hintText: l.miniApp_search,
-                    leading: AppIcon(AppIcons.magnifier),
-                    constraints: const BoxConstraints(minHeight: 48),
-                    backgroundColor: theme.colorScheme.surfaceContainerLow,
-                    onChanged: _queryChanged,
-                    onSubmitted: (_) {
-                      FocusScope.of(context).unfocus();
-                      _filter();
-                    },
-                    trailing: [
-                      if (_search.text.isNotEmpty)
-                        FluxIconButton(
-                          label: l.common_clear,
-                          icon: AppIcon(AppIcons.close),
-                          onPressed: () {
-                            _search.clear();
-                            _filter();
-                          },
+    // 首页下拉层独立管理返回和页面保活，隐藏时不能拦截首页返回。
+    final interceptBack = widget.onClose == null && _active && _searching;
+    return PopScope(
+      canPop: !interceptBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && interceptBack) _closeSearch();
+      },
+      child: FluxScaffold(
+        appBar: _buildAppBar(context),
+        scrollBody: (topInset) => SafeArea(
+          top: false,
+          bottom: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: _refreshArea(
+                topInset: topInset,
+                child: CustomScrollView(
+                  controller: _scroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverToBoxAdapter(child: SizedBox(height: topInset)),
+                    _DirectorySelector(
+                      directory: _directory,
+                      select: (d) => d.favorites,
+                      builder: (context) => ListenableBuilder(
+                        listenable: recents,
+                        builder: (context, _) => SliverToBoxAdapter(
+                          child:
+                              recents.apps.isNotEmpty &&
+                                  !_searching &&
+                                  !_directory.favorites
+                              ? MiniAppRecentSection(
+                                  apps: recents.apps,
+                                  openingId: _openingAppId,
+                                  onOpen: _open,
+                                  onInfo: _info,
+                                )
+                              : null,
                         ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: _refreshArea(
-                    child: CustomScrollView(
-                      controller: _scroll,
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      slivers: [
-                        _DirectorySelector(
-                          directory: _directory,
-                          select: (d) => d.favorites,
-                          builder: (context) => ListenableBuilder(
-                            listenable: recents,
-                            builder: (context, _) => SliverToBoxAdapter(
-                              child:
-                                  recents.apps.isNotEmpty &&
-                                      _search.text.isEmpty &&
-                                      !_directory.favorites
-                                  ? MiniAppRecentSection(
-                                      apps: recents.apps,
-                                      openingId: _openingAppId,
-                                      onOpen: _open,
-                                      onInfo: _info,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        ),
-                        _DirectorySelector(
-                          directory: _directory,
-                          select: (d) => (d.favorites, d.total, d.sort),
-                          builder: (context) => SliverPadding(
-                            // 最近使用区会随收藏筛选显隐，保留按钮组的选中反馈状态。
-                            key: const ValueKey('mini-app-directory-filters'),
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (loggedIn)
-                                    SizedBox(
-                                      width: 400,
-                                      child: FluxButtonGroup<bool>.connected(
-                                        minTargetHeight: 0,
-                                        items: [
-                                          FluxButtonGroupItem(
-                                            value: false,
-                                            label: Text(l.miniApp_discover),
-                                            icon: AppIcon(AppIcons.compass),
-                                          ),
-                                          FluxButtonGroupItem(
-                                            value: true,
-                                            label: Text(l.miniApp_favorites),
-                                            icon: AppIcon(AppIcons.bookmark),
-                                          ),
-                                        ],
-                                        selected: _directory.favorites,
-                                        onSelected: (value) =>
-                                            _filter(favorites: value),
-                                      ),
-                                    ),
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          _search.text.isNotEmpty
-                                              ? l.miniApp_searchResults
-                                              : l.miniApp_count(
-                                                  _directory.total,
-                                                ),
-                                          style: theme.textTheme.labelMedium
-                                              ?.copyWith(
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
-                                        ),
-                                      ),
-                                      FluxMenuButton<String>(
-                                        key: const ValueKey(
-                                          'mini-app-sort-menu',
-                                        ),
-                                        tooltip: l.miniApp_sort,
-                                        position: FluxMenuPosition.under,
-                                        initialValue: _directory.sort,
-                                        onSelected: (value) =>
-                                            _filter(sort: value),
-                                        itemBuilder: (_) => [
-                                          for (final entry in sorts.entries)
-                                            FluxCheckedMenuItem(
-                                              value: entry.key,
-                                              checked:
-                                                  entry.key == _directory.sort,
-                                              child: Text(entry.value),
-                                            ),
-                                        ],
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 12,
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                sorts[_directory.sort]!,
-                                                style:
-                                                    theme.textTheme.labelLarge,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              AppIcon(AppIcons.sort, size: 18),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        _DirectorySelector(
-                          directory: _directory,
-                          select: (d) => (
-                            d.apps,
-                            d.favorites,
-                            d.apps.isEmpty && d.loading,
-                            d.apps.isEmpty ? d.error : null,
-                          ),
-                          builder: _buildDirectoryContent,
-                        ),
-                        _DirectorySelector(
-                          directory: _directory,
-                          select: (d) => (
-                            d.apps.isEmpty,
-                            d.loading || d.loadingMore,
-                            d.error != null,
-                            d.hasMore,
-                          ),
-                          builder: (context) => SliverToBoxAdapter(
-                            child: _directory.apps.isEmpty
-                                ? null
-                                : Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Center(
-                                      child:
-                                          _directory.loadingMore ||
-                                              _directory.loading
-                                          ? const FluxSpinner.standard()
-                                          : _directory.error != null
-                                          ? FluxButton(
-                                              variant: FluxButtonVariant.plain,
-                                              onPressed: () =>
-                                                  _directory.hasMore
-                                                  ? _directory.loadMore()
-                                                  : _directory.refresh(),
-                                              icon: AppIcon(AppIcons.reload),
-                                              child: Text(l.miniApp_retry),
-                                            )
-                                          : _directory.hasMore
-                                          ? FluxButton(
-                                              variant: FluxButtonVariant.plain,
-                                              onPressed: _directory.loadMore,
-                                              child: Text(l.miniApp_loadMore),
-                                            )
-                                          : Text(
-                                              l.miniApp_endOfList,
-                                              style: theme.textTheme.bodySmall
-                                                  ?.copyWith(
-                                                    color: theme
-                                                        .colorScheme
-                                                        .onSurfaceVariant,
-                                                  ),
-                                            ),
-                                    ),
-                                  ),
-                          ),
-                        ),
-                        SliverToBoxAdapter(
-                          child: SizedBox(
-                            height: MediaQuery.paddingOf(context).bottom + 12,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    _DirectorySelector(
+                      directory: _directory,
+                      select: (d) => (loggedIn ? d.favorites : d.total, d.sort),
+                      builder: (context) => SliverToBoxAdapter(
+                        child: MiniAppDirectoryFilters(
+                          favorites: _directory.favorites,
+                          onFavoritesChanged: loggedIn
+                              ? (value) => _filter(favorites: value)
+                              : null,
+                          total: _directory.total,
+                          sort: _directory.sort,
+                          onSort: (value) => _filter(sort: value),
+                        ),
+                      ),
+                    ),
+                    _DirectorySelector(
+                      directory: _directory,
+                      select: (d) => (
+                        d.apps,
+                        d.favorites,
+                        d.apps.isEmpty && d.loading,
+                        d.apps.isEmpty ? d.error : null,
+                      ),
+                      builder: _buildDirectoryContent,
+                    ),
+                    _DirectorySelector(
+                      directory: _directory,
+                      select: (d) => (
+                        d.apps.isEmpty,
+                        d.loading || d.loadingMore,
+                        d.error != null,
+                        d.hasMore,
+                      ),
+                      builder: _buildDirectoryFooter,
+                    ),
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: MediaQuery.paddingOf(context).bottom + 12,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  FluxPageBar _buildAppBar(BuildContext context) {
+    final l = context.l10n;
+    final actions = [
+      if (PlatformUtils.isDesktop)
+        _DirectorySelector(
+          directory: _directory,
+          select: (d) => d.loading,
+          builder: (context) => FluxIconButton(
+            label: l.common_refresh,
+            onPressed: _directory.loading ? null : _refresh,
+            icon: _directory.loading
+                ? const FluxSpinner(size: 20)
+                : AppIcon(AppIcons.reload),
+          ),
+        ),
+    ];
+    if (_searching) {
+      return InlineSearchBar.pageBar(
+        context,
+        controller: _search,
+        focusNode: _searchFocus,
+        hintText: l.miniApp_search,
+        scrollResults: true,
+        onChanged: _queryChanged,
+        onSubmitted: (_) {
+          _searchFocus.unfocus();
+          _filter();
+        },
+        onClose: _closeSearch,
+        actions: actions,
+      );
+    }
+    final layer = widget.onClose != null && !PlatformUtils.isDesktop;
+    return FluxPageBar(
+      automaticallyImplyLeading: false,
+      centerTitle: widget.workspace ? false : null,
+      leading: widget.workspace
+          ? null
+          : FluxIconButton(
+              label: layer ? l.miniApp_backToCommunity : l.common_back,
+              icon: AppIcon(layer ? AppIcons.chevronUp : AppIcons.back),
+              onPressed: widget.onClose ?? () => Navigator.maybePop(context),
+            ),
+      title: Text(l.miniApp_title),
+      actions: [
+        FluxIconButton(
+          label: l.miniApp_search,
+          icon: AppIcon(AppIcons.magnifier),
+          onPressed: _openSearch,
+        ),
+        ...actions,
+      ],
+    );
+  }
+
+  Widget _buildDirectoryFooter(BuildContext context) {
+    if (_directory.apps.isEmpty) return const SliverToBoxAdapter();
+    final loading = _directory.loadingMore || _directory.loading;
+    final failed = _directory.error != null;
+    // 宽屏首批结果可能未占满一屏，保留主动加载下一页的入口。
+    if (_directory.hasMore && !loading && !failed) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: _directory.loadMore,
+              child: Text(context.l10n.miniApp_loadMore),
+            ),
+          ),
+        ),
+      );
+    }
+    return SliverToBoxAdapter(
+      child: PagedListFooter(
+        hasMore: _directory.hasMore,
+        isLoadingMore: loading,
+        isLoadMoreFailed: failed,
+        onRetry: _directory.hasMore ? _directory.loadMore : _directory.refresh,
       ),
     );
   }
@@ -548,9 +489,11 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       return SliverFillRemaining(
         hasScrollBody: false,
         child: MiniAppDirectoryEmpty(
-          favorites: _directory.favorites && _search.text.isEmpty,
+          favorites: _directory.favorites && _directory.query.isEmpty,
           onDiscover: () {
             _search.clear();
+            _searchFocus.unfocus();
+            setState(() => _searching = false);
             _filter(favorites: false);
           },
         ),
@@ -566,7 +509,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
       sliver: SliverLayoutBuilder(
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context);
-          // 给标题和完整统计留足宽度，窄屏及大字号使用单列。
+          // 给标题和统计留足宽度，窄屏及大字号使用单列。
           final minCardWidth = 264 * (scale.scale(14) / 14).clamp(1.0, 2.0);
           final columns =
               ((constraints.crossAxisExtent + 10) / (minCardWidth + 10))
@@ -581,7 +524,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                   index: index,
                   count: apps.length,
                   gap: 3,
-                  child: _card(apps[index], row: true),
+                  child: _card(apps[index]),
                 ),
               ),
             );
@@ -601,7 +544,15 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                     children: [
                       for (final (index, app) in rowApps.indexed) ...[
                         if (index > 0) const SizedBox(width: 10),
-                        Expanded(child: _card(app, row: false)),
+                        Expanded(
+                          child: RepaintBoundary(
+                            child: FluxListItem(
+                              index: 0,
+                              count: 1,
+                              child: _card(app),
+                            ),
+                          ),
+                        ),
                       ],
                       for (
                         var index = rowApps.length;
@@ -623,32 +574,22 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
   }
 
   /// 追加分页后已有卡片返回同一实例，框架跳过它们的重建，只构建新增卡片。
-  Widget _card(MiniApp app, {required bool row}) {
+  Widget _card(MiniApp app) {
     final opening = _openingAppId == app.id;
     final cached = _cards[app.id];
     if (cached != null &&
         identical(cached.app, app) &&
-        cached.opening == opening &&
-        cached.row == row) {
+        cached.opening == opening) {
       return cached.widget;
     }
-    final Widget card = row
-        ? MiniAppDiscoveryRow(
-            app: app,
-            opening: opening,
-            onOpen: () => _open(app),
-            onInfo: () => _info(app),
-          )
-        : RepaintBoundary(
-            child: MiniAppDiscoveryCard(
-              key: ValueKey(app.id),
-              app: app,
-              opening: opening,
-              onOpen: () => _open(app),
-              onInfo: () => _info(app),
-            ),
-          );
-    _cards[app.id] = (app: app, opening: opening, row: row, widget: card);
+    final card = MiniAppDiscoveryRow(
+      key: ValueKey(app.id),
+      app: app,
+      opening: opening,
+      onOpen: () => _open(app),
+      onInfo: () => _info(app),
+    );
+    _cards[app.id] = (app: app, opening: opening, widget: card);
     return card;
   }
 

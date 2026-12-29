@@ -1,124 +1,14 @@
-import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../utils/platform_utils.dart';
+import '../../widgets/common/fading_edge_scroll_view.dart';
 import 'mini_app.dart';
 import 'mini_app_icon.dart';
-import 'mini_app_card_surface.dart';
 
-class MiniAppGalleryHeader extends StatelessWidget {
-  const MiniAppGalleryHeader({
-    super.key,
-    required this.onClose,
-    required this.isLayer,
-    this.onRefresh,
-    this.refreshing = false,
-  });
-  final VoidCallback? onClose, onRefresh;
-  final bool refreshing;
-  final bool isLayer;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final l = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 16, 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const _GalleryMark(),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(
-                        l.miniApp_title,
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -.8,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  l.miniApp_subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (onRefresh != null)
-            FluxIconButton(
-              variant: FluxButtonVariant.tonal,
-              label: l.common_refresh,
-              onPressed: refreshing ? null : onRefresh,
-              icon: refreshing
-                  ? const FluxSpinner(size: 20)
-                  : AppIcon(AppIcons.reload),
-            ),
-          if (onClose != null)
-            FluxIconButton(
-              variant: FluxButtonVariant.tonal,
-              label: l.miniApp_backToCommunity,
-              onPressed: onClose,
-              icon: AppIcon(isLayer ? AppIcons.chevronUp : AppIcons.back),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Four small shapes repeat the geometry and colors of the application shelf.
-class _GalleryMark extends StatelessWidget {
-  const _GalleryMark();
-  @override
-  Widget build(BuildContext context) {
-    final colors = FluxTheme.of(context).colorScheme;
-    return ExcludeSemantics(
-      child: SizedBox.square(
-        dimension: 28,
-        child: Wrap(
-          spacing: 3,
-          runSpacing: 3,
-          children: [
-            for (var i = 0; i < 4; i++)
-              Transform.rotate(
-                angle: i == 1 ? .22 : 0,
-                child: Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: [
-                      colors.primary,
-                      colors.tertiary,
-                      colors.secondaryContainer,
-                      colors.primaryContainer,
-                    ][i],
-                    borderRadius: BorderRadius.circular(i == 2 ? 6 : 4),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The last opened app gets a wider launch tile; the rest form a horizontal shelf.
+/// 按可用宽度排满一行快捷入口，更多应用向后滚动。
 class MiniAppRecentSection extends StatelessWidget {
   const MiniAppRecentSection({
     super.key,
@@ -135,128 +25,78 @@ class MiniAppRecentSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final scale = MediaQuery.textScalerOf(context);
-    double itemWidth(int index) => index == 0
-        ? 208 * scale.scale(1).clamp(1.0, 1.35)
-        : 104 * scale.scale(1).clamp(1.0, 1.4);
+    final label = theme.textTheme.labelMedium!;
+    final fontSize = label.fontSize!;
+    final scaledSize = scale.scale(fontSize);
     return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 20),
+      padding: const EdgeInsets.only(top: 20, bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-            child: Row(
-              children: [
-                Text(
-                  context.l10n.miniApp_recent,
-                  style: theme.textTheme.titleSmall,
-                ),
-                const Spacer(),
-                AppIcon(
-                  AppIcons.history,
-                  size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ],
+            child: Text(
+              context.l10n.miniApp_recent,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           SizedBox(
-            height: 92 + scale.scale(48),
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              scrollDirection: Axis.horizontal,
-              itemCount: apps.length,
-              // separated 的尺寸索引包含分隔项，最后一张后面没有间距。
-              itemExtentBuilder: (index, _) {
-                if (index < 0 || index >= apps.length * 2 - 1) return null;
-                return index.isOdd ? 8 : itemWidth(index ~/ 2);
-              },
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final app = apps[index];
-                final featured = index == 0;
-                return SizedBox(
-                  width: itemWidth(index),
-                  child: FluxListItem(
-                    index: 0,
-                    count: 1,
-                    outerRadius: 28,
-                    child: MiniAppCardSurface(
-                      app: app,
-                      prominent: featured,
-                      watermark: featured,
-                      child: FluxListAction(
+            height: 68 + (scaledSize * (label.height ?? 1.5)).ceilToDouble(),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const inset = 12.0;
+                final width = constraints.maxWidth - inset * 2;
+                final minWidth = 80 * (scaledSize / fontSize).clamp(1.0, 1.5);
+                // 宽屏适当拉开间距，给名称留出空间。
+                final count = (width / minWidth).floor().clamp(1, 8);
+                return FadingEdgeScrollView(
+                  fadeLeft: true,
+                  fadePixels: 20,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: inset),
+                    itemExtent: width / count,
+                    itemCount: apps.length,
+                    itemBuilder: (context, index) {
+                      final app = apps[index];
+                      return FluxPressable(
                         key: ValueKey('mini-app-recent-${app.id}'),
-                        onTap: openingId != null ? null : () => onOpen(app),
-                        onSecondaryTap: openingId != null
-                            ? null
-                            : () => onInfo(app),
+                        borderRadius: context.shapes.borderRadius(16),
+                        onTap: openingId == null ? () => onOpen(app) : null,
+                        onSecondaryTap: openingId == null
+                            ? () => onInfo(app)
+                            : null,
                         onLongPress:
                             openingId != null || PlatformUtils.isDesktop
                             ? null
                             : () => onInfo(app),
                         child: Padding(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: Column(
-                            crossAxisAlignment: featured
-                                ? CrossAxisAlignment.start
-                                : CrossAxisAlignment.center,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Row(
-                                mainAxisAlignment: featured
-                                    ? MainAxisAlignment.spaceBetween
-                                    : MainAxisAlignment.center,
+                              Stack(
+                                alignment: Alignment.center,
                                 children: [
-                                  Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      MiniAppIcon(
-                                        app,
-                                        size: featured ? 44 : 40,
-                                      ),
-                                      if (openingId == app.id)
-                                        const FluxSpinner(size: 28),
-                                    ],
-                                  ),
-                                  if (featured)
-                                    AppIcon(
-                                      AppIcons.arrowOut,
-                                      size: 24,
-                                      color: theme.colorScheme.onSurface,
-                                    ),
+                                  MiniAppIcon(app, size: 48),
+                                  if (openingId == app.id)
+                                    const FluxSpinner(size: 24),
                                 ],
                               ),
-                              const Spacer(),
-                              if (featured) ...[
-                                Text(
-                                  context.l10n.miniApp_lastOpened,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant
-                                        .withValues(alpha: .75),
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                              ],
+                              const SizedBox(height: 8),
                               Text(
                                 app.name,
-                                maxLines: featured ? 1 : 2,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                textAlign: featured
-                                    ? TextAlign.start
-                                    : TextAlign.center,
-                                style: featured
-                                    ? theme.textTheme.titleMedium?.copyWith(
-                                        color: theme.colorScheme.onSurface,
-                                      )
-                                    : theme.textTheme.labelMedium,
+                                style: label,
                               ),
                             ],
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 );
               },

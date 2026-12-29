@@ -11,7 +11,7 @@ import '../../widgets/common/smart_avatar.dart';
 import 'mini_app.dart';
 import 'mini_app_window_session.dart';
 
-/// 广场、帖子卡片与详情共用开发者身份，独立窗口的跳转交回社区窗口。
+/// 广场只显示署名，详情同时展示头像与角色。独立窗口的跳转交回社区窗口。
 class MiniAppDeveloper extends StatelessWidget {
   const MiniAppDeveloper({super.key, required this.app, this.showRole = false});
 
@@ -23,7 +23,13 @@ class MiniAppDeveloper extends StatelessWidget {
     final theme = FluxTheme.of(context);
     final name = app.author.isEmpty ? app.authorUsername : app.author;
     if (name.isEmpty) return const SizedBox.shrink();
-    final size = showRole ? 40.0 : 24.0;
+    const size = 40.0;
+    final title = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: showRole ? theme.textTheme.titleSmall : null,
+    );
     return FluxPressable(
       onTap: app.authorUsername.isEmpty
           ? null
@@ -37,67 +43,59 @@ class MiniAppDeveloper extends StatelessWidget {
                           UserProfilePage(username: app.authorUsername),
                     ),
                   ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          children: [
-            SmartAvatar(
-              imageUrl: UrlHelper.resolveUrlWithCdn(
-                AvatarUrl.resolve(
-                  app.authorAvatarTemplate,
-                  size: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
-                ),
-              ),
-              radius: size / 2,
-              fallbackText: name,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+      child: !showRole
+          ? title
+          : Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
                 children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: showRole
-                        ? theme.textTheme.titleSmall
-                        : theme.textTheme.labelMedium,
-                  ),
-                  if (showRole)
-                    Text(
-                      context.l10n.miniApp_developer,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                  SmartAvatar(
+                    imageUrl: UrlHelper.resolveUrlWithCdn(
+                      AvatarUrl.resolve(
+                        app.authorAvatarTemplate,
+                        size: (size * MediaQuery.devicePixelRatioOf(context))
+                            .ceil(),
                       ),
                     ),
+                    radius: size / 2,
+                    fallbackText: name,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        title,
+                        Text(
+                          context.l10n.miniApp_developer,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (app.authorUsername.isNotEmpty)
+                    AppIcon(AppIcons.chevronRight),
                 ],
               ),
             ),
-            if (showRole && app.authorUsername.isNotEmpty)
-              AppIcon(AppIcons.chevronRight),
-          ],
-        ),
-      ),
     );
   }
 }
 
 /// 统计直接使用目录返回的数据，缺失的近期统计保留为未知。
 class MiniAppStatistics extends StatelessWidget {
-  const MiniAppStatistics({super.key, required this.app, this.compact = false});
+  const MiniAppStatistics({super.key, required this.app});
 
   final MiniApp app;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final l = context.l10n;
-    final style = compact
-        ? theme.textTheme.labelSmall
-        : theme.textTheme.bodyMedium;
+    final style = theme.textTheme.bodyMedium;
     return DefaultTextStyle(
       style: style!.copyWith(color: theme.colorScheme.onSurfaceVariant),
       child: Column(
@@ -109,7 +107,7 @@ class MiniAppStatistics extends StatelessWidget {
             children: [
               AppIcon(
                 AppIcons.star,
-                size: compact ? 14 : 18,
+                size: 18,
                 fill: 1,
                 color: context.emphasis.selected,
               ),
