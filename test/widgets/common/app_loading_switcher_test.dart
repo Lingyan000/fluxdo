@@ -104,22 +104,30 @@ void main() {
     expect(find.text('skeleton'), findsNothing);
   });
 
-  testWidgets('骨架首帧已有光带，减少动态效果或停止计时时仅保留静态布局', (tester) async {
+  testWidgets('骨架从首帧开始播放，减少动态效果或停止计时时保留静态布局', (tester) async {
     Widget skeleton({bool reduce = false, bool enabled = true}) => MediaQuery(
       data: MediaQueryData(disableAnimations: reduce),
       child: TickerMode(
         enabled: enabled,
-        child: const Skeleton(child: SizedBox.expand()),
+        child: const Skeleton(
+          child: Center(child: SkeletonBox(width: 100, height: 16)),
+        ),
       ),
     );
     await tester.pumpWidget(skeleton());
-    expect(find.byType(ShaderMask), findsOneWidget);
+    final box = find.byType(SkeletonBox);
+    final bounds = tester.getRect(box);
+    expect(tester.hasRunningAnimations, isTrue);
+    expect(find.byType(ShaderMask), findsNothing);
     await tester.pumpWidget(skeleton(reduce: true));
-    expect(find.byType(ShaderMask), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(tester.getRect(box), bounds);
     await tester.pumpWidget(skeleton(enabled: false));
-    expect(find.byType(ShaderMask), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(tester.getRect(box), bounds);
     await tester.pumpWidget(skeleton());
-    expect(find.byType(ShaderMask), findsOneWidget);
+    expect(tester.hasRunningAnimations, isTrue);
+    expect(tester.getRect(box), bounds);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
