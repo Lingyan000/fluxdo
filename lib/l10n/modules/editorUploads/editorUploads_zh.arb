@@ -10,5 +10,14 @@
   "editorUploads_processing": "正在处理",
   "editorUploads_succeeded": "上传完成",
   "editorUploads_failed": "上传失败，请重试或移除",
+  "editorUploads_imageCount": "{count} 张图片",
+  "@editorUploads_imageCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "editorUploads_failedImageCount": "{count} 张上传失败",
+  "@editorUploads_failedImageCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "editorUploads_locateFailedImage": "定位到第一张上传失败的图片",
   "editorUploads_cancelled": "已取消"
 }

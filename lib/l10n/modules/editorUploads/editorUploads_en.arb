@@ -10,5 +10,8 @@
   "editorUploads_processing": "Processing",
   "editorUploads_succeeded": "Uploaded",
   "editorUploads_failed": "Upload failed. Retry or remove.",
+  "editorUploads_imageCount": "Images: {count}",
+  "editorUploads_failedImageCount": "{count} failed to upload",
+  "editorUploads_locateFailedImage": "Go to the first image that failed to upload",
   "editorUploads_cancelled": "Cancelled"
 }

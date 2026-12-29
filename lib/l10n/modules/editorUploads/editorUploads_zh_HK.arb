@@ -10,5 +10,8 @@
   "editorUploads_processing": "正在處理",
   "editorUploads_succeeded": "上傳完成",
   "editorUploads_failed": "上傳失敗，請重試或移除",
+  "editorUploads_imageCount": "{count} 張圖片",
+  "editorUploads_failedImageCount": "{count} 張上傳失敗",
+  "editorUploads_locateFailedImage": "跳至第一張上傳失敗的圖片",
   "editorUploads_cancelled": "已取消"
 }
