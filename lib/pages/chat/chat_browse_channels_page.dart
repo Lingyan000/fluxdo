@@ -33,6 +33,7 @@ class _ChatBrowseChannelsPageState
   List<ChatChannel>? _channels;
   Object? _error;
   bool _loading = true;
+  int _searchVersion = 0;
 
   /// 本页会话内已点过"加入"的频道 id(乐观标记)
   final Set<int> _joined = {};
@@ -50,22 +51,27 @@ class _ChatBrowseChannelsPageState
     super.dispose();
   }
 
-  Future<void> _load({String? filter}) async {
+  Future<void> _load() async {
+    _debounce?.cancel();
+    final version = ++_searchVersion;
+    final term = _searchController.text.trim();
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final service = ref.read(discourseServiceProvider);
-      final channels = await service.browseChatChannels(filter: filter);
-      if (mounted) {
+      final channels = await service.browseChatChannels(
+        filter: term.isEmpty ? null : term,
+      );
+      if (mounted && version == _searchVersion) {
         setState(() {
           _channels = channels;
           _loading = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && version == _searchVersion) {
         setState(() {
           _error = e;
           _loading = false;
@@ -76,9 +82,8 @@ class _ChatBrowseChannelsPageState
 
   void _onSearchChanged(String term) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () {
-      _load(filter: term.trim().isEmpty ? null : term.trim());
-    });
+    _searchVersion++;
+    _debounce = Timer(const Duration(milliseconds: 300), _load);
   }
 
   bool _isFollowing(ChatChannel channel) {
@@ -93,6 +98,7 @@ class _ChatBrowseChannelsPageState
     try {
       final service = ref.read(discourseServiceProvider);
       await service.joinChatChannel(channel.id);
+      if (!mounted) return;
       setState(() => _joined.add(channel.id));
       // 会话列表刷新拿到新频道(bus 订阅一并补上)
       unawaited(ref.read(chatChannelsProvider.notifier).refresh());

@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
 import '../../providers/discourse_providers.dart';
+import '../../services/auth_session.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
@@ -224,52 +225,64 @@ class SmallActionItem extends ConsumerWidget {
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => FluxAlertDialog(
-        title: const Text('删除这条记录'),
-        content: const Text('确定删除吗?删除后可以撤销(权限允许的话)。'),
+        title: Text(ctx.l10n.post_deleteActivity),
+        content: Text(
+          post.canRecover
+              ? ctx.l10n.post_deleteActivityConfirm
+              : ctx.l10n.post_deleteActivityPermanent,
+        ),
         actions: [
           FluxButton(
             variant: FluxButtonVariant.plain,
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(ctx.l10n.common_cancel),
           ),
           FluxButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FluxButtonStyle.fixed(
               backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
-            child: const Text('删除'),
+            child: Text(ctx.l10n.common_delete),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !context.mounted) return;
+    final generation = AuthSession().generation;
     try {
       final service = ref.read(discourseServiceProvider);
       await service.deletePost(post.id);
+      if (!AuthSession().isValid(generation)) return;
       final params = TopicDetailNotifier.activeParamsFor(topicId);
-      final notifier = params == null
+      final notifier = !context.mounted || params == null
           ? null
           : ref.read(topicDetailProvider(params).notifier);
       // invalidate 会整页重取、丢滚动位置——只改这一条帖子。
       notifier?.markPostDeleted(post.id);
       if (post.canRecover) {
-        ToastService.show(
-          '已删除',
-          actionLabel: '撤销',
-          onAction: () async {
+        ToastService.showUndo(
+          S.current.common_deleted,
+          group: (SmallActionItem, generation),
+          batchMessage: S.current.post_deletedActivities,
+          duration: const Duration(seconds: 4),
+          actionLabel: S.current.common_undo,
+          onUndo: () async {
+            if (!AuthSession().isValid(generation)) return;
             try {
               await service.recoverPost(post.id);
               notifier?.markPostRecovered(post.id);
             } catch (e) {
-              ToastService.showError('撤销失败: $e');
+              ToastService.showError(
+                S.current.common_operationFailed(e.toString()),
+              );
             }
           },
         );
       } else {
-        ToastService.showSuccess('已删除');
+        ToastService.showSuccess(S.current.common_deleted);
       }
     } catch (e) {
-      ToastService.showError('删除失败: $e');
+      ToastService.showError(S.current.common_operationFailed(e.toString()));
     }
   }
 

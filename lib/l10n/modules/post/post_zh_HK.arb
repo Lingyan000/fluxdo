@@ -1,5 +1,9 @@
 {
   "@@locale": "zh_HK",
+  "post_deleteActivity": "刪除這項記錄？",
+  "post_deleteActivityConfirm": "刪除後可在提示中復原。",
+  "post_deleteActivityPermanent": "刪除後無法復原。",
+  "post_deletedActivities": "已刪除 {count} 項記錄",
   "poll_closed": "已關閉",
   "poll_count": "計數",
   "poll_percentage": "百分比",

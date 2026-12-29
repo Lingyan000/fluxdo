@@ -561,6 +561,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(FluxListRow), findsNWidgets(4));
     expect(find.text('关注新话题'), findsNothing);
+    for (final level in TopicNotificationLevel.values) {
+      expect(
+        tester.getSemantics(find.text(level.label)),
+        isSemantics(
+          isSelected: level == TopicNotificationLevel.tracking,
+          hasTapAction: true,
+        ),
+      );
+    }
     await tester.tap(
       find.widgetWithText(FluxListRow, TopicNotificationLevel.watching.label),
     );

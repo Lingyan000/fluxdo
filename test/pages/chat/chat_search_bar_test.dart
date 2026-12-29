@@ -13,6 +13,7 @@ import 'package:fluxdo/models/chat/chat_user.dart';
 import 'package:fluxdo/pages/chat/chat_browse_channels_page.dart';
 import 'package:fluxdo/pages/chat/chat_channel_members_page.dart';
 import 'package:fluxdo/pages/chat/chat_search_page.dart';
+import 'package:fluxdo/widgets/common/paged_list_footer.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
@@ -66,12 +67,46 @@ class _Chat extends Fake implements DiscourseService {
   ];
 }
 
-Future<_Chat> _open(WidgetTester tester, Widget page) async {
+class _DelayedMembers extends _Chat {
+  final queries = <String?>[];
+  final offsets = <int>[];
+  final pages = <Completer<List<ChatChannelMember>>>[];
+
+  @override
+  Future<List<ChatChannelMember>> getChatChannelMembers(
+    int channelId, {
+    int offset = 0,
+    int limit = 50,
+    String? username,
+  }) async {
+    queries.add(username);
+    offsets.add(offset);
+    if (queries.length == 1) return _members('initial', 50);
+    final page = Completer<List<ChatChannelMember>>();
+    pages.add(page);
+    return page.future;
+  }
+}
+
+List<ChatChannelMember> _members(String name, int n, {int offset = 0}) => [
+  for (var i = 1; i <= n; i++)
+    ChatChannelMember(
+      user: ChatUser(id: offset + i, username: '$name$i'),
+    ),
+];
+
+Future<void> _toEnd(WidgetTester tester) async {
+  final scroll = Scrollable.of(tester.element(find.byType(FluxListItem).first));
+  scroll.position.jumpTo(scroll.position.maxScrollExtent);
+  await tester.pump();
+}
+
+Future<_Chat> _open(WidgetTester tester, Widget page, {_Chat? fake}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 720);
   tester.view.padding = const FakeViewPadding(top: 24);
   addTearDown(tester.view.reset);
-  final service = _Chat();
+  final service = fake ?? _Chat();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -96,6 +131,89 @@ Future<_Chat> _open(WidgetTester tester, Widget page) async {
 }
 
 void main() {
+  testWidgets('成员按需创建，翻页失败原位重试，输入变化后旧页不能写回', (tester) async {
+    final api = _DelayedMembers();
+    await _open(tester, const ChatChannelMembersPage(channelId: 7), fake: api);
+    expect(find.text('initial1'), findsOneWidget);
+    expect(find.text('initial50'), findsNothing);
+    await _toEnd(tester);
+    expect(api.offsets, [0, 50]);
+    api.pages.single.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    final retry = find.text(S.current.common_loadFailedTapRetry);
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    expect(api.offsets, [0, 50]);
+    await tester.tap(retry);
+    await tester.pump();
+    expect(api.offsets, [0, 50, 50]);
+
+    final field = find.byType(FluxSearchBar);
+    await tester.enterText(field, 'a');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.enterText(field, 'ab');
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(api.queries, [null, null, null, 'a', 'ab']);
+    api.pages.last.complete(_members('ab', 1));
+    await tester.pumpAndSettle();
+    api.pages[2].complete(_members('old', 1, offset: 5));
+    api.pages[1].complete(_members('stale', 1, offset: 50));
+    await tester.pumpAndSettle();
+    expect(find.text('ab1'), findsOneWidget);
+    expect(find.text('old1'), findsNothing);
+    expect(find.text('stale1'), findsNothing);
+    expect(find.byType(FluxListItem), findsOneWidget);
+
+    await tester.enterText(field, 'empty');
+    await tester.pump(const Duration(milliseconds: 320));
+    api.pages.last.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.chat_noMatchingMembers), findsOneWidget);
+  });
+
+  testWidgets('聊天消息翻页失败保留原列表，重试成功后继续显示', (tester) async {
+    final api = await _open(tester, const ChatSearchPage(channelId: 7));
+    await tester.enterText(find.byType(FluxSearchBar), 'test');
+    await tester.pump(const Duration(milliseconds: 400));
+    api.searches.first.complete((
+      messages: List<ChatMessage>.unmodifiable([
+        for (var i = 1; i <= 20; i++)
+          ChatMessage(id: i, channelId: 7, message: 'result$i', cooked: ''),
+      ]),
+      hasMore: true,
+    ));
+    await tester.pumpAndSettle();
+    await _toEnd(tester);
+    expect(api.searches, hasLength(2));
+    api.searches.last.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    final retry = find.text(S.current.common_loadFailedTapRetry);
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('result20'), findsOneWidget);
+    expect(api.searches, hasLength(2));
+    await tester.tap(retry);
+    await tester.pump();
+    expect(api.searches, hasLength(3));
+    api.searches.last.complete((
+      messages: [
+        const ChatMessage(
+          id: 21,
+          channelId: 7,
+          message: 'result21',
+          cooked: '',
+        ),
+      ],
+      hasMore: false,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('result21'), findsOneWidget);
+    expect(
+      tester.widget<PagedListFooter>(find.byType(PagedListFooter)).hasMore,
+      isFalse,
+    );
+  });
+
   testWidgets('清空保留聊天搜索页，重搜同一个词时忽略迟到的旧结果', (tester) async {
     final api = await _open(tester, const ChatSearchPage(channelId: 7));
     final field = find.byType(FluxSearchBar);

@@ -190,11 +190,39 @@ class DownloadToastHandle {
   }
 }
 
-/// 全局顶部提示。下载和普通消息各占一行，共用一个浮层。
+/// 同一组的撤销机会共用一只计时器。按移除的倒序恢复，保留相邻条目的位置。
+class _UndoBatch {
+  final result = Completer<bool>();
+  final actions = <VoidCallback>[];
+  late final _ToastSession? session;
+  Timer? timer;
+  int count = 0;
+
+  // 整个窗口销毁后放弃待提交的删除，也不再调用已销毁页面的操作。
+  void detach() {
+    timer?.cancel();
+    if (!result.isCompleted) result.complete(true);
+  }
+
+  void finish(bool undo) {
+    if (result.isCompleted) return;
+    timer?.cancel();
+    result.complete(undo);
+    session?.close();
+    if (undo) {
+      for (final action in actions.reversed) {
+        action();
+      }
+    }
+  }
+}
+
+/// 全局顶部提示。普通消息、待撤销的操作和下载进度互不覆盖。
 /// 上一行的实际高度决定下一行的位置，绘制与命中区域始终一致。
 class ToastService {
   static _ToastSession? _progress;
   static _ToastSession? _notice;
+  static final _undo = <Object, _UndoBatch>{};
   static OverlayEntry? _entry;
 
   static Duration _defaultDuration(ToastType type) => type == ToastType.error
@@ -222,6 +250,42 @@ class ToastService {
       _notice = _present(data);
     }
     _notice?.scheduleDismiss(duration ?? _defaultDuration(type));
+  }
+
+  /// 有批量文案时合并连续操作，从最后一次开始计时。返回值表示用户是否撤销。
+  /// 未提供批量文案时只保留同组最近一次操作，适用于仅支持恢复上一页的浏览器。
+  static Future<bool> showUndo(
+    String message, {
+    required Object group,
+    required String actionLabel,
+    required Duration duration,
+    String Function(int count)? batchMessage,
+    VoidCallback? onUndo,
+    ToastType type = ToastType.info,
+  }) {
+    final previous = _undo[group];
+    final active = previous != null && previous.session?.isClosed == false;
+    final batch = active && batchMessage != null ? previous : _UndoBatch();
+    batch.count++;
+    if (onUndo != null) batch.actions.add(onUndo);
+    final data = _ToastData(
+      kind: _kindOf(type),
+      message: batch.count == 1 ? message : batchMessage!(batch.count),
+      actionLabel: actionLabel,
+      onAction: () => batch.finish(true),
+    );
+    if (batch == previous) {
+      batch.session!.update(data);
+    } else {
+      if (active) previous.finish(false);
+      previous?.session?.release();
+      batch.session = _present(data);
+      if (batch.session != null) _undo[group] = batch;
+    }
+    // 手动划走提示也不提前执行延迟删除。
+    batch.timer?.cancel();
+    batch.timer = Timer(duration, () => batch.finish(false));
+    return batch.result.future;
   }
 
   /// 进度提示在完成或关闭前常驻。新任务替换原任务，不影响同时出现的普通提示。
@@ -259,12 +323,18 @@ class ToastService {
     } else if (identical(session, _notice)) {
       _notice = null;
     } else {
-      return;
+      final oldCount = _undo.length;
+      _undo.removeWhere((_, batch) {
+        if (!identical(batch.session, session)) return false;
+        if (unmounted) batch.detach();
+        return true;
+      });
+      if (oldCount == _undo.length) return;
     }
     if (unmounted) {
       // 宿主整棵树正在销毁，不能在此时再次操作 Overlay。
       _entry = null;
-    } else if (_notice == null && _progress == null) {
+    } else if (_notice == null && _progress == null && _undo.isEmpty) {
       final entry = _entry;
       _entry = null;
       entry?.remove();
@@ -292,6 +362,8 @@ class ToastService {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (progress != null) _ToastView(progress, progressSlot: true),
+                for (final batch in _undo.values)
+                  _ToastView(batch.session!, undoSlot: true),
                 if (notice != null) _ToastView(notice),
               ],
             ),
@@ -305,12 +377,13 @@ class ToastService {
 const _changeDuration = Duration(milliseconds: 220);
 
 class _ToastView extends StatefulWidget {
-  _ToastView(this.session, {this.progressSlot = false})
+  _ToastView(this.session, {this.progressSlot = false, this.undoSlot = false})
     : data = session.data,
       super(key: ObjectKey(session));
 
   final _ToastSession session;
   final bool progressSlot;
+  final bool undoSlot;
   final _ToastData data;
 
   @override
@@ -469,8 +542,8 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
             ),
           ),
         );
-        if (!widget.progressSlot) return surface;
-        // 进度行按自身实际高度推开普通提示。底边始终贴着下一行，
+        if (!widget.progressSlot && !widget.undoSlot) return surface;
+        // 进度行和撤销行按自身实际高度推开普通提示。底边始终贴着下一行，
         // 切换为多行结果时也不需要测量或重复插值。
         return Align(
           alignment: Alignment.bottomCenter,

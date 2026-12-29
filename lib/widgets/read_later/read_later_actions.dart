@@ -46,12 +46,14 @@ bool toggleReadLater(
 void removeReadLaterWithUndo(ReadLaterNotifier notifier, int topicId) {
   final removal = notifier.remove(topicId);
   if (removal == null) return;
-  ToastService.show(
+  ToastService.showUndo(
     S.current.topicDetail_removeFromReadLaterSuccess,
+    group: notifier,
+    batchMessage: S.current.topicDetail_readLaterRemovedCount,
     type: ToastType.success,
     duration: const Duration(seconds: 4),
     actionLabel: S.current.common_undo,
-    onAction: () {
+    onUndo: () {
       if (notifier.mounted && !notifier.restore(removal)) {
         ToastService.showError(
           S.current.topicDetail_readLaterFull(maxReadLaterItems),

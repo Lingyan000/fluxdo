@@ -66,6 +66,7 @@
   "topics_viewNewOnlyTopics": "See {count} new topics",
   "topics_viewUnreadTopics": "See {count} unread topics",
   "@@locale": "en",
+  "topicDetail_readLaterRemovedCount": "Removed {count} items from Read Later",
   "topicDetail_addToReadLater": "Add to Read later",
   "topicDetail_addToReadLaterSuccess": "Added to Read later",
   "topicDetail_aiAssistant": "AI Assistant",

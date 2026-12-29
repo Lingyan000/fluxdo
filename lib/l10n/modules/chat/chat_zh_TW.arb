@@ -1,5 +1,6 @@
 {
   "chat_title": "聊天",
+  "chat_noMatchingMembers": "找不到符合的成員",
   "chat_refresh": "重新整理",
   "chat_newChat": "新對話",
   "chat_startChat": "開始聊天",

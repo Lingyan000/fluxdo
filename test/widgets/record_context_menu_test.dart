@@ -220,12 +220,40 @@ void main() {
       ]);
       await tester.tap(find.text(l.myBrowser_delete));
       await tester.pumpAndSettle();
+      expect(downloads.calls, isEmpty);
+      expect(
+        find.text(l.myBrowser_deleteDownloadConfirm('second.md')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(l.common_delete));
+      await tester.pumpAndSettle();
       expect(downloads.calls, ['delete second.md']);
       expect(find.text('first.md'), findsOneWidget);
       expect(find.text('second.md'), findsNothing);
       expect(FluxContextMenu.activeSource.value, isNull);
     });
   }
+
+  testWidgets('清理下载时说明数量，取消后记录与文件都保留', (tester) async {
+    final file = _tempFile();
+    final downloads = _Downloads(await SharedPreferences.getInstance(), [
+      _download('first.md', file.path),
+      _download('failed.md', file.path, DownloadItemStatus.failed),
+    ]);
+    await _pump(tester, downloads: downloads);
+    final l = S.current;
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is FluxIconButton && w.label == l.myBrowser_clearCompleted,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l.myBrowser_clearCompletedConfirm(1)), findsOneWidget);
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    expect(find.text('first.md'), findsOneWidget);
+    expect(file.existsSync(), isTrue);
+  });
 
   testWidgets('未完成下载没有长按菜单，轻点仍能取消和重试，失效文件有提示', (tester) async {
     final missing = '${_tempFile().path}.missing';

@@ -1,5 +1,6 @@
 {
   "chat_title": "Chat",
+  "chat_noMatchingMembers": "No matching members",
   "chat_refresh": "Refresh",
   "chat_newChat": "New chat",
   "chat_startChat": "Start chat",

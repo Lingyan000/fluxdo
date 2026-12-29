@@ -91,18 +91,15 @@ void showNotificationLevelSelectionSheet<T>({
             children: options.map((option) {
               final isSelected = option.value == currentLevel;
               return FluxListRow(
-                leading: AppIcon(
-                  option.icon,
-                  fill: isSelected ? 1 : 0,
-                  color: isSelected ? context.emphasis.selected : null,
-                ),
+                selected: isSelected,
+                selectedColor: context.emphasis.selected,
+                leading: AppIcon(option.icon, fill: isSelected ? 1 : 0),
                 title: Text(
                   option.label,
                   style: TextStyle(
                     fontWeight: isSelected
                         ? FontWeight.w600
                         : FontWeight.normal,
-                    color: isSelected ? context.emphasis.selected : null,
                   ),
                 ),
                 subtitle: Text(
@@ -111,9 +108,7 @@ void showNotificationLevelSelectionSheet<T>({
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                trailing: isSelected
-                    ? AppIcon(AppIcons.check, color: context.emphasis.selected)
-                    : null,
+                trailing: isSelected ? AppIcon(AppIcons.check) : null,
                 onTap: () {
                   Navigator.pop(sheetContext);
                   if (option.value != currentLevel) onSelected(option.value);

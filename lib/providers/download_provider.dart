@@ -96,7 +96,11 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
 
     updateDiagnosticPaths();
 
-    final id = DateTime.now().millisecondsSinceEpoch.toString();
+    var stamp = DateTime.now().microsecondsSinceEpoch;
+    while (state.any((item) => item.id == stamp.toString())) {
+      stamp++;
+    }
+    final id = stamp.toString();
     final item = DownloadItem(
       id: id,
       url: url,
@@ -227,6 +231,11 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
 
   /// 重试下载
   Future<void> retry(DownloadItem item) async {
+    if (!state.any(
+      (e) => e.id == item.id && e.status == DownloadItemStatus.failed,
+    )) {
+      return;
+    }
     // 删除旧记录
     removeById(item.id);
     // 重新下载
@@ -246,33 +255,51 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
 
   /// 删除记录（同时删除本地文件）
   void removeById(String id) {
+    final item = state.where((e) => e.id == id).singleOrNull;
+    if (item == null) return;
+    // 失败任务的预留路径可能已被新下载复用。临时文件交给下载任务清理。
+    if (item.status == DownloadItemStatus.completed &&
+        !_deleteSavedFile(item)) {
+      ToastService.showError(S.current.myBrowser_downloadDeleteFailed);
+      return;
+    }
     _cancelTokens[id]?.cancel();
     _cancelTokens.remove(id);
-    final item = state.firstWhere((e) => e.id == id, orElse: () => state.first);
-    _deleteSavedFile(item);
     state = state.where((e) => e.id != id).toList();
     _save();
   }
 
   /// 删除记录对应的下载文件（下载始终落在应用目录里，是真实路径）。
-  void _deleteSavedFile(DownloadItem item) {
+  bool _deleteSavedFile(DownloadItem item) {
     try {
-      final file = File(item.savePath);
-      if (file.existsSync()) file.deleteSync();
-    } catch (_) {}
+      File(item.savePath).deleteSync();
+      return true;
+    } on PathNotFoundException {
+      return true;
+    } on FileSystemException {
+      return false;
+    }
   }
 
-  /// 清除已完成的记录
-  void clearCompleted() {
-    // 删除已完成的本地文件
+  /// 只删除用户确认过的文件。确认框打开后完成的任务保留。
+  void clearCompleted(Set<String> confirmedIds) {
+    final removed = <DownloadItem>{};
+    var failed = false;
     for (final item in state) {
-      if (item.status == DownloadItemStatus.completed) {
-        _deleteSavedFile(item);
+      if (item.status == DownloadItemStatus.completed &&
+          confirmedIds.contains(item.id)) {
+        if (_deleteSavedFile(item)) {
+          removed.add(item);
+        } else {
+          failed = true;
+        }
       }
     }
-    state = state
-        .where((e) => e.status != DownloadItemStatus.completed)
-        .toList();
+    if (failed) {
+      ToastService.showError(S.current.myBrowser_downloadDeleteFailed);
+    }
+    if (removed.isEmpty) return;
+    state = state.where((e) => !removed.contains(e)).toList();
     _save();
   }
 

@@ -1,5 +1,9 @@
 {
   "@@locale": "en",
+  "post_deleteActivity": "Delete this activity?",
+  "post_deleteActivityConfirm": "You can undo this from the notification.",
+  "post_deleteActivityPermanent": "This can’t be undone.",
+  "post_deletedActivities": "Deleted {count} activities",
   "boost_authorProfile": "Profile",
   "boost_created": "Boost sent",
   "boost_danmaku": "Danmaku",

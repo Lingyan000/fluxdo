@@ -1,5 +1,12 @@
 {
   "@@locale": "zh",
+  "post_deleteActivity": "删除这条记录？",
+  "post_deleteActivityConfirm": "删除后可以在提示里撤销。",
+  "post_deleteActivityPermanent": "删除后无法恢复。",
+  "post_deletedActivities": "已删除 {count} 条记录",
+  "@post_deletedActivities": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "boost_authorProfile": "主页",
   "boost_created": "Boost 已发送",
   "boost_danmaku": "弹幕",

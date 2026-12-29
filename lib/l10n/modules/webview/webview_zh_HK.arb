@@ -1,5 +1,9 @@
 {
   "@@locale": "zh_HK",
+  "myBrowser_clearCompletedConfirm": "將刪除 {count} 項已完成的下載記錄及相關檔案。另存的副本會保留。",
+  "myBrowser_deleteDownload": "刪除下載檔案",
+  "myBrowser_deleteDownloadConfirm": "將刪除「{name}」及其下載記錄。另存的副本會保留。",
+  "myBrowser_downloadDeleteFailed": "未能刪除檔案，已保留相關記錄",
   "webviewLogin_clearSaved": "清除已保存的密碼",
   "webviewLogin_clearSavedContent": "確定要清除已保存的登錄憑證嗎？下次登錄時需要手動輸入。",
   "webviewLogin_clearSavedTitle": "清除已保存的密碼",

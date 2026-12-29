@@ -11,7 +11,16 @@
   },
   "myBrowser_bookmarks": "收藏",
   "myBrowser_clearCompleted": "清除已完成",
-  "myBrowser_clearCompletedConfirm": "确定要清除所有已完成的下载记录吗？",
+  "myBrowser_clearCompletedConfirm": "将删除 {count} 条已完成的下载记录及对应文件。另存的副本会保留。",
+  "@myBrowser_clearCompletedConfirm": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "myBrowser_deleteDownload": "删除下载文件",
+  "myBrowser_deleteDownloadConfirm": "将删除「{name}」及其下载记录。另存的副本会保留。",
+  "@myBrowser_deleteDownloadConfirm": {
+    "placeholders": { "name": { "type": "String" } }
+  },
+  "myBrowser_downloadDeleteFailed": "文件未能删除，已保留对应记录",
   "myBrowser_clearHistory": "清空历史",
   "myBrowser_clearHistoryConfirm": "确定要清空所有浏览历史吗？",
   "myBrowser_confirmDelete": "确定要删除这条收藏吗？",

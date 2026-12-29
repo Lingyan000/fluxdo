@@ -68,6 +68,7 @@
   "topics_viewUnreadTopics": "檢視 {count} 個未讀話題",
   "@topics_viewUnreadTopics": {"placeholders": {"count": {"type": "int"}}},
   "@@locale": "zh_TW",
+  "topicDetail_readLaterRemovedCount": "已從稍後閱讀移除 {count} 筆",
   "topicDetail_addToReadLater": "加入稍後閱讀",
   "topicDetail_addToReadLaterSuccess": "已加入稍後閱讀",
   "topicDetail_aiAssistant": "AI 助手",

@@ -92,6 +92,10 @@
   "topics_viewUnreadTopics": "查看 {count} 个未读话题",
   "@topics_viewUnreadTopics": {"placeholders": {"count": {"type": "int"}}},
   "@@locale": "zh",
+  "topicDetail_readLaterRemovedCount": "已移出稍后阅读 {count} 条",
+  "@topicDetail_readLaterRemovedCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "topicDetail_addToReadLater": "加入稍后阅读",
   "topicDetail_addToReadLaterSuccess": "已加入稍后阅读",
   "topicDetail_aiAssistant": "AI 助手",

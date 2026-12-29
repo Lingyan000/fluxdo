@@ -253,6 +253,41 @@ void main() {
     });
   }
 
+  test('删除失效任务不动首项，清理只删除确认过的文件', () async {
+    final a = File(p.join(sandbox.path, 'a.txt'))..writeAsStringSync('a');
+    final b = File(p.join(sandbox.path, 'b.txt'))..writeAsStringSync('b');
+    DownloadItem item(String id, File file, DownloadItemStatus status) =>
+        DownloadItem(
+          id: id,
+          url: 'https://example.com/$id',
+          fileName: p.basename(file.path),
+          savePath: file.path,
+          createdAt: DateTime.utc(2026),
+          status: status,
+        );
+    final items = [
+      item('first', a, DownloadItemStatus.completed),
+      item('old', a, DownloadItemStatus.failed),
+      item('next', b, DownloadItemStatus.completed),
+    ];
+    SharedPreferences.setMockInitialValues({
+      'download_items': jsonEncode(items.map((e) => e.toJson()).toList()),
+    });
+    final notifier = DownloadNotifier(await SharedPreferences.getInstance());
+    addTearDown(notifier.dispose);
+    notifier.removeById('unknown');
+    notifier.removeById('old');
+    notifier.removeById('old');
+    expect(a.existsSync(), isTrue);
+    notifier.clearCompleted({'first'});
+    expect(a.existsSync(), isFalse);
+    expect(b.existsSync(), isTrue);
+    expect(notifier.state.single.id, 'next');
+    notifier.removeById('next');
+    notifier.removeById('next');
+    expect(notifier.state, isEmpty);
+  });
+
   test('重启后中断的任务可以重试，已完成的记录保留原状态', () async {
     final items = [
       for (final status in DownloadItemStatus.values)

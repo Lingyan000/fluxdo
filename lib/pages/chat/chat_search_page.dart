@@ -12,6 +12,7 @@ import '../../models/chat/chat_message.dart';
 import '../../providers/discourse_providers.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
+import '../../widgets/common/paged_list_footer.dart';
 import '../../widgets/common/relative_time_text.dart';
 import '../../widgets/common/smart_avatar.dart';
 import 'channel/chat_channel_page.dart';
@@ -34,6 +35,8 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
   bool _hasMore = false;
   bool _loading = false;
   bool _loadingMore = false;
+  bool _loadMoreFailed = false;
+  int _offset = 0;
   Object? _error;
   String _activeQuery = '';
 
@@ -46,9 +49,10 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
 
   void _onQueryChanged(String term) {
     _debounce?.cancel();
+    // 输入变化时立即废弃旧查询，包括等待防抖的时间。
+    _searchVersion++;
     final query = term.trim();
     if (query.isEmpty) {
-      _searchVersion++;
       setState(() {
         _results = [];
         _activeQuery = '';
@@ -64,9 +68,10 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
   int _searchVersion = 0;
 
   Future<void> _search(String query) async {
+    _debounce?.cancel();
     final version = ++_searchVersion;
     setState(() {
-      _hasMore = _loadingMore = false;
+      _hasMore = _loadingMore = _loadMoreFailed = false;
       _loading = true;
       _error = null;
       _activeQuery = query;
@@ -77,7 +82,8 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
           .searchChatMessages(query, channelId: widget.channelId);
       if (mounted && version == _searchVersion) {
         setState(() {
-          _results = result.messages;
+          _results = [...result.messages];
+          _offset = _results.length;
           _hasMore = result.hasMore;
           _loading = false;
         });
@@ -93,30 +99,40 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore || _activeQuery.isEmpty) return;
+    if (_loadingMore ||
+        !_hasMore ||
+        _activeQuery.isEmpty ||
+        (_debounce?.isActive ?? false)) {
+      return;
+    }
     final version = _searchVersion;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     try {
       final result = await ref
           .read(discourseServiceProvider)
           .searchChatMessages(
             _activeQuery,
             channelId: widget.channelId,
-            offset: _results.length,
+            offset: _offset,
           );
       if (mounted && version == _searchVersion) {
         setState(() {
           final existing = _results.map((m) => m.id).toSet();
-          _results.addAll(
-            result.messages.where((m) => !existing.contains(m.id)),
-          );
-          _hasMore = result.hasMore;
+          _offset += result.messages.length;
+          _results.addAll(result.messages.where((m) => existing.add(m.id)));
+          _hasMore = result.hasMore && result.messages.isNotEmpty;
           _loadingMore = false;
         });
       }
     } catch (_) {
       if (mounted && version == _searchVersion) {
-        setState(() => _loadingMore = false);
+        setState(() {
+          _loadingMore = false;
+          _loadMoreFailed = true;
+        });
       }
     }
   }
@@ -167,7 +183,10 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
     if (_error != null) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
-        child: ErrorView(error: _error!, onRetry: () => _search(_activeQuery)),
+        child: ErrorView(
+          error: _error!,
+          onRetry: () => _search(_queryController.text.trim()),
+        ),
       );
     }
     if (_activeQuery.isEmpty || _results.isEmpty) {
@@ -187,7 +206,9 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
     }
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n.metrics.pixels > n.metrics.maxScrollExtent - 300) _loadMore();
+        if (n.depth == 0 && !_loadMoreFailed && n.metrics.extentAfter < 300) {
+          _loadMore();
+        }
         return false;
       },
       child: ListView.builder(
@@ -197,12 +218,14 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
           12,
           16 + MediaQuery.paddingOf(context).bottom,
         ),
-        itemCount: _results.length + (_loadingMore ? 1 : 0),
+        itemCount: _results.length + 1,
         itemBuilder: (context, index) {
           if (index >= _results.length) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: FluxSpinner()),
+            return PagedListFooter(
+              hasMore: _hasMore,
+              isLoadingMore: _loadingMore,
+              isLoadMoreFailed: _loadMoreFailed,
+              onRetry: _loadMore,
             );
           }
           final message = _results[index];

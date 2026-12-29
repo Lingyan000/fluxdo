@@ -440,11 +440,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final recent = ref.read(recentSearchesProvider.notifier);
     try {
       final done = recent.clear(undoWindow: undoWindow);
-      ToastService.show(
+      ToastService.showUndo(
         context.l10n.search_historyCleared,
+        group: recent,
         duration: undoWindow,
         actionLabel: context.l10n.common_undo,
-        onAction: recent.undoClear,
+        onUndo: recent.undoClear,
       );
       await done;
     } on DioException catch (_) {

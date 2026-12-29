@@ -98,7 +98,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
             FluxIconButton(
               icon: AppIcon(AppIcons.clearList),
               label: context.l10n.myBrowser_clearCompleted,
-              onPressed: () => _confirmClear(context),
+              onPressed: _confirmDelete,
             ),
         ],
       ),
@@ -157,9 +157,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                           icon: AppIcons.trash,
                           color: context.appColors.red,
                           label: S.current.myBrowser_delete,
-                          onPressed: () => ref
-                              .read(downloadProvider.notifier)
-                              .removeById(item.id),
+                          onPressed: () => _remove(item.id),
                         ),
                       ],
                       child: AnimatedContainer(
@@ -240,7 +238,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
         icon: AppIcon(AppIcons.trash),
         label: l10n.myBrowser_delete,
         destructive: true,
-        onTap: () => ref.read(downloadProvider.notifier).removeById(item.id),
+        onTap: () => _remove(item.id),
       ),
     ];
   }
@@ -282,12 +280,43 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
     ShareUtils.shareFile(XFile(item.savePath));
   }
 
-  void _confirmClear(BuildContext context) {
-    showAppDialog(
+  void _remove(String id) {
+    if (!mounted) return;
+    final item = ref
+        .read(downloadProvider)
+        .where((e) => e.id == id)
+        .singleOrNull;
+    if (item == null) return;
+    if (item.status != DownloadItemStatus.completed) {
+      ref.read(downloadProvider.notifier).removeById(id);
+      return;
+    }
+    _confirmDelete(item);
+  }
+
+  Future<void> _confirmDelete([DownloadItem? item]) async {
+    final ids = item == null
+        ? ref
+              .read(downloadProvider)
+              .where((e) => e.status == DownloadItemStatus.completed)
+              .map((e) => e.id)
+              .toSet()
+        : {item.id};
+    if (ids.isEmpty) return;
+    final l10n = context.l10n;
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => FluxAlertDialog(
-        title: Text(S.current.myBrowser_clearCompleted),
-        content: Text(S.current.myBrowser_clearCompletedConfirm),
+        title: Text(
+          item == null
+              ? l10n.myBrowser_clearCompleted
+              : l10n.myBrowser_deleteDownload,
+        ),
+        content: Text(
+          item == null
+              ? l10n.myBrowser_clearCompletedConfirm(ids.length)
+              : l10n.myBrowser_deleteDownloadConfirm(item.fileName),
+        ),
         actions: [
           FluxButton(
             variant: FluxButtonVariant.plain,
@@ -295,18 +324,22 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
             child: Text(S.current.common_cancel),
           ),
           FluxButton(
-            onPressed: () {
-              ref.read(downloadProvider.notifier).clearCompleted();
-              Navigator.pop(ctx);
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             style: FluxButtonStyle.fixed(
               backgroundColor: FluxTheme.of(ctx).colorScheme.error,
             ),
-            child: Text(S.current.myBrowser_clearCompleted),
+            child: Text(l10n.common_delete),
           ),
         ],
       ),
     );
+    if (!mounted || confirmed != true) return;
+    final notifier = ref.read(downloadProvider.notifier);
+    if (item == null) {
+      notifier.clearCompleted(ids);
+    } else {
+      notifier.removeById(item.id);
+    }
   }
 }
 
