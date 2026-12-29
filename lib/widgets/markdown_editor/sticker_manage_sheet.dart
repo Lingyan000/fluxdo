@@ -3,7 +3,7 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../../l10n/s.dart';
+import '../../l10n/s.dart';
 import '../../models/sticker.dart';
 import '../../providers/sticker_favorites_provider.dart';
 import '../../providers/sticker_provider.dart';
@@ -58,19 +58,22 @@ class StickerManageSheet extends ConsumerWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
           sliver: SliverToBoxAdapter(
-            child: _SectionHeader(
-              title: S.current.sticker_favoriteCategories,
-              action: FluxButton(
-                variant: FluxButtonVariant.plain,
-                onPressed: () async {
-                  final name = await showStickerCategoryNameDialog(
-                    context,
-                    title: S.current.sticker_newCategory,
-                  );
-                  if (name != null) await favorites.createCategory(name);
-                },
-                icon: AppIcon(AppIcons.add, size: 18),
-                child: Text(S.current.sticker_newCategory),
+            child: StickerCategoryNameEdit(
+              builder: (edit, editor) => Column(
+                children: [
+                  _SectionHeader(
+                    title: S.current.sticker_favoriteCategories,
+                    action: editor == null
+                        ? FluxButton(
+                            variant: FluxButtonVariant.plain,
+                            onPressed: edit,
+                            icon: AppIcon(AppIcons.add, size: 18),
+                            child: Text(S.current.sticker_newCategory),
+                          )
+                        : null,
+                  ),
+                  ?editor,
+                ],
               ),
             ),
           ),
@@ -278,15 +281,6 @@ class _CategoryRow extends ConsumerWidget {
     final notifier = ref.read(stickerFavoritesProvider.notifier);
     final label = stickerFavoriteCategoryLabel(category);
 
-    Future<void> rename() async {
-      final name = await showStickerCategoryNameDialog(
-        context,
-        title: S.current.sticker_renameCategory,
-        initial: category.name,
-      );
-      if (name != null) await notifier.renameCategory(category.id, name);
-    }
-
     Future<void> delete() async {
       if (category.items.isNotEmpty) {
         final confirmed = await showAppDialog<bool>(
@@ -316,7 +310,7 @@ class _CategoryRow extends ConsumerWidget {
       await notifier.deleteCategory(category.id);
     }
 
-    return _ReorderableRow(
+    Widget row(VoidCallback? rename) => _ReorderableRow(
       index: index,
       count: count,
       leading: SizedBox.square(
@@ -336,7 +330,7 @@ class _CategoryRow extends ConsumerWidget {
         icon: AppIcon(AppIcons.moreVert),
         onSelected: (action) => action(),
         itemBuilder: (_) => [
-          if (!category.isDefault)
+          if (rename != null)
             FluxMenuItem(
               value: rename,
               child: Text(S.current.sticker_renameCategory),
@@ -350,6 +344,20 @@ class _CategoryRow extends ConsumerWidget {
           ),
         ],
       ),
+    );
+    if (category.isDefault) return row(null);
+    return StickerCategoryNameEdit(
+      category: category,
+      builder: (rename, editor) => editor == null
+          ? row(rename)
+          : FluxListItem(
+              index: index,
+              count: count,
+              outerRadius: StickerManageSheet._outerRadius,
+              innerRadius: StickerManageSheet._innerRadius,
+              gap: StickerManageSheet._gap,
+              child: editor,
+            ),
     );
   }
 }

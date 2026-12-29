@@ -12,6 +12,7 @@ import '../../providers/discourse_providers.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
+import '../../widgets/common/adaptive_text_edit.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
 import '../../widgets/common/smart_avatar.dart';
 import '../user_profile_page.dart';
@@ -63,48 +64,21 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
     }
   }
 
-  Future<void> _rename() async {
-    final channel = _channel;
-    if (channel == null) return;
-    final controller = TextEditingController(text: channel.title ?? '');
-    final name = await showAppDialog<String>(
-      context: context,
-      builder: (dialogContext) => FluxAlertDialog(
-        scrollable: true,
-        title: Text(dialogContext.l10n.chat_renameGroup),
-        content: FluxTextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 100,
-          decoration: FluxInputDecoration(
-            hintText: dialogContext.l10n.chat_groupNameHint,
-          ),
-        ),
-        actions: [
-          FluxButton(
-            variant: FluxButtonVariant.plain,
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(dialogContext.l10n.common_cancel),
-          ),
-          FluxButton(
-            variant: FluxButtonVariant.plain,
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: Text(dialogContext.l10n.common_confirm),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name.isEmpty || !mounted) return;
-    try {
-      final service = ref.read(discourseServiceProvider);
-      await service.updateChatChannel(widget.channelId, name: name);
-      // 改名广播走 /chat/channel-edits;本地先行更新列表
-      await ref.read(chatChannelsProvider.notifier).refresh();
-      if (mounted) setState(() {});
-    } catch (e) {
-      ToastService.showError(e.toString());
+  Future<bool> _rename(String value) async {
+    if (_channel?.isGroupDm != true) return false;
+    final service = ref.read(discourseServiceProvider);
+    final name = value.trim();
+    final id = widget.channelId;
+    final account = ref.read(chatChannelsProvider).value?.accountKey;
+    await service.updateChatChannel(id, name: name);
+    // 与改名广播使用同一条更新路径，避免二次拉取失败让用户重复改名。
+    if (mounted &&
+        ref.read(chatChannelsProvider).value?.accountKey == account) {
+      ref
+          .read(chatChannelsProvider.notifier)
+          .bumpChannel(id, update: (channel) => channel.copyWith(title: name));
     }
+    return true;
   }
 
   Future<void> _addMembers() async {
@@ -329,6 +303,11 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
     final title = channel.title?.isNotEmpty == true
         ? channel.title!
         : channel.dmUsers.map((u) => u.username).join(', ');
+    final name = EmojiText(
+      title,
+      textAlign: TextAlign.center,
+      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+    );
 
     return FluxScaffold(
       appBar: FluxPageBar(title: Text(context.l10n.chat_channelInfo)),
@@ -342,29 +321,38 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
               children: [
                 ChatChannelAvatar(channel: channel, radius: 40),
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: EmojiText(
-                        title,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    if (channel.isGroupDm) ...[
-                      const SizedBox(width: 4),
-                      FluxIconButton(
-                        icon: AppIcon(AppIcons.compose, size: 18),
-                        density: FluxDensity.compact,
-                        onPressed: _rename,
-                        label: context.l10n.chat_renameGroup,
-                      ),
-                    ],
-                  ],
-                ),
+                if (channel.isGroupDm)
+                  AdaptiveTextEdit(
+                    key: ValueKey(channel.id),
+                    label: context.l10n.chat_groupNameHint,
+                    dialogTitle: context.l10n.chat_renameGroup,
+                    initialValue: channel.title ?? '',
+                    maxLength: 100,
+                    validator: (value) => value.trim().isEmpty
+                        ? context.l10n.settings_requiredField
+                        : null,
+                    onSave: _rename,
+                    builder: (edit, editor) => editor != null
+                        ? ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 420),
+                            child: editor,
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Flexible(child: name),
+                              const SizedBox(width: 4),
+                              FluxIconButton(
+                                icon: AppIcon(AppIcons.compose, size: 18),
+                                density: FluxDensity.compact,
+                                onPressed: edit,
+                                label: context.l10n.chat_renameGroup,
+                              ),
+                            ],
+                          ),
+                  )
+                else
+                  name,
                 if (channel.isGroupDm || channel.isPublicChannel)
                   Text(
                     context.l10n.chat_memberCount(

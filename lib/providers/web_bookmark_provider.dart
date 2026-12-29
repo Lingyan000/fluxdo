@@ -38,6 +38,27 @@ class WebBookmarkNotifier extends StateNotifier<List<WebBookmark>> {
     _save();
   }
 
+  /// 改标题保留收藏时间和列表位置。写入期间若另有操作，不能覆盖更新后的列表。
+  Future<bool> rename(String url, String title) async {
+    final before = state;
+    final index = before.indexWhere((item) => item.url == url);
+    if (index < 0) return false;
+    final current = before[index];
+    final value = title.trim();
+    if (current.title == value) return true;
+    final updated = [...before];
+    updated[index] = WebBookmark(
+      url: current.url,
+      title: value,
+      createdAt: current.createdAt,
+    );
+    if (!await _save(updated) || !mounted || !identical(state, before)) {
+      return false;
+    }
+    state = updated;
+    return true;
+  }
+
   /// 通过 URL 移除收藏
   void removeByUrl(String url) {
     state = state.where((e) => e.url != url).toList();
@@ -61,14 +82,14 @@ class WebBookmarkNotifier extends StateNotifier<List<WebBookmark>> {
   }
 
   /// 持久化到 SharedPreferences
-  void _save() {
-    final jsonStr = jsonEncode(state.map((e) => e.toJson()).toList());
-    _prefs.setString(_storageKey, jsonStr);
-  }
+  Future<bool> _save([List<WebBookmark>? bookmarks]) => _prefs.setString(
+    _storageKey,
+    jsonEncode((bookmarks ?? state).map((e) => e.toJson()).toList()),
+  );
 }
 
 final webBookmarkProvider =
     StateNotifierProvider<WebBookmarkNotifier, List<WebBookmark>>((ref) {
-  final prefs = ref.watch(sharedPreferencesProvider);
-  return WebBookmarkNotifier(prefs);
-});
+      final prefs = ref.watch(sharedPreferencesProvider);
+      return WebBookmarkNotifier(prefs);
+    });

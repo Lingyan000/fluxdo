@@ -1,15 +1,14 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../../l10n/s.dart';
+import '../../l10n/s.dart';
 import '../../models/sticker.dart';
 import '../../providers/sticker_favorites_provider.dart';
 import '../../services/sticker_favorites_service.dart';
 import '../../services/toast_service.dart';
-import '../../utils/dialog_utils.dart';
+import '../common/adaptive_text_edit.dart';
 import '../common/app_bottom_sheet.dart';
 
 /// 分类的显示名:默认分类叫「收藏」。
@@ -42,7 +41,8 @@ Future<void> showFavoriteCategoryPicker(
     context: context,
     title: S.current.sticker_favoriteTo,
     contentPadding: const EdgeInsets.only(bottom: 8),
-    builder: (sheetContext) => _CategoryPickerBody(item: item),
+    builder: (sheetContext) =>
+        SingleChildScrollView(child: _CategoryPickerBody(item: item)),
   );
 }
 
@@ -93,91 +93,67 @@ class _CategoryPickerBody extends ConsumerWidget {
             onTap: () =>
                 saveTo(category.id, stickerFavoriteCategoryLabel(category)),
           ),
-        FluxListRow(
-          leading: AppIcon(AppIcons.add),
-          title: Text(S.current.sticker_newCategory),
-          onTap: () async {
-            final name = await showStickerCategoryNameDialog(
-              context,
-              title: S.current.sticker_newCategory,
+        StickerCategoryNameEdit(
+          key: ValueKey(item.url),
+          item: item,
+          onSaved: (name) {
+            Navigator.of(context).pop();
+            ToastService.showSuccess(
+              S.current.sticker_favoritedTo(name.trim()),
             );
-            if (name == null || !context.mounted) return;
-            final id = await notifier.createCategory(name);
-            if (!context.mounted) return;
-            await saveTo(id, name);
           },
+          builder: (edit, editor) =>
+              editor ??
+              FluxListRow(
+                leading: AppIcon(AppIcons.add),
+                title: Text(S.current.sticker_newCategory),
+                onTap: edit,
+              ),
         ),
       ],
     );
   }
 }
 
-/// 输入分类名称;取消返回 null,空白名称不允许提交。
-Future<String?> showStickerCategoryNameDialog(
-  BuildContext context, {
-  required String title,
-  String initial = '',
-}) {
-  return showAppDialog<String>(
-    context: context,
-    builder: (_) => _CategoryNameDialog(title: title, initial: initial),
-  );
-}
+/// 收藏和管理入口共享同一份分类名称校验与提交逻辑。
+class StickerCategoryNameEdit extends ConsumerWidget {
+  const StickerCategoryNameEdit({
+    super.key,
+    this.category,
+    this.item,
+    this.onSaved,
+    required this.builder,
+  }) : assert(category == null || item == null);
 
-/// controller 由对话框自己的 State 持有:调用方 await 返回后立即 dispose
-/// 会在退场动画期间炸树。
-class _CategoryNameDialog extends StatefulWidget {
-  const _CategoryNameDialog({required this.title, required this.initial});
-
-  final String title;
-  final String initial;
+  final StickerFavoriteCategory? category;
+  final StickerItem? item;
+  final ValueChanged<String>? onSaved;
+  final Widget Function(VoidCallback edit, Widget? editor) builder;
 
   @override
-  State<_CategoryNameDialog> createState() => _CategoryNameDialogState();
-}
-
-class _CategoryNameDialogState extends State<_CategoryNameDialog> {
-  late final _controller = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _controller.text.trim();
-    if (name.isEmpty) return;
-    Navigator.of(context).pop(name);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FluxAlertDialog(
-      scrollable: true,
-      title: Text(widget.title),
-      content: FluxTextField(
-        controller: _controller,
-        autofocus: true,
-        maxLength: 30,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _submit(),
-        decoration: FluxInputDecoration(hintText: S.current.sticker_categoryName),
-      ),
-      actions: [
-        FluxButton(
-          variant: FluxButtonVariant.plain,
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(S.current.common_cancel),
-        ),
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: _controller,
-          builder: (context, value, _) => FluxButton(
-            onPressed: value.text.trim().isEmpty ? null : _submit,
-            child: Text(S.current.common_confirm),
-          ),
-        ),
-      ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
+    return AdaptiveTextEdit(
+      label: l.sticker_categoryName,
+      dialogTitle: category == null
+          ? l.sticker_newCategory
+          : l.sticker_renameCategory,
+      initialValue: category?.name ?? '',
+      maxLength: 30,
+      validator: (value) =>
+          value.trim().isEmpty ? l.settings_requiredField : null,
+      onSave: (name) async {
+        final notifier = ref.read(stickerFavoritesProvider.notifier);
+        if (category case final existing?) {
+          await notifier.renameCategory(existing.id, name);
+        } else {
+          await notifier.createCategory(name, item: item);
+        }
+        return true;
+      },
+      onSaved: onSaved,
+      padding: const EdgeInsets.all(12),
+      builder: builder,
     );
   }
 }

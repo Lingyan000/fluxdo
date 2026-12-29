@@ -93,19 +93,38 @@ class StickerFavoritesNotifier
     ]);
   }
 
-  /// 新建分类,返回其 id。
-  Future<String> createCategory(String name) async {
-    final id = 'c${DateTime.now().microsecondsSinceEpoch}';
-    await _commit([
-      ...state,
-      StickerFavoriteCategory(id: id, name: name.trim()),
+  /// 编辑名称时等写入成功再替换列表。失败后原编辑器可直接重试。
+  Future<void> _saveCategoryEdit(List<StickerFavoriteCategory> next) async {
+    final before = state;
+    if (!await _service.save(next) || !mounted || !identical(state, before)) {
+      throw Exception('保存收藏分类失败');
+    }
+    state = List.unmodifiable(next);
+  }
+
+  /// 在收藏面板新建时，把表情和新分类一次写入，避免重试产生空分类。
+  Future<String> createCategory(String name, {StickerItem? item}) async {
+    // 部分平台时钟精度低于微秒，连续新建时不能复用已有分类的 id。
+    var serial = DateTime.now().microsecondsSinceEpoch;
+    while (state.any((category) => category.id == 'c$serial')) {
+      serial++;
+    }
+    final id = 'c$serial';
+    await _saveCategoryEdit([
+      ...(item == null ? state : _without({item.url})),
+      StickerFavoriteCategory(id: id, name: name.trim(), items: [?item]),
     ]);
     return id;
   }
 
-  Future<void> renameCategory(String id, String name) => _commit([
-    for (final c in state) c.id == id ? c.copyWith(name: name.trim()) : c,
-  ]);
+  Future<void> renameCategory(String id, String name) {
+    if (!state.any((c) => !c.isDefault && c.id == id)) {
+      throw Exception('收藏分类不存在或不可重命名');
+    }
+    return _saveCategoryEdit([
+      for (final c in state) c.id == id ? c.copyWith(name: name.trim()) : c,
+    ]);
+  }
 
   /// 删除分类及其中的表情。
   Future<void> deleteCategory(String id) => _commit([

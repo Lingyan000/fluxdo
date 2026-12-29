@@ -13,6 +13,17 @@ StickerItem _item(String name) => StickerItem(
   groupId: '',
 );
 
+class _CategoryStorage extends Fake implements StickerFavoritesService {
+  int writes = 0;
+
+  @override
+  List<StickerFavoriteCategory> load() => const [];
+
+  @override
+  Future<bool> save(List<StickerFavoriteCategory> categories) async =>
+      ++writes > 1;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -56,6 +67,20 @@ void main() {
     expect(namesIn(n, StickerFavoriteCategory.defaultId), isEmpty);
     expect(namesIn(n, custom), ['a']);
     expect(n.categoryOf(_item('a').url), custom);
+  });
+
+  test('收藏时新建分类一次写入，失败不留下空分类，重试后归属唯一', () async {
+    final service = _CategoryStorage();
+    final n = StickerFavoritesNotifier(service);
+    final item = _item('a');
+    await expectLater(n.createCategory('猫', item: item), throwsException);
+    expect(n.state, isEmpty);
+    final first = await n.createCategory('猫', item: item);
+    final next = await n.createCategory('狗', item: item);
+    expect(first, isNot(next));
+    expect(service.writes, 3);
+    expect(namesIn(n, first), isEmpty);
+    expect(namesIn(n, next), ['a']);
   });
 
   test('收藏到不存在的自定义分类时不做任何事', () async {

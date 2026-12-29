@@ -75,7 +75,7 @@ class StickerFavoritesService {
     }
   }
 
-  Future<void> save(List<StickerFavoriteCategory> categories) =>
+  Future<bool> save(List<StickerFavoriteCategory> categories) =>
       _prefs.setString(
         _key,
         json.encode({
