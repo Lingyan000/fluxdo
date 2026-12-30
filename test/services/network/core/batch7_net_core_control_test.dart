@@ -453,6 +453,16 @@ void main() {
     const tunnel = NetworkSettingsService.webViewSiteTunnelKey;
     const running = NetCoreStatus(running: true, port: 18765);
     const rejected = NetCoreStartResult(port: -8, status: running);
+    const denied = NetCoreStartResult(
+      port: -9,
+      status: NetCoreStatus.stopped(),
+      failure: NetCoreStartFailure(
+        code: -9,
+        kind: NetCoreStartFailureKind.permissionDenied,
+        stage: NetCoreStartStage.listener,
+        retryable: false,
+      ),
+    );
 
     Future<NetworkSettingsService> open(
       SharedPreferences prefs,
@@ -476,6 +486,106 @@ void main() {
 
     Future<void> flush(NetworkSettingsService service) =>
         service.flushPendingProxySync(deferWebViewEnvironment: true);
+
+    test('缓存端口被拒绝时只改端口重试，首次启动完成后沿用并保存实际端口', () async {
+      final environment = WindowsWebViewEnvironmentService.instance;
+      environment.resetForTesting();
+      environment.debugForceSupportedForTesting = true;
+      addTearDown(environment.resetForTesting);
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        'doh_enabled': true,
+        'doh_proxy_port': 18764,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final executor = _ControlledExecutor()
+        ..onStart = (_, _, index) async {
+          if (index == 1) return denied;
+          await Future<void>.delayed(Duration.zero);
+          return const NetCoreStartResult(port: 18765, status: running);
+        };
+      final core = NetCoreService.forTesting(
+        controlExecutor: executor,
+        bindings: _SettingsBindings(),
+      );
+      final firstPort = core.whenFirstStarted().then((_) => core.port);
+      final service = NetworkSettingsService.forTesting(
+        coreService: core,
+        proxyService: ProxySettingsService.forTesting(),
+        ensureCaReady: () async => true,
+      );
+      addTearDown(service.disposeForTesting);
+      await service.initialize(prefs, deferWebViewEnvironmentStart: true);
+      expect(await firstPort, 18765);
+      expect(executor.startedConfigs, hasLength(2));
+      expect(executor.startedConfigs.first['bind_port'], 18764);
+      expect(executor.startedConfigs.last, {
+        ...executor.startedConfigs.first,
+        'bind_port': 0,
+      });
+      expect(core.coreStartedRevision.value, 1);
+      expect(core.lastConfig!.bindPort, 18765);
+      expect(core.lastStartFailure, isNull);
+      expect(service.lastStartFailed, isFalse);
+      expect(service.current.proxyPort, 18765);
+      expect(environment.desiredProxyUrl, 'http://127.0.0.1:18765');
+      await prefs.reload();
+      expect(prefs.getInt('doh_proxy_port'), 18765);
+      await flush(service);
+      expect(executor.startCalls, 2);
+    });
+
+    test('自动分配也失败时保留缓存并报告最后一次失败，不再重试', () async {
+      SharedPreferences.setMockInitialValues({
+        preset: 'android-chrome149',
+        'doh_proxy_port': 18764,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      const busy = NetCoreStartResult(
+        port: -8,
+        status: NetCoreStatus.stopped(),
+        failure: NetCoreStartFailure(
+          code: -8,
+          kind: NetCoreStartFailureKind.portInUse,
+          stage: NetCoreStartStage.listener,
+          retryable: true,
+        ),
+      );
+      final executor = _ControlledExecutor()
+        ..onStart = (_, _, index) async => index == 1 ? busy : denied;
+      final service = await open(prefs, executor);
+      expect(executor.startedConfigs.map((c) => c['bind_port']), [18764, 0]);
+      expect(service.lastStartFailed, isTrue);
+      expect(service.lastStartFailure, denied.failure);
+      expect(service.coreService.lastConfig, isNull);
+      await prefs.reload();
+      expect(prefs.getInt('doh_proxy_port'), 18764);
+    });
+
+    test('未确认核心已停止、端口已自动分配或失败原因不明时不换端口', () async {
+      const stopped = NetCoreStatus.stopped();
+      const otherHost = NetCoreStatus(running: false, hostGeneration: 2);
+      NetCoreStartResult refused(NetCoreStatus? status) =>
+          NetCoreStartResult(port: -9, status: status, failure: denied.failure);
+      for (final (port, result) in [
+        (18764, refused(null)),
+        (18764, refused(running)),
+        (18764, refused(otherHost)),
+        (18764, const NetCoreStartResult(port: -9, status: stopped)),
+        (0, denied),
+      ]) {
+        SharedPreferences.setMockInitialValues({
+          preset: 'android-chrome149',
+          'doh_proxy_port': port,
+        });
+        final executor = _ControlledExecutor()
+          ..onStart = (_, _, _) async => result;
+        final prefs = await SharedPreferences.getInstance();
+        final service = await open(prefs, executor);
+        expect(executor.startCalls, 1);
+        expect(service.lastStartFailed, isTrue);
+      }
+    });
 
     test('拒绝组合修改后冷启动仍使用上次生效的地址、代理与 ECH 策略', () async {
       const old = DohServer(name: '旧地址', url: 'https://old.test/dns-query');

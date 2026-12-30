@@ -959,13 +959,14 @@ class NetworkSettingsService {
       final fingerprintUserAgent = Platform.isWindows
           ? AppConstants.initializedUserAgent
           : await AppConstants.getUserAgent();
+      // WebView2 已创建的环境和运行中的核心都依赖原端口，只有上次保存的端口可以替换。
+      final fixedPort =
+          WindowsWebViewEnvironmentService.instance.activeLocalProxyPort ??
+          _coreService.port;
       started = await _coreService.start(
         NetCoreConfig(
-          bindPort:
-              WindowsWebViewEnvironmentService.instance.activeLocalProxyPort ??
-              _coreService.port ??
-              settings.proxyPort ??
-              0,
+          bindPort: fixedPort ?? settings.proxyPort ?? 0,
+          bindPortIsCached: fixedPort == null && settings.proxyPort != null,
           enableDoh: settings.dohEnabled,
           dohServer: settings.dohEnabled ? settings.selectedServerUrl : null,
           dohServerEch: settings.dohEnabled ? settings.echServerUrl : null,

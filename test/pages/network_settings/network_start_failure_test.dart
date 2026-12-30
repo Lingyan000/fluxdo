@@ -14,6 +14,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/vpn_auto_toggle_service.dart';
 import 'package:fluxdo/services/windows_webview_environment_service.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart' show WebViewEnvironment;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,6 +41,16 @@ void main() {
       NetworkSettingsService.fingerprintPresetKey: 'android-chrome149',
     });
     prefs = await SharedPreferences.getInstance();
+    // 已创建的 WebView2 只能使用原端口，冲突时仍需显示错误并允许重试。
+    final environment = WindowsWebViewEnvironmentService.instance;
+    environment.resetForTesting();
+    addTearDown(environment.resetForTesting);
+    environment.debugForceSupportedForTesting = true;
+    environment.debugUserDataFolderOverride = () async => 'C:/fake/webview2';
+    environment.debugCreateEnvironmentOverride = (_) async =>
+        WebViewEnvironment();
+    await environment.setProxy('http://127.0.0.1:$port');
+    expect(environment.activeLocalProxyPort, port);
     await settings
         .initialize(prefs, deferWebViewEnvironmentStart: true)
         .timeout(limit);
@@ -52,7 +63,7 @@ void main() {
     await settings.coreService.detachControlHost().timeout(limit);
   });
 
-  testWidgets('启动错误详情区分端口冲突和指纹设置失败，修正后清除提示', (tester) async {
+  testWidgets('启动错误详情区分 WebView 固定端口冲突和指纹设置失败，修正后清除提示', (tester) async {
     final core = settings.coreService;
     Future<void> applySettings() => settings
         .flushPendingProxySync(deferWebViewEnvironment: true)

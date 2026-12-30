@@ -32,6 +32,14 @@ final class NetCoreStartResult {
   final int port;
   final NetCoreStatus? status;
   final NetCoreStartFailure? failure;
+
+  // 必须确认没有仍在服务的实例。状态查询失败时不能据此重放启动。
+  bool get _canChangePort =>
+      port < 0 &&
+      status?.running == false &&
+      failure?.stage == NetCoreStartStage.listener &&
+      (failure?.kind == NetCoreStartFailureKind.portInUse ||
+          failure?.kind == NetCoreStartFailureKind.permissionDenied);
 }
 
 /// 条件关停命令的执行结果。
@@ -803,12 +811,12 @@ class NetCoreService {
       if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
         return false;
       }
-      final signature = jsonEncode(resolved.toJson());
+      final nativeConfig = resolved.toJson();
+      final signature = jsonEncode(nativeConfig);
       if (!forceRestart && _status.running && signature == _configSignature) {
         _setStartError(null);
         return true;
       }
-      final nativeConfig = resolved.toJson();
       final cachePath = resolved.fingerprintCachePath;
       if (cachePath != null) {
         try {
@@ -840,15 +848,33 @@ class NetCoreService {
       }
       // 原生 init_core 在 LIFECYCLE_LOCK 内外双检该代际，防止旧 start 在 detach 后复活核心。
       nativeConfig['_host_generation'] = expectedHostGen;
-      final configJson = jsonEncode(nativeConfig);
       final restarting = _status.running;
       final started = DateTime.now();
-      final NetCoreStartResult startResult;
+      Future<NetCoreStartResult> startNative() => _controlExecutor.start(
+        jsonEncode(nativeConfig),
+        forceRestart: forceRestart,
+      );
+
+      bool isStale(NetCoreStartResult result) {
+        final host = result.status?.hostGeneration;
+        return _isStaleGeneration(capturedControlGen, expectedHostGen) ||
+            (host != null && host != expectedHostGen);
+      }
+
+      NetCoreStartResult startResult;
       try {
-        startResult = await _controlExecutor.start(
-          configJson,
-          forceRestart: forceRestart,
-        );
+        startResult = await startNative();
+        if (!restarting &&
+            config.bindPortIsCached &&
+            config.bindPort > 0 &&
+            startResult._canChangePort) {
+          if (isStale(startResult)) return false;
+          // 缓存端口可能已被占用或被系统保留。在同一启动任务中只重试一次，
+          // 让首次请求和 WebView 等到最终端口，再决定是否走应急路径。
+          NetworkLogger.log('[NetCore] 缓存端口不可用，改由系统分配端口');
+          nativeConfig['bind_port'] = 0;
+          startResult = await startNative();
+        }
       } catch (error) {
         if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
           return false;
@@ -857,16 +883,9 @@ class NetCoreService {
         NetworkLogger.log('[NetCore] $_lastError', level: 'error');
         rethrow;
       }
-      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
-        return false;
-      }
+      if (isStale(startResult)) return false;
       final port = startResult.port;
       final status = startResult.status;
-      if (status != null &&
-          status.hostGeneration != null &&
-          status.hostGeneration != expectedHostGen) {
-        return false;
-      }
       if (port < 0) {
         final failure = startResult.failure;
         _setStartError(
@@ -892,8 +911,13 @@ class NetCoreService {
       }
       _resetHealthMonitor('core_start');
       _setStartError(null);
-      _lastConfig = config;
-      _configSignature = signature;
+      // 后续刷新与配置去重都使用实际监听端口，避免重新绑定已失效的缓存端口。
+      _lastConfig = config.bindPortIsCached
+          ? config.copyWith(bindPort: port)
+          : config;
+      _configSignature = config.bindPortIsCached && port != config.bindPort
+          ? jsonEncode(resolved.copyWith(bindPort: port).toJson())
+          : signature;
       _publish(status ?? NetCoreStatus(running: true, port: port));
       coreStartedRevision.value++;
       NetworkLogger.log(
@@ -1211,6 +1235,7 @@ class NetCoreService {
 class NetCoreConfig {
   const NetCoreConfig({
     this.bindPort = 0,
+    this.bindPortIsCached = false,
     this.enableDoh = false,
     this.dohServer,
     this.dohServerEch,
@@ -1230,6 +1255,9 @@ class NetCoreConfig {
   });
 
   final int bindPort;
+
+  /// 仅供宿主辨别可替换的历史端口，不提交给原生核心。
+  final bool bindPortIsCached;
   final bool enableDoh;
   final String? dohServer;
   final String? dohServerEch;
@@ -1270,6 +1298,7 @@ class NetCoreConfig {
     String? fingerprintUserAgent,
   }) => NetCoreConfig(
     bindPort: bindPort ?? this.bindPort,
+    bindPortIsCached: bindPort == null && bindPortIsCached,
     enableDoh: enableDoh,
     dohServer: dohServer,
     dohServerEch: dohServerEch,

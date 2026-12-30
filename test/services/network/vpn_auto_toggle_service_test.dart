@@ -343,7 +343,7 @@ void main() {
     expect(prefs.getString('doh_server_ip'), '192.0.2.3');
   });
 
-  test('真实核心端口被占用时保留恢复标记，释放端口后重试成功', () async {
+  test('真实核心冷启动避开被占用的缓存端口，恢复 DoH 时沿用新端口', () async {
     final busy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final native = NetCoreService.instance;
     addTearDown(() async {
@@ -356,13 +356,17 @@ void main() {
       restoreDoh: true,
       dohKey: false,
     }, native: native);
-    await sync(false);
-    expect(network.lastStartFailure?.kind, NetCoreStartFailureKind.portInUse);
+    expect(native.isRunning, isTrue);
+    final port = native.port!;
+    expect(port, isNot(busy.port));
+    expect(network.current.proxyPort, port);
+    expect(network.lastStartFailed, isFalse);
+    await prefs.reload();
+    expect(prefs.getInt('doh_proxy_port'), port);
     expect(prefs.getBool(restoreDoh), isTrue);
     expect(prefs.getBool(dohKey), isFalse);
-    await busy.close();
     await sync(false);
-    expect(native.isRunning, isTrue);
+    expect(native.port, port);
     expect(native.lastConfig!.enableDoh, isTrue);
     await prefs.reload();
     expect(prefs.getBool(dohKey), isTrue);
