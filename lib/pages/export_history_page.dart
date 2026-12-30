@@ -64,7 +64,10 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
       scrollBody: (topInset) => entries.isEmpty
           ? Padding(
               padding: EdgeInsets.only(top: topInset),
-              child: const _EmptyState(),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.exportHistory),
+                title: context.l10n.exportHistory_empty,
+              ),
             )
           : SwipeActionScope(
               child: ListView.separated(
@@ -308,34 +311,6 @@ class _FilterMenu extends StatelessWidget {
             child: Text(label),
           ),
       ],
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AppEmptyIcon(
-            AppIcons.exportHistory,
-            size: 64,
-            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.exportHistory_empty,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

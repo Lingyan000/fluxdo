@@ -15,7 +15,6 @@ import '../widgets/layout/master_detail_pane_host.dart';
 import '../widgets/user/following_feed_migration_sheet.dart';
 import 'user_profile_page.dart';
 import '../l10n/s.dart';
-import '../theme/app_colors.dart';
 
 /// 关注/粉丝列表页面
 class FollowListPage extends ConsumerStatefulWidget {
@@ -124,22 +123,9 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                     onRetry: _loadUsers,
                   )
                 : !hasUsers
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AppIcon(
-                          AppIcons.people,
-                          size: 48,
-                          color: context.appColors.grey[400],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          context.l10n.common_noData,
-                          style: TextStyle(color: context.appColors.grey[600]),
-                        ),
-                      ],
-                    ),
+                ? FluxEmptyState(
+                    icon: AppEmptyIcon(AppIcons.people),
+                    title: context.l10n.common_noData,
                   )
                 : FluxRefreshIndicator(
                     edgeOffset: topInset,

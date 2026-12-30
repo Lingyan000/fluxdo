@@ -493,7 +493,10 @@ class _TrustLevelRequirementsPageState
               onRetry: _fetchData,
             )
           : _data == null
-          ? Center(child: Text(context.l10n.common_noData))
+          ? FluxEmptyState(
+              icon: AppEmptyIcon(AppIcons.verifiedUser),
+              title: context.l10n.common_noData,
+            )
           : FluxRefreshIndicator(
               onRefresh: _fetchData,
               child: TrustLevelProgressView(data: _data!),

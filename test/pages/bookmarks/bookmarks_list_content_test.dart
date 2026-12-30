@@ -280,6 +280,34 @@ void main() {
     expect(find.byType(FluxButton), findsNothing);
   });
 
+  testWidgets('同步后当前分类变空，保留筛选栏并能从空状态重置', (tester) async {
+    final state = await emptyHost(tester);
+    final remaining = _topic(id: 2, title: 'Beta', bookmarkName: 'beta');
+    state.updateSync(
+      AsyncValue.data([
+        _topic(id: 1, title: 'Alpha', bookmarkName: 'alpha'),
+        remaining,
+      ]),
+      BookmarkSyncPhase.idle,
+    );
+    await tester.pumpAndSettle();
+    final filter = find.byKey(const ValueKey('bookmark-summary-dropdown'));
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('alpha (1)'));
+    await tester.pumpAndSettle();
+    state.updateSync(AsyncValue.data([remaining]), BookmarkSyncPhase.idle);
+    await tester.pumpAndSettle();
+    expect(filter.hitTestable(), findsOneWidget);
+    expect(find.byType(AppStateIllustration), findsOneWidget);
+    final l10n = tester.element(filter).l10n;
+    expect(find.text(l10n.cloudBookmark_emptyFiltered), findsOneWidget);
+    await tester.tap(find.text(l10n.cloudBookmark_filterReset));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxEmptyState), findsNothing);
+    expect(_findBookmarkInList(2), findsOneWidget);
+  });
+
   testWidgets('反向快滑复用书签，离屏缓存有上限，内存紧张时释放', (tester) async {
     final key = GlobalKey<_BookmarksListTestHostState>();
     await _pumpList(

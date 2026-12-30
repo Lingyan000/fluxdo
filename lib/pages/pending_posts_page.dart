@@ -21,7 +21,6 @@ import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/layout/master_detail_pane_host.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'create_topic_page.dart';
-import '../theme/app_colors.dart';
 import '../widgets/common/emoji_text.dart';
 
 /// 待审核内容列表 Provider
@@ -60,22 +59,9 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
             if (pendingPosts.isEmpty) {
               return Padding(
                 padding: EdgeInsets.only(top: topInset),
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AppEmptyIcon(
-                        AppIcons.pending,
-                        size: 64,
-                        color: context.appColors.grey,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        context.l10n.review_empty,
-                        style: TextStyle(color: context.appColors.grey),
-                      ),
-                    ],
-                  ),
+                child: FluxEmptyState(
+                  icon: AppEmptyIcon(AppIcons.pending),
+                  title: context.l10n.review_empty,
                 ),
               );
             }

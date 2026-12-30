@@ -55,7 +55,7 @@ class _ApiGalleryState extends State<_ApiGallery> {
         Expanded(
           child: examples.isEmpty
               ? FluxEmptyState(
-                  icon: AppIcon(AppIcons.magnifier),
+                  icon: AppEmptyIcon(AppIcons.searchEmpty),
                   title: l.common_noData,
                 )
               : ListView.builder(

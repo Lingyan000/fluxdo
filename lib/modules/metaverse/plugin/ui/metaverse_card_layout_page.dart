@@ -1,4 +1,5 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show AppEmptyIcon;
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,7 +42,7 @@ class _CardLayoutState extends ConsumerState<MetaverseCardLayoutPage> {
           ? Padding(
               padding: EdgeInsets.only(top: topInset),
               child: FluxEmptyState(
-                icon: AppIcon(AppIcons.plugin),
+                icon: AppEmptyIcon(AppIcons.plugin),
                 title: context.l10n.metaverse_marketEmpty,
               ),
             )

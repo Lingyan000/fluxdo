@@ -406,7 +406,7 @@ class _PagedState<T> extends State<_Paged<T>> {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 72),
                 child: FluxEmptyState(
-                  icon: AppIcon(AppIcons.inbox),
+                  icon: AppEmptyIcon(AppIcons.inbox),
                   title: context.l10n.cdk_empty,
                 ),
               );

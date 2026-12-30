@@ -267,24 +267,9 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     // 未搜索状态
     if (searchState.query.isEmpty && searchState.results.isEmpty) {
       return layout(
-        Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              AppIcon(
-                AppIcons.magnifier,
-                size: 64,
-                color: theme.colorScheme.outline,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                widget.emptySearchHint,
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
+        FluxEmptyState(
+          icon: AppEmptyIcon(AppIcons.magnifier),
+          title: widget.emptySearchHint,
         ),
       );
     }
@@ -328,31 +313,10 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     // 无结果
     if (searchState.results.isEmpty) {
       return layout(
-        Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              AppIcon(
-                AppIcons.searchEmpty,
-                size: 64,
-                color: theme.colorScheme.outline,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                context.l10n.search_noResults,
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                context.l10n.search_tryOtherKeywords,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
-                ),
-              ),
-            ],
-          ),
+        FluxEmptyState(
+          icon: AppEmptyIcon(AppIcons.searchEmpty),
+          title: context.l10n.search_noResults,
+          message: context.l10n.search_tryOtherKeywords,
         ),
       );
     }

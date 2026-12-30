@@ -583,6 +583,9 @@ void main() {
     expect(service.historyPages, isEmpty);
     expect(find.byType(FluxSpinner), findsNothing);
     expect(find.byType(RecentSearchesSkeleton), findsNothing);
+    expect(find.text(S.current.search_emptyHint), findsOneWidget);
+    final art = find.byType(AppStateIllustration);
+    expect(tester.widget<AppStateIllustration>(art).icon, AppIcons.magnifier);
     expect(find.text(S.current.search_tips), findsOneWidget);
     expect(find.text(S.current.search_hintText), findsOneWidget);
     final actions = find.byKey(const ValueKey('search_actions'));

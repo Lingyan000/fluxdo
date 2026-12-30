@@ -473,7 +473,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                   )
                 : _loadedTopics.isEmpty
                 ? FluxEmptyState(
-                    icon: AppEmptyIcon(AppIcons.bookmarks),
+                    icon: AppEmptyIcon.bookmarks(),
                     title: context.l10n.bookmarks_empty,
                   )
                 : NotificationListener<ScrollUpdateNotification>(

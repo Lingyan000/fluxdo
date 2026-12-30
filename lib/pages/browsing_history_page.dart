@@ -25,7 +25,6 @@ import '../widgets/common/error_view.dart';
 import '../l10n/s.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import 'topic_detail_page/topic_detail_page.dart';
-import '../theme/app_colors.dart';
 
 /// 浏览历史页面
 class BrowsingHistoryPage extends ConsumerStatefulWidget {
@@ -259,22 +258,9 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
           if (visibleTopics.isEmpty && (topics.isEmpty || !notifier.hasMore)) {
             return Padding(
               padding: EdgeInsets.only(top: topInset),
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppEmptyIcon(
-                      AppIcons.history,
-                      size: 64,
-                      color: context.appColors.grey,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.browsingHistory_empty,
-                      style: TextStyle(color: context.appColors.grey),
-                    ),
-                  ],
-                ),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.history),
+                title: context.l10n.browsingHistory_empty,
               ),
             );
           }

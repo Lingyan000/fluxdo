@@ -174,27 +174,9 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                   _badgeDetail!.userBadges.isEmpty
                       ? SliverFillRemaining(
                           hasScrollBody: false,
-                          child: Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                AppIcon(
-                                  AppIcons.people,
-                                  size: 48,
-                                  color: FluxTheme.of(context).colorScheme.outline
-                                      .withValues(alpha: 0.5),
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  context.l10n.badge_noGrantees,
-                                  style: TextStyle(
-                                    color: FluxTheme.of(context)
-                                        .colorScheme
-                                        .outline,
-                                  ),
-                                ),
-                              ],
-                            ),
+                          child: FluxEmptyState(
+                            icon: AppEmptyIcon(AppIcons.people),
+                            title: context.l10n.badge_noGrantees,
                           ),
                         )
                       : SliverList(

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show AppEmptyIcon;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -971,7 +972,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     return [
       if (apps.isEmpty)
         FluxEmptyState(
-          icon: AppIcon(AppIcons.miniApps),
+          icon: AppEmptyIcon(AppIcons.miniApps),
           title: context.l10n.forumPrefs_empty,
           message: context.l10n.forumPrefs_appsDescription,
         ),

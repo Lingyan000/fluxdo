@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,6 +76,10 @@ void main() {
     await tester.tap(filter);
     await tester.pumpAndSettle();
     expect(find.text(S.current.appLogs_noMatchingLogs), findsOneWidget);
+    expect(
+      tester.widget<AppEmptyIcon>(find.byType(AppEmptyIcon)).icon,
+      AppIcons.searchEmpty,
+    );
     expect(blur, findsNothing);
     await tester.tap(filter);
     await tester.pumpAndSettle();
@@ -133,6 +138,10 @@ void main() {
 
   testWidgets('无日志时隐藏筛选区，空状态避开标题', (tester) async {
     await _openLogs(tester, count: 0);
+    expect(
+      tester.widget<AppEmptyIcon>(find.byType(AppEmptyIcon)).icon,
+      AppIcons.article,
+    );
     expect(find.text(S.current.appLogs_error), findsNothing);
     expect(
       tester.getTopLeft(find.text(S.current.appLogs_noLogs)).dy,

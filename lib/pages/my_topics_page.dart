@@ -22,7 +22,6 @@ import '../widgets/common/error_view.dart';
 import '../l10n/s.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import 'topic_detail_page/topic_detail_page.dart';
-import '../theme/app_colors.dart';
 
 /// 我的话题页面
 class MyTopicsPage extends ConsumerStatefulWidget {
@@ -194,22 +193,9 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
           if (topics.isEmpty) {
             return Padding(
               padding: EdgeInsets.only(top: topInset),
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppIcon(
-                      AppIcons.article,
-                      size: 64,
-                      color: context.appColors.grey,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.myTopics_empty,
-                      style: TextStyle(color: context.appColors.grey),
-                    ),
-                  ],
-                ),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.article),
+                title: context.l10n.myTopics_empty,
               ),
             );
           }

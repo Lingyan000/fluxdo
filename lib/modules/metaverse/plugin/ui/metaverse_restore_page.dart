@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show AppEmptyIcon;
 import 'package:flux_ui/flux_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -119,7 +120,7 @@ class _RestoreState extends ConsumerState<MetaverseRestorePage> {
             const SizedBox(height: 16),
             if (items.isEmpty)
               FluxEmptyState(
-                icon: AppIcon(AppIcons.history),
+                icon: AppEmptyIcon(AppIcons.history),
                 title: context.l10n.metaverse_restoreEmpty,
               ),
             FluxListGroup(

@@ -27,7 +27,6 @@ import '../providers/draft_store_provider.dart';
 import '../providers/selected_topic_provider.dart';
 import 'create_topic_page.dart';
 import 'topic_detail_page/topic_detail_page.dart';
-import '../theme/app_colors.dart';
 import '../widgets/common/emoji_text.dart';
 
 /// 草稿列表 Provider
@@ -198,22 +197,9 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
             if (drafts.isEmpty) {
               return Padding(
                 padding: EdgeInsets.only(top: topInset),
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AppEmptyIcon(
-                        AppIcons.draft,
-                        size: 64,
-                        color: context.appColors.grey,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        context.l10n.drafts_empty,
-                        style: TextStyle(color: context.appColors.grey),
-                      ),
-                    ],
-                  ),
+                child: FluxEmptyState(
+                  icon: AppEmptyIcon(AppIcons.draft),
+                  title: context.l10n.drafts_empty,
                 ),
               );
             }

@@ -24,6 +24,7 @@ import '../../utils/platform_utils.dart';
 import '../../utils/time_utils.dart';
 import 'bookmark_inline_edit_card.dart';
 import 'bookmark_preview_quick_editor.dart';
+import '../common/empty_list_view.dart';
 import '../common/error_view.dart';
 import '../common/morphing_dialog_anchor.dart';
 import '../common/icon_glyph_span.dart';
@@ -373,6 +374,25 @@ class BookmarksListContent extends ConsumerWidget {
       sortBy,
       pinnedBookmarkIds,
     );
+    if (filteredTopics.isEmpty) {
+      return _withSummary(
+        context,
+        topics,
+        EmptyListView(
+          controller: scrollController,
+          padding: _listPadding(context),
+          state: FluxEmptyState(
+            icon: AppEmptyIcon(AppIcons.searchEmpty),
+            title: context.l10n.cloudBookmark_emptyFiltered,
+            action: FluxButton(
+              variant: FluxButtonVariant.outlined,
+              onPressed: () => onSelectedBookmarkName(null),
+              child: Text(context.l10n.cloudBookmark_filterReset),
+            ),
+          ),
+        ),
+      );
+    }
     // 每卡入参一次性算好(此前在 itemBuilder 里逐卡算 + 逐卡注册
     // MediaQuery 依赖)
     final double? statsAvailableWidth = Responsive.isMobile(context)
@@ -394,20 +414,6 @@ class BookmarksListContent extends ConsumerWidget {
       padding: _listPadding(context),
       itemCount: filteredTopics.length + 1,
       itemBuilder: (context, index) {
-        if (filteredTopics.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Center(
-              child: Text(
-                context.l10n.search_noResults,
-                style: TextStyle(
-                  color: FluxTheme.of(context).colorScheme.outline,
-                ),
-              ),
-            ),
-          );
-        }
-
         if (index == filteredTopics.length) {
           return _buildFooter(context);
         }

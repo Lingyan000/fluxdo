@@ -58,7 +58,7 @@ class _AiChatHistoryPageState extends ConsumerState<AiChatHistoryPage> {
       ),
       body: _groups.isEmpty
           ? FluxEmptyState(
-              icon: AppIcon(AppIcons.comment),
+              icon: AppEmptyIcon(AppIcons.comment),
               title: AiL10n.current.noSessionHistory,
             )
           : ListView.builder(

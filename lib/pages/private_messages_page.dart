@@ -29,7 +29,6 @@ import '../widgets/desktop_refresh_indicator.dart';
 import '../l10n/s.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'topics_screen.dart' show PaneContentWidget;
-import '../theme/app_colors.dart';
 
 /// 内部 tab 动作：外层根据当前激活 filter 派发给对应子 widget。
 /// 用 nonce 让连续同类事件也能触发 Riverpod 监听。
@@ -403,22 +402,9 @@ class _PrivateMessageTabViewState extends ConsumerState<_PrivateMessageTabView>
           if (topics.isEmpty) {
             return Padding(
               padding: EdgeInsets.only(top: topInset),
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppIcon(
-                      AppIcons.mail,
-                      size: 64,
-                      color: context.appColors.grey,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.privateMessages_empty,
-                      style: TextStyle(color: context.appColors.grey),
-                    ),
-                  ],
-                ),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.mail),
+                title: context.l10n.privateMessages_empty,
               ),
             );
           }

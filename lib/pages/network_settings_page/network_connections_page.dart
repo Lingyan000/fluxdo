@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show AppEmptyIcon;
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
@@ -625,10 +626,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                       SliverFillRemaining(
                         hasScrollBody: false,
                         child: FluxEmptyState(
-                          icon: AppIcon(
-                            AppIcons.nodes,
-                            size: 48,
-                            color: colors.outline,
+                          icon: AppEmptyIcon(
+                            hasQuery ? AppIcons.searchEmpty : AppIcons.nodes,
                           ),
                           title: hasQuery
                               ? '没有匹配的请求记录'
@@ -839,10 +838,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                       SliverFillRemaining(
                         hasScrollBody: false,
                         child: FluxEmptyState(
-                          icon: AppIcon(
-                            AppIcons.storage,
-                            size: 48,
-                            color: colors.outline,
+                          icon: AppEmptyIcon(
+                            hasQuery ? AppIcons.searchEmpty : AppIcons.storage,
                           ),
                           title: hasQuery
                               ? '没有匹配的 DNS 缓存'

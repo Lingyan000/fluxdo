@@ -120,11 +120,9 @@ class _PluginPageStatus extends StatelessWidget {
     child: loading
         ? const Center(child: FluxSpinner())
         : FluxEmptyState(
-            icon: AppIcon(
-              error.isEmpty
-                  ? AppIcons.inbox
-                  : AppIcons.error,
-            ),
+            icon: error.isEmpty
+                ? AppEmptyIcon(AppIcons.inbox)
+                : AppIcon(AppIcons.error),
             title: error.isEmpty
                 ? emptyTitle ?? context.l10n.common_noData
                 : error,

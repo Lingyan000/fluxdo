@@ -26,6 +26,7 @@ import '../helpers/app_icon_finder.dart';
 
 class _Topics extends Fake implements DiscourseService {
   final queries = <String>[];
+  int resultCount = 20;
   Completer<void>? pending;
 
   @override
@@ -42,7 +43,7 @@ class _Topics extends Fake implements DiscourseService {
     if (pending != null) await pending!.future;
     return SearchResult.fromJson({
       'posts': [
-        for (var i = 1; i <= 20; i++)
+        for (var i = 1; i <= resultCount; i++)
           {'id': i, 'username': 'author', 'blurb': '搜索结果 $i'},
       ],
     });
@@ -97,6 +98,32 @@ void main() {
       await tester.pump(Duration.zero);
     }
   }
+
+  testWidgets('我的话题按未输入、搜索无结果和空列表切换插画', (tester) async {
+    await withSearch(tester, (service, _) async {
+      void checkEmpty(String title, AppIconSpec icon) {
+        final empty = find.widgetWithText(FluxEmptyState, title);
+        final illustration = find.descendant(
+          of: empty,
+          matching: find.byType(AppStateIllustration),
+        );
+        expect(tester.widget<AppStateIllustration>(illustration).icon, icon);
+      }
+
+      checkEmpty(S.current.myTopics_emptySearchHint, AppIcons.magnifier);
+      service.resultCount = 0;
+      await tester.enterText(find.byType(FluxSearchBar), '不存在的话题');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      checkEmpty(S.current.search_noResults, AppIcons.searchEmpty);
+      expect(find.text(S.current.search_tryOtherKeywords), findsOneWidget);
+      expect(find.text(S.current.common_filter), findsOneWidget);
+
+      await tester.tap(findAppIconButton(AppIcons.close));
+      await tester.pumpAndSettle();
+      checkEmpty(S.current.myTopics_empty, AppIcons.article);
+    });
+  });
 
   testWidgets('手机搜索结果滚入栏下才模糊，计数与筛选固定在底部安全区上方', (tester) async {
     await withSearch(tester, (service, _) async {

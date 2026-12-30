@@ -85,6 +85,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
     }
     final query = _query.trim().toLowerCase();
     final hasFilters = query.isNotEmpty || _category != null || _updatesOnly;
+    final loadFailed = market.entries.isEmpty && market.errors.isNotEmpty;
     final initialLoading = market.entries.isEmpty && (market.refreshing || _initialRefresh);
     final entries = visible.values
         .where(
@@ -200,12 +201,15 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 48),
                         child: FluxEmptyState(
-                          icon: AppIcon(market.entries.isEmpty && market.errors.isNotEmpty
-                              ? AppIcons.cloudOff : AppIcons.plugin),
-                          title: market.entries.isEmpty && market.errors.isNotEmpty
+                          icon: loadFailed
+                              ? AppIcon(AppIcons.cloudOff)
+                              : AppEmptyIcon(
+                                  hasFilters ? AppIcons.searchEmpty : AppIcons.plugin,
+                                ),
+                          title: loadFailed
                               ? l.metaverse_marketRefreshFailed
                               : hasFilters ? l.metaverse_marketEmpty : l.metaverse_marketCatalogEmpty,
-                          action: market.entries.isEmpty && market.errors.isNotEmpty
+                          action: loadFailed
                               ? FluxButton(variant: FluxButtonVariant.tonal, onPressed: () => ref.read(metaverseMarketProvider.notifier).refresh(force: true),
                                   child: Text(l.common_retry))
                               : hasFilters ? FluxButton(

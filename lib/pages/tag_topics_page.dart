@@ -11,6 +11,7 @@ import '../providers/preferences_provider.dart';
 import '../utils/load_more_coordinator.dart';
 import '../utils/pagination_helper.dart';
 import '../utils/topic_keyword_filter.dart';
+import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/paged_list_footer.dart';
 import '../widgets/topic/keyword_filter_hint_bar.dart';
 import '../widgets/topic/topic_list_update_banner.dart';
@@ -451,7 +452,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
   Widget Function(double) _buildScrollBody(int? selectedTopicId) {
     watchTopicUpdates(_topicUpdatesQuery);
     final updateCount = topicUpdateSnapshot.length;
-    final updateOffset = updateCount > 0 || isLoadingTopicUpdates ? 1 : 0;
     EdgeInsets listPadding(double top) =>
         EdgeInsets.fromLTRB(12, top + 12, 12, 12);
     if (_isLoading) {
@@ -489,7 +489,37 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
       wholeWord: wholeWord,
       blockedUsernames: blockedUsernames,
     );
-    final hintOffset = (showFilterHint && hidden > 0) ? 1 : 0;
+    final headers = <Widget>[
+      if (updateCount > 0 || isLoadingTopicUpdates)
+        TopicListUpdateBanner(
+          count: updateCount,
+          filter: _currentFilter,
+          newNewView: newNewViewEnabled,
+          loading: isLoadingTopicUpdates,
+          onTap: _showTopicUpdates,
+        ),
+      if (showFilterHint && hidden > 0)
+        KeywordFilterHintBar(
+          hiddenCount: hidden,
+          hiddenByBlocked: hiddenByBlocked,
+        ),
+    ];
+
+    if (visible.isEmpty && !_hasMore) {
+      return (top) => DesktopRefreshIndicator(
+        onRefresh: _loadTopics,
+        edgeOffset: top,
+        child: EmptyListView(
+          controller: _scrollController,
+          padding: listPadding(top),
+          headers: headers,
+          state: FluxEmptyState(
+            icon: AppEmptyIcon(AppIcons.tag),
+            title: context.l10n.tagTopics_empty,
+          ),
+        ),
+      );
+    }
 
     return (top) => TopicCardPrewarmScope(
       topics: visible,
@@ -501,37 +531,11 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: listPadding(top),
-        itemCount: visible.length + updateOffset + hintOffset + 1,
+        itemCount: visible.length + headers.length + 1,
         itemBuilder: (context, index) {
-          if (updateOffset > 0 && index == 0) {
-            return TopicListUpdateBanner(
-              count: updateCount, filter: _currentFilter,
-              newNewView: newNewViewEnabled, loading: isLoadingTopicUpdates,
-              onTap: _showTopicUpdates,
-            );
-          }
-          if (hintOffset > 0 && index == updateOffset) {
-            return KeywordFilterHintBar(
-              hiddenCount: hidden,
-              hiddenByBlocked: hiddenByBlocked,
-            );
-          }
-          final topicIndex = index - hintOffset - updateOffset;
+          if (index < headers.length) return headers[index];
+          final topicIndex = index - headers.length;
           if (topicIndex >= visible.length) {
-            if (visible.isEmpty && !_hasMore) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 100),
-                child: Center(child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AppIcon(AppIcons.inbox, size: 48,
-                      color: FluxTheme.of(context).colorScheme.outline),
-                    const SizedBox(height: 12),
-                    Text(context.l10n.tagTopics_empty),
-                  ],
-                )),
-              );
-            }
             return PagedListFooter(
               hasMore: _hasMore,
               isLoadingMore: _isLoadingMore,

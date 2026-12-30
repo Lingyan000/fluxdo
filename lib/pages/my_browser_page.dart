@@ -24,7 +24,6 @@ class WebBookmarkListPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bookmarks = ref.watch(webBookmarkProvider);
-    final theme = FluxTheme.of(context);
     final desktop = FluxAdaptive.of(context).platform.isDesktopPlatform;
 
     return FluxScaffold(
@@ -41,26 +40,9 @@ class WebBookmarkListPage extends ConsumerWidget {
       scrollBody: (topInset) => bookmarks.isEmpty
           ? Padding(
               padding: EdgeInsets.only(top: topInset),
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppIcon(
-                      AppIcons.star,
-                      size: 64,
-                      color: theme.colorScheme.onSurfaceVariant.withValues(
-                        alpha: 0.4,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.myBrowser_empty,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.star),
+                title: context.l10n.myBrowser_empty,
               ),
             )
           : SwipeActionScope(
@@ -251,7 +233,6 @@ class WebHistoryPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final history = ref.watch(webHistoryProvider);
-    final theme = FluxTheme.of(context);
 
     return FluxScaffold(
       appBar: FluxPageBar(
@@ -268,26 +249,9 @@ class WebHistoryPage extends ConsumerWidget {
       scrollBody: (topInset) => history.isEmpty
           ? Padding(
               padding: EdgeInsets.only(top: topInset),
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AppIcon(
-                      AppIcons.history,
-                      size: 64,
-                      color: theme.colorScheme.onSurfaceVariant.withValues(
-                        alpha: 0.4,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.l10n.myBrowser_historyEmpty,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+              child: FluxEmptyState(
+                icon: AppEmptyIcon(AppIcons.history),
+                title: context.l10n.myBrowser_historyEmpty,
               ),
             )
           : SwipeActionScope(

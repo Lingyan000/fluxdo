@@ -140,6 +140,12 @@ void main() {
     await tester.enterText(find.byType(FluxTextField), '不存在的关键词');
     await tester.pumpAndSettle();
     expect(find.byType(FluxEmptyState), findsOneWidget);
+    expect(find.byType(AppStateIllustration), findsOneWidget);
+    final l10n = tester.element(find.byType(FluxEmptyState)).l10n;
+    await tester.tap(find.text(l10n.tableViewer_clearSearch));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxEmptyState), findsNothing);
+    expect(findCellText('项目C'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

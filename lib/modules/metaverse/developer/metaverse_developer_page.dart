@@ -126,38 +126,46 @@ class _ComponentGalleryState extends State<_ComponentGallery> {
             ),
           ),
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            itemCount: examples.length,
-            itemBuilder: (context, index) => FluxListItem(
-              index: index,
-              count: examples.length,
-              gap: 3,
-              color: PageBackgroundScope.contentColor(
-                context,
-                FluxTheme.of(context).colorScheme.surfaceContainerLow,
-              ),
-              child: FluxListRow(
-                title: Text(
-                  examples[index].name,
-                  style: FluxTheme.of(context).textTheme.titleSmall,
+        if (examples.isEmpty)
+          Expanded(
+            child: FluxEmptyState(
+              icon: AppEmptyIcon(AppIcons.searchEmpty),
+              title: context.l10n.search_noResults,
+            ),
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              itemCount: examples.length,
+              itemBuilder: (context, index) => FluxListItem(
+                index: index,
+                count: examples.length,
+                gap: 3,
+                color: PageBackgroundScope.contentColor(
+                  context,
+                  FluxTheme.of(context).colorScheme.surfaceContainerLow,
                 ),
-                subtitle: Text(
-                  examples[index].description,
-                  style: FluxTheme.of(context).textTheme.bodyMedium,
-                ),
-                trailing: AppIcon(AppIcons.chevronRight),
-                onTap: () => Navigator.of(context).push(
-                  InteractionPageRoute(
-                    builder: (_) =>
-                        MetaverseComponentPreviewPage(example: examples[index]),
+                child: FluxListRow(
+                  title: Text(
+                    examples[index].name,
+                    style: FluxTheme.of(context).textTheme.titleSmall,
+                  ),
+                  subtitle: Text(
+                    examples[index].description,
+                    style: FluxTheme.of(context).textTheme.bodyMedium,
+                  ),
+                  trailing: AppIcon(AppIcons.chevronRight),
+                  onTap: () => Navigator.of(context).push(
+                    InteractionPageRoute(
+                      builder: (_) =>
+                          MetaverseComponentPreviewPage(example: examples[index]),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

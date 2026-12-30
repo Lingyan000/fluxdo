@@ -34,7 +34,7 @@ import '../../../../widgets/common/app_bottom_sheet.dart';
 Widget _emptyPlugins(BuildContext context, double topInset) => Padding(
   padding: EdgeInsets.only(top: topInset),
   child: FluxEmptyState(
-    icon: AppIcon(AppIcons.plugin),
+    icon: AppEmptyIcon(AppIcons.plugin),
     title: context.l10n.metaverse_marketEmpty,
   ),
 );

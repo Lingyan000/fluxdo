@@ -968,9 +968,9 @@ class _AppLogsPageState extends State<AppLogsPage> {
     if (_entries.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
-        child: Center(
-          child: _loading ? const FluxSpinner() : _emptyMessage(noLogs: true),
-        ),
+        child: _loading
+            ? const Center(child: FluxSpinner())
+            : _emptyMessage(noLogs: true),
       );
     }
 
@@ -988,7 +988,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             sliver: _filtered.isEmpty
                 ? SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(child: _emptyMessage(noLogs: false)),
+                    child: _emptyMessage(noLogs: false),
                   )
                 : SliverList.builder(
                     itemCount: _filtered.length,
@@ -1013,26 +1013,12 @@ class _AppLogsPageState extends State<AppLogsPage> {
     );
   }
 
-  Widget _emptyMessage({required bool noLogs}) {
-    final theme = FluxTheme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (noLogs) ...[
-          AppIcon(AppIcons.article, size: 64, color: theme.colorScheme.outline),
-          const SizedBox(height: 16),
-        ],
-        Text(
-          noLogs
-              ? context.l10n.appLogs_noLogs
-              : context.l10n.appLogs_noMatchingLogs,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.outline,
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _emptyMessage({required bool noLogs}) => FluxEmptyState(
+    icon: AppEmptyIcon(noLogs ? AppIcons.article : AppIcons.searchEmpty),
+    title: noLogs
+        ? context.l10n.appLogs_noLogs
+        : context.l10n.appLogs_noMatchingLogs,
+  );
 
   Widget _buildDateHeader(DateTime local) {
     final theme = FluxTheme.of(context);

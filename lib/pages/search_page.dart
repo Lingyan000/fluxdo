@@ -1336,10 +1336,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     const listPadding = EdgeInsets.fromLTRB(12, 4, 12, 16);
     final hasRecent = recentState.items.isNotEmpty;
     // 历史记录尚未返回时沿用骨架，输入后的建议和筛选仍由搜索工具区负责。
-    if (recentState.hasLoaded &&
-        !hasRecent &&
-        viewed.isEmpty &&
-        UiDecor.maybeOf(context)?.emptyIcon != null) {
+    if (recentState.hasLoaded && !hasRecent && viewed.isEmpty) {
       return _withSearchTools(
         child: FluxEmptyState(
           icon: AppEmptyIcon(AppIcons.magnifier),

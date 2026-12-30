@@ -126,7 +126,7 @@ class _AiProviderListPageState extends ConsumerState<AiProviderListPage> {
 
   Widget _buildEmpty(BuildContext context) {
     return FluxEmptyState(
-      icon: AppIcon(AppIcons.nodes),
+      icon: AppEmptyIcon(AppIcons.nodes),
       title: AiL10n.current.noProviderConfigured,
       message: AiL10n.current.addProviderHint,
       action: FluxButton(

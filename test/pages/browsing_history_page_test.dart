@@ -179,13 +179,15 @@ void main() {
       expect(blur, findsNothing);
       history.clear();
       await tester.pumpAndSettle();
-      final empty = find
-          .ancestor(
-            of: find.text(tester.element(refresh).l10n.browsingHistory_empty),
-            matching: find.byType(Column),
-          )
-          .first;
+      final empty = find.ancestor(
+        of: find.text(tester.element(refresh).l10n.browsingHistory_empty),
+        matching: find.byType(FluxEmptyState),
+      );
       expect(tester.getTopLeft(empty).dy, top);
+      expect(
+        find.descendant(of: empty, matching: find.byType(AppStateIllustration)),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

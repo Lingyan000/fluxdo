@@ -13,7 +13,6 @@ import '../widgets/common/error_view.dart';
 import '../widgets/badge/badge_ui_utils.dart';
 import 'badge_page.dart';
 import '../l10n/s.dart';
-import '../theme/app_colors.dart';
 
 /// 我的徽章页面
 class MyBadgesPage extends ConsumerStatefulWidget {
@@ -108,24 +107,9 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
                   _buildAppBar(context, totalCount),
                   if (_groupedBadges == null || _groupedBadges!.isEmpty)
                     SliverFillRemaining(
-                      child: Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AppIcon(
-                              AppIcons.medal,
-                              size: 64,
-                              color: context.appColors.grey[400],
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              context.l10n.myBadges_empty,
-                              style: TextStyle(
-                                color: context.appColors.grey[600],
-                              ),
-                            ),
-                          ],
-                        ),
+                      child: FluxEmptyState(
+                        icon: AppEmptyIcon(AppIcons.medal),
+                        title: context.l10n.myBadges_empty,
                       ),
                     )
                   else ...[

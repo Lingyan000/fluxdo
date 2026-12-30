@@ -740,11 +740,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
               Expanded(
                 child: _visibleEntries.isEmpty && _searchQuery.trim().isNotEmpty
                     ? FluxEmptyState(
-                        icon: AppIcon(
-                          AppIcons.searchEmpty,
-                          size: 40,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                        icon: AppEmptyIcon(AppIcons.searchEmpty),
                         title: l10n.tableViewer_noMatches,
                         action: FluxButton(
                           variant: FluxButtonVariant.plain,

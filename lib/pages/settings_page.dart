@@ -530,7 +530,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         hasResults: results?.isNotEmpty ?? false,
         results: results == null
             ? null
-            : (inset) => _buildSearchResults(theme, results, inset: inset),
+            : (inset) => _buildSearchResults(results, inset: inset),
         categories: results == null
             ? _categoryGroups(compactNames: true)
             : const [],
@@ -632,7 +632,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           search,
           Expanded(
             child: results != null
-                ? _buildSearchResults(theme, results)
+                ? _buildSearchResults(results)
                 : ListView(
                     padding: EdgeInsets.fromLTRB(
                       12,
@@ -723,34 +723,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Widget _buildSearchResults(
-    FluxThemeData theme,
     List<SettingsSearchResult> filtered, {
     double inset = 0,
   }) {
     if (filtered.isEmpty) {
-      return Center(
-        child: SingleChildScrollView(
-          primary: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppIcon(
-                AppIcons.searchEmpty,
-                size: 48,
-                color: theme.colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.4,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                context.l10n.settings_searchEmpty,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
+      return Padding(
+        padding: EdgeInsets.only(top: inset),
+        child: FluxEmptyState(
+          icon: AppEmptyIcon(AppIcons.searchEmpty),
+          title: context.l10n.settings_searchEmpty,
         ),
       );
     }

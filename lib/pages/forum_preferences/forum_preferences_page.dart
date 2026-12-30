@@ -325,7 +325,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
       ),
       if (_sections.isEmpty)
         FluxEmptyState(
-          icon: AppIcon(AppIcons.magnifier),
+          icon: AppEmptyIcon(AppIcons.searchEmpty),
           title: context.l10n.search_noResults,
         ),
     ],

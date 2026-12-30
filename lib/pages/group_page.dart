@@ -819,13 +819,14 @@ class _GroupPageState extends ConsumerState<GroupPage>
     Object? error,
     required VoidCallback retry,
     required String empty,
+    required AppIconSpec emptyIcon,
   }) => SliverFillRemaining(
     hasScrollBody: false,
     child: loading
         ? const Center(child: FluxSpinner())
         : error != null
         ? ErrorView(error: error, onRetry: retry)
-        : FluxEmptyState(title: empty, icon: AppEmptyIcon(AppIcons.inbox)),
+        : FluxEmptyState(title: empty, icon: AppEmptyIcon(emptyIcon)),
   );
 
   Widget _buildMemberColumns() => Padding(
@@ -968,6 +969,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
           loading: _membersLoading,
           error: _membersError,
           retry: _loadMembers,
+          emptyIcon: _query.isEmpty ? AppIcons.people : AppIcons.searchEmpty,
           empty: _query.isEmpty
               ? context.l10n.common_noData
               : context.l10n.search_noResults,
@@ -1074,6 +1076,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
           loading: _activityLoading,
           error: _activityError,
           retry: _loadActivity,
+          emptyIcon: topics ? AppIcons.article : AppIcons.comment,
           empty: context.l10n.group_noActivity,
         )
       else ...[
@@ -1116,6 +1119,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
         loading: _permissionsLoading,
         error: _permissionsError,
         retry: _loadPermissions,
+        emptyIcon: AppIcons.shield,
         empty: context.l10n.group_noPermissions,
       )
     else ...[

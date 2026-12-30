@@ -35,17 +35,14 @@ class AppStateIllustration extends StatelessWidget {
           width: 108,
           height: 88,
           child: CustomPaint(
-            foregroundPainter: _Accents(colors.accent, network),
+            foregroundPainter: network ? _NetworkMarks(colors.accent) : null,
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Transform.scale(
-                  scaleX: 1.12,
-                  child: FluxShapeView(
-                    shape: FluxShape.cookie9Sided,
-                    size: 80,
-                    color: background,
-                  ),
+                FluxShapeView(
+                  shape: FluxShape.cookie9Sided,
+                  size: 84,
+                  color: background,
                 ),
                 if (_scene == _Scene.bookmarks)
                   Transform.translate(
@@ -107,42 +104,22 @@ class AppStateIllustration extends StatelessWidget {
   }
 }
 
-/// 角落的小星芒和提示短线仅用于点缀，不参与读屏和交互。
-class _Accents extends CustomPainter {
-  const _Accents(this.color, this.network);
+class _NetworkMarks extends CustomPainter {
+  const _NetworkMarks(this.color);
   final Color color;
-  final bool network;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    if (network) {
-      paint
-        ..strokeWidth = 2.5
-        ..strokeCap = StrokeCap.round;
-      canvas
-        ..drawLine(const Offset(82, 15), const Offset(84, 8), paint)
-        ..drawLine(const Offset(89, 20), const Offset(95, 14), paint)
-        ..drawLine(const Offset(94, 27), const Offset(101, 26), paint);
-      return;
-    }
-    void glint(double x, double y, double r) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(x, y - r)
-          ..quadraticBezierTo(x, y, x + r, y)
-          ..quadraticBezierTo(x, y, x, y + r)
-          ..quadraticBezierTo(x, y, x - r, y)
-          ..quadraticBezierTo(x, y, x, y - r),
-        paint,
-      );
-    }
-
-    glint(91, 15, 9);
-    glint(12, 63, 6);
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    canvas
+      ..drawLine(const Offset(82, 15), const Offset(84, 8), paint)
+      ..drawLine(const Offset(89, 20), const Offset(95, 14), paint)
+      ..drawLine(const Offset(94, 27), const Offset(101, 26), paint);
   }
 
   @override
-  bool shouldRepaint(_Accents oldDelegate) =>
-      color != oldDelegate.color || network != oldDelegate.network;
+  bool shouldRepaint(_NetworkMarks oldDelegate) => color != oldDelegate.color;
 }

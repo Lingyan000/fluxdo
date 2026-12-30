@@ -3669,22 +3669,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (reactions.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AppIcon(
-              AppIcons.smile,
-              size: 48,
-              color: context.appColors.grey[400],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.userProfile_noReactions,
-              style: TextStyle(color: context.appColors.grey[600]),
-            ),
-          ],
-        ),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.smile),
+        title: context.l10n.userProfile_noReactions,
       );
     }
 
@@ -3739,22 +3726,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (boosts.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AppIcon(
-              AppIcons.boost,
-              size: 48,
-              color: context.appColors.grey[400],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.userProfile_noBoosts,
-              style: TextStyle(color: context.appColors.grey[600]),
-            ),
-          ],
-        ),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.boost),
+        title: context.l10n.userProfile_noBoosts,
       );
     }
 
@@ -3902,22 +3876,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
     // 空状态
     if (posts.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AppIcon(
-              AppIcons.checkCircle,
-              size: 48,
-              color: context.appColors.grey[400],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.l10n.userProfile_noSolved,
-              style: TextStyle(color: context.appColors.grey[600]),
-            ),
-          ],
-        ),
+      return FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.checkCircle),
+        title: context.l10n.userProfile_noSolved,
       );
     }
 
