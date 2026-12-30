@@ -14,13 +14,17 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../services/live_photo/live_photo_picker.dart';
+import '../../services/media_transcoder/media_compressor.dart';
+import '../../services/media_transcoder/media_transcoder.dart';
 import '../../services/toast_service.dart';
+import '../../services/uploads/media_upload_limits.dart';
 import '../../utils/dialog_utils.dart';
+import '../../utils/platform_utils.dart';
 import '../common/app_bottom_sheet.dart';
 import '../media_player/live_photo.dart';
 import 'image_compression_strategy.dart';
 import 'app_image_editor.dart';
-import 'image_privacy_mask_page.dart';
 import '../../../../../l10n/s.dart';
 
 /// 本地预览图片的比例自适应下采样模式。
@@ -276,9 +280,6 @@ class ImageUploadDialog extends StatefulWidget {
   final bool allowMotion;
   @visibleForTesting
   final Future<Uint8List?> Function(BuildContext context, Uint8List bytes)?
-  debugMaskPrivacy;
-  @visibleForTesting
-  final Future<Uint8List?> Function(BuildContext context, Uint8List bytes)?
   debugEditImage;
   @visibleForTesting
   final Future<String> Function(String sourcePath, int quality)? debugCompress;
@@ -291,7 +292,6 @@ class ImageUploadDialog extends StatefulWidget {
     this.imageName,
     this.motionPath,
     this.allowMotion = true,
-    this.debugMaskPrivacy,
     this.debugEditImage,
     this.debugCompress,
     this.debugWriteTempFile,
@@ -392,61 +392,6 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
-  Future<void> _maskPrivacy() async {
-    if (!_compressionStrategy.canEdit) {
-      ToastService.showError(
-        S.current.imageUpload_editNotSupported(
-          _compressionStrategy.displayName,
-        ),
-      );
-      return;
-    }
-
-    final bytes = await File(_currentImagePath).readAsBytes();
-    if (!mounted) return;
-    final result = await (widget.debugMaskPrivacy != null
-        ? widget.debugMaskPrivacy!(context, bytes)
-        : showImagePrivacyMaskPage(
-            context,
-            bytes: bytes,
-            encodePng: _editorOutputFormat == PhotoOutput.png,
-          ));
-
-    if (result != null && mounted) {
-      final tempDir = await getTemporaryDirectory();
-      final seq = ++_nextDialogTempSeq;
-      final maskedPath = p.join(
-        tempDir.path,
-        'masked_${DateTime.now().microsecondsSinceEpoch}_$seq.$_editorExtension',
-      );
-      try {
-        await _writeOwnedTempBytes(
-          maskedPath,
-          result,
-          writer: widget.debugWriteTempFile,
-        );
-      } catch (e) {
-        if (mounted) {
-          ToastService.showError(S.current.imageUpload_processFailed(e.toString()));
-        }
-        return;
-      }
-      if (!mounted || _disposed) {
-        unawaited(_deleteTempPathsQuietly([maskedPath]));
-        return;
-      }
-
-      _replaceDerivedPath(maskedPath);
-      setState(() {
-        _currentImagePath = maskedPath;
-        _compressionStrategy = ImageCompressionStrategyFactory.fromPath(
-          maskedPath,
-        );
-      });
-      await _loadImageInfo();
-    }
-  }
-
   Future<void> _editImage() async {
     if (!_compressionStrategy.canEdit) {
       ToastService.showError(
@@ -483,7 +428,9 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
         );
       } catch (e) {
         if (mounted) {
-          ToastService.showError(S.current.imageUpload_processFailed(e.toString()));
+          ToastService.showError(
+            S.current.imageUpload_processFailed(e.toString()),
+          );
         }
         return;
       }
@@ -580,236 +527,219 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
         content: Center(
           heightFactor: 1,
           child: SizedBox(
-          width: 400,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // 图片预览
-                if (_canUploadLive)
-                  Center(
-                    child: LivePhoto.file(
-                      key: ValueKey(_currentImagePath),
-                      poster: _currentImagePath,
-                      motion: widget.motionPath!,
-                      maxHeight: 240,
-                      motionEnabled: _uploadAsLive,
-                    ),
-                  )
-                else
-                  Container(
-                    height: 200,
-                    decoration: ShapeDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(8),
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 图片预览
+                  if (_canUploadLive)
+                    Center(
+                      child: LivePhoto.file(
+                        key: ValueKey(_currentImagePath),
+                        poster: _currentImagePath,
+                        motion: widget.motionPath!,
+                        maxHeight: 240,
+                        motionEnabled: _uploadAsLive,
                       ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final previewWidth = constraints.maxWidth.isFinite
-                            ? constraints.maxWidth
-                            : 400.0;
-                        final dpr = MediaQuery.devicePixelRatioOf(context);
-                        final maxWidth = (previewWidth * dpr)
-                            .round()
-                            .clamp(128, 1600);
-                        final maxHeight = (200 * dpr).round().clamp(128, 1200);
-                        return Image(
-                          image: AdaptiveFileImage(
-                            File(_currentImagePath),
-                            targetWidth: maxWidth,
-                            targetHeight: maxHeight,
-                            mode: AdaptiveImageDownsampleMode.contain,
-                          ),
-                          fit: BoxFit.contain,
-                          errorBuilder: (context, error, stackTrace) {
-                            return Center(
-                              child: AppIcon(
-                                AppIcons.imageBroken,
-                                size: 48,
-                                color: theme.colorScheme.outline,
-                              ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                const SizedBox(height: 16),
-
-                if (_canUploadLive)
-                  FluxSwitchRow(
-                    value: _uploadAsLive,
-                    onChanged: _isProcessing
-                        ? null
-                        : (value) => setState(() => _uploadAsLive = value),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(context.l10n.livePhoto_uploadAsLive),
-                  ),
-
-                if (widget.motionPath != null && !_canUploadLive)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      !widget.allowMotion
-                          ? context.l10n.livePhoto_gridStill
-                          : context.l10n.livePhoto_editedStill,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-
-                if (!_compressionStrategy.supportsCompression)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      S.current.imageUpload_keepOriginal(
-                        _compressionStrategy.displayName,
-                      ),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.outline,
-                      ),
-                    ),
-                  ),
-
-                // 压缩质量滑块
-                Row(
-                  children: [
-                    Text(
-                      S.current.imageUpload_compressionQuality,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    Expanded(
-                      child: FluxSlider(
-                        value: _quality.toDouble(),
-                        min: 10,
-                        max: 100,
-                        divisions: 18,
-                        formatValue: (v) => '${v.round()}%',
-                        onChangeEnd:
-                            _isProcessing ||
-                                !_compressionStrategy.supportsCompression
-                            ? null
-                            : (value) => _saveQualityPreference(value.round()),
-                        onChanged:
-                            _isProcessing ||
-                                !_compressionStrategy.supportsCompression
-                            ? null
-                            : (value) {
-                                final nextQuality = value.round();
-                                setState(() {
-                                  _quality = nextQuality;
-                                  if (_originalSize != null) {
-                                    _estimatedSize = _compressionStrategy
-                                        .estimateCompressedSize(
-                                          _originalSize!,
-                                          nextQuality,
-                                        );
-                                  }
-                                });
-                              },
-                      ),
-                    ),
-                    SizedBox(
-                      width: 48,
-                      child: Text(
-                        '$_quality%',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                    )
+                  else
+                    Container(
+                      height: 200,
+                      decoration: ShapeDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: context.shapes.borderRadius(8),
                         ),
                       ),
+                      clipBehavior: Clip.antiAlias,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final previewWidth = constraints.maxWidth.isFinite
+                              ? constraints.maxWidth
+                              : 400.0;
+                          final dpr = MediaQuery.devicePixelRatioOf(context);
+                          final maxWidth = (previewWidth * dpr).round().clamp(
+                            128,
+                            1600,
+                          );
+                          final maxHeight = (200 * dpr).round().clamp(
+                            128,
+                            1200,
+                          );
+                          return Image(
+                            image: AdaptiveFileImage(
+                              File(_currentImagePath),
+                              targetWidth: maxWidth,
+                              targetHeight: maxHeight,
+                              mode: AdaptiveImageDownsampleMode.contain,
+                            ),
+                            fit: BoxFit.contain,
+                            errorBuilder: (context, error, stackTrace) {
+                              return Center(
+                                child: AppIcon(
+                                  AppIcons.imageBroken,
+                                  size: 48,
+                                  color: theme.colorScheme.outline,
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
                     ),
-                  ],
-                ),
+                  const SizedBox(height: 16),
 
-                // 文件大小信息
-                if (_originalSize != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        AppIcon(
-                          AppIcons.imageSize,
-                          size: 16,
+                  if (_canUploadLive)
+                    FluxSwitchRow(
+                      value: _uploadAsLive,
+                      onChanged: _isProcessing
+                          ? null
+                          : (value) => setState(() => _uploadAsLive = value),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(context.l10n.livePhoto_uploadAsLive),
+                    ),
+
+                  if (widget.motionPath != null && !_canUploadLive)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        !widget.allowMotion
+                            ? context.l10n.livePhoto_gridStill
+                            : context.l10n.livePhoto_editedStill,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+
+                  if (!_compressionStrategy.supportsCompression)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        S.current.imageUpload_keepOriginal(
+                          _compressionStrategy.displayName,
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.outline,
                         ),
-                        Text(
-                          S.current.imageUpload_originalSize(
-                            _formatFileSize(_originalSize!),
-                          ),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.outline,
-                          ),
-                        ),
-                        if (_compressionStrategy.supportsCompression &&
-                            _quality < 100 &&
-                            _estimatedSize != null) ...[
-                          AppIcon(
-                            AppIcons.forward,
-                            size: 14,
-                            color: theme.colorScheme.outline,
-                          ),
-                          Text(
-                            S.current.imageUpload_estimatedSize(
-                              _formatFileSize(_estimatedSize!),
-                            ),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
-                  ),
 
-                const SizedBox(height: 8),
-
-                // 隐私打码与编辑图片按钮
-                if (_compressionStrategy.canEdit)
+                  // 压缩质量滑块
                   Row(
                     children: [
+                      Text(
+                        S.current.imageUpload_compressionQuality,
+                        style: theme.textTheme.bodyMedium,
+                      ),
                       Expanded(
-                        child: FluxButton(
-                          variant: FluxButtonVariant.tonal,
-                          onPressed: _isProcessing ? null : _maskPrivacy,
-                          style: FluxButtonStyle.fixed(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          icon: AppIcon(AppIcons.privacy, size: 18),
-                          child: Text(S.current.imageMask_entryButton),
+                        child: FluxSlider(
+                          value: _quality.toDouble(),
+                          min: 10,
+                          max: 100,
+                          divisions: 18,
+                          formatValue: (v) => '${v.round()}%',
+                          onChangeEnd:
+                              _isProcessing ||
+                                  !_compressionStrategy.supportsCompression
+                              ? null
+                              : (value) =>
+                                    _saveQualityPreference(value.round()),
+                          onChanged:
+                              _isProcessing ||
+                                  !_compressionStrategy.supportsCompression
+                              ? null
+                              : (value) {
+                                  final nextQuality = value.round();
+                                  setState(() {
+                                    _quality = nextQuality;
+                                    if (_originalSize != null) {
+                                      _estimatedSize = _compressionStrategy
+                                          .estimateCompressedSize(
+                                            _originalSize!,
+                                            nextQuality,
+                                          );
+                                    }
+                                  });
+                                },
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FluxButton(
-                          variant: FluxButtonVariant.outlined,
-                          onPressed: _isProcessing ? null : _editImage,
-                          style: FluxButtonStyle.fixed(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                      SizedBox(
+                        width: 48,
+                        child: Text(
+                          '$_quality%',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
                           ),
-                          icon: AppIcon(AppIcons.compose, size: 18),
-                          child: Text(S.current.imageUpload_editImage),
                         ),
                       ),
                     ],
-                  )
-                else
-                  FluxButton(
-                    variant: FluxButtonVariant.outlined,
-                    onPressed: null,
-                    icon: AppIcon(AppIcons.compose),
-                    child: Text(S.current.imageUpload_editNotSupportedLabel),
                   ),
-              ],
+
+                  // 文件大小信息
+                  if (_originalSize != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          AppIcon(
+                            AppIcons.imageSize,
+                            size: 16,
+                            color: theme.colorScheme.outline,
+                          ),
+                          Text(
+                            S.current.imageUpload_originalSize(
+                              _formatFileSize(_originalSize!),
+                            ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.outline,
+                            ),
+                          ),
+                          if (_compressionStrategy.supportsCompression &&
+                              _quality < 100 &&
+                              _estimatedSize != null) ...[
+                            AppIcon(
+                              AppIcons.forward,
+                              size: 14,
+                              color: theme.colorScheme.outline,
+                            ),
+                            Text(
+                              S.current.imageUpload_estimatedSize(
+                                _formatFileSize(_estimatedSize!),
+                              ),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                  const SizedBox(height: 8),
+
+                  if (_compressionStrategy.canEdit)
+                    FluxButton(
+                      variant: FluxButtonVariant.outlined,
+                      onPressed: _isProcessing ? null : _editImage,
+                      icon: AppIcon(AppIcons.compose, size: 18),
+                      child: Text(context.l10n.imageUpload_editImage),
+                    )
+                  else
+                    FluxButton(
+                      variant: FluxButtonVariant.outlined,
+                      onPressed: null,
+                      icon: AppIcon(AppIcons.compose),
+                      child: Text(S.current.imageUpload_editNotSupportedLabel),
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
         ),
         actions: [
           FluxButton(
@@ -853,10 +783,155 @@ Future<ImageUploadResult?> showImageUploadDialog(
   );
 }
 
+/// 编辑器始终使用同一面板，追加、删除和排序都保留原始来源索引。
+Future<List<ImageUploadResult>> confirmEditorImages(
+  BuildContext context,
+  List<PickedPhoto> photos, {
+  bool allowMotion = true,
+  bool showGridHint = false,
+  ValueChanged<List<PickedPhoto>>? onPhotosAdded,
+}) async {
+  if (photos.isEmpty) return [];
+  final panel = MultiImageUploadDialog(
+    imagePaths: [for (final photo in photos) photo.path],
+    imageNames: [for (final photo in photos) photo.name],
+    motionPaths: [for (final photo in photos) photo.motionPath],
+    allowMotion: allowMotion,
+    gridHintThreshold: showGridHint ? 2 : null,
+    editorLayout: true,
+    onPhotosAdded: onPhotosAdded,
+  );
+  final result = PlatformUtils.isDesktop
+      ? await showAppDialog<List<ImageUploadResult>>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => panel,
+        )
+      : await showAppBottomSheet<List<ImageUploadResult>>(
+          context: context,
+          useRootNavigator: true,
+          isScrollControlled: true,
+          isDismissible: false,
+          enableDrag: false,
+          backgroundColor: FluxSwatches.transparent,
+          builder: (_) => panel,
+        );
+  return result ?? [];
+}
+
+/// 编辑提示和缩略图共用一个热区，移到提示上时仍能从原位置拖动排序。
+class _DesktopImagePreview extends StatefulWidget {
+  const _DesktopImagePreview({
+    required this.onTap,
+    required this.label,
+    required this.canEdit,
+    required this.radius,
+    required this.child,
+  });
+  final VoidCallback? onTap;
+  final String label;
+  final bool canEdit;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  State<_DesktopImagePreview> createState() => _DesktopImagePreviewState();
+}
+
+class _DesktopImagePreviewState extends State<_DesktopImagePreview> {
+  final _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = context.l10n.imageUpload_editImage;
+    return FluxPressable(
+      onTap: widget.onTap,
+      onSecondaryTap: widget.onTap,
+      statesController: _states,
+      borderRadius: widget.radius,
+      semanticLabel: widget.canEdit ? '$label ${widget.label}' : widget.label,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          if (widget.canEdit && widget.onTap != null)
+            ValueListenableBuilder(
+              valueListenable: _states,
+              builder: (context, states, _) {
+                if (!states.contains(WidgetState.hovered) &&
+                    !states.contains(WidgetState.focused)) {
+                  return const SizedBox.shrink();
+                }
+                final theme = FluxTheme.of(context);
+                return LayoutBuilder(
+                  builder: (context, box) {
+                    final compact =
+                        box.maxWidth <
+                        MediaQuery.textScalerOf(context).scale(145);
+                    return Align(
+                      alignment: box.maxHeight < 155
+                          ? Alignment.center
+                          : Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          bottom: box.maxHeight < 155 ? 0 : 18,
+                        ),
+                        child: ExcludeSemantics(
+                          child: IgnorePointer(
+                            child: FluxBarActionGroup(
+                              color: theme.colorScheme.surfaceContainerHigh,
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: compact ? 10 : 16,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 7,
+                                  children: [
+                                    AppIcon(
+                                      AppIcons.compose,
+                                      size: 18,
+                                      color: theme.colors.selected,
+                                    ),
+                                    if (!compact)
+                                      Flexible(
+                                        child: Text(
+                                          label,
+                                          style: theme.text.body,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 多图上传确认弹框中的单张图片信息
 class _MultiImageItem {
   final int sourceIndex;
   final String originalPath;
+  final String? motionPath;
+  bool uploadAsLive = true;
   String path;
   final String name;
   ImageCompressionStrategy strategy;
@@ -867,10 +942,15 @@ class _MultiImageItem {
   _MultiImageItem({
     required this.sourceIndex,
     required this.originalPath,
+    required this.motionPath,
     required this.path,
     required this.name,
     required this.strategy,
   });
+
+  // 编辑或打码后绝不能携带包含原始画面的短片。单纯压缩封面不影响实况。
+  bool get canUploadLive => motionPath != null && path == originalPath;
+  bool get hasMotion => canUploadLive && uploadAsLive;
 
   void replaceDerivedPath(String newPath) {
     final previous = path;
@@ -894,6 +974,15 @@ class _MultiImageItem {
 class MultiImageUploadDialog extends StatefulWidget {
   final List<String> imagePaths;
   final List<String> imageNames;
+  final List<String?>? motionPaths;
+  final bool allowMotion;
+  final int? gridHintThreshold;
+  final bool editorLayout;
+
+  /// 选图入口接管新图片的原始文件。粘贴的图片与正文位置绑定，不能追加和排序。
+  final ValueChanged<List<PickedPhoto>>? onPhotosAdded;
+  @visibleForTesting
+  final MediaTranscoder? debugTranscoder;
   @visibleForTesting
   final Future<String> Function(String sourcePath, int quality)? debugCompress;
   @visibleForTesting
@@ -903,9 +992,16 @@ class MultiImageUploadDialog extends StatefulWidget {
     super.key,
     required this.imagePaths,
     required this.imageNames,
+    this.motionPaths,
+    this.allowMotion = true,
+    this.gridHintThreshold = 3,
+    this.editorLayout = false,
+    this.onPhotosAdded,
+    this.debugTranscoder,
     this.debugCompress,
     this.debugWriteTempFile,
-  });
+  }) : assert(imagePaths.length == imageNames.length),
+       assert(motionPaths == null || motionPaths.length == imagePaths.length);
 
   @override
   State<MultiImageUploadDialog> createState() => _MultiImageUploadDialogState();
@@ -915,6 +1011,14 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
   static const _qualityPreferenceKey = 'markdown_editor.image_upload_quality';
 
   final List<_MultiImageItem> _items = [];
+  final _gridController = ScrollController();
+  EdgeDraggingAutoScroller? _dragScroller;
+  KeepAliveHandle? _dragHandle;
+  Rect? _dragRect;
+  int _nextSourceIndex = 0;
+  MediaCompressionCancellation? _motionCancellation;
+  bool _editing = false;
+  int _processingIndex = 0;
   final GlobalKey _footerKey = GlobalKey();
   double? _measuredFooterHeight;
   bool _footerMeasureScheduled = false;
@@ -942,24 +1046,69 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
   @override
   void initState() {
     super.initState();
-    for (int i = 0; i < widget.imagePaths.length; i++) {
-      final path = widget.imagePaths[i];
-      _items.add(
-        _MultiImageItem(
-          sourceIndex: i,
-          originalPath: path,
-          path: path,
-          name: widget.imageNames[i],
-          strategy: ImageCompressionStrategyFactory.fromPath(path),
-        ),
+    for (var i = 0; i < widget.imagePaths.length; i++) {
+      _append(
+        widget.imagePaths[i],
+        widget.imageNames[i],
+        widget.motionPaths?[i],
       );
     }
     _restoreQualityPreference();
   }
 
+  void _append(String path, String name, String? motionPath) {
+    _items.add(
+      _MultiImageItem(
+        sourceIndex: _nextSourceIndex++,
+        originalPath: path,
+        motionPath: motionPath,
+        path: path,
+        name: name,
+        strategy: ImageCompressionStrategyFactory.fromPath(path),
+      ),
+    );
+  }
+
+  Future<void> _addPhotos() async {
+    final takeOwnership = widget.onPhotosAdded;
+    if (takeOwnership == null || _editing || _isProcessing) return;
+    setState(() => _editing = true);
+    try {
+      final photos = await LivePhotoPicker.pickImages();
+      if (photos.isEmpty) return;
+      // 系统选择器可能在弹层关闭之后才返回，此时外层租约已经释放。
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        await LivePhotoPicker.releaseAll(photos);
+        return;
+      }
+      takeOwnership(photos);
+      final start = _items.length;
+      for (final photo in photos) {
+        _append(photo.path, photo.name, photo.motionPath);
+      }
+      unawaited(_loadSizes(_items.sublist(start)));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _gridController.hasClients) {
+          _gridController.jumpTo(_gridController.position.maxScrollExtent);
+        }
+      });
+    } catch (error) {
+      if (mounted) {
+        ToastService.showError(
+          context.l10n.imageUpload_processFailed('$error'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _editing = false);
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _stopDrag();
+    _gridController.dispose();
+    _cancelMotion();
     if (!_submitted) {
       for (final item in _items) {
         item.releaseAllDerived();
@@ -977,17 +1126,17 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
         _quality = savedQuality.clamp(10, 100).toInt();
       });
     }
-    await _loadAllSizes();
+    await _loadSizes(List.of(_items));
   }
 
-  Future<void> _loadAllSizes() async {
-    for (final item in List.of(_items)) {
+  Future<void> _loadSizes(List<_MultiImageItem> items) async {
+    for (final item in items) {
       if (!mounted || _disposed) return;
       final file = File(item.path);
       if (await file.exists()) {
         final size = await file.length();
         if (!mounted || _disposed) return;
-        if (_items.contains(item)) {
+        if (file.path == item.path) {
           item.size = size;
         }
       }
@@ -1025,6 +1174,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
   }
 
   void _removeItem(int index) {
+    if (_editing || _isProcessing) return;
     if (_items.length <= 1) {
       ToastService.showInfo(S.current.imageUpload_keepAtLeastOne);
       return;
@@ -1034,63 +1184,78 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     setState(() {});
   }
 
-  Future<void> _showItemActions(int index) async {
-    if (_isProcessing) return;
-    final item = _items[index];
-    if (!item.strategy.canEdit) {
-      ToastService.showError(
-        S.current.imageUpload_editNotSupported(item.strategy.displayName),
-      );
-      return;
-    }
-    final action = await AppBottomSheet.show<String>(
-      context: context,
-      contentPadding: EdgeInsets.zero,
-      builder: (ctx) => Column(
+  Future<void> _liveOptions(BuildContext anchor, _MultiImageItem item) async {
+    if (_busy || !item.canUploadLive) return;
+    Widget panel(BuildContext ctx) => StatefulBuilder(
+      builder: (ctx, updatePanel) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          FluxListRow(
-            leading: AppIcon(AppIcons.privacy),
-            title: Text(S.current.imageMask_entryButton),
-            onTap: () => Navigator.pop(ctx, 'mask'),
+          LivePhoto.file(
+            poster: item.path,
+            motion: item.motionPath!,
+            maxHeight: 240,
+            motionEnabled: item.uploadAsLive,
           ),
-          FluxListRow(
-            leading: AppIcon(AppIcons.compose),
-            title: Text(S.current.imageUpload_editImage),
-            onTap: () => Navigator.pop(ctx, 'edit'),
+          FluxSwitchRow(
+            value: item.uploadAsLive,
+            title: Text(ctx.l10n.livePhoto_uploadAsLive),
+            onChanged: (value) {
+              if (!mounted || _busy) return;
+              setState(() => item.uploadAsLive = value);
+              updatePanel(() {});
+            },
           ),
         ],
       ),
     );
-    if (!mounted || action == null) return;
-    if (action == 'mask') {
-      await _processItem(index, isMask: true);
-    } else if (action == 'edit') {
-      await _processItem(index, isMask: false);
+    if (PlatformUtils.isDesktop) {
+      await showFluxAnchoredPanel<void>(context: anchor, builder: panel);
+    } else {
+      await AppBottomSheet.show<void>(
+        context: context,
+        contentPadding: EdgeInsets.zero,
+        builder: panel,
+      );
     }
   }
 
-  Future<void> _processItem(int index, {required bool isMask}) async {
-    final item = _items[index];
+  Future<void> _editItem(_MultiImageItem item) async {
+    if (_busy || !_items.contains(item)) return;
+    if (!item.strategy.canEdit) {
+      ToastService.showError(
+        context.l10n.imageUpload_editNotSupported(item.strategy.displayName),
+      );
+      return;
+    }
+    // 编辑页退出后还有写盘步骤，完成前禁止提交未经处理的原图。
+    setState(() => _editing = true);
+    try {
+      await _processItem(item);
+    } catch (e) {
+      if (mounted) {
+        ToastService.showError(context.l10n.imageUpload_processFailed('$e'));
+      }
+    } finally {
+      if (mounted) setState(() => _editing = false);
+    }
+  }
+
+  Future<void> _processItem(_MultiImageItem item) async {
     final isPng = p.extension(item.path).toLowerCase() == '.png';
     final bytes = await File(item.path).readAsBytes();
     if (!mounted) return;
-    final Uint8List? result = isMask
-        ? await showImagePrivacyMaskPage(
-            context,
-            bytes: bytes,
-            encodePng: isPng,
-          )
-        : await showAppImageEditor(
-            context,
-            bytes: bytes,
-            outputFormat: isPng ? PhotoOutput.png : PhotoOutput.jpg,
-          );
+    var masked = false;
+    final result = await showAppImageEditor(
+      context,
+      bytes: bytes,
+      outputFormat: isPng ? PhotoOutput.png : PhotoOutput.jpg,
+      onMaskApplied: () => masked = true,
+    );
     if (result == null || !mounted) return;
 
     final tempDir = await getTemporaryDirectory();
     final ext = isPng ? 'png' : 'jpg';
-    final prefix = isMask ? 'masked' : 'edited';
+    final prefix = masked ? 'masked' : 'edited';
     final seq = ++_nextDialogTempSeq;
     final outPath = p.join(
       tempDir.path,
@@ -1104,7 +1269,9 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
       );
     } catch (e) {
       if (mounted) {
-        ToastService.showError(S.current.imageUpload_processFailed(e.toString()));
+        ToastService.showError(
+          S.current.imageUpload_processFailed(e.toString()),
+        );
       }
       return;
     }
@@ -1122,425 +1289,918 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
       item.path = outPath;
       item.strategy = ImageCompressionStrategyFactory.fromPath(outPath);
       item.size = newSize;
-      if (isMask) item.masked = true;
+      if (masked) item.masked = true;
     });
   }
 
+  MediaTranscoder? get _transcoder =>
+      widget.debugTranscoder ?? MediaTranscoder.forCurrentPlatform();
+
+  void _cancelMotion() {
+    final cancellation = _motionCancellation;
+    if (cancellation == null || cancellation.cancelled) return;
+    cancellation.cancel();
+    unawaited(
+      _transcoder?.cancel(taskId: cancellation.taskId).catchError((_) {}),
+    );
+  }
+
+  // 原生编码器一次只处理一个短片。沿用站点限制和兼容编码，在当前弹框内依次处理。
+  Future<String?> _compressMotion(String path) async {
+    final transcoder = _transcoder;
+    if (transcoder == null) throw UnsupportedError(S.current.common_failed);
+    final limit =
+        await MediaUploadLimits.load() ?? await File(path).length() * 2;
+    final result = await compressMediaToFit(
+      transcoder,
+      path,
+      isAudio: false,
+      outputDir: (await getTemporaryDirectory()).path,
+      maxBytes: limit,
+      forceTranscode: true,
+      cancellation: _motionCancellation,
+    );
+    if (result.error != null) throw StateError(result.error!);
+    return result.path;
+  }
+
   Future<void> _submit() async {
-    setState(() => _isProcessing = true);
+    if (_editing || _isProcessing || _submitted) return;
+    final hasLive = widget.allowMotion && _items.any((item) => item.hasMotion);
+    final cancellation = hasLive ? MediaCompressionCancellation() : null;
+    setState(() {
+      _isProcessing = true;
+      _processingIndex = 0;
+      _motionCancellation = cancellation;
+    });
 
     final newlyCompressed = <String>[];
-    final staged = <(_MultiImageItem item, String finalPath, String? compressed)>[];
+    final results = <ImageUploadResult>[];
+    bool stopped() =>
+        !mounted ||
+        _disposed ||
+        cancellation?.cancelled == true ||
+        ModalRoute.of(context)?.isActive == false;
     try {
       await _saveQualityPreference(_quality);
 
       for (final item in List.of(_items)) {
+        if (stopped()) return;
+        setState(() => _processingIndex++);
         final compressedPath = widget.debugCompress != null
             ? await widget.debugCompress!(item.path, _quality)
             : await item.strategy.compress(item.path, _quality);
-        final created = compressedPath != item.path &&
-                compressedPath != item.originalPath
-            ? compressedPath
-            : null;
-        if (created != null) {
-          newlyCompressed.add(created);
+        if (compressedPath != item.path &&
+            compressedPath != item.originalPath) {
+          newlyCompressed.add(compressedPath);
         }
-        staged.add((item, compressedPath, created));
-      }
-
-      if (!mounted || _disposed) {
-        if (newlyCompressed.isNotEmpty) {
-          unawaited(_deleteTempPathsQuietly(newlyCompressed));
+        if (stopped()) return;
+        String? motion;
+        if (widget.allowMotion && item.hasMotion) {
+          motion = await _compressMotion(item.motionPath!);
+          if (motion == null) return;
+          if (motion != item.motionPath) newlyCompressed.add(motion);
         }
-        return;
-      }
-
-      final results = <ImageUploadResult>[];
-      for (final (item, finalPath, created) in staged) {
-        if (created != null) {
-          item.replaceDerivedPath(created);
-          item.path = created;
-        }
-        final handedOff = item.ownedTempPaths.toList();
-        item.ownedTempPaths.clear();
         results.add(
           ImageUploadResult(
-            path: finalPath,
+            path: compressedPath,
             originalName: item.name,
+            motionPath: motion,
             sourceIndex: item.sourceIndex,
-            ownedTempPaths: handedOff,
+            ownedTempPaths: [
+              if (compressedPath != item.originalPath) compressedPath,
+              if (motion != null && motion != item.motionPath) motion,
+            ],
           ),
         );
       }
 
+      if (!mounted || stopped()) return;
+      // 整批准备成功才移交文件。失败或中止时保留本次编辑和打码结果以便重试。
+      for (final (index, item) in _items.indexed) {
+        item.ownedTempPaths.remove(results[index].path);
+        item.releaseAllDerived();
+      }
       _submitted = true;
       Navigator.of(context).pop(results);
     } catch (e) {
-      if (newlyCompressed.isNotEmpty) {
-        unawaited(_deleteTempPathsQuietly(newlyCompressed));
+      if (!stopped()) {
+        ToastService.showError(
+          S.current.imageUpload_processFailed(e.toString()),
+        );
       }
-      if (!mounted) return;
-      ToastService.showError(S.current.imageUpload_processFailed(e.toString()));
-      setState(() => _isProcessing = false);
+    } finally {
+      _motionCancellation = null;
+      if (!_submitted) {
+        unawaited(_deleteTempPathsQuietly(newlyCompressed));
+        if (mounted) setState(() => _isProcessing = false);
+      }
     }
+  }
+
+  bool get _busy => _editing || _isProcessing || _dragScroller != null;
+
+  void _startDrag(BuildContext tileContext) {
+    final scrollable = Scrollable.of(tileContext);
+    // 拖过一屏后，起点仍要接收指针事件，以便调转滚动方向或结束拖动。
+    final handle = _dragHandle = KeepAliveHandle();
+    KeepAliveNotification(handle).dispatch(tileContext);
+    setState(() {
+      _dragScroller = EdgeDraggingAutoScroller(
+        scrollable,
+        velocityScalar: 20,
+        onScrollViewScrolled: _updateAutoScroll,
+      );
+    });
+  }
+
+  // 手指停在边缘时，按新的滚动偏移重新换算拖动区域。
+  void _updateAutoScroll() {
+    final rect = _dragRect;
+    if (rect != null) _dragScroller?.startAutoScrollIfNecessary(rect);
+  }
+
+  void _stopDrag() {
+    _dragScroller?.stopAutoScroll();
+    _dragScroller = null;
+    _dragRect = null;
+    _dragHandle?.dispose();
+    _dragHandle = null;
+    if (mounted && !_disposed) setState(() {});
+  }
+
+  Widget _thumbnailButton(_MultiImageItem item, Widget child) {
+    final onTap = _busy ? null : () => _editItem(item);
+    if (!PlatformUtils.isDesktop) {
+      return GestureDetector(onTap: onTap, child: child);
+    }
+    return _DesktopImagePreview(
+      onTap: onTap,
+      label: item.name,
+      canEdit: item.strategy.canEdit,
+      radius: context.shapes.borderRadius(widget.editorLayout ? 12 : 8),
+      child: child,
+    );
+  }
+
+  Widget _thumbnail(
+    BuildContext context,
+    int index,
+    double width,
+    double height,
+  ) {
+    final theme = FluxTheme.of(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final fullPreview = widget.editorLayout && _items.length == 1;
+    final thumbnailTargetExtent = (width * dpr).round().clamp(
+      64,
+      fullPreview ? 1600 : 1024,
+    );
+    final targetHeight = (height * dpr).round().clamp(64, 1024);
+    final item = _items[index];
+    final tile = Stack(
+      fit: StackFit.expand,
+      children: [
+        _thumbnailButton(
+          item,
+          Container(
+            decoration: ShapeDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(
+                  widget.editorLayout ? 12 : 8,
+                ),
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Image(
+              image: AdaptiveFileImage(
+                File(item.path),
+                targetWidth: thumbnailTargetExtent,
+                targetHeight: targetHeight,
+                mode: fullPreview
+                    ? AdaptiveImageDownsampleMode.contain
+                    : AdaptiveImageDownsampleMode.cover,
+              ),
+              fit: fullPreview ? BoxFit.contain : BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                return Center(
+                  child: AppIcon(
+                    AppIcons.imageBroken,
+                    size: 24,
+                    color: theme.colorScheme.outline,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        if (item.masked)
+          Positioned(
+            top: 5,
+            left: 5,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: theme.colorScheme.primary,
+                  shape: context.shapes.circle(),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: AppIcon(
+                    AppIcons.privacy,
+                    size: 14,
+                    color: theme.colorScheme.onPrimary,
+                    semanticLabel: context.l10n.imageMask_title,
+                  ),
+                ),
+              ),
+            ),
+          )
+        else if (widget.allowMotion && item.canUploadLive)
+          Positioned(
+            top: 0,
+            left: 0,
+            child: Builder(
+              builder: (anchor) => FluxIconButton(
+                label: context.l10n.livePhoto_label,
+                onPressed: _busy ? null : () => _liveOptions(anchor, item),
+                icon: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: item.hasMotion
+                        ? theme.colorScheme.primary
+                        : FluxSwatches.black54,
+                    shape: context.shapes.circle(),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: AppIcon(
+                      AppIcons.livePhoto,
+                      size: 18,
+                      fill: item.hasMotion ? 1 : 0,
+                      color: item.hasMotion
+                          ? theme.colorScheme.onPrimary
+                          : FluxSwatches.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (!fullPreview)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _busy ? null : () => _removeItem(index),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(13, 5, 5, 13),
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: ShapeDecoration(
+                    color: FluxSwatches.black54,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(12),
+                    ),
+                  ),
+                  child: AppIcon(
+                    AppIcons.close,
+                    semanticLabel: context.l10n.common_remove,
+                    size: 16,
+                    color: FluxSwatches.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        // 只有一张时，底栏的总大小就是当前图片的大小。
+        if (!fullPreview && item.size != null)
+          Positioned(
+            bottom: 5,
+            left: 5,
+            right: 5,
+            child: IgnorePointer(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 1,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: FluxSwatches.black54,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(4),
+                    ),
+                  ),
+                  child: Text(
+                    _formatFileSize(item.size!),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: FluxSwatches.white,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    if (widget.onPhotosAdded == null ||
+        _items.length < 2 ||
+        _editing ||
+        _isProcessing) {
+      return tile;
+    }
+
+    // 只在放下时移动整项，编辑结果、实况设置与租约索引跟随图片。
+    return DragTarget<_MultiImageItem>(
+      onWillAcceptWithDetails: (details) => details.data != item,
+      onAcceptWithDetails: (details) {
+        final from = _items.indexOf(details.data);
+        if (from < 0) return;
+        setState(() => _items.insert(index, _items.removeAt(from)));
+      },
+      builder: (context, candidates, rejected) {
+        final child = candidates.isEmpty
+            ? tile
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: ShapeDecoration(
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(12),
+                    side: BorderSide(
+                      color: context.emphasis.selected,
+                      width: 3,
+                    ),
+                  ),
+                ),
+                child: tile,
+              );
+        final feedback = SizedBox(
+          width: width,
+          height: height,
+          child: Opacity(opacity: .9, child: tile),
+        );
+        final placeholder = Opacity(opacity: .3, child: tile);
+        void update(DragUpdateDetails details) {
+          final scroller = _dragScroller;
+          if (scroller == null) return;
+          final viewport = scroller.scrollable.position.viewportDimension;
+          _dragRect = Rect.fromCenter(
+            center: details.globalPosition,
+            width: 1,
+            height: math.min(height, viewport / 2),
+          );
+          _updateAutoScroll();
+        }
+
+        if (PlatformUtils.isDesktop) {
+          return Draggable<_MultiImageItem>(
+            data: item,
+            maxSimultaneousDrags: _dragScroller == null ? 1 : 0,
+            feedback: feedback,
+            childWhenDragging: placeholder,
+            onDragStarted: () => _startDrag(context),
+            onDragUpdate: update,
+            onDragCompleted: _stopDrag,
+            onDraggableCanceled: (_, _) => _stopDrag(),
+            child: child,
+          );
+        }
+        return LongPressDraggable<_MultiImageItem>(
+          data: item,
+          maxSimultaneousDrags: _dragScroller == null ? 1 : 0,
+          feedback: feedback,
+          childWhenDragging: placeholder,
+          onDragStarted: () => _startDrag(context),
+          onDragUpdate: update,
+          onDragCompleted: _stopDrag,
+          onDraggableCanceled: (_, _) => _stopDrag(),
+          child: child,
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
+    final hasLive = _items.any((item) => item.motionPath != null);
+    final canUploadLive =
+        widget.allowMotion && _items.any((item) => item.canUploadLive);
+    final showGridHint =
+        widget.gridHintThreshold != null &&
+        _items.length >= widget.gridHintThreshold! &&
+        !(_items.any((item) => item.hasMotion) && widget.allowMotion);
+
+    final submit = FluxButton(
+      onPressed: _busy ? null : _submit,
+      child: _isProcessing
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const FluxCircularProgress(size: 16, strokeWidth: 2),
+                const SizedBox(width: 8),
+                Text('$_processingIndex/${_items.length}'),
+              ],
+            )
+          : Text(S.current.imageUpload_uploadCount(_items.length)),
+    );
+    final originalSize = _totalOriginalSize;
+    final canCompress = _items.any((item) => item.strategy.supportsCompression);
+    final hint = canUploadLive
+        ? context.l10n.imageUpload_multiLiveHint
+        : context.l10n.imageMask_multiTapHint;
+    final settings = LayoutBuilder(
+      builder: (context, constraints) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!widget.editorLayout) ...[
+            const SizedBox(height: 8),
+            Text(
+              hint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (hasLive && !widget.allowMotion)
+            Text(
+              context.l10n.livePhoto_gridStill,
+              style: theme.textTheme.bodySmall,
+            )
+          else if (_items.any(
+            (item) => item.motionPath != null && !item.canUploadLive,
+          ))
+            Text(
+              context.l10n.livePhoto_editedStill,
+              style: theme.textTheme.bodySmall,
+            ),
+
+          if (widget.editorLayout && !canCompress)
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 4),
+              child: Text(
+                context.l10n.imageUpload_keepOriginal(
+                  _items
+                      .map((item) => item.strategy.displayName)
+                      .toSet()
+                      .join(' / '),
+                ),
+                style: theme.textTheme.bodySmall,
+              ),
+            )
+          else
+            Row(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.40,
+                  ),
+                  child: Text(
+                    S.current.imageUpload_compressionQuality,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+                Expanded(
+                  child: FluxSlider(
+                    value: _quality.toDouble(),
+                    min: 10,
+                    max: 100,
+                    divisions: 18,
+                    formatValue: (v) => '${v.round()}%',
+                    onChangeEnd: _busy
+                        ? null
+                        : (value) => _saveQualityPreference(value.round()),
+                    onChanged: _busy
+                        ? null
+                        : (value) {
+                            setState(() {
+                              _quality = value.round();
+                            });
+                          },
+                  ),
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 48),
+                  child: Text(
+                    '$_quality%',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+          if (originalSize > 0)
+            _sizeSummary(
+              originalSize,
+              showEstimate: canCompress && _quality < 100,
+              showGridHint: showGridHint && widget.editorLayout,
+            ),
+          if (showGridHint && !widget.editorLayout)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  AppIcon(
+                    AppIcons.grid,
+                    size: 16,
+                    color: context.emphasis.accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      S.current.imageUpload_gridLayoutHint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: context.emphasis.accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    return _enterToSubmit(
+      onSubmit: _busy ? null : _submit,
+      child: widget.editorLayout
+          ? _editorPanel(
+              hint:
+                  !canUploadLive && !_items.any((item) => item.strategy.canEdit)
+                  ? context.l10n.imageUpload_editNotSupportedLabel
+                  : widget.onPhotosAdded == null || _items.length == 1
+                  ? hint
+                  : switch ((canUploadLive, PlatformUtils.isDesktop)) {
+                      (true, true) => context.l10n.imageUpload_liveSortPointer,
+                      (true, false) => context.l10n.imageUpload_liveSortTouch,
+                      (false, true) => context.l10n.imageUpload_sortPointer,
+                      (false, false) => context.l10n.imageUpload_sortTouch,
+                    },
+              settings: settings,
+              submit: submit,
+            )
+          : _standardDialog(settings, submit, showGridHint),
+    );
+  }
+
+  Widget _sizeSummary(
+    int originalSize, {
+    required bool showEstimate,
+    required bool showGridHint,
+  }) {
+    final theme = FluxTheme.of(context);
+    final secondary = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.bodySmall?.copyWith(color: secondary);
+    final size = _formatFileSize(originalSize);
+    final total = context.l10n.imageUpload_totalOriginalSize(size);
+    final gap = widget.editorLayout ? 4.0 : 8.0;
+    final sizes = Wrap(
+      spacing: gap,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (!widget.editorLayout)
+          AppIcon(AppIcons.imageSize, size: 16, color: secondary),
+        Text(
+          widget.editorLayout && showEstimate ? size : total,
+          semanticsLabel: total,
+          style: style,
+        ),
+        if (showEstimate)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppIcon(AppIcons.forward, size: 14, color: secondary),
+              SizedBox(width: gap),
+              Flexible(
+                child: Text(
+                  context.l10n.imageUpload_totalEstimatedSize(
+                    _formatFileSize(_totalEstimatedSize),
+                  ),
+                  style: style?.copyWith(
+                    color: context.emphasis.accent,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+
+    // 两组信息分居两端，窄屏或大字号时先让排版提示整组换行。
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: widget.editorLayout ? 8 : 4),
+      child: showGridHint
+          ? Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 20,
+              runSpacing: 8,
+              children: [
+                sizes,
+                Text(context.l10n.imageUpload_gridSummary, style: style),
+              ],
+            )
+          : sizes,
+    );
+  }
+
+  Widget _editorPanel({
+    required String hint,
+    required Widget settings,
+    required Widget submit,
+  }) {
+    final desktop = PlatformUtils.isDesktop;
+    final title = context.l10n.imageUpload_selectedCount(_items.length);
+    final actions = <Widget>[
+      if (widget.onPhotosAdded != null)
+        FluxIconButton(
+          icon: AppIcon(AppIcons.add),
+          label: context.l10n.imageUpload_addImages,
+          onPressed: _busy ? null : _addPhotos,
+        ),
+    ];
+    final canClose = !_isProcessing || _motionCancellation != null;
+    void close() {
+      if (_isProcessing) {
+        _cancelMotion();
+      } else {
+        Navigator.of(context).pop();
+      }
+    }
+
+    final body = LayoutBuilder(
+      builder: (context, constraints) {
+        final theme = FluxTheme.of(context);
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        // 横屏优先并排放置设置和提交。只有容不下网格时才让设置随图片滚动。
+        final wide = constraints.maxWidth >= 600 && scale <= 1.3;
+        final compact =
+            constraints.maxHeight <
+            (wide ? 120 + 60 * scale : 190 + 150 * scale);
+        final instructions = Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: Text(
+            hint,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        );
+        final horizontal = desktop ? 24.0 : 16.0;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!compact && constraints.maxHeight >= 300) instructions,
+            Flexible(
+              child: _editorGrid(
+                horizontal,
+                scrollFooter: compact
+                    ? Column(
+                        children: [
+                          const SizedBox(height: 12),
+                          instructions,
+                          settings,
+                        ],
+                      )
+                    : null,
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const FluxDivider(height: 1),
+                  if (wide && !compact)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          Expanded(child: settings),
+                          const SizedBox(width: 32),
+                          SizedBox(width: 160, child: submit),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    if (!compact) settings,
+                    const SizedBox(height: 10),
+                    submit,
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    // 固定工具栏与网格分开布局，避免滚动边缘的渐隐遮住首排图片的移除按钮。
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: desktop ? 16 : FluxBarActionGroup.inset,
+          ),
+          child: FluxSheetHeader(
+            title: Text(title),
+            actions: actions,
+            showCloseButton: canClose,
+            onClose: close,
+            showDragHandle: false,
+          ),
+        ),
+        Flexible(child: body),
+      ],
+    );
+    if (!desktop) {
+      return FluxSheetScaffold(
+        showDragHandle: false,
+        contentPadding: EdgeInsets.zero,
+        child: content,
+      );
+    }
+    return FluxDialog(
+      constraints: BoxConstraints(
+        maxWidth: 720,
+        maxHeight: MediaQuery.sizeOf(context).height * .9,
+      ),
+      child: content,
+    );
+  }
+
+  Widget _editorGrid(double inset, {Widget? scrollFooter}) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 8.0;
+        final width = math.max(1.0, constraints.maxWidth - inset * 2);
+        // 同一个网格按可用宽度和实际张数分列，单张占满一行。
+        final columns = math.min(
+          _items.length,
+          math.max(2, ((width + spacing) / 110).floor()),
+        );
+        final tileWidth = (width - spacing * (columns - 1)) / columns;
+        final rows = (_items.length + columns - 1) ~/ columns;
+        final available = constraints.maxHeight;
+        var tileHeight = math.min(tileWidth, 240.0);
+        if (rows == 1 && scrollFooter == null) {
+          tileHeight = math.min(tileHeight, available);
+        }
+        final natural = rows * (tileHeight + spacing) - spacing;
+        // 高度接近整行时微调缩略图比例，首屏和末屏都能显示完整的操作按钮。
+        if (scrollFooter == null && natural > available) {
+          final visibleRows = ((available + spacing) / (tileWidth + spacing))
+              .round();
+          if (visibleRows >= 2) {
+            final fitted = (available + spacing) / visibleRows - spacing;
+            if ((fitted - tileWidth).abs() < tileWidth * .2) {
+              tileHeight = fitted;
+            }
+          }
+        }
+        final height = scrollFooter != null
+            ? available
+            : math.min(available, rows * (tileHeight + spacing) - spacing);
+        return SizedBox(
+          height: height,
+          child: FluxScrollbar(
+            controller: _gridController,
+            thumbVisibility: true,
+            child: CustomScrollView(
+              controller: _gridController,
+              scrollCacheExtent: ScrollCacheExtent.pixels(tileHeight),
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisSpacing: spacing,
+                      crossAxisSpacing: spacing,
+                      mainAxisExtent: tileHeight,
+                    ),
+                    itemCount: _items.length,
+                    itemBuilder: (context, index) =>
+                        _thumbnail(context, index, tileWidth, tileHeight),
+                  ),
+                ),
+                if (scrollFooter != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: inset),
+                      child: scrollFooter,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _standardDialog(Widget settings, Widget submit, bool showGridHint) {
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     _scheduleFooterMeasure();
 
-    return _enterToSubmit(
-      onSubmit: _isProcessing ? null : _submit,
-      child: FluxAlertDialog(
-        title: Text(S.current.imageUpload_multiTitle(_items.length)),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              const crossAxisCount = 3;
-              const spacing = 8.0;
-              final gridWidth = constraints.maxWidth.isFinite
-                  ? constraints.maxWidth
-                  : 300.0;
-              final tileExtent = math.max(
-                1.0,
-                (gridWidth - spacing * (crossAxisCount - 1)) / crossAxisCount,
-              );
-              final rowCount =
-                  (_items.length + crossAxisCount - 1) ~/ crossAxisCount;
-              final gridNaturalHeight = rowCount == 0
-                  ? 0.0
-                  : rowCount * tileExtent + (rowCount - 1) * spacing;
-              final estimatedFooterHeight =
-                  8.0 +
-                  20.0 * textScale +
-                  12.0 +
-                  math.max(48.0, 24.0 * textScale) +
-                  (_totalOriginalSize > 0 ? 16.0 + 20.0 * textScale : 0.0) +
-                  (_items.length >= 3 ? 4.0 + 20.0 * textScale : 0.0);
-              final footerHeight =
-                  _measuredFooterHeight ?? estimatedFooterHeight;
-              final naturalTotalHeight = gridNaturalHeight + footerHeight;
-              final preferredMaxHeight = math.min(
-                screenHeight * 0.55,
-                tileExtent * 3.5 + spacing * 3 + footerHeight,
-              );
-              final maxViewportHeight = constraints.maxHeight.isFinite
-                  ? math.min(constraints.maxHeight, preferredMaxHeight)
-                  : preferredMaxHeight;
-              final viewportHeight = math.max(
-                0.0,
-                math.min(naturalTotalHeight, maxViewportHeight),
-              );
-              final thumbnailTargetExtent = (tileExtent * dpr).round().clamp(
-                64,
-                1024,
-              );
-
-              // 缩略图网格与下方质量/提示控件共享同一有界 CustomScrollView 视口：
-              // 少图时按自然高度紧凑贴合，多图时 SliverGrid 按需虚拟化，
-              // 低高度横屏与大字体下整体可平滑滚动且零溢出。
-              return SizedBox(
-                height: viewportHeight,
-                child: CustomScrollView(
-                  primary: false,
-                  scrollCacheExtent: ScrollCacheExtent.pixels(tileExtent),
-                  slivers: [
-                    SliverGrid.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: crossAxisCount,
-                            crossAxisSpacing: spacing,
-                            mainAxisSpacing: spacing,
-                          ),
-                      itemCount: _items.length,
-                      itemBuilder: (context, index) {
-                        final item = _items[index];
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            GestureDetector(
-                              onTap: _isProcessing
-                                  ? null
-                                  : () => _showItemActions(index),
-                              child: Container(
-                                decoration: ShapeDecoration(
-                                  color:
-                                      theme.colorScheme.surfaceContainerHighest,
-                                  shape: RoundedSuperellipseBorder(
-                                    borderRadius: context.shapes.borderRadius(
-                                      8,
-                                    ),
-                                  ),
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: Image(
-                                  image: AdaptiveFileImage(
-                                    File(item.path),
-                                    targetWidth: thumbnailTargetExtent,
-                                    targetHeight: thumbnailTargetExtent,
-                                    mode: AdaptiveImageDownsampleMode.cover,
-                                  ),
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return Center(
-                                      child: AppIcon(
-                                        AppIcons.imageBroken,
-                                        size: 24,
-                                        color: theme.colorScheme.outline,
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                            // 已打码角标
-                            if (item.masked)
-                              Positioned(
-                                top: 2,
-                                left: 2,
-                                child: Container(
-                                  padding: const EdgeInsets.all(3),
-                                  decoration: ShapeDecoration(
-                                    color: theme.colorScheme.primary,
-                                    shape: RoundedSuperellipseBorder(
-                                      borderRadius: context.shapes.borderRadius(
-                                        8,
-                                      ),
-                                    ),
-                                  ),
-                                  child: AppIcon(
-                                    AppIcons.privacy,
-                                    size: 12,
-                                    color: theme.colorScheme.onPrimary,
-                                  ),
-                                ),
-                              ),
-                            // 删除按钮
-                            Positioned(
-                              top: 2,
-                              right: 2,
-                              child: GestureDetector(
-                                onTap: _isProcessing
-                                    ? null
-                                    : () => _removeItem(index),
-                                child: Container(
-                                  padding: const EdgeInsets.all(2),
-                                  decoration: ShapeDecoration(
-                                    color: FluxSwatches.black54,
-                                    shape: RoundedSuperellipseBorder(
-                                      borderRadius: context.shapes.borderRadius(
-                                        12,
-                                      ),
-                                    ),
-                                  ),
-                                  child: AppIcon(
-                                    AppIcons.close,
-                                    size: 16,
-                                    color: FluxSwatches.white,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // 文件大小标签
-                            if (item.size != null)
-                              Positioned(
-                                bottom: 2,
-                                left: 2,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 1,
-                                  ),
-                                  decoration: ShapeDecoration(
-                                    color: FluxSwatches.black54,
-                                    shape: RoundedSuperellipseBorder(
-                                      borderRadius: context.shapes.borderRadius(
-                                        4,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _formatFileSize(item.size!),
-                                    style: const TextStyle(
-                                      color: FluxSwatches.white,
-                                      fontSize: 10,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                    SliverToBoxAdapter(
-                      child: KeyedSubtree(
-                        key: _footerKey,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: 8),
-                            Text(
-                              S.current.imageMask_multiTapHint,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-
-                            // 压缩质量滑块
-                            Row(
-                              children: [
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth: gridWidth * 0.45,
-                                  ),
-                                  child: Text(
-                                    S.current.imageUpload_compressionQuality,
-                                    style: theme.textTheme.bodyMedium,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: FluxSlider(
-                                    value: _quality.toDouble(),
-                                    min: 10,
-                                    max: 100,
-                                    divisions: 18,
-                                    formatValue: (v) => '${v.round()}%',
-                                    onChangeEnd: _isProcessing
-                                        ? null
-                                        : (value) => _saveQualityPreference(
-                                            value.round(),
-                                          ),
-                                    onChanged: _isProcessing
-                                        ? null
-                                        : (value) {
-                                            setState(() {
-                                              _quality = value.round();
-                                            });
-                                          },
-                                  ),
-                                ),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 48,
-                                  ),
-                                  child: Text(
-                                    '$_quality%',
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            // 总大小信息（大字体/窄屏自动折行避免横向溢出）
-                            if (_totalOriginalSize > 0)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    AppIcon(
-                                      AppIcons.imageSize,
-                                      size: 16,
-                                      color: theme.colorScheme.outline,
-                                    ),
-                                    Text(
-                                      S.current.imageUpload_totalOriginalSize(
-                                        _formatFileSize(_totalOriginalSize),
-                                      ),
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: theme.colorScheme.outline,
-                                          ),
-                                    ),
-                                    if (_quality < 100) ...[
-                                      AppIcon(
-                                        AppIcons.forward,
-                                        size: 14,
-                                        color: theme.colorScheme.outline,
-                                      ),
-                                      Text(
-                                        S.current
-                                            .imageUpload_totalEstimatedSize(
-                                              _formatFileSize(
-                                                _totalEstimatedSize,
-                                              ),
-                                            ),
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color: theme.colorScheme.primary,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-
-                            // ≥3 张自动 grid 提示
-                            if (_items.length >= 3)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Row(
-                                  children: [
-                                    AppIcon(
-                                      AppIcons.grid,
-                                      size: 16,
-                                      color: context.emphasis.accent,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        S.current.imageUpload_gridLayoutHint,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color: context.emphasis.accent,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
+    return FluxAlertDialog(
+      title: Text(S.current.imageUpload_multiTitle(_items.length)),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            const crossAxisCount = 3;
+            const spacing = 8.0;
+            final gridWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 300.0;
+            final tileExtent = math.max(
+              1.0,
+              (gridWidth - spacing * (crossAxisCount - 1)) / crossAxisCount,
+            );
+            final rowCount =
+                (_items.length + crossAxisCount - 1) ~/ crossAxisCount;
+            final gridNaturalHeight = rowCount == 0
+                ? 0.0
+                : rowCount * tileExtent + (rowCount - 1) * spacing;
+            final estimatedFooterHeight =
+                8.0 +
+                20.0 * textScale +
+                12.0 +
+                math.max(48.0, 24.0 * textScale) +
+                (_totalOriginalSize > 0 ? 16.0 + 20.0 * textScale : 0.0) +
+                (showGridHint ? 4.0 + 20.0 * textScale : 0.0);
+            final footerHeight = _measuredFooterHeight ?? estimatedFooterHeight;
+            final naturalTotalHeight = gridNaturalHeight + footerHeight;
+            final preferredMaxHeight = math.min(
+              screenHeight * 0.55,
+              tileExtent * 3.5 + spacing * 3 + footerHeight,
+            );
+            final maxViewportHeight = constraints.maxHeight.isFinite
+                ? math.min(constraints.maxHeight, preferredMaxHeight)
+                : preferredMaxHeight;
+            final viewportHeight = math.max(
+              0.0,
+              math.min(naturalTotalHeight, maxViewportHeight),
+            );
+            // 缩略图网格与下方质量/提示控件共享同一有界 CustomScrollView 视口：
+            // 少图时按自然高度紧凑贴合，多图时 SliverGrid 按需虚拟化，
+            // 低高度横屏与大字体下整体可平滑滚动且零溢出。
+            return SizedBox(
+              height: viewportHeight,
+              child: CustomScrollView(
+                primary: false,
+                scrollCacheExtent: ScrollCacheExtent.pixels(tileExtent),
+                slivers: [
+                  SliverGrid.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: crossAxisCount,
+                          crossAxisSpacing: spacing,
+                          mainAxisSpacing: spacing,
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
+                    itemCount: _items.length,
+
+                    itemBuilder: (context, index) =>
+                        _thumbnail(context, index, tileExtent, tileExtent),
+                  ),
+                  SliverToBoxAdapter(
+                    child: KeyedSubtree(key: _footerKey, child: settings),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
-        actions: [
-          FluxButton(
-            variant: FluxButtonVariant.plain,
-            onPressed: _isProcessing ? null : () => Navigator.of(context).pop(),
-            child: Text(S.current.common_cancel),
-          ),
-          FluxButton(
-            onPressed: _isProcessing ? null : _submit,
-            child: _isProcessing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FluxCircularProgress(size: 36, strokeWidth: 2),
-                  )
-                : Text(S.current.imageUpload_uploadCount(_items.length)),
-          ),
-        ],
       ),
+      actions: [
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          onPressed: !_isProcessing
+              ? () => Navigator.of(context).pop()
+              : _motionCancellation == null
+              ? null
+              : _cancelMotion,
+          child: Text(S.current.common_cancel),
+        ),
+        submit,
+      ],
     );
   }
 }
@@ -1550,11 +2210,19 @@ Future<List<ImageUploadResult>?> showMultiImageUploadDialog(
   BuildContext context, {
   required List<String> imagePaths,
   required List<String> imageNames,
+  List<String?>? motionPaths,
+  bool allowMotion = true,
+  int? gridHintThreshold = 3,
 }) {
   return showAppDialog<List<ImageUploadResult>>(
     context: context,
     barrierDismissible: false,
-    builder: (context) =>
-        MultiImageUploadDialog(imagePaths: imagePaths, imageNames: imageNames),
+    builder: (context) => MultiImageUploadDialog(
+      imagePaths: imagePaths,
+      imageNames: imageNames,
+      motionPaths: motionPaths,
+      allowMotion: allowMotion,
+      gridHintThreshold: gridHintThreshold,
+    ),
   );
 }

@@ -9,7 +9,7 @@
 library;
 
 import 'dart:async';
-import 'dart:io' show File, FileSystemException, Platform;
+import 'dart:io' show Directory, File, FileSystemException, Platform;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show Uint8List, listEquals;
@@ -879,6 +879,12 @@ class ComposerMediaUploadCoordinator {
   Future<void> pickAndUploadImages({
     String? gridId,
     ImageGridMode mode = ImageGridMode.grid,
+  }) => _uploadImages(gridId: gridId, mode: mode);
+
+  Future<void> _uploadImages({
+    String? gridId,
+    ImageGridMode mode = ImageGridMode.grid,
+    Future<EditorPhotoInput> Function()? loadInitial,
   }) async {
     final epoch = sessionEpoch();
     final currentEditor = editor();
@@ -903,113 +909,49 @@ class ComposerMediaUploadCoordinator {
     onStateChanged();
 
     Object? batchToken;
-    var leases = <PickedPhotoLease>[];
+    bool isCurrent() =>
+        !_disposed && isMounted() && isSessionLive(epoch, currentEditor);
     try {
-      final images = await LivePhotoPicker.pickImages();
-      leases = [for (final image in images) PickedPhotoLease(image)];
-      if (leases.isEmpty ||
-          !isMounted() ||
-          !isSessionLive(epoch, currentEditor)) {
-        return;
-      }
-      if (gridId == null && leases.length >= 2) {
-        batchToken = beginImageUploadBatch(mode: mode);
-      }
-      for (final lease in leases) {
-        final img = lease.photo;
-        if (!isMounted() || !isSessionLive(epoch, currentEditor)) return;
-        final confirmed = await showImageUploadDialog(
-          context(),
-          imagePath: img.path,
-          imageName: img.name,
-          motionPath: img.motionPath,
-          allowMotion: gridId == null,
-        );
-        if (confirmed == null) continue;
-        PreparedLivePhotoUpload? live;
-        var enqueued = false;
-        try {
-          if (!isMounted() || !isSessionLive(epoch, currentEditor)) return;
+      await pickEditorPhotos(
+        context(),
+        loadInitial: loadInitial,
+        isCurrent: isCurrent,
+        allowMotion: gridId == null,
+        showGridHint: gridId == null && mode == ImageGridMode.grid,
+        enqueue: (uploads) {
           if (gridId != null) {
-            final gridIndex = currentEditor.indexOfBlock(gridId);
-            if (gridIndex < 0 ||
-                currentEditor.blocks[gridIndex] is! IslandBlock ||
-                (currentEditor.blocks[gridIndex] as IslandBlock).node
+            final index = currentEditor.indexOfBlock(gridId);
+            if (index < 0 ||
+                currentEditor.blocks[index] is! IslandBlock ||
+                (currentEditor.blocks[index] as IslandBlock).node
                     is! ImageGridNode) {
-              ToastService.showError('图片组已被移除，无法添加图片');
+              ToastService.showError(context().l10n.imageUpload_gridRemoved);
               return;
             }
-          } else if (!bookmark!.valid) {
-            return;
+          } else if (uploads.length >= 2) {
+            batchToken = beginImageUploadBatch(mode: mode);
           }
-          live = confirmed.motionPath == null
-              ? null
-              : await prepareLivePhotoUpload(context(), confirmed);
-          if (!isSessionLive(epoch, currentEditor)) return;
-          if (gridId != null) {
-            final gridIndex = currentEditor.indexOfBlock(gridId);
-            if (gridIndex < 0 ||
-                currentEditor.blocks[gridIndex] is! IslandBlock ||
-                (currentEditor.blocks[gridIndex] as IslandBlock).node
-                    is! ImageGridNode) {
-              ToastService.showError('图片组已被移除，无法添加图片');
-              return;
-            }
-          } else if (!bookmark!.valid) {
-            return;
+          for (final upload in uploads) {
+            if (!isCurrent() || bookmark?.valid == false) return;
+            final afterInsert = queueUpload(
+              upload.image.path,
+              upload.image.originalName,
+              image: true,
+              gridId: gridId,
+              media: upload.live,
+              insertionSelection: bookmark?.selection,
+              imageBatchToken: batchToken,
+              onDispose: upload.release,
+              onEnqueued: upload.markEnqueued,
+            );
+            if (afterInsert != null) bookmark?.moveTo(afterInsert);
           }
-          if (confirmed.motionPath != null && live == null) continue;
-          final preparedLive = live;
-          final needsDispose =
-              lease.photo.hasOwnedTemp ||
-              preparedLive != null ||
-              confirmed.ownedTempPaths.isNotEmpty;
-          final UploadDisposed? onDispose = needsDispose
-              ? () async {
-                  await lease.release();
-                  if (preparedLive != null) {
-                    await preparedLive.releaseOwnedFiles();
-                  } else {
-                    await confirmed.releaseOwnedFiles();
-                  }
-                }
-              : null;
-          final afterInsert = queueUpload(
-            confirmed.path,
-            confirmed.originalName,
-            image: true,
-            gridId: gridId,
-            media: preparedLive,
-            insertionSelection: bookmark?.selection,
-            imageBatchToken: preparedLive == null ? batchToken : null,
-            onDispose: onDispose,
-            onEnqueued: () {
-              enqueued = true;
-              lease.markClaimed();
-            },
-          );
-          if (bookmark != null && afterInsert != null) {
-            bookmark.moveTo(afterInsert);
-          }
-        } finally {
-          if (!enqueued) {
-            if (live != null) {
-              unawaited(live.releaseOwnedFiles());
-            } else {
-              unawaited(confirmed.releaseOwnedFiles());
-            }
-          }
-        }
-      }
+        },
+      );
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
-      if (leases.isNotEmpty) {
-        unawaited(LivePhotoPicker.releaseUnclaimed(leases));
-      }
-      if (batchToken != null) {
-        endImageUploadBatch(batchToken);
-      }
+      if (batchToken != null) endImageUploadBatch(batchToken!);
       bookmark?.dispose();
       _uploadingCount--;
       if (gridId != null) addingImageGrids.remove(gridId);
@@ -1163,110 +1105,109 @@ class ComposerMediaUploadCoordinator {
     String ext, {
     @visibleForTesting
     Future<void> Function(File file, Uint8List bytes)? debugWriteBytes,
-  }) async {
-    final epoch = sessionEpoch();
-    final currentEditor = editor();
-    if (currentEditor == null) return;
-    final bookmark = InsertionBookmark(currentEditor);
-    PreparedPasteImage? prepared;
-    var enqueued = false;
-    try {
-      prepared = await preparePastedImage(
+  }) => _uploadImages(
+    loadInitial: () async {
+      final photo = await _writePastedImage(
+        await getTemporaryDirectory(),
         bytes,
         ext,
-        debugWriteBytes: debugWriteBytes,
+        0,
+        debugWriteBytes,
       );
-      if (prepared == null ||
-          !isSessionLive(epoch, currentEditor) ||
-          !bookmark.valid) {
-        return;
+      return (lease: PickedPhotoLease(photo), tempPaths: [photo.path]);
+    },
+  );
+
+  Future<PickedPhoto> _writePastedImage(
+    Directory directory,
+    Uint8List bytes,
+    String ext,
+    int index,
+    Future<void> Function(File file, Uint8List bytes)? writeBytes,
+  ) async {
+    final name = 'paste_${DateTime.now().microsecondsSinceEpoch}_$index.$ext';
+    final file = File(p.join(directory.path, name));
+    try {
+      if (writeBytes != null) {
+        await writeBytes(file, bytes);
+      } else {
+        await file.writeAsBytes(bytes);
       }
-      final activeSession = session();
-      if (activeSession == null) return;
-      final inserted = _insertPlaceholder(
-        activeSession,
-        currentEditor,
-        prepared.id,
-        bookmark.selection,
-      );
-      if (inserted == null) return;
-      prepared.enqueue();
-      enqueued = true;
-    } finally {
-      bookmark.dispose();
-      if (!enqueued) await prepared?.release();
+      return PickedPhoto(path: file.path, name: name);
+    } catch (_) {
+      await _deleteOwnedTempFiles([file.path]);
+      rethrow;
     }
   }
 
-  Future<PreparedPasteImage?> preparePastedImage(
-    Uint8List bytes,
-    String ext, {
+  /// 边解码边写盘，只让弹框持有路径。按原索引返回保留的图片，供粘贴方还原图文顺序。
+  Future<Map<int, PreparedPasteImage>> preparePastedImages(
+    Stream<(Uint8List, String)> images, {
     @visibleForTesting
     Future<void> Function(File file, Uint8List bytes)? debugWriteBytes,
   }) async {
     final epoch = sessionEpoch();
     final currentEditor = editor();
     final activeSession = session();
-    if (currentEditor == null || activeSession == null) return null;
-    String? createdTempPath;
-    ImageUploadResult? confirmed;
-    var handedOff = false;
+    if (currentEditor == null || activeSession == null) return {};
+    bool live() =>
+        !_disposed && isMounted() && isSessionLive(epoch, currentEditor);
+    final photos = <PickedPhoto>[];
+    final unclaimed = <String>{};
     try {
       final tempDir = await getTemporaryDirectory();
-      final fileName = 'paste_${DateTime.now().microsecondsSinceEpoch}.$ext';
-      final tempFile = File(p.join(tempDir.path, fileName));
-      createdTempPath = tempFile.path;
-      if (debugWriteBytes != null) {
-        await debugWriteBytes(tempFile, bytes);
-      } else {
-        await tempFile.writeAsBytes(bytes);
+      await for (final (bytes, ext) in images) {
+        if (!live()) return {};
+        final photo = await _writePastedImage(
+          tempDir,
+          bytes,
+          ext,
+          photos.length,
+          debugWriteBytes,
+        );
+        unclaimed.add(photo.path);
+        photos.add(photo);
       }
-      if (!isMounted() || !isSessionLive(epoch, currentEditor)) return null;
-      confirmed = await showImageUploadDialog(
-        context(),
-        imagePath: tempFile.path,
-        imageName: fileName,
-      );
-      if (confirmed == null || !isSessionLive(epoch, currentEditor)) {
-        return null;
+      if (!live() || photos.isEmpty) return {};
+      final results = await confirmEditorImages(context(), photos);
+      for (final result in results) {
+        unclaimed.addAll(result.ownedTempPaths);
       }
-      final confirmedResult = confirmed;
-      final ownedTempPath = createdTempPath;
-      Future<void> release() async {
-        await confirmedResult.releaseOwnedFiles();
-        await _deleteOwnedTempFiles(<String>[ownedTempPath]);
-      }
+      if (!live()) return {};
 
-      final id = uploads.allocateId();
-      final request = UploadTaskRequest(
-        path: confirmed.path,
-        name: confirmed.originalName,
-        isImage: true,
-        execute: (token, progress) => DiscourseService().uploadImage(
-          confirmedResult.path,
-          cancelToken: token,
-          onProgress: progress,
-        ),
-        onDispose: release,
-      );
-      handedOff = true;
-      return (
-        id: id,
-        enqueue: () => _enqueuePlaceholder(activeSession, id, request),
-        release: release,
-      );
+      final prepared = <int, PreparedPasteImage>{};
+      for (final result in results) {
+        final source = photos[result.sourceIndex];
+        final id = uploads.allocateId();
+        Future<void> release() =>
+            _deleteOwnedTempFiles([source.path, ...result.ownedTempPaths]);
+        final request = UploadTaskRequest(
+          path: result.path,
+          name: result.originalName,
+          isImage: true,
+          execute: (token, progress) => DiscourseService().uploadImage(
+            result.path,
+            cancelToken: token,
+            onProgress: progress,
+          ),
+          onDispose: release,
+        );
+        prepared[result.sourceIndex] = (
+          id: id,
+          enqueue: () => _enqueuePlaceholder(activeSession, id, request),
+          release: release,
+        );
+      }
+      for (final result in results) {
+        unclaimed.remove(photos[result.sourceIndex].path);
+        unclaimed.removeAll(result.ownedTempPaths);
+      }
+      return prepared;
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
-      return null;
+      return {};
     } finally {
-      if (!handedOff) {
-        if (confirmed != null) {
-          unawaited(confirmed.releaseOwnedFiles());
-        }
-        if (createdTempPath != null) {
-          unawaited(_deleteOwnedTempFiles(<String>[createdTempPath]));
-        }
-      }
+      if (unclaimed.isNotEmpty) unawaited(_deleteOwnedTempFiles(unclaimed));
     }
   }
 

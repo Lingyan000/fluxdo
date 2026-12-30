@@ -11,7 +11,6 @@ import 'package:app_icons/app_icons.dart';
 import '../../../l10n/s.dart';
 import '../../../services/app_error_handler.dart';
 import '../../../services/discourse/discourse_service.dart';
-import '../../../services/live_photo/live_photo_picker.dart';
 import '../../../utils/emoji_shortcodes.dart';
 import '../../../utils/markdown_block_format.dart';
 import '../../../widgets/common/app_bottom_sheet.dart';
@@ -22,7 +21,6 @@ import '../../../widgets/markdown_editor/composer_message_banner.dart';
 import '../../../widgets/markdown_editor/composer_panel_height.dart';
 import '../../../widgets/markdown_editor/emoji_picker.dart';
 import '../../../widgets/markdown_editor/emoji_sticker_panel.dart';
-import '../../../widgets/markdown_editor/image_upload_dialog.dart';
 import '../../../widgets/markdown_editor/live_photo_upload.dart';
 import '../../../widgets/common/character_counts_overlay.dart';
 import '../../../utils/platform_utils.dart';
@@ -318,95 +316,40 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
         !session.submitting &&
         !session.handingOff &&
         session.draftKey == draft;
-    final leases = <PickedPhotoLease>[];
     try {
-      final photos = await LivePhotoPicker.pickImages();
-      leases.addAll(photos.map(PickedPhotoLease.new));
-      if (!mounted || !isCurrent() || leases.isEmpty) return;
-
-      void enqueue(
-        PickedPhotoLease lease,
-        ImageUploadResult image, [
-        PreparedLivePhotoUpload? live,
-      ]) {
-        session.addImage(
-          path: image.path,
-          name: image.originalName,
-          execute:
-              live?.execute ??
-              (token, progress) => DiscourseService().uploadImage(
-                image.path,
-                cancelToken: token,
-                onProgress: progress,
-              ),
-          markdown:
-              live?.markdown ??
-              (result) {
-                if (result.url case final url?) {
-                  DiscourseImageUtils.seedUploadUrl(result.shortUrl, url);
-                }
-                return result.toMarkdown(alt: image.originalName);
-              },
-          onDispose: () async {
-            await lease.release();
-            await (live?.releaseOwnedFiles() ?? image.releaseOwnedFiles());
-          },
-        );
-        lease.markClaimed();
-      }
-
-      if (photos.length > 1 && photos.every((p) => p.motionPath == null)) {
-        final results = await showMultiImageUploadDialog(
-          context,
-          imagePaths: [for (final photo in photos) photo.path],
-          imageNames: [for (final photo in photos) photo.name],
-        );
-        if (results == null) return;
-        try {
-          for (final image in results) {
-            if (!isCurrent()) return;
-            enqueue(leases[image.sourceIndex], image);
+      await pickEditorPhotos(
+        context,
+        isCurrent: isCurrent,
+        enqueue: (uploads) {
+          for (final upload in uploads) {
+            final image = upload.image;
+            session.addImage(
+              path: image.path,
+              name: image.originalName,
+              execute:
+                  upload.live?.execute ??
+                  (token, progress) => DiscourseService().uploadImage(
+                    image.path,
+                    cancelToken: token,
+                    onProgress: progress,
+                  ),
+              markdown:
+                  upload.live?.markdown ??
+                  (result) {
+                    if (result.url case final url?) {
+                      DiscourseImageUtils.seedUploadUrl(result.shortUrl, url);
+                    }
+                    return result.toMarkdown(alt: image.originalName);
+                  },
+              onDispose: upload.release,
+            );
+            upload.markEnqueued();
           }
-        } finally {
-          for (final image in results) {
-            if (!leases[image.sourceIndex].isClaimed) {
-              unawaited(image.releaseOwnedFiles());
-            }
-          }
-        }
-        return;
-      }
-
-      // 实况照片需要单独确认是否保留短片，未转交给上传队列的文件随选图流程回收。
-      for (final lease in leases) {
-        if (!mounted || !isCurrent()) return;
-        final photo = lease.photo;
-        final image = await showImageUploadDialog(
-          context,
-          imagePath: photo.path,
-          imageName: photo.name,
-          motionPath: photo.motionPath,
-        );
-        if (image == null) continue;
-        PreparedLivePhotoUpload? live;
-        try {
-          if (!mounted || !isCurrent()) return;
-          if (image.motionPath != null) {
-            live = await prepareLivePhotoUpload(context, image);
-            if (!isCurrent()) return;
-            if (live == null) continue;
-          }
-          enqueue(lease, image, live);
-        } finally {
-          if (!lease.isClaimed) {
-            unawaited(live?.releaseOwnedFiles() ?? image.releaseOwnedFiles());
-          }
-        }
-      }
+        },
+      );
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
-      unawaited(LivePhotoPicker.releaseUnclaimed(leases));
       if (mounted && _picker == picker) {
         if (isCurrent() && !_emojiMode) session.focusNode.requestFocus();
         setState(() => _picker = null);

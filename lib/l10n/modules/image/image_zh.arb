@@ -147,6 +147,8 @@
     }
   },
   "imageUpload_gridLayoutHint": "上传后将自动使用 [grid] 网格布局",
+  "imageUpload_gridRemoved": "图片组已被移除，无法添加图片",
+  "imageUpload_multiLiveHint": "点击图片编辑，点击实况图标预览和设置",
   "imageUpload_keepAtLeastOne": "至少需要保留一张图片",
   "imageUpload_keepOriginal": "{format} 将保留原图上传，不执行客户端压缩。",
   "@imageUpload_keepOriginal": {
@@ -156,6 +158,20 @@
       }
     }
   },
+  "imageUpload_selectedCount": "已选 {count} 张图片",
+  "@imageUpload_selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageUpload_addImages": "添加图片",
+  "imageUpload_sortTouch": "点按编辑，长按拖动排序",
+  "imageUpload_sortPointer": "点击编辑，拖动排序",
+  "imageUpload_liveSortTouch": "点按编辑，长按拖动排序，点按实况图标设置",
+  "imageUpload_liveSortPointer": "点击编辑，拖动排序，点击实况图标设置",
+  "imageUpload_gridSummary": "自动网格排版",
   "imageUpload_multiTitle": "上传 {count} 张图片",
   "@imageUpload_multiTitle": {
     "placeholders": {
@@ -343,7 +359,7 @@
   "imageMask_catAccount": "账号/隐私",
   "imageMask_catQrCode": "二维码",
   "imageMask_catManual": "手动区域",
-  "imageMask_multiTapHint": "点击缩略图可对单张图片进行隐私打码或编辑",
+  "imageMask_multiTapHint": "点击图片编辑",
   "imageViewer_grantPermission": "请授予相册访问权限",
   "imageViewer_saveFailed": "保存失败: {error}",
   "@imageViewer_saveFailed": {

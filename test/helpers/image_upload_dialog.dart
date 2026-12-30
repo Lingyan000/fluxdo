@@ -32,7 +32,7 @@ Future<File> createPickedImage(WidgetTester tester, String name) async {
   await tester.runAsync(
     () => image.writeAsBytes(
       base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
       ),
     ),
   );
@@ -41,7 +41,7 @@ Future<File> createPickedImage(WidgetTester tester, String name) async {
 
 /// 选图后要在真实事件循环里读取文件。预览挂载后再操作弹层，避免依赖磁盘速度。
 Future<void> pumpUntilImageUploadDialog(WidgetTester tester) async {
-  final dialog = find.byType(ImageUploadDialog);
+  final dialog = find.byType(MultiImageUploadDialog);
   const step = Duration(milliseconds: 20);
   for (var i = 0; i < 100 && dialog.evaluate().isEmpty; i++) {
     await tester.runAsync(() => Future<void>.delayed(step));

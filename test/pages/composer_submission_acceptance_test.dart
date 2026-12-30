@@ -652,8 +652,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await pumpUntilImageUploadDialog(tester);
       expect(picked, 1);
-      Navigator.of(tester.element(find.byType(ImageUploadDialog)))
-          .pop(ImageUploadResult(path: image.path, originalName: '空标题.png'));
+      Navigator.of(tester.element(find.byType(MultiImageUploadDialog))).pop([
+        ImageUploadResult(path: image.path, originalName: '空标题.png'),
+      ]);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(UploadTaskCard), findsOneWidget);

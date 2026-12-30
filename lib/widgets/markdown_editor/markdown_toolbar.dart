@@ -50,7 +50,6 @@ import 'uploads/task_controller.dart';
 import 'uploads/upload_task_panel.dart';
 import 'uploads/markdown_insertion_anchor.dart';
 import 'voice_recorder_sheet.dart';
-import 'image_upload_dialog.dart';
 import 'content_actions_button.dart';
 import 'content_actions_providers.dart';
 import 'link_insert_dialog.dart';
@@ -1096,185 +1095,87 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     MarkdownInsertionAnchor? insertionAnchor,
     PickedPhotoLease? photoLease,
     List<String> extraOwnedTempPaths = const <String>[],
-  }) async {
-    final anchor = insertionAnchor ?? _uploadAnchors.capture();
-    var registered = false;
-    PickedPhotoLease? localLease;
-    ImageUploadResult? confirmed;
-    PreparedLivePhotoUpload? live;
-    _uploadingCount++;
-    try {
-      if (!mounted) return;
-      final PickedPhoto photo;
-      if (photoLease != null) {
-        photo = photoLease.photo;
-      } else if (motionPath != null) {
-        photo = PickedPhoto(
-          path: imagePath,
-          name: imageName,
-          motionPath: motionPath,
+  }) => _uploadImages(
+    insertionAnchor: insertionAnchor,
+    loadInitial: () async {
+      try {
+        final lease =
+            photoLease ??
+            PickedPhotoLease(
+              motionPath == null
+                  ? await LivePhotoPicker.fromPath(imagePath, imageName)
+                  : PickedPhoto(
+                      path: imagePath,
+                      name: imageName,
+                      motionPath: motionPath,
+                    ),
+            );
+        return (
+          lease: lease,
+          tempPaths: List<String>.unmodifiable(extraOwnedTempPaths),
         );
-      } else {
-        photo = await LivePhotoPicker.fromPath(imagePath, imageName);
-        localLease = PickedPhotoLease(photo);
+      } catch (_) {
+        await _deleteOwnedTempFiles(extraOwnedTempPaths);
+        rethrow;
       }
-      final activeLease = photoLease ?? localLease;
-      if (!mounted) return;
-      final result = await showImageUploadDialog(
-        context,
-        imagePath: photo.path,
-        imageName: imageName,
-        motionPath: photo.motionPath,
-      );
-      confirmed = result;
-      if (result == null || !mounted) return;
-      live = result.motionPath == null
-          ? null
-          : await prepareLivePhotoUpload(context, result);
-      if (!mounted || (result.motionPath != null && live == null)) return;
-      final preparedLive = live;
-      final ownedExtras = List<String>.unmodifiable(extraOwnedTempPaths);
-      final needsDispose =
-          (activeLease != null && activeLease.photo.hasOwnedTemp) ||
-          preparedLive != null ||
-          result.ownedTempPaths.isNotEmpty ||
-          ownedExtras.isNotEmpty;
-      final UploadDisposed? onDispose = needsDispose
-          ? () async {
-              await activeLease?.release();
-              if (preparedLive != null) {
-                await preparedLive.releaseOwnedFiles();
-              } else {
-                await result.releaseOwnedFiles();
-              }
-              if (ownedExtras.isNotEmpty) {
-                await _deleteOwnedTempFiles(ownedExtras);
-              }
-            }
-          : null;
-      _enqueueUpload(
-        path: result.path,
-        name: result.originalName,
-        anchor: anchor,
-        image: true,
-        media: preparedLive,
-        onDispose: onDispose,
-      );
-      activeLease?.markClaimed();
-      live = null;
-      confirmed = null;
-      registered = true;
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    } finally {
-      _uploadingCount--;
-      if (!registered) {
-        _uploadAnchors.release(anchor);
-        if (live != null) {
-          unawaited(live.releaseOwnedFiles());
-        } else if (confirmed != null) {
-          unawaited(confirmed.releaseOwnedFiles());
-        }
-        if (extraOwnedTempPaths.isNotEmpty) {
-          unawaited(_deleteOwnedTempFiles(extraOwnedTempPaths));
-        }
-      }
-      if (localLease != null) {
-        unawaited(localLease.releaseIfUnclaimed());
-      }
-    }
-  }
+    },
+  );
+
+  Future<void> pickAndUploadImages({String? groupOpening}) =>
+      _uploadImages(groupOpening: groupOpening);
 
   /// 在选择器打开前捕获位置，不以网络完成时的光标为准。
-  Future<void> pickAndUploadImages({String? groupOpening}) async {
-    final anchor = _uploadAnchors.capture();
+  Future<void> _uploadImages({
+    String? groupOpening,
+    MarkdownInsertionAnchor? insertionAnchor,
+    Future<EditorPhotoInput> Function()? loadInitial,
+  }) async {
+    final anchors = _uploadAnchors;
+    final anchor = insertionAnchor ?? anchors.capture();
     _uploadingCount++;
-    var leases = <PickedPhotoLease>[];
-    List<ImageUploadResult>? multiResults;
-    final enqueuedResults = <ImageUploadResult>{};
     try {
-      final images = await LivePhotoPicker.pickImages();
-      leases = [for (final image in images) PickedPhotoLease(image)];
-      if (!mounted || leases.isEmpty) return;
-      if (leases.length == 1 ||
-          leases.any((lease) => lease.photo.motionPath != null)) {
-        for (final lease in leases) {
-          if (!mounted) return;
-          await uploadImageFromPath(
-            imagePath: lease.photo.path,
-            imageName: lease.photo.name,
-            motionPath: lease.photo.motionPath,
-            insertionAnchor: _uploadAnchors.fork(anchor),
-            photoLease: lease,
-          );
-        }
-        return;
-      }
-      final results = await showMultiImageUploadDialog(
+      await pickEditorPhotos(
         context,
-        imagePaths: leases.map((e) => e.photo.path).toList(),
-        imageNames: leases.map((e) => e.photo.name).toList(),
+        loadInitial: loadInitial,
+        isCurrent: () => mounted && identical(anchors, _uploadAnchors),
+        showGridHint: groupOpening == imageGroupOpening(carousel: false),
+        enqueue: (uploads) {
+          // 动态短片是独立媒体，不能包进仅支持静态图片的图片组。
+          final batch =
+              groupOpening != null &&
+                  uploads.length >= 2 &&
+                  uploads.every((item) => item.live == null)
+              ? SourceImageBatch(anchors, anchor, uploads.length, groupOpening)
+              : null;
+          for (final (index, upload) in uploads.indexed) {
+            final target = batch?.images[index] ?? anchors.fork(anchor);
+            _enqueueUpload(
+              path: upload.image.path,
+              name: upload.image.originalName,
+              anchor: target,
+              image: true,
+              media: upload.live,
+              onInserted: batch == null
+                  ? null
+                  : (raw) => batch.delivered(index, raw),
+              onDispose: () async {
+                if (batch == null) {
+                  anchors.release(target);
+                } else {
+                  batch.release(index);
+                }
+                await upload.release();
+              },
+            );
+            upload.markEnqueued();
+          }
+        },
       );
-      multiResults = results;
-      if (!mounted || results == null || results.isEmpty) return;
-      // 先创建全部锚点，完成顺序不影响正文中的原始选择顺序。
-      final batch = groupOpening != null && results.length >= 2
-          ? SourceImageBatch(
-              _uploadAnchors,
-              anchor,
-              results.length,
-              groupOpening,
-            )
-          : null;
-      final anchors =
-          batch?.images ??
-          [for (final _ in results) _uploadAnchors.fork(anchor)];
-      for (var i = 0; i < results.length; i++) {
-        final result = results[i];
-        final lease =
-            result.sourceIndex >= 0 && result.sourceIndex < leases.length
-            ? leases[result.sourceIndex]
-            : null;
-        final needsDispose =
-            (lease != null && lease.photo.hasOwnedTemp) ||
-            result.ownedTempPaths.isNotEmpty;
-        final UploadDisposed? onDispose = needsDispose
-            ? () async {
-                await lease?.release();
-                await result.releaseOwnedFiles();
-              }
-            : null;
-        _enqueueUpload(
-          path: result.path,
-          name: result.originalName,
-          anchor: anchors[i],
-          image: true,
-          onInserted: batch == null ? null : (raw) => batch.delivered(i, raw),
-          onDispose: batch == null
-              ? onDispose
-              : () async {
-                  batch.release(i);
-                  await onDispose?.call();
-                },
-        );
-        enqueuedResults.add(result);
-        lease?.markClaimed();
-      }
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       _uploadingCount--;
-      _uploadAnchors.release(anchor);
-      if (multiResults != null) {
-        for (final result in multiResults) {
-          if (!enqueuedResults.contains(result)) {
-            unawaited(result.releaseOwnedFiles());
-          }
-        }
-      }
-      if (leases.isNotEmpty) {
-        unawaited(LivePhotoPicker.releaseUnclaimed(leases));
-      }
+      anchors.release(anchor);
     }
   }
 

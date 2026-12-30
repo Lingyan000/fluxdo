@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import '../../helpers/flux_button_finder.dart';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/gestures.dart'
+    show kPrimaryMouseButton, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,11 +19,19 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/chat/channel/chat_channel_page.dart';
 import 'package:fluxdo/pages/chat/channel/chat_composer_controller.dart';
 import 'package:fluxdo/providers/discourse_providers.dart';
+import 'package:fluxdo/providers/image_ocr_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/live_photo/live_photo_picker.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/media_transcoder/media_transcoder.dart';
+import 'package:fluxdo/services/ocr/ocr_model_store.dart';
+import 'package:fluxdo/services/preloaded_data_service.dart';
+import 'package:fluxdo/services/uploads/upload_settings.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/url_helper.dart';
+import 'package:fluxdo/widgets/markdown_editor/app_image_editor.dart';
+import 'package:fluxdo/widgets/markdown_editor/image_editor/canvas.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_upload_dialog.dart';
 import 'package:fluxdo/widgets/markdown_editor/live_photo_upload.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_toolbar.dart';
@@ -31,11 +43,18 @@ import 'package:fluxdo_render/semantic_editor.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_media_upload_coordinator.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 // ignore: depend_on_referenced_packages
+import 'package:image/image.dart' as img;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_icon_finder.dart';
 import '../../helpers/discourse_cook_node.dart';
+import '../../helpers/image_upload_dialog.dart';
+
+class _UnavailableModels extends Fake implements OcrModelStore {
+  @override
+  Future<bool> isReady() async => false;
+}
 
 class _TestTempPathProvider extends PathProviderPlatform {
   _TestTempPathProvider(this.path);
@@ -44,16 +63,109 @@ class _TestTempPathProvider extends PathProviderPlatform {
   Future<String?> getTemporaryPath() async => path;
 }
 
+Widget _batchApp({Widget? body}) => TranslationProvider(
+  child: AppWindow(
+    navigatorKey: navigatorKey,
+    home: FluxScaffold(body: body),
+  ),
+);
+
+Finder _removeThumbnail(int index) => find
+    .descendant(
+      of: find.byType(SliverGrid),
+      matching: findAppIcon(AppIcons.close),
+    )
+    .at(index);
+
+class _BatchTranscoder extends MediaTranscoder {
+  final inputs = <String>[];
+
+  @override
+  Future<MediaProbeInfo> probe(String path) async =>
+      const MediaProbeInfo(duration: Duration(seconds: 1), hasVideo: true);
+
+  @override
+  Future<bool> transcode(TranscodeSpec spec) async {
+    inputs.add(spec.input);
+    await File(spec.output).writeAsBytes([1, 2, 3]);
+    return true;
+  }
+
+  @override
+  Future<void> cancel({String? taskId}) async {}
+
+  @override
+  Future<double> progress({String? taskId}) async => 0;
+}
+
 final _testPng1x1 = Uint8List.fromList(const <int>[
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
-  0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
-  0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-  0x42, 0x60, 0x82,
+  0x89,
+  0x50,
+  0x4e,
+  0x47,
+  0x0d,
+  0x0a,
+  0x1a,
+  0x0a,
+  0x00,
+  0x00,
+  0x00,
+  0x0d,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1f,
+  0x15,
+  0xc4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0a,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9c,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0d,
+  0x0a,
+  0x2d,
+  0xb4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4e,
+  0x44,
+  0xae,
+  0x42,
+  0x60,
+  0x82,
 ]);
 
 Future<void> _pumpUntilAsync(
@@ -101,14 +213,10 @@ Future<File> _pumpUntilNewTempFile(
   Set<String> seenPaths,
 ) async {
   File? found;
-  await _pumpUntilAsync(
-    tester,
-    () async {
-      found = await _findNewTempFileOnce(dir, prefix, seenPaths);
-      return found != null;
-    },
-    timeoutMessage: '未在临时目录发现前缀为 $prefix 的新派生文件',
-  );
+  await _pumpUntilAsync(tester, () async {
+    found = await _findNewTempFileOnce(dir, prefix, seenPaths);
+    return found != null;
+  }, timeoutMessage: '未在临时目录发现前缀为 $prefix 的新派生文件');
   // 交替推进确保 writeAsBytes 后的微任务（_replaceDerivedPath / setState）落盘。
   for (var i = 0; i < 4; i++) {
     await tester.runAsync(
@@ -558,8 +666,16 @@ void main() {
           .setMockMethodCallHandler(LivePhotoPicker.channel, (call) async {
             if (call.method == 'pickImages') {
               return [
-                {'path': '/tmp/batch/item0/cover.jpg', 'name': 'a.jpg', 'token': 'tok-1'},
-                {'path': '/tmp/batch/item1/cover.jpg', 'name': 'b.jpg', 'token': 'tok-2'},
+                {
+                  'path': '/tmp/batch/item0/cover.jpg',
+                  'name': 'a.jpg',
+                  'token': 'tok-1',
+                },
+                {
+                  'path': '/tmp/batch/item1/cover.jpg',
+                  'name': 'b.jpg',
+                  'token': 'tok-2',
+                },
               ];
             }
             if (call.method == 'releaseItems') {
@@ -711,69 +827,72 @@ void main() {
       expect(await userVideo.exists(), isTrue);
     });
 
-    test('Live Photo 封面派生图与转码短片经 PreparedLivePhotoUpload 统一收口清理，不删原件', () async {
-      final root = await Directory.systemTemp.createTemp('live_cover_owned_');
-      addTearDown(() async {
-        try {
-          if (await root.exists()) await root.delete(recursive: true);
-        } catch (_) {}
-      });
-      final userCover = File('${root.path}/user_cover.jpg')
-        ..writeAsBytesSync([1]);
-      final derivedCover = File('${root.path}/compressed_cover.jpg')
-        ..writeAsBytesSync([2]);
-      final originalMotion = File('${root.path}/user_motion.mov')
-        ..writeAsBytesSync([3]);
-      final transcodedMotion = File('${root.path}/transcoded_motion.mp4')
-        ..writeAsBytesSync([4]);
+    test(
+      'Live Photo 封面派生图与转码短片经 PreparedLivePhotoUpload 统一收口清理，不删原件',
+      () async {
+        final root = await Directory.systemTemp.createTemp('live_cover_owned_');
+        addTearDown(() async {
+          try {
+            if (await root.exists()) await root.delete(recursive: true);
+          } catch (_) {}
+        });
+        final userCover = File('${root.path}/user_cover.jpg')
+          ..writeAsBytesSync([1]);
+        final derivedCover = File('${root.path}/compressed_cover.jpg')
+          ..writeAsBytesSync([2]);
+        final originalMotion = File('${root.path}/user_motion.mov')
+          ..writeAsBytesSync([3]);
+        final transcodedMotion = File('${root.path}/transcoded_motion.mp4')
+          ..writeAsBytesSync([4]);
 
-      var extraDisposed = 0;
-      final prepared = PreparedLivePhotoUpload(
-        coverPath: derivedCover.path,
-        name: 'live.jpg',
-        ownedTempPaths: <String>[derivedCover.path],
-        motion: PreparedMediaUpload(
-          path: transcodedMotion.path,
+        var extraDisposed = 0;
+        final prepared = PreparedLivePhotoUpload(
+          coverPath: derivedCover.path,
           name: 'live.jpg',
-          isAudio: false,
-          voice: false,
-          ownedTempPaths: <String>[transcodedMotion.path],
-        ),
-        ownedMotionPath: transcodedMotion.path,
-        onDispose: () => extraDisposed++,
-      );
+          ownedTempPaths: <String>[derivedCover.path],
+          motion: PreparedMediaUpload(
+            path: transcodedMotion.path,
+            name: 'live.jpg',
+            isAudio: false,
+            voice: false,
+            ownedTempPaths: <String>[transcodedMotion.path],
+          ),
+          ownedMotionPath: transcodedMotion.path,
+          onDispose: () => extraDisposed++,
+        );
 
-      final controller = UploadTaskController();
-      addTearDown(controller.dispose);
-      final releaseDone = Completer<void>();
-      final taskId = controller.add(
-        UploadTaskRequest(
-          path: prepared.path,
-          name: prepared.name,
-          isImage: true,
-          onDispose: () async {
-            await prepared.releaseOwnedFiles();
-            if (!releaseDone.isCompleted) releaseDone.complete();
-          },
-          execute: (_, _) async {
-            expect(await derivedCover.exists(), isTrue);
-            expect(await transcodedMotion.exists(), isTrue);
-            throw StateError('模拟首次失败');
-          },
-        ),
-      );
-      await _waitForControllerPhase(controller, UploadTaskPhase.failed);
-      expect(await derivedCover.exists(), isTrue);
-      expect(await transcodedMotion.exists(), isTrue);
+        final controller = UploadTaskController();
+        addTearDown(controller.dispose);
+        final releaseDone = Completer<void>();
+        final taskId = controller.add(
+          UploadTaskRequest(
+            path: prepared.path,
+            name: prepared.name,
+            isImage: true,
+            onDispose: () async {
+              await prepared.releaseOwnedFiles();
+              if (!releaseDone.isCompleted) releaseDone.complete();
+            },
+            execute: (_, _) async {
+              expect(await derivedCover.exists(), isTrue);
+              expect(await transcodedMotion.exists(), isTrue);
+              throw StateError('模拟首次失败');
+            },
+          ),
+        );
+        await _waitForControllerPhase(controller, UploadTaskPhase.failed);
+        expect(await derivedCover.exists(), isTrue);
+        expect(await transcodedMotion.exists(), isTrue);
 
-      controller.remove(taskId);
-      await releaseDone.future.timeout(const Duration(seconds: 5));
-      expect(await derivedCover.exists(), isFalse);
-      expect(await transcodedMotion.exists(), isFalse);
-      expect(await userCover.exists(), isTrue);
-      expect(await originalMotion.exists(), isTrue);
-      expect(extraDisposed, 1);
-    });
+        controller.remove(taskId);
+        await releaseDone.future.timeout(const Duration(seconds: 5));
+        expect(await derivedCover.exists(), isFalse);
+        expect(await transcodedMotion.exists(), isFalse);
+        expect(await userCover.exists(), isTrue);
+        expect(await originalMotion.exists(), isTrue);
+        expect(extraDisposed, 1);
+      },
+    );
 
     test('非 iOS Motion Photo 冷启清理陈旧临时目录，同时保护当前活跃租约与用户原文件', () async {
       LivePhotoPicker.debugResetForTest();
@@ -842,9 +961,7 @@ void main() {
       expect(await original.exists(), isTrue);
     });
 
-    testWidgets('单图确认框编辑后取消删除派生文件；连续编辑并压缩提交移交所有权且不删原图', (
-      tester,
-    ) async {
+    testWidgets('单图确认框编辑后取消删除派生文件；连续编辑并压缩提交移交所有权且不删原图', (tester) async {
       tester.view.physicalSize = const Size(1000, 1000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -1015,6 +1132,823 @@ void main() {
       expect(await tester.runAsync(() => userOrigin.exists()), isTrue);
     });
 
+    testWidgets('桌面悬停展示单一编辑入口，左右键直接编辑，退出仍保留上传面板', (tester) async {
+      final file = await createPickedImage(tester, 'desktop.png');
+      SharedPreferences.setMockInitialValues({'pref_dialog_blur': false});
+      PlatformUtils.debugDesktopOverride = true;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1320, 920);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_batchApp());
+      final dialog = confirmEditorImages(
+        tester.element(find.byType(FluxScaffold)),
+        [PickedPhoto(path: file.path, name: 'desktop.png')],
+        onPhotosAdded: (_) {},
+      );
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(find.byType(Image));
+      final action = find.text(S.current.imageUpload_editImage);
+      expect(action, findsNothing);
+      final mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+        pointer: 95,
+      );
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(rect.center);
+      await tester.pumpAndSettle();
+      expect(action, findsOneWidget);
+      final button = tester.getCenter(action);
+      expect(rect.contains(button), isTrue);
+      await mouse.moveTo(button);
+      await tester.pumpAndSettle();
+      expect(action, findsOneWidget);
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(action, findsNothing);
+      await mouse.removePointer();
+      for (final (buttons, point) in [
+        (kPrimaryMouseButton, button),
+        (kSecondaryMouseButton, rect.center),
+      ]) {
+        await tester.tapAt(
+          point,
+          kind: PointerDeviceKind.mouse,
+          buttons: buttons,
+        );
+        await _pumpUntilAsync(
+          tester,
+          () async => find.byType(PhotoCanvas).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(AppImageEditor), findsOneWidget);
+        expect(find.text(S.current.imageEditor_maskTool), findsOneWidget);
+        expect(find.byType(FluxSheetScaffold), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(MultiImageUploadDialog), findsOneWidget);
+      }
+      navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(await dialog, isEmpty);
+    });
+
+    testWidgets('实况图打码完成后只交付加工后的静态图，保留同批未编辑的原图', (tester) async {
+      final file = await createPickedImage(tester, 'live.png');
+      final original = img.encodePng(
+        img.Image(width: 320, height: 160)..clear(img.ColorRgb8(240, 240, 240)),
+      );
+      file.writeAsBytesSync(original);
+      final movie = File.fromUri(file.parent.uri.resolve('live.mov'))
+        ..writeAsBytesSync([1, 2, 3]);
+      final previous = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _TestTempPathProvider(file.parent.path);
+      addTearDown(() => PathProviderPlatform.instance = previous);
+      SharedPreferences.setMockInitialValues({
+        'markdown_editor.image_upload_quality': 100,
+      });
+      PlatformUtils.debugDesktopOverride = true;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 880);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ocrModelStoreProvider.overrideWithValue(_UnavailableModels()),
+          ],
+          child: _batchApp(),
+        ),
+      );
+      final s = S.current;
+      List<ImageUploadResult>? results;
+      unawaited(
+        confirmEditorImages(tester.element(find.byType(FluxScaffold)), [
+          PickedPhoto(
+            path: file.path,
+            name: 'live.png',
+            motionPath: movie.path,
+          ),
+          PickedPhoto(path: file.path, name: 'second.png'),
+        ]).then((value) => results = value),
+      );
+      await tester.pumpAndSettle();
+      expect(findAppIcon(AppIcons.livePhoto), findsOneWidget);
+      await tester.tap(find.byType(Image).first);
+      final canvas = find.byType(PhotoCanvas);
+      await _pumpUntilAsync(tester, () async => canvas.evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      for (final label in [
+        s.imageEditor_maskTool,
+        s.imageMask_modeManual,
+        s.imageMask_styleSolid,
+      ]) {
+        await tester.tap(find.text(label).first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      await tester.dragFrom(
+        tester.getCenter(canvas) - const Offset(60, 35),
+        const Offset(120, 70),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(s.common_done));
+      await _pumpUntilAsync(
+        tester,
+        () async =>
+            canvas.evaluate().isEmpty &&
+            findAppIcon(AppIcons.privacy).evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+      expect(findAppIcon(AppIcons.livePhoto), findsNothing);
+      expect(findAppIcon(AppIcons.privacy), findsOneWidget);
+      await tester.tap(find.text(s.imageUpload_uploadCount(2)));
+      await _pumpUntilAsync(tester, () async => results != null);
+      await tester.pumpAndSettle();
+      final masked = results!.first;
+      expect(masked.motionPath, isNull);
+      expect(masked.path, isNot(file.path));
+      expect(results!.last.path, file.path);
+      final out = img.decodePng(File(masked.path).readAsBytesSync())!;
+      expect(out.getPixel(160, 80).r, 0);
+      expect(out.getPixel(20, 30).r, 240);
+      await tester.runAsync(masked.releaseOwnedFiles);
+      expect(File(masked.path).existsSync(), isFalse);
+      expect(file.readAsBytesSync(), original);
+      expect(movie.existsSync(), isTrue);
+    });
+
+    testWidgets('图片大小与排版提示分居两端，窄屏大字时提示独立换行', (tester) async {
+      final file = await createPickedImage(tester, 'tile.png');
+      SharedPreferences.setMockInitialValues({
+        'markdown_editor.image_upload_quality': 85,
+      });
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 700);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_batchApp());
+      final dialog = confirmEditorImages(
+        tester.element(find.byType(FluxScaffold)),
+        [
+          for (var i = 0; i < 6; i++)
+            PickedPhoto(path: file.path, name: '$i.png'),
+        ],
+        showGridHint: true,
+        onPhotosAdded: (_) {},
+      );
+      await tester.pumpAndSettle();
+      final hint = find.text(S.current.imageUpload_gridSummary);
+      final bytes = file.lengthSync();
+      final original = find.text('${bytes * 6} B');
+      final estimate = find.text(
+        S.current.imageUpload_totalEstimatedSize(
+          '${(bytes * .85 * .85).round() * 6} B',
+        ),
+      );
+      await _pumpUntilAsync(tester, () async => estimate.evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(hint).left - tester.getRect(estimate).right,
+        greaterThanOrEqualTo(20),
+      );
+      expect(
+        tester.getCenter(hint).dy,
+        closeTo(tester.getCenter(estimate).dy, 1),
+      );
+
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(hint).top,
+        greaterThan(tester.getRect(estimate).bottom),
+      );
+      expect(
+        tester.getCenter(estimate).dy,
+        closeTo(tester.getCenter(original).dy, 1),
+      );
+      expect(
+        find.text(S.current.imageUpload_uploadCount(6)).hitTestable(),
+        findsOneWidget,
+      );
+      navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await dialog;
+    });
+
+    testWidgets('单张选图追加再删回一张，沿用同一面板和压缩设置，交给正确的原图租约', (tester) async {
+      final file = await createPickedImage(tester, 'cover.png');
+      SharedPreferences.setMockInitialValues({
+        'markdown_editor.image_upload_quality': 100,
+      });
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 700);
+      addTearDown(tester.view.reset);
+      LivePhotoPicker.debugIsIOSOverride = true;
+      final released = <String>[];
+      var picks = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        LivePhotoPicker.channel,
+        (call) async {
+          if (call.method == 'pickImages') {
+            return [
+              {
+                'path': file.path,
+                'name': 'photo.png',
+                'token': 'photo-${picks++}',
+              },
+            ];
+          }
+          released.addAll((call.arguments as List).cast<String>());
+          return null;
+        },
+      );
+      await tester.pumpWidget(_batchApp());
+      final uploads = <EditorPhotoUpload>[];
+      final picking = pickEditorPhotos(
+        tester.element(find.byType(FluxScaffold)),
+        isCurrent: () => true,
+        enqueue: (items) {
+          uploads.addAll(items);
+          items.single.markEnqueued();
+        },
+        showGridHint: true,
+      );
+      await tester.pumpAndSettle();
+      final panel = find.byType(MultiImageUploadDialog);
+      final state = tester.state(panel);
+      final slider = find.byType(FluxSlider);
+      expect(find.byType(ImageUploadDialog), findsNothing);
+      expect(find.byType(FluxSheetScaffold), findsOneWidget);
+      expect(find.text(S.current.imageUpload_selectedCount(1)), findsOneWidget);
+      expect(tester.widget<Image>(find.byType(Image)).fit, BoxFit.contain);
+      expect(find.text(S.current.imageUpload_sortTouch), findsNothing);
+      await tester.tap(find.byType(Image));
+      await tester.pumpAndSettle();
+      await _pumpUntilAsync(
+        tester,
+        () async => find.byType(PhotoCanvas).evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AppImageEditor), findsOneWidget);
+      navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await tester.drag(slider, const Offset(-55, 0));
+      await tester.pumpAndSettle();
+      final quality = tester.widget<FluxSlider>(slider).value;
+      expect(quality, lessThan(100));
+      await tester.tap(findAppIcon(AppIcons.add));
+      await tester.pumpAndSettle();
+      expect(tester.state(panel), same(state));
+      expect(find.text(S.current.imageUpload_selectedCount(2)), findsOneWidget);
+      expect(find.text(S.current.imageUpload_sortTouch), findsOneWidget);
+      expect(tester.widget<FluxSlider>(slider).value, quality);
+      await tester.tap(_removeThumbnail(0));
+      await tester.pumpAndSettle();
+      expect(tester.state(panel), same(state));
+      expect(tester.widget<FluxSlider>(slider).value, quality);
+      expect(tester.widget<Image>(find.byType(Image)).fit, BoxFit.contain);
+      await tester.drag(slider, const Offset(160, 0));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FluxSlider>(slider).value, 100);
+      await tester.tap(find.text(S.current.imageUpload_uploadCount(1)));
+      await tester.pumpAndSettle();
+      await picking;
+      expect(uploads.single.image.sourceIndex, 1);
+      expect(released, ['photo-0']);
+      await uploads.single.release();
+      expect(released, ['photo-0', 'photo-1']);
+    });
+
+    testWidgets('源码和富文本单独粘贴图片可直接追加，关闭后释放粘贴文件', (tester) async {
+      final userFile = await createPickedImage(tester, 'original.png');
+      SharedPreferences.setMockInitialValues({});
+      final previous = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _TestTempPathProvider(
+        userFile.parent.path,
+      );
+      addTearDown(() => PathProviderPlatform.instance = previous);
+      final toolbarKey = GlobalKey<MarkdownToolbarState>();
+      final text = TextEditingController(text: '原文');
+      addTearDown(text.dispose);
+      await tester.pumpWidget(
+        _batchApp(
+          body: MarkdownToolbar(key: toolbarKey, controller: text),
+        ),
+      );
+      final session = SemanticEditorSession(
+        SemanticNode('doc', content: [SemanticNode('paragraph')]),
+      );
+      addTearDown(session.dispose);
+      final coordinator = ComposerMediaUploadCoordinator(
+        context: () => tester.element(find.byType(FluxScaffold)),
+        editor: () => session.editor,
+        session: () => session,
+        semanticCodec: () => SemanticComposerCodec(),
+        isDocumentReplaced: () => false,
+        sessionEpoch: () => 1,
+        isSessionLive: (_, _) => true,
+        isMounted: () => true,
+        onStateChanged: () {},
+      );
+      addTearDown(coordinator.dispose);
+      LivePhotoPicker.debugIsIOSOverride = true;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        LivePhotoPicker.channel,
+        (call) async => [
+          {'path': userFile.path, 'name': 'original.png'},
+        ],
+      );
+      for (final rich in [false, true]) {
+        late File temp;
+        Future<void> write(File file, Uint8List bytes) async {
+          temp = file;
+          await file.writeAsBytes(bytes);
+        }
+
+        final pending = rich
+            ? coordinator.uploadPastedImage(
+                _testPng1x1,
+                'png',
+                debugWriteBytes: write,
+              )
+            : toolbarKey.currentState!.uploadImageFromBytes(
+                bytes: _testPng1x1,
+                fileName: 'clip.png',
+                debugWriteBytes: write,
+              );
+        await pumpUntilImageUploadDialog(tester);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(S.current.imageUpload_selectedCount(1)),
+          findsOneWidget,
+        );
+        await tester.tap(findAppIcon(AppIcons.add));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(S.current.imageUpload_selectedCount(2)),
+          findsOneWidget,
+        );
+        navigatorKey.currentState!.pop();
+        await tester.pumpAndSettle();
+        await pending;
+        await _pumpUntilAsync(tester, () async => !await temp.exists());
+        expect(userFile.existsSync(), isTrue);
+        expect(coordinator.uploads.tasks, isEmpty);
+        expect(text.text, '原文');
+      }
+    });
+
+    for (final desktop in [false, true]) {
+      testWidgets('多图面板删除后追加同名图片，拖动排序后按显示顺序认领租约（桌面 $desktop）', (tester) async {
+        final file = await createPickedImage(tester, 'same.png');
+        SharedPreferences.setMockInitialValues({
+          'markdown_editor.image_upload_quality': 100,
+        });
+        PlatformUtils.debugDesktopOverride = desktop;
+        addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = desktop
+            ? const Size(900, 640)
+            : const Size(390, 700);
+        addTearDown(tester.view.reset);
+        LivePhotoPicker.debugIsIOSOverride = true;
+        var calls = 0;
+        final released = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          LivePhotoPicker.channel,
+          (call) async {
+            if (call.method == 'pickImages') {
+              final ids = switch (++calls) {
+                1 => [0, 1, 2],
+                2 => <int>[],
+                _ => [3, 4],
+              };
+              return [
+                for (final i in ids)
+                  {'path': file.path, 'name': 'same.png', 'token': 'item-$i'},
+              ];
+            }
+            released.addAll((call.arguments as List).cast<String>());
+            return null;
+          },
+        );
+        await tester.pumpWidget(_batchApp());
+        final uploads = <EditorPhotoUpload>[];
+        final picking = pickEditorPhotos(
+          tester.element(find.byType(FluxScaffold)),
+          isCurrent: () => true,
+          enqueue: (items) {
+            uploads.addAll(items);
+            for (final item in items) {
+              item.markEnqueued();
+            }
+          },
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(FluxSheetScaffold),
+          desktop ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.byType(FluxDialog),
+          desktop ? findsOneWidget : findsNothing,
+        );
+        await tester.tap(_removeThumbnail(0));
+        await tester.pumpAndSettle();
+        // 用户取消一次系统选图，不应关闭面板或丢失已做的删除。
+        await tester.tap(findAppIcon(AppIcons.add));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(S.current.imageUpload_selectedCount(2)),
+          findsOneWidget,
+        );
+        await tester.tap(findAppIcon(AppIcons.add));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(S.current.imageUpload_selectedCount(4)),
+          findsOneWidget,
+        );
+        final thumbnails = find.byWidgetPredicate(
+          (w) => w is Image && w.image is AdaptiveFileImage,
+        );
+        final from = tester.getCenter(thumbnails.last);
+        final to = tester.getCenter(thumbnails.first);
+        final gesture = await tester.startGesture(
+          from,
+          kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+        );
+        if (!desktop) await tester.pump(const Duration(milliseconds: 600));
+        await gesture.moveTo(Offset.lerp(from, to, 0.5)!);
+        await tester.pump();
+        await gesture.moveTo(to);
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(S.current.imageUpload_uploadCount(4)));
+        await tester.pumpAndSettle();
+        await picking;
+        expect(uploads.map((item) => item.image.sourceIndex), [4, 1, 2, 3]);
+        expect(released, ['item-0']);
+        for (final item in uploads) {
+          await item.release();
+        }
+        expect(released, ['item-0', 'item-4', 'item-1', 'item-2', 'item-3']);
+      });
+    }
+
+    testWidgets('首图可拖至末屏，旋转为横屏后保留顺序、压缩设置和提交入口', (tester) async {
+      final file = await createPickedImage(tester, 'drag.png');
+      SharedPreferences.setMockInitialValues({
+        'markdown_editor.image_upload_quality': 100,
+      });
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 700);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_batchApp());
+      final result = confirmEditorImages(
+        tester.element(find.byType(FluxScaffold)),
+        [
+          for (var i = 0; i < 24; i++)
+            PickedPhoto(path: file.path, name: '$i.png'),
+        ],
+        onPhotosAdded: (_) {},
+        showGridHint: true,
+      );
+      await tester.pumpAndSettle();
+      final thumbnails = find.descendant(
+        of: find.byType(SliverGrid),
+        matching: find.byType(Image),
+      );
+      final grid = tester.getRect(find.byType(CustomScrollView));
+      final gesture = await tester.startGesture(
+        tester.getCenter(thumbnails.first),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(grid.bottomCenter - const Offset(0, 8));
+      // 手指停在边缘，网格应持续滚动到末尾。
+      final position = Scrollable.of(tester.element(find.byType(SliverGrid)))
+          .position;
+      for (var i = 0; i < 100 && position.extentAfter > 1; i++) {
+        await tester.pump(const Duration(milliseconds: 70));
+      }
+      expect(position.extentBefore, greaterThan(0));
+      expect(position.extentAfter, closeTo(0, 1));
+      final target = tester.getCenter(thumbnails.last);
+      expect(target.dx, greaterThan(grid.center.dx));
+      expect(grid.contains(target), isTrue);
+      await gesture.moveTo(target);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(640, 320);
+      await tester.pumpAndSettle();
+      final submit = find.text(S.current.imageUpload_uploadCount(24));
+      expect(find.byType(FluxSlider).hitTestable(), findsOneWidget);
+      expect(submit.hitTestable(), findsOneWidget);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect((await result).map((r) => r.sourceIndex), [
+        for (var i = 1; i < 24; i++) i,
+        0,
+      ]);
+    });
+
+    testWidgets('手机多图滚动时压缩和提交固定，面板关闭后才返回的选图也会释放', (tester) async {
+      final file = await createPickedImage(tester, 'tile.png');
+      SharedPreferences.setMockInitialValues({});
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 700);
+      addTearDown(tester.view.reset);
+      LivePhotoPicker.debugIsIOSOverride = true;
+      final more = Completer<void>();
+      final released = <String>[];
+      var initial = true;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        LivePhotoPicker.channel,
+        (call) async {
+          if (call.method == 'pickImages') {
+            if (initial) {
+              initial = false;
+              return [
+                for (var i = 0; i < 30; i++)
+                  {'path': file.path, 'name': 'photo-$i.png', 'token': '$i'},
+              ];
+            }
+            await more.future;
+            return [
+              {'path': file.path, 'name': 'extra.png', 'token': 'extra'},
+            ];
+          }
+          released.addAll((call.arguments as List).cast<String>());
+          return null;
+        },
+      );
+      await tester.pumpWidget(_batchApp());
+      final picking = pickEditorPhotos(
+        tester.element(find.byType(FluxScaffold)),
+        isCurrent: () => true,
+        enqueue: (_) => fail('取消后不应入队'),
+      );
+      await tester.pumpAndSettle();
+      final submit = find.text(S.current.imageUpload_uploadCount(30));
+      final slider = find.byType(FluxSlider);
+      final sliderRect = tester.getRect(slider);
+      final submitRect = tester.getRect(submit);
+      final grid = find.byType(CustomScrollView);
+      expect(find.byType(Image).evaluate().length, lessThan(30));
+      final position = Scrollable.of(tester.element(find.byType(SliverGrid)))
+          .position;
+      await tester.drag(grid, const Offset(0, -450));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(tester.getRect(submit), submitRect);
+      expect(tester.getRect(slider), sliderRect);
+      await tester.tap(findAppIcon(AppIcons.add));
+      await tester.pump();
+      navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await picking;
+      more.complete();
+      await tester.pumpAndSettle();
+      expect(
+        released,
+        unorderedEquals([for (var i = 0; i < 30; i++) '$i', 'extra']),
+      );
+    });
+
+    testWidgets('富文本多选只确认一次，移除同名中间图后按原顺序入队并释放租约', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'markdown_editor.image_upload_quality': 100,
+        UploadSettings.forceDisableMultipartKey: true,
+      });
+      final first = await createPickedImage(tester, 'first.png');
+      final files = [first];
+      for (final name in ['middle.png', 'last.png']) {
+        files.add(
+          (await tester.runAsync(
+            () => first.copy(File.fromUri(first.parent.uri.resolve(name)).path),
+          ))!,
+        );
+      }
+      final released = <String>[];
+      LivePhotoPicker.debugIsIOSOverride = true;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        LivePhotoPicker.channel,
+        (call) async {
+          if (call.method == 'pickImages') {
+            return [
+              for (final (index, file) in files.indexed)
+                {'path': file.path, 'name': 'same.png', 'token': 'item-$index'},
+            ];
+          }
+          released.addAll((call.arguments as List).cast<String>());
+          return null;
+        },
+      );
+      final sent = <String>[];
+      final dio = DiscourseService().dio;
+      final mock = InterceptorsWrapper(
+        onRequest: (request, handler) {
+          final file = (request.data as FormData).files.single.value.filename!;
+          final name = File(file).uri.pathSegments.last;
+          sent.add(name);
+          handler.resolve(
+            Response(
+              requestOptions: request,
+              data: {'short_url': 'upload://$name', 'original_filename': name},
+            ),
+          );
+        },
+      );
+      dio.interceptors.insert(0, mock);
+      addTearDown(() => dio.interceptors.remove(mock));
+      await tester.pumpWidget(_batchApp());
+      final session = SemanticEditorSession(
+        SemanticNode('doc', content: [SemanticNode('paragraph')]),
+      );
+      addTearDown(session.dispose);
+      final coordinator = ComposerMediaUploadCoordinator(
+        context: () => tester.element(find.byType(FluxScaffold)),
+        editor: () => session.editor,
+        session: () => session,
+        semanticCodec: () => SemanticComposerCodec(),
+        isDocumentReplaced: () => false,
+        sessionEpoch: () => 1,
+        isSessionLive: (_, _) => true,
+        isMounted: () => true,
+        onStateChanged: () {},
+      );
+      addTearDown(coordinator.dispose);
+      final picking = coordinator.pickAndUploadImages();
+      await tester.pumpAndSettle();
+      expect(find.byType(MultiImageUploadDialog), findsOneWidget);
+      expect(find.byType(ImageUploadDialog), findsNothing);
+      expect(find.text(S.current.imageUpload_selectedCount(3)), findsOneWidget);
+      expect(coordinator.uploads.tasks, isEmpty);
+      await tester.tap(_removeThumbnail(1));
+      await tester.pumpAndSettle();
+      expect(find.text(S.current.imageUpload_uploadCount(2)), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(MultiImageUploadDialog), findsNothing);
+      expect(find.byType(ImageUploadDialog), findsNothing);
+      await picking;
+      expect(coordinator.uploads.tasks.map((t) => t.path), [
+        first.path,
+        files.last.path,
+      ]);
+      expect(released, ['item-1']);
+      await _pumpUntilAsync(tester, () async => !coordinator.hasPendingUploads);
+      expect(sent, unorderedEquals(['first.png', 'last.png']));
+      expect(
+        session.editor.blocks
+            .whereType<IslandBlock>()
+            .map((block) => block.node)
+            .whereType<ImageGridNode>()
+            .single
+            .images
+            .map((image) => image.src),
+        ['upload://first.png', 'upload://last.png'],
+      );
+      coordinator.uploads.clearSucceeded();
+      await tester.pump();
+      expect(released, unorderedEquals(['item-0', 'item-1', 'item-2']));
+    });
+
+    testWidgets('源码混选实况和普通图片共用一个弹框，取消后全部释放且不写正文', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final image = await createPickedImage(tester, 'cover.png');
+      final released = <String>[];
+      LivePhotoPicker.debugIsIOSOverride = true;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        LivePhotoPicker.channel,
+        (call) async {
+          if (call.method == 'pickImages') {
+            return [
+              {'path': image.path, 'name': 'a.png', 'token': 'a'},
+              {
+                'path': image.path,
+                'name': 'b.png',
+                'token': 'b',
+                'motionPath': '${image.path}.mov',
+              },
+            ];
+          }
+          released.addAll((call.arguments as List).cast<String>());
+          return null;
+        },
+      );
+      final key = GlobalKey<MarkdownToolbarState>();
+      final controller = TextEditingController(text: '原文');
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _batchApp(
+          body: MarkdownToolbar(key: key, controller: controller),
+        ),
+      );
+      final picking = key.currentState!.pickAndUploadImages();
+      await tester.pumpAndSettle();
+      expect(find.byType(MultiImageUploadDialog), findsOneWidget);
+      expect(find.byType(ImageUploadDialog), findsNothing);
+      expect(findAppIcon(AppIcons.livePhoto), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FluxSheetHeader),
+          matching: findAppIcon(AppIcons.close),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageUploadDialog), findsNothing);
+      await picking;
+      expect(released, ['a', 'b']);
+      expect(key.currentState!.hasPendingUploads, isFalse);
+      expect(key.currentState!.debugUploads.tasks, isEmpty);
+      expect(controller.text, '原文');
+    });
+
+    testWidgets('多图在原弹框转码实况短片，关闭实况或追加到图片组时只保留封面', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'markdown_editor.image_upload_quality': 100,
+      });
+      final image = await createPickedImage(tester, 'live.png');
+      final movie = File('${image.path}.mov');
+      await tester.runAsync(() async {
+        await movie.writeAsBytes(Uint8List(65536));
+        await PreloadedDataService().hydrateFromHtml(
+          '<meta id="data-discourse-setup">'
+          '<script id="data-preloaded" type="application/json">'
+          '{"currentUser":{"id":1,"username":"tester"},'
+          '"siteSettings":{"max_attachment_size_kb":1024},'
+          '"site":{"categories":[],"top_tags":[]}}</script>',
+        );
+      });
+      final previous = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _TestTempPathProvider(image.parent.path);
+      addTearDown(() => PathProviderPlatform.instance = previous);
+      final transcoder = _BatchTranscoder();
+      await tester.pumpWidget(_batchApp());
+      final context = tester.element(find.byType(FluxScaffold));
+      // 实况预览在原图解码前持续显示加载动画，先在真实事件循环完成读盘。
+      await tester.runAsync(() => precacheImage(FileImage(image), context));
+      for (final allowMotion in [true, false]) {
+        List<ImageUploadResult>? results;
+        unawaited(
+          showInteractionDialog<List<ImageUploadResult>>(
+            context: context,
+            builder: (_) => MultiImageUploadDialog(
+              imagePaths: [image.path, image.path],
+              imageNames: const ['a.png', 'b.png'],
+              motionPaths: [movie.path, movie.path],
+              allowMotion: allowMotion,
+              debugTranscoder: transcoder,
+            ),
+          ).then((value) => results = value),
+        );
+        await tester.pumpAndSettle();
+        if (allowMotion) {
+          final thumbnails = find.byWidgetPredicate(
+            (widget) => widget is Image && widget.image is AdaptiveFileImage,
+          );
+          expect(thumbnails, findsNWidgets(2));
+          await tester.tap(findAppIcon(AppIcons.livePhoto).first);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(S.current.livePhoto_uploadAsLive));
+          await tester.pumpAndSettle();
+          Navigator.of(tester.element(find.byType(FluxSwitchRow))).pop();
+          await tester.pumpAndSettle();
+        } else {
+          expect(find.text(S.current.livePhoto_gridStill), findsOneWidget);
+          expect(findAppIcon(AppIcons.livePhoto), findsNothing);
+        }
+        await tester.tap(find.text(S.current.imageUpload_uploadCount(2)));
+        await _pumpUntilAsync(tester, () async => results != null);
+        await tester.pumpAndSettle();
+        expect(results!.first.motionPath, isNull);
+        final motion = results!.last.motionPath;
+        if (allowMotion) {
+          expect(motion, isNotNull);
+          expect(results!.last.ownedTempPaths, [motion]);
+          await tester.runAsync(results!.last.releaseOwnedFiles);
+          expect(File(motion!).existsSync(), isFalse);
+        } else {
+          expect(motion, isNull);
+        }
+        expect(transcoder.inputs, [movie.path]);
+        expect(movie.existsSync(), isTrue);
+        expect(image.existsSync(), isTrue);
+      }
+    });
+
     testWidgets('多图确认框同名双图删第 0 张并压缩第 1 张后按 sourceIndex 精准匹配租约，绝不串单', (
       tester,
     ) async {
@@ -1170,13 +2104,9 @@ void main() {
           matchedLease.markClaimed();
 
           await LivePhotoPicker.releaseUnclaimed(leases);
-          expect(
-            releasedBatches,
-            [
-              ['tok-0'],
-            ],
-            reason: '未入队的第 0 张被精准释放，第 1 张 tok-1 不得被误释放',
-          );
+          expect(releasedBatches, [
+            ['tok-0'],
+          ], reason: '未入队的第 0 张被精准释放，第 1 张 tok-1 不得被误释放');
 
           await _waitForControllerPhase(controller, UploadTaskPhase.failed);
           expect(await File(kept.path).exists(), isTrue);
@@ -1280,9 +2210,7 @@ void main() {
       expect(await original.exists(), isTrue);
     });
 
-    testWidgets('聊天入口单图与多图接管派生文件所有权：覆盖失败重试、发送、移除、销毁与确认后卸载', (
-      tester,
-    ) async {
+    testWidgets('聊天入口单图与多图接管派生文件所有权：覆盖失败重试、发送、移除、销毁与确认后卸载', (tester) async {
       tester.view.physicalSize = const Size(1000, 1000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -1565,9 +2493,10 @@ void main() {
                               debugEditImage: (_, _) async => _testPng1x1,
                               debugWriteTempFile: (path, bytes) async {
                                 dialogPartialPath = path;
-                                await File(path).writeAsBytes(bytes.sublist(0, 8));
-                                dialogPartialExistedBeforeThrow =
-                                    File(path).existsSync();
+                                await File(path)
+                                    .writeAsBytes(bytes.sublist(0, 8));
+                                dialogPartialExistedBeforeThrow = File(path)
+                                    .existsSync();
                                 dialogWriteAttempted = true;
                                 throw const FileSystemException('模拟磁盘已满');
                               },
@@ -1578,10 +2507,7 @@ void main() {
                       child: const Text('open_partial_dialog'),
                     ),
                   ),
-                  MarkdownToolbar(
-                    key: toolbarKey,
-                    controller: textController,
-                  ),
+                  MarkdownToolbar(key: toolbarKey, controller: textController),
                 ],
               ),
             ),
@@ -1610,7 +2536,10 @@ void main() {
         timeoutMessage: '编辑写入部分字节失败后半成品未被清理',
       );
       expect(dialogPartialExistedBeforeThrow, isTrue);
-      expect(await tester.runAsync(() => File(dialogPartialPath!).exists()), isFalse);
+      expect(
+        await tester.runAsync(() => File(dialogPartialPath!).exists()),
+        isFalse,
+      );
       expect(await tester.runAsync(() => userOrigin.exists()), isTrue);
 
       await tester.tap(find.text(S.current.common_cancel));
@@ -1643,7 +2572,10 @@ void main() {
         timeoutMessage: '字节上传写入部分字节失败后半成品未被清理',
       );
       expect(toolbarPartialExistedBeforeThrow, isTrue);
-      expect(await tester.runAsync(() => File(toolbarPartialPath!).exists()), isFalse);
+      expect(
+        await tester.runAsync(() => File(toolbarPartialPath!).exists()),
+        isFalse,
+      );
       expect(await tester.runAsync(() => userOrigin.exists()), isTrue);
 
       // 场景 C：ComposerMediaUploadCoordinator.uploadPastedImage 写入 8 字节后抛错，

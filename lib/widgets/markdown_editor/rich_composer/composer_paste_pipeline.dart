@@ -232,7 +232,7 @@ class ComposerPastePipeline {
     required this.sessionEpoch,
     required this.isSessionLive,
     required this.onPastedImage,
-    this.preparePastedImage,
+    this.preparePastedImages,
     this.clipboardReader,
     this.plainTextReader,
   });
@@ -244,8 +244,9 @@ class ComposerPastePipeline {
   final int Function() sessionEpoch;
   final bool Function(int epoch, EditorState editor) isSessionLive;
   final Future<void> Function(Uint8List bytes, String ext) onPastedImage;
-  final Future<PreparedPasteImage?> Function(Uint8List bytes, String ext)?
-  preparePastedImage;
+  final Future<Map<int, PreparedPasteImage>> Function(
+    Stream<(Uint8List, String)> images,
+  )? preparePastedImages;
 
   /// 可选自定义剪贴板快照读取器；未传入时默认走系统剪贴板与 Windows 原生位图兜底。
   final ComposerClipboardSnapshotReader? clipboardReader;
@@ -500,7 +501,7 @@ class ComposerPastePipeline {
     final markdown = source.toMarkdown(
       markImage: (src, alt) {
         final ext = ImageDataUri.extension(src);
-        if (ext == null || preparePastedImage == null) return alt;
+        if (ext == null || preparePastedImages == null) return alt;
         images.add((src: src, alt: alt, ext: ext));
         return marker;
       },
@@ -525,23 +526,34 @@ class ComposerPastePipeline {
     final pending = <PreparedPasteImage>[];
     var enqueued = 0;
     try {
-      final replacements = <String>[];
-      for (final image in images) {
-        if (!live()) return true;
-        final (Uint8List, String) decoded;
-        try {
-          decoded = await ImageToolBytes.prepareInlineImage(
-            image.src,
-            image.ext,
-          );
-        } catch (_) {
-          replacements.add(image.alt);
-          continue;
+      final replacements = List.filled(images.length, '');
+      final positions = <int>[];
+      Stream<(Uint8List, String)> decodeImages() async* {
+        for (final (index, image) in images.indexed) {
+          if (!live()) return;
+          final (Uint8List, String) decoded;
+          try {
+            decoded = await ImageToolBytes.prepareInlineImage(
+              image.src,
+              image.ext,
+            );
+          } catch (_) {
+            replacements[index] = image.alt;
+            continue;
+          }
+          if (!live()) return;
+          positions.add(index);
+          yield decoded;
         }
-        if (!live()) return true;
-        final prepared = await preparePastedImage!(decoded.$1, decoded.$2);
-        if (prepared != null) pending.add(prepared);
-        replacements.add(prepared == null ? '' : marker);
+      }
+
+      // 弹框只展示解码成功的图片。按原文位置还原，移除某一张不会移动其他图。
+      final confirmed = await preparePastedImages!(decodeImages());
+      for (final (index, position) in positions.indexed) {
+        final prepared = confirmed[index];
+        if (prepared == null) continue;
+        pending.add(prepared);
+        replacements[position] = marker;
       }
       if (!live()) return true;
       // 取消或损坏时让原转换器跳过空的加粗、标题和列表项，避免留下裸标记。

@@ -451,6 +451,8 @@ void main() {
           '<img src="data:text/html;base64,$png" alt="非图片">'
           '<img src="data:image/png;base64,iVBORw0KGgo=" alt="残缺图"></p>';
       var uploads = 0;
+      var confirmations = 0;
+      var removeFirst = false;
       final pipeline = ComposerPastePipeline(
         semanticCodec: () => codec,
         session: () => session,
@@ -460,22 +462,30 @@ void main() {
         isSessionLive: (_, _) => true,
         clipboardReader: () async => ComposerClipboardSnapshot(htmlText: html),
         onPastedImage: (_, _) async => fail('内嵌图不走纯位图粘贴'),
-        preparePastedImage: (bytes, ext) async {
-          expect(ext, 'png');
-          if (html.contains('image/svg+xml')) {
-            expect(bytes.take(8), base64Decode(png).take(8));
-          } else {
-            expect(bytes, base64Decode(png));
+        preparePastedImages: (images) async {
+          confirmations++;
+          final pending = <int, PreparedPasteImage>{};
+          for (final (index, (bytes, ext)) in (await images.toList()).indexed) {
+            expect(ext, 'png');
+            if (html.contains('image/svg+xml')) {
+              expect(bytes.take(8), base64Decode(png).take(8));
+            } else {
+              expect(bytes, base64Decode(png));
+            }
+            if (removeFirst && index == 0) continue;
+            final id = '${++uploads}';
+            pending[index] = (
+              id: id,
+              enqueue: () =>
+                  expect(session.transientBlockIds(id), hasLength(1)),
+              release: () async => fail('已入队的图片由上传控制器释放'),
+            );
           }
-          final id = '${++uploads}';
-          return (
-            id: id,
-            enqueue: () => expect(session.transientBlockIds(id), hasLength(1)),
-            release: () async => fail('已入队的图片由上传控制器释放'),
-          );
+          return pending;
         },
       );
       expect(await pipeline.importRichPaste(editor.selection), isTrue);
+      expect(confirmations, 1);
       expect(uploads, 2);
       for (final id in ['2', '1']) {
         session.resolveTransient(
@@ -518,6 +528,27 @@ void main() {
       expect(await pipeline.importRichPaste(editor.selection), isTrue);
       expect(uploads, 4);
       expect(session.transientBlockIds('4'), hasLength(1));
+
+      removeFirst = true;
+      html =
+          '<p>甲<img src="$src">乙<img src="data:image/png;base64,!!!" '
+          'alt="损坏">丙<img src="$src">丁</p>';
+      expect(await pipeline.importRichPaste(editor.selection), isTrue);
+      expect(confirmations, 4);
+      expect(uploads, 5);
+      session.resolveTransient(
+        '5',
+        SemanticNode(
+          'paragraph',
+          content: [
+            SemanticNode('image', attrs: {'src': 'upload://kept.png'}),
+          ],
+        ),
+      );
+      expect(
+        editor.exportMarkdown(),
+        matches(RegExp(r'甲乙损坏丙.*kept.png.*丁', dotAll: true)),
+      );
     });
 
     test('整段粘贴保留加粗和同级列表，取消不吞空格和段落，移动光标仍在原处插入', () async {
@@ -565,24 +596,26 @@ void main() {
             return ComposerClipboardSnapshot(htmlText: html);
           },
           onPastedImage: (_, _) async => fail('不应调用纯位图回调'),
-          preparePastedImage: (_, _) async => cancel
-              ? null
-              : (
-                  id: 'task',
-                  enqueue: () => session.resolveTransient(
-                    'task',
-                    SemanticNode(
-                      'paragraph',
-                      content: [
-                        SemanticNode(
-                          'image',
-                          attrs: {'src': 'upload://ok.png'},
-                        ),
-                      ],
-                    ),
+          preparePastedImages: (images) async {
+            final decoded = await images.toList();
+            if (cancel) return {};
+            expect(decoded, hasLength(1));
+            return {
+              0: (
+                id: 'task',
+                enqueue: () => session.resolveTransient(
+                  'task',
+                  SemanticNode(
+                    'paragraph',
+                    content: [
+                      SemanticNode('image', attrs: {'src': 'upload://ok.png'}),
+                    ],
                   ),
-                  release: () async {},
                 ),
+                release: () async {},
+              ),
+            };
+          },
         );
         expect(await pipeline.importRichPaste(editor.selection), isTrue);
         if (move) {

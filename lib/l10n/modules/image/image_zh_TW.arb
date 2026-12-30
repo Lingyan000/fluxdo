@@ -147,6 +147,8 @@
     }
   },
   "imageUpload_gridLayoutHint": "上傳後將自動使用 [grid] 網格佈局",
+  "imageUpload_gridRemoved": "圖片群組已移除，無法新增圖片",
+  "imageUpload_multiLiveHint": "點選圖片編輯，點選原況圖示預覽和設定",
   "imageUpload_keepAtLeastOne": "至少需要保留一張圖片",
   "imageUpload_keepOriginal": "{format} 將保留原圖上傳，不執行客戶端壓縮。",
   "@imageUpload_keepOriginal": {
@@ -156,6 +158,20 @@
       }
     }
   },
+  "imageUpload_selectedCount": "已選取 {count} 張圖片",
+  "@imageUpload_selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageUpload_addImages": "新增圖片",
+  "imageUpload_sortTouch": "點選編輯，長按拖曳排序",
+  "imageUpload_sortPointer": "點選編輯，拖曳排序",
+  "imageUpload_liveSortTouch": "點選編輯，長按拖曳排序，點選原況圖示設定",
+  "imageUpload_liveSortPointer": "點選編輯，拖曳排序，點選原況圖示設定",
+  "imageUpload_gridSummary": "自動格狀排列",
   "imageUpload_multiTitle": "上傳 {count} 張圖片",
   "@imageUpload_multiTitle": {
     "placeholders": {
@@ -304,7 +320,7 @@
   "imageMask_catAccount": "帳號/隱私",
   "imageMask_catQrCode": "二維碼",
   "imageMask_catManual": "手動區域",
-  "imageMask_multiTapHint": "點擊縮圖可對單張圖片進行隱私打碼或編輯",
+  "imageMask_multiTapHint": "點選圖片編輯",
   "imageViewer_grantPermission": "請授予相簿訪問許可權",
   "imageViewer_saveFailed": "儲存失敗: {error}",
   "@imageViewer_saveFailed": {

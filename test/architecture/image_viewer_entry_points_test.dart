@@ -29,13 +29,6 @@ void main() {
   });
 
   test('业务图片和图表放大统一走 ImageViewerPage 的打开方法', () {
-    // 遮罩编辑器的缩放与绘制坐标、工具模式绑定，并非大图查看。存量只减不增。
-    final baseline = {
-      (
-        'lib/widgets/markdown_editor/image_privacy_mask_page.dart',
-        'InteractiveViewer',
-      ): 1,
-    };
     final comments = RegExp(r'//[^\n]*|/\*[\s\S]*?\*/');
     final violations = <String>[];
     for (final dir in [
@@ -56,11 +49,6 @@ void main() {
           (match) => '\n' * '\n'.allMatches(match[0]!).length,
         );
         for (final match in _standaloneViewer.allMatches(code)) {
-          final key = (path, match[1]!);
-          if ((baseline[key] ?? 0) > 0) {
-            baseline[key] = baseline[key]! - 1;
-            continue;
-          }
           final line =
               '\n'.allMatches(code.substring(0, match.start)).length + 1;
           violations.add('$path:$line ${match[1]}');
@@ -74,6 +62,5 @@ void main() {
           '查看图片请使用 ImageViewerPage.open、openBytes、openWithLoader、'
           'openDecoded 或 openCanvas，新来源在公共查看器中扩展。',
     );
-    expect(baseline.values, everyElement(0), reason: '移除编辑画布时请同步下调基线');
   });
 }

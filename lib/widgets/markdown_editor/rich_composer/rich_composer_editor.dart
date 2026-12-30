@@ -708,7 +708,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     sessionEpoch: () => _sessionEpoch,
     isSessionLive: _isSessionLive,
     onPastedImage: _mediaUploads.uploadPastedImage,
-    preparePastedImage: _mediaUploads.preparePastedImage,
+    preparePastedImages: _mediaUploads.preparePastedImages,
   );
 
   late final ComposerAutocompleteCoordinator _autocomplete =

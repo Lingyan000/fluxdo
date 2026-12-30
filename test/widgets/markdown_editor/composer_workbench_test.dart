@@ -1154,9 +1154,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await pumpUntilImageUploadDialog(tester);
-    Navigator.of(tester.element(find.byType(ImageUploadDialog))).pop(
+    Navigator.of(tester.element(find.byType(MultiImageUploadDialog))).pop([
       ImageUploadResult(path: '/模拟/组内图片.png', originalName: '组内图片.png'),
-    );
+    ]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     // 文件不存在让真实上传入口在本地失败，无需发送网络请求。
