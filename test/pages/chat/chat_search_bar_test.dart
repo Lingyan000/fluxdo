@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,7 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/network/exceptions/api_exception.dart';
 
 import '../../helpers/app_icon_finder.dart';
 
@@ -188,6 +190,76 @@ void main() {
     api.requests.last.complete();
     await tester.pumpAndSettle();
     expect(find.text(s.chat_enterChannel), findsNWidgets(2));
+  });
+
+  testWidgets('加入频道时权限不足不提示重试，网络故障和超时可原位重试', (tester) async {
+    final api = _JoinChat();
+    await _open(tester, const ChatBrowseChannelsPage(), fake: api);
+    final s = S.current;
+    final request = RequestOptions(path: '/chat');
+    final join = find.text(s.chat_joinChannel);
+    await tester.tap(join.first);
+    api.requests.single.completeError(
+      DioException.badResponse(
+        statusCode: 403,
+        requestOptions: request,
+        response: Response(requestOptions: request, statusCode: 403),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(s.network_forbidden), findsOneWidget);
+    expect(find.text(s.common_retry), findsNothing);
+    await tester.tap(join.first, warnIfMissed: false);
+    expect(api.joins, [1]);
+    await tester.tap(join.last);
+    api.requests.last.completeError(
+      DioException(
+        requestOptions: request,
+        type: DioExceptionType.connectionError,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(s.error_networkUnavailable), findsOneWidget);
+    await tester.tap(find.text(s.common_retry));
+    api.requests.last.completeError(TimeoutException('timeout'));
+    await tester.pumpAndSettle();
+    expect(api.joins, [1, 2, 2]);
+    expect(
+      find.text(s.chat_actionTimeout(s.chat_joinChannelFailed)),
+      findsOneWidget,
+    );
+    expect(find.text(s.common_retry), findsOneWidget);
+    expect(find.text(s.network_forbidden), findsOneWidget);
+  });
+
+  testWidgets('加入频道限流等待跨搜索生效，时间到后恢复加入，关闭页面时取消计时', (tester) async {
+    final api = _JoinChat();
+    await _open(tester, const ChatBrowseChannelsPage(), fake: api);
+    final s = S.current;
+    final join = find.text(s.chat_joinChannel);
+    await tester.tap(join.first);
+    api.requests.single.completeError(RateLimitException(12));
+    await tester.pumpAndSettle();
+    final wait = find.text(s.network_rateLimitedWait(s.time_seconds(12)));
+    expect(wait, findsOneWidget);
+    expect(find.text(s.common_retry), findsNothing);
+    await tester.enterText(find.byType(EditableText), '频道');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(wait, findsOneWidget);
+    await tester.tap(join.last, warnIfMissed: false);
+    expect(api.joins, [1]);
+    await tester.pump(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    expect(wait, findsNothing);
+    await tester.tap(join.last);
+    expect(api.joins, [1, 1]);
+    api.requests.last.completeError(RateLimitException(120));
+    await tester.pumpAndSettle();
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 120));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('离开频道列表后加入失败不再更新界面', (tester) async {

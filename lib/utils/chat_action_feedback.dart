@@ -4,7 +4,32 @@ import 'package:dio/dio.dart';
 
 import '../l10n/s.dart';
 import '../services/network/exceptions/api_exception.dart';
+import '../services/network/recovery/retry_after.dart';
 import '../services/toast_service.dart';
+
+int? _retryAfterSeconds(Object error) {
+  final response = error is DioException ? error.response : null;
+  final cause = error is DioException ? error.error : error;
+  if (cause is RateLimitException) {
+    return cause.retryAfterSeconds ??
+        extractRetryAfterSeconds(response ?? cause.response);
+  }
+  return extractRetryAfterSeconds(response);
+}
+
+/// 可立即重试时返回零。登录、权限或未知等待时长要等列表重新加载。
+Duration? chatActionRetryDelay(Object error) {
+  final cause = error is DioException ? error.error : error;
+  final status = error is DioException ? error.response?.statusCode : null;
+  if (cause is RateLimitException || status == 429) {
+    final seconds = _retryAfterSeconds(error);
+    return seconds != null && seconds > 0 ? Duration(seconds: seconds) : null;
+  }
+  if (cause is! CfChallengeException && (status == 401 || status == 403)) {
+    return null;
+  }
+  return Duration.zero;
+}
 
 /// 操作失败时只展示可执行的提示，网络日志保留诊断细节。
 String chatActionErrorMessage(
@@ -19,8 +44,9 @@ String chatActionErrorMessage(
     if (cause.userCancelled) return l.cf_userCancelled;
     return l.cf_operationBlockedByChallenge;
   }
-  if (cause is RateLimitException) {
-    final seconds = cause.retryAfterSeconds;
+  if (cause is RateLimitException ||
+      error is DioException && error.response?.statusCode == 429) {
+    final seconds = _retryAfterSeconds(error);
     if (seconds == null || seconds <= 0) return l.network_rateLimited;
     final wait = seconds >= 60
         ? l.time_minutes((seconds / 60).ceil())
@@ -42,7 +68,6 @@ String chatActionErrorMessage(
       return switch (error.response?.statusCode) {
         401 => l.network_unauthorized,
         403 => l.network_forbidden,
-        429 => l.network_rateLimited,
         _ => fallback,
       };
   }

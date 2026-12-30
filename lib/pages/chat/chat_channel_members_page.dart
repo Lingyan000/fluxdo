@@ -27,11 +27,13 @@ class ChatChannelMembersPage extends ConsumerStatefulWidget {
 
   /// 群聊且有权限时可踢人;公共频道只读
   final bool canRemoveMembers;
+  final ValueChanged<int>? onMemberRemoved;
 
   const ChatChannelMembersPage({
     super.key,
     required this.channelId,
     this.canRemoveMembers = false,
+    this.onMemberRemoved,
   });
 
   @override
@@ -54,6 +56,7 @@ class _ChatChannelMembersPageState
   Object? _error;
   bool _loadMoreFailed = false;
   String _filter = '';
+  final _removing = <int>{};
 
   @override
   void initState() {
@@ -136,6 +139,8 @@ class _ChatChannelMembersPageState
   }
 
   Future<void> _removeMember(ChatChannelMember member) async {
+    final userId = member.user.id;
+    if (_removing.contains(userId)) return;
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => FluxAlertDialog(
@@ -162,19 +167,38 @@ class _ChatChannelMembersPageState
       ),
     );
     if (confirmed != true || !mounted) return;
+    if (!_removing.add(userId)) return;
+    final onRemoved = widget.onMemberRemoved;
     try {
       await ref
           .read(discourseServiceProvider)
-          .removeChatChannelMember(widget.channelId, member.user.id);
-      if (!mounted) return;
-      setState(() {
-        final count = _members.length;
-        _members.removeWhere((m) => m.user.id == member.user.id);
-        _offset -= count - _members.length;
-      });
+          .removeChatChannelMember(widget.channelId, userId);
     } catch (e) {
       if (mounted) showChatActionError(e, context.l10n.chat_removeMemberFailed);
+      return;
+    } finally {
+      _removing.remove(userId);
     }
+    // 请求期间可能已返回详情页，仍需通知发起这次管理操作的会话。
+    onRemoved?.call(userId);
+    if (!mounted) return;
+    if (_loading) {
+      // 正在搜索时旧响应仍可能包含刚移除的人。
+      unawaited(_load(reset: true));
+      return;
+    }
+    final reloadPage = _loadingMore;
+    setState(() {
+      if (reloadPage) {
+        _version++;
+        _loadingMore = false;
+      }
+      final count = _members.length;
+      _members.removeWhere((m) => m.user.id == userId);
+      _offset -= count - _members.length;
+    });
+    // 删除后服务端后续页前移；旧偏移的在途结果会遗漏第一条。
+    if (reloadPage) _loadMore();
   }
 
   @override

@@ -101,4 +101,19 @@ void main() {
       );
     }
   });
+
+  testWidgets('未包装的限流响应按 Retry-After 统一提示与可重试时间', (tester) async {
+    final l = await _load(tester, 'zh');
+    final error = _failure(status: 429);
+    error.response!.headers.set('Retry-After', '8');
+    expect(
+      chatActionErrorMessage(error, l.chat_joinChannelFailed),
+      l.network_rateLimitedWait(l.time_seconds(8)),
+    );
+    expect(chatActionRetryDelay(error), const Duration(seconds: 8));
+    expect(chatActionRetryDelay(_failure(status: 401)), isNull);
+    expect(chatActionRetryDelay(_failure(status: 403)), isNull);
+    expect(chatActionRetryDelay(_failure(status: 429)), isNull);
+    expect(chatActionRetryDelay(TimeoutException('lost')), Duration.zero);
+  });
 }

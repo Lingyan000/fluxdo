@@ -43,8 +43,12 @@ class ChatChannelInfoPage extends ConsumerStatefulWidget {
 }
 
 class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
+  static const _memberPageSize = 50;
+
   /// 前几位成员(详情页摘要行头像预览用;完整列表在成员页)
   List<ChatChannelMember>? _members;
+  int _memberVersion = 0;
+  ChatChannel? _updatedGroup;
 
   @override
   void initState() {
@@ -58,6 +62,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
         .value
         ?.channelById(widget.channelId);
     if (channel != null) return channel;
+    if (_updatedGroup?.id == widget.channelId) return _updatedGroup;
     final streamKey = widget.streamKey;
     if (streamKey != null && streamKey.channelId == widget.channelId) {
       final snapshot = ref.read(chatMessagesProvider(streamKey)).value?.channel;
@@ -68,14 +73,84 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
         : null;
   }
 
-  Future<void> _loadMembers() async {
+  Future<void> _loadMembers({bool changed = false}) async {
+    final version = ++_memberVersion;
+    final id = widget.channelId;
+    final service = ref.read(discourseServiceProvider);
+    final account = ref.read(currentUserProvider).value?.id;
+    bool current() =>
+        mounted &&
+        version == _memberVersion &&
+        widget.channelId == id &&
+        account == ref.read(currentUserProvider).value?.id;
+    List<ChatChannelMember>? members;
     try {
-      final service = ref.read(discourseServiceProvider);
-      final members = await service.getChatChannelMembers(widget.channelId);
-      if (mounted) setState(() => _members = members);
+      members = await service.getChatChannelMembers(id, limit: _memberPageSize);
+      if (!current()) return;
+      setState(() => _members = members);
     } catch (_) {
-      // 预览缺席无害
+      // 修改已经完成，头像加载失败时仍尝试核对总数。
     }
+    if (!changed || !current()) return;
+    // 满页只能说明还有更多成员的可能，不能把页长当总人数。
+    final roster = members;
+    if (roster != null && roster.length < _memberPageSize) {
+      _updateGroup(
+        (group) => group.copyWith(
+          membershipsCount: roster.length,
+          dmUsers: account == null
+              ? null
+              : [
+                  for (final member in roster)
+                    if (member.user.id != account) member.user,
+                ],
+        ),
+      );
+      return;
+    }
+    try {
+      final fresh = await service.getChatChannel(id);
+      if (!current() || fresh.id != id) return;
+      _updateGroup(
+        (group) => group.copyWith(
+          membershipsCount: fresh.membershipsCount,
+          dmUsers: fresh.dmUsers,
+        ),
+      );
+    } catch (_) {
+      // 分页摘要无法推导总数，等待频道列表下次同步。
+    }
+  }
+
+  void _updateGroup(ChatChannel Function(ChatChannel) update) {
+    final group = _channel;
+    if (group == null || !group.isGroupDm) return;
+    // 只合并成员字段，不覆盖同时收到的改名和新消息。列表同步前保留本页快照。
+    setState(() => _updatedGroup = update(group));
+    ref
+        .read(chatChannelsProvider.notifier)
+        .bumpChannel(group.id, update: update);
+  }
+
+  ValueChanged<int> _memberRemovalCallback() {
+    final account = ref.read(currentUserProvider).value?.id;
+    return (userId) {
+      if (mounted && account == ref.read(currentUserProvider).value?.id) {
+        _memberRemoved(userId);
+      }
+    };
+  }
+
+  void _memberRemoved(int userId) {
+    _members = _members?.where((member) => member.user.id != userId).toList();
+    _updateGroup((group) {
+      final count = group.membershipsCount;
+      return group.copyWith(
+        membershipsCount: count != null && count > 0 ? count - 1 : count,
+        dmUsers: group.dmUsers.where((user) => user.id != userId).toList(),
+      );
+    });
+    _loadMembers(changed: true);
   }
 
   Future<bool> _rename(String value) async {
@@ -96,11 +171,14 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
   }
 
   Future<void> _addMembers() async {
+    final account = ref.read(currentUserProvider).value?.id;
     final added = await showAddChatMembersSheet(context, widget.channelId);
     if (added != true || !mounted) return;
+    if (account != ref.read(currentUserProvider).value?.id) return;
     ToastService.showSuccess(S.current.chat_membersAdded);
-    await _loadMembers();
+    await _loadMembers(changed: true);
   }
+
 
   /// 1:1 升级群聊:官方语义是"创建一个新的群 DM 频道"(原对端 + 新人),
   /// 原 1:1 历史不迁移;成功后直接进新群
@@ -273,6 +351,11 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
     final title = channel.title?.isNotEmpty == true
         ? channel.title!
         : channel.dmUsers.map((u) => u.username).join(', ');
+    final memberCount =
+        channel.membershipsCount ??
+        (_members != null && _members!.length < _memberPageSize
+            ? _members!.length
+            : null);
     final name = EmojiText(
       title,
       textAlign: TextAlign.center,
@@ -323,13 +406,10 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                   )
                 else
                   name,
-                if (channel.isGroupDm || channel.isPublicChannel)
+                if ((channel.isGroupDm || channel.isPublicChannel) &&
+                    memberCount != null)
                   Text(
-                    context.l10n.chat_memberCount(
-                      channel.isPublicChannel
-                          ? (channel.membershipsCount ?? 0)
-                          : (_members?.length ?? channel.membershipsCount ?? 0),
-                    ),
+                    context.l10n.chat_memberCount(memberCount),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -387,11 +467,9 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                 FluxListRow(
                   leading: AppIcon(AppIcons.people),
                   title: Text(context.l10n.chat_viewMembers),
-                  subtitle: Text(
-                    context.l10n.chat_memberCount(
-                      channel.membershipsCount ?? _members?.length ?? 0,
-                    ),
-                  ),
+                  subtitle: memberCount == null
+                      ? null
+                      : Text(context.l10n.chat_memberCount(memberCount)),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -435,6 +513,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                     InteractionPageRoute(
                       builder: (_) => ChatChannelMembersPage(
                         channelId: widget.channelId,
+                        onMemberRemoved: _memberRemovalCallback(),
                         canRemoveMembers:
                             channel.isGroupDm && channel.canRemoveMembers,
                       ),

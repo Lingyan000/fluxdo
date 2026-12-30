@@ -134,6 +134,8 @@ class ChatChannel {
     String? description,
     String? slug,
     bool? threadingEnabled,
+    int? membershipsCount,
+    List<ChatUser>? dmUsers,
   }) {
     return ChatChannel(
       id: id,
@@ -144,9 +146,9 @@ class ChatChannel {
       chatableType: chatableType,
       status: status,
       threadingEnabled: threadingEnabled ?? this.threadingEnabled,
-      membershipsCount: membershipsCount,
+      membershipsCount: membershipsCount ?? this.membershipsCount,
       isGroupDm: isGroupDm,
-      dmUsers: dmUsers,
+      dmUsers: dmUsers ?? this.dmUsers,
       categoryColor: categoryColor,
       categoryName: categoryName,
       emoji: emoji,
