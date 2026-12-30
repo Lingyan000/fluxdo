@@ -11,7 +11,7 @@ import '../../l10n/s.dart';
 import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../providers/discourse_providers.dart';
-import '../../services/toast_service.dart';
+import '../../utils/chat_action_feedback.dart';
 import '../../utils/dialog_utils.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/paged_list_footer.dart';
@@ -173,7 +173,7 @@ class _ChatChannelMembersPageState
         _offset -= count - _members.length;
       });
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_removeMemberFailed);
     }
   }
 
@@ -209,7 +209,12 @@ class _ChatChannelMembersPageState
         }
         if (_members.isEmpty) {
           return state(
-            Center(child: Text(context.l10n.chat_noMatchingMembers)),
+            FluxEmptyState(
+              icon: AppEmptyIcon(
+                _filter.isEmpty ? AppIcons.people : AppIcons.searchEmpty,
+              ),
+              title: context.l10n.chat_noMatchingMembers,
+            ),
           );
         }
         final hasSelf = selfIndex >= 0;

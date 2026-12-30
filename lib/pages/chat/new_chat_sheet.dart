@@ -1,85 +1,148 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:flutter/widgets.dart';
-import 'package:flux_ui/flux_ui.dart';
-import 'package:fluxdo/utils/avatar_url.dart';
-
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/utils/avatar_url.dart';
 
 import '../../l10n/s.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../models/mention_user.dart';
 import '../../providers/discourse_providers.dart';
-import '../../services/toast_service.dart';
+import '../../utils/chat_action_feedback.dart';
 import '../../utils/url_helper.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/smart_avatar.dart';
 
-/// 新建会话:搜人多选;单选=1:1 私聊(自动复用旧会话),多选=群聊
-Future<ChatChannel?> showNewChatSheet(BuildContext context) async {
-  final selected = await showUserPickerSheet(
-    context,
-    title: S.current.chat_newChat,
-    confirmLabel: (count) => count > 1
-        ? S.current.chat_createGroup(count)
-        : S.current.chat_startChat,
-  );
-  if (selected == null || selected.isEmpty || !context.mounted) return null;
-  try {
-    final service = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(discourseServiceProvider);
-    return await service.createDirectMessageChannel(
-      targetUsernames: selected.map((u) => u.username).toList(),
-      // 1:1 upsert 复用旧会话;群聊也 upsert,避免误触重复建群
-      upsert: true,
-    );
-  } catch (e) {
-    ToastService.showError(e.toString());
-    return null;
-  }
-}
-
-/// 通用搜人多选弹层(新建会话/群聊拉人共用),返回选中的用户
-Future<List<MentionUser>?> showUserPickerSheet(
+/// 直接创建和从私聊建群共用选人页。请求成功后才关闭，失败保留搜索和选择。
+Future<ChatChannel?> showNewChatSheet(
   BuildContext context, {
-  required String title,
-  required String Function(int count) confirmLabel,
+  String? existingPeer,
 }) {
-  return AppBottomSheet.showDraggable<List<MentionUser>>(
-    context: context,
-    title: title,
-    initialSize: 0.75,
-    bodyBuilder: (sheetContext, scrollController) => _UserPickerBody(
-      scrollController: scrollController,
-      confirmLabel: confirmLabel,
+  final service = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(discourseServiceProvider);
+  final l = context.l10n;
+  int total(int count) => count + (existingPeer == null ? 0 : 1);
+  return _showUserPicker<ChatChannel>(
+    context,
+    title: existingPeer == null ? l.chat_newChat : l.chat_upgradeToGroup,
+    confirmLabel: (count) =>
+        total(count) > 1 ? l.chat_createGroup(total(count)) : l.chat_startChat,
+    feedback: (
+      busy: l.chat_creating,
+      retry: l.chat_retryCreate,
+      failure: (count) =>
+          total(count) > 1 ? l.chat_createGroupFailed : l.chat_startFailed,
+    ),
+    excludedUsername: existingPeer,
+    onConfirm: (selected) => service.createDirectMessageChannel(
+      targetUsernames: [
+        ?existingPeer,
+        for (final user in selected) user.username,
+      ],
+      upsert: true,
     ),
   );
 }
 
-class _UserPickerBody extends ConsumerStatefulWidget {
+Future<bool?> showAddChatMembersSheet(BuildContext context, int channelId) {
+  final service = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(discourseServiceProvider);
+  final l = context.l10n;
+  return _showUserPicker<bool>(
+    context,
+    title: l.chat_addMembers,
+    confirmLabel: l.chat_addMembersConfirm,
+    feedback: (
+      busy: l.common_loading,
+      retry: l.common_retry,
+      failure: (_) => l.chat_addMembersFailed,
+    ),
+    onConfirm: (selected) async {
+      await service.addChatChannelMembers(channelId, [
+        for (final user in selected) user.username,
+      ]);
+      return true;
+    },
+  );
+}
+
+/// 其他页面仅选人，不创建会话。
+Future<List<MentionUser>?> showUserPickerSheet(
+  BuildContext context, {
+  required String title,
+  required String Function(int count) confirmLabel,
+}) => _showUserPicker<List<MentionUser>>(
+  context,
+  title: title,
+  confirmLabel: confirmLabel,
+  onConfirm: (selected) => selected,
+);
+
+typedef _PickerFeedback = ({
+  String busy,
+  String retry,
+  String Function(int) failure,
+});
+
+Future<T?> _showUserPicker<T extends Object>(
+  BuildContext context, {
+  required String title,
+  required String Function(int) confirmLabel,
+  required FutureOr<T> Function(List<MentionUser>) onConfirm,
+  _PickerFeedback? feedback,
+  String? excludedUsername,
+}) {
+  return AppBottomSheet.showDraggable<T>(
+    context: context,
+    title: title,
+    initialSize: 0.75,
+    bodyBuilder: (sheetContext, scrollController) => _UserPickerBody<T>(
+      scrollController: scrollController,
+      confirmLabel: confirmLabel,
+      onConfirm: onConfirm,
+      feedback: feedback,
+      excludedUsername: excludedUsername,
+    ),
+  );
+}
+
+class _UserPickerBody<T extends Object> extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final String Function(int count) confirmLabel;
+  final FutureOr<T> Function(List<MentionUser>) onConfirm;
+  final _PickerFeedback? feedback;
+  final String? excludedUsername;
 
   const _UserPickerBody({
     required this.scrollController,
     required this.confirmLabel,
+    required this.onConfirm,
+    this.feedback,
+    this.excludedUsername,
   });
 
   @override
-  ConsumerState<_UserPickerBody> createState() => _UserPickerBodyState();
+  ConsumerState<_UserPickerBody<T>> createState() => _UserPickerBodyState<T>();
 }
 
-class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
+class _UserPickerBodyState<T extends Object>
+    extends ConsumerState<_UserPickerBody<T>> {
   final TextEditingController _searchController = TextEditingController();
+  final _searchKey = GlobalKey();
   Timer? _debounce;
   int _searchVersion = 0;
   AsyncValue<List<MentionUser>>? _results;
   final List<MentionUser> _selected = [];
+  bool _submitting = false;
+  String? _failure;
 
   @override
   void dispose() {
@@ -116,7 +179,9 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
             throwOnError: true,
             limit: 10,
           );
-      return response.users;
+      return response.users
+          .where((u) => u.username != widget.excludedUsername)
+          .toList();
     });
     if (!mounted || version != _searchVersion) return;
     setState(() => _results = results);
@@ -125,7 +190,9 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
   void _retry() => _onSearchChanged(_searchController.text, retry: true);
 
   void _toggle(MentionUser user) {
+    if (_submitting) return;
     setState(() {
+      _failure = null;
       final index = _selected.indexWhere((u) => u.username == user.username);
       if (index >= 0) {
         _selected.removeAt(index);
@@ -135,24 +202,66 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
     });
   }
 
-  void _confirm() {
-    if (_selected.isEmpty) return;
-    Navigator.pop(context, List<MentionUser>.unmodifiable(_selected));
+  Future<void> _confirm() async {
+    if (_selected.isEmpty || _submitting) return;
+    final selected = List<MentionUser>.unmodifiable(_selected);
+    final route = ModalRoute.of<T>(context);
+    if (route == null || !route.isCurrent) return;
+    final feedback = widget.feedback;
+    setState(() {
+      _submitting = true;
+      _failure = null;
+    });
+    late final T result;
+    try {
+      result = await widget.onConfirm(selected);
+    } catch (error) {
+      if (!mounted || !route.isActive) return;
+      setState(() {
+        _submitting = false;
+        _failure = chatActionErrorMessage(
+          error,
+          feedback?.failure(selected.length) ??
+              context.l10n.error_requestFailed,
+          timeoutMessage: context.l10n.chat_selectionTimeout,
+        );
+      });
+      return;
+    }
+    if (!mounted || !route.isActive) return;
+    if (route.isCurrent) {
+      Navigator.of(context).pop(result);
+    } else {
+      // 已切换到其他页面，仅收起原选人层，不触发调用方继续跳转。
+      Navigator.of(context).removeRoute(route);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-    return Column(
+    final feedback = widget.feedback;
+    final confirm = FluxButton(
+      onPressed: _selected.isEmpty || _submitting ? null : _confirm,
+      child: Text(
+        feedback != null && _submitting
+            ? feedback.busy
+            : feedback != null && _failure != null
+            ? feedback.retry
+            : widget.confirmLabel(_selected.length),
+      ),
+    );
+    final header = Column(
       children: [
-        // 搜索框 + 创建按钮
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Row(
             children: [
               Expanded(
                 child: FluxTextField(
+                  key: _searchKey,
                   controller: _searchController,
+                  readOnly: _submitting,
                   autofocus: true,
                   onChanged: _onSearchChanged,
                   decoration: FluxInputDecoration(
@@ -186,11 +295,7 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              FluxButton(
-                onPressed: _selected.isEmpty ? null : _confirm,
-                child: Text(widget.confirmLabel(_selected.length)),
-              ),
+              if (feedback == null) ...[const SizedBox(width: 10), confirm],
             ],
           ),
         ),
@@ -212,15 +317,65 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
                         fallbackText: user.username,
                       ),
                       label: Text(user.username),
-                      onDeleted: () => _toggle(user),
+                      onDeleted: _submitting ? null : () => _toggle(user),
                     ),
                   ),
               ],
             ),
           ),
         const SizedBox(height: 4),
-        Expanded(child: LayoutBuilder(builder: _buildResults)),
       ],
+    );
+    final footer = feedback == null || _selected.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _failure ?? '',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                confirm,
+              ],
+            ),
+          );
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // 键盘压低面板时，让搜索和已选成员随结果滚动。保留输入焦点，
+        // 仅在连一行结果都放不下时才将提交操作一同放入滚动区。
+        final line = MediaQuery.textScalerOf(context).scale(16);
+        final target = FluxSpacing.touchTarget + (line - 16).clamp(0, 32);
+        final scrollHeader = bounds.maxHeight < target * 5;
+        final scrollFooter = bounds.maxHeight < target * 2.5;
+        return Column(
+          children: [
+            if (!scrollHeader) header,
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, viewport) => CustomScrollView(
+                  controller: widget.scrollController,
+                  slivers: [
+                    if (scrollHeader) SliverToBoxAdapter(child: header),
+                    if (scrollFooter && footer != null)
+                      SliverToBoxAdapter(child: footer),
+                    _buildResults(context, viewport),
+                  ],
+                ),
+              ),
+            ),
+            if (!scrollFooter && footer != null) footer,
+          ],
+        );
+      },
     );
   }
 
@@ -229,51 +384,57 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
     final results = _results;
     final users = results?.value;
     if (users != null && users.isNotEmpty) {
-      return ListView.builder(
-        controller: widget.scrollController,
+      return SliverPadding(
         padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-        itemCount: users.length,
-        itemBuilder: (context, index) {
-          final user = users[index];
-          return _UserResultTile(
-            user: user,
-            selected: _selected.any((u) => u.username == user.username),
-            onTap: () => _toggle(user),
-          );
-        },
+        sliver: SliverList.builder(
+          itemCount: users.length,
+          itemBuilder: (context, index) {
+            final user = users[index];
+            return _UserResultTile(
+              user: user,
+              selected: _selected.any((u) => u.username == user.username),
+              onTap: _submitting ? null : () => _toggle(user),
+            );
+          },
+        ),
       );
     }
 
     // 键盘和已选用户会压缩列表，优先保证提示与重试操作可见。
     final compact = bounds.maxHeight < FluxSpacing.touchTarget * 5;
-    return FluxSheetPlaceholder(
-      controller: widget.scrollController,
-      child: switch (results) {
-        null => const SizedBox.shrink(),
-        AsyncLoading() => const FluxSpinner(),
-        AsyncData() => FluxEmptyState(
-          icon: compact
-              ? const SizedBox.shrink()
-              : AppEmptyIcon(AppIcons.searchEmpty),
-          title: l10n.mention_noUserFound,
-          message: l10n.chat_userSearchNoMatchHint,
-        ),
-        AsyncError(:final error) when compact => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: FluxSpacing.medium),
-          child: InlineErrorView(
-            error: error,
-            message: l10n.chat_userSearchFailed,
-            onRetry: _retry,
-            compact: true,
+    return SliverFillRemaining(
+      hasScrollBody: false,
+      child: Center(
+        child: switch (results) {
+          null => const SizedBox.shrink(),
+          AsyncLoading() => const FluxSpinner(),
+          AsyncData() => FluxEmptyState(
+            icon: compact
+                ? const SizedBox.shrink()
+                : AppEmptyIcon(AppIcons.searchEmpty),
+            title: l10n.mention_noUserFound,
+            message: l10n.chat_userSearchNoMatchHint,
           ),
-        ),
-        AsyncError() => FluxEmptyState(
-          icon: AppIcon(AppIcons.cloudOff),
-          title: l10n.chat_userSearchFailed,
-          message: l10n.common_checkNetworkRetry,
-          action: FluxButton(onPressed: _retry, child: Text(l10n.common_retry)),
-        ),
-      },
+          AsyncError(:final error) when compact => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: FluxSpacing.medium),
+            child: InlineErrorView(
+              error: error,
+              message: l10n.chat_userSearchFailed,
+              onRetry: _retry,
+              compact: true,
+            ),
+          ),
+          AsyncError() => FluxEmptyState(
+            icon: AppIcon(AppIcons.cloudOff),
+            title: l10n.chat_userSearchFailed,
+            message: l10n.common_checkNetworkRetry,
+            action: FluxButton(
+              onPressed: _retry,
+              child: Text(l10n.common_retry),
+            ),
+          ),
+        },
+      ),
     );
   }
 
@@ -288,7 +449,7 @@ class _UserPickerBodyState extends ConsumerState<_UserPickerBody> {
 class _UserResultTile extends StatelessWidget {
   final MentionUser user;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _UserResultTile({
     required this.user,

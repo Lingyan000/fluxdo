@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 
 import 'dart:async';
@@ -192,15 +193,13 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
     if (_activeQuery.isEmpty || _results.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
-        child: Center(
-          child: Text(
-            _activeQuery.isEmpty
-                ? context.l10n.chat_searchPrompt
-                : context.l10n.chat_searchNoResults,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+        child: FluxEmptyState(
+          icon: AppEmptyIcon(
+            _activeQuery.isEmpty ? AppIcons.magnifier : AppIcons.searchEmpty,
           ),
+          title: _activeQuery.isEmpty
+              ? context.l10n.chat_searchPrompt
+              : context.l10n.chat_searchNoResults,
         ),
       );
     }

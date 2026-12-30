@@ -11,7 +11,7 @@ import '../../providers/chat/chat_messages_provider.dart';
 import '../../providers/discourse_providers.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
-import '../../utils/dialog_utils.dart';
+import '../../utils/chat_action_feedback.dart';
 import '../../widgets/common/adaptive_text_edit.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
 import '../../widgets/common/smart_avatar.dart';
@@ -19,15 +19,23 @@ import '../user_profile_page.dart';
 import 'chat_list_page.dart' show ChatChannelAvatar;
 import 'channel/chat_channel_page.dart';
 import 'chat_channel_members_page.dart';
-import 'new_chat_sheet.dart' show showUserPickerSheet;
+import 'chat_leave_dialog.dart';
+import 'new_chat_sheet.dart' show showNewChatSheet, showAddChatMembersSheet;
 import '../../widgets/common/emoji_text.dart';
 
 /// 会话详情页:群聊=成员管理;1:1=对端资料入口。
 /// 点聊天窗 AppBar 标题进入。
 class ChatChannelInfoPage extends ConsumerStatefulWidget {
   final int channelId;
+  final ChatChannel? initialChannel;
+  final ChatStreamKey? streamKey;
 
-  const ChatChannelInfoPage({super.key, required this.channelId});
+  const ChatChannelInfoPage({
+    super.key,
+    required this.channelId,
+    this.initialChannel,
+    this.streamKey,
+  });
 
   @override
   ConsumerState<ChatChannelInfoPage> createState() =>
@@ -45,13 +53,19 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
   }
 
   ChatChannel? get _channel {
-    final state = ref.read(chatChannelsProvider).value;
-    if (state == null) return null;
-    // DM 与公共频道都可能进详情(之前只查 DM,频道详情永远转圈)
-    return [
-      ...state.directMessageChannels,
-      ...state.publicChannels,
-    ].where((c) => c.id == widget.channelId).firstOrNull;
+    final channel = ref
+        .read(chatChannelsProvider)
+        .value
+        ?.channelById(widget.channelId);
+    if (channel != null) return channel;
+    final streamKey = widget.streamKey;
+    if (streamKey != null && streamKey.channelId == widget.channelId) {
+      final snapshot = ref.read(chatMessagesProvider(streamKey)).value?.channel;
+      if (snapshot != null) return snapshot;
+    }
+    return widget.initialChannel?.id == widget.channelId
+        ? widget.initialChannel
+        : null;
   }
 
   Future<void> _loadMembers() async {
@@ -82,23 +96,10 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
   }
 
   Future<void> _addMembers() async {
-    final selected = await showUserPickerSheet(
-      context,
-      title: S.current.chat_addMembers,
-      confirmLabel: (count) => S.current.chat_addMembersConfirm(count),
-    );
-    if (selected == null || selected.isEmpty || !mounted) return;
-    try {
-      final service = ref.read(discourseServiceProvider);
-      await service.addChatChannelMembers(
-        widget.channelId,
-        selected.map((u) => u.username).toList(),
-      );
-      ToastService.showSuccess(S.current.chat_membersAdded);
-      await _loadMembers();
-    } catch (e) {
-      ToastService.showError(e.toString());
-    }
+    final added = await showAddChatMembersSheet(context, widget.channelId);
+    if (added != true || !mounted) return;
+    ToastService.showSuccess(S.current.chat_membersAdded);
+    await _loadMembers();
   }
 
   /// 1:1 升级群聊:官方语义是"创建一个新的群 DM 频道"(原对端 + 新人),
@@ -107,28 +108,22 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
     final channel = _channel;
     final peer = channel?.dmUsers.firstOrNull;
     if (peer == null) return;
-    final selected = await showUserPickerSheet(
+    final newChannel = await showNewChatSheet(
       context,
-      title: S.current.chat_addMembers,
-      confirmLabel: (count) => S.current.chat_addMembersConfirm(count),
+      existingPeer: peer.username,
     );
-    if (selected == null || selected.isEmpty || !mounted) return;
-    try {
-      final service = ref.read(discourseServiceProvider);
-      final newChannel = await service.createDirectMessageChannel(
-        targetUsernames: [peer.username, ...selected.map((u) => u.username)],
-      );
-      await ref.read(chatChannelsProvider.notifier).refresh();
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        InteractionPageRoute(
-          builder: (_) => ChatChannelPage(channelId: newChannel.id),
+    if (!mounted || newChannel == null) return;
+    ref.read(chatChannelsProvider.notifier).upsertChannel(newChannel);
+    if (ModalRoute.isCurrentOf(context) == false) return;
+    Navigator.pushReplacement(
+      context,
+      InteractionPageRoute(
+        builder: (_) => ChatChannelPage(
+          channelId: newChannel.id,
+          initialChannel: newChannel,
         ),
-      );
-    } catch (e) {
-      ToastService.showError(e.toString());
-    }
+      ),
+    );
   }
 
   /// 历史保留时长:DM 走 chat_dm_retention_days,频道走
@@ -173,14 +168,15 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
           .updateChatChannel(widget.channelId, threadingEnabled: enabled);
       // threading 改变消息组织形态(回复归串/平铺),已加载的消息窗口
       // 是旧形态——整流重载,返回聊天窗立即是新形态,不用退出重进
-      ref.invalidate(chatMessagesProvider);
+      if (mounted) ref.invalidate(chatMessagesProvider);
     } catch (e) {
       notifier.bumpChannel(
         widget.channelId,
         update: (ch) => ch.copyWith(threadingEnabled: !enabled),
       );
-      if (mounted) setState(() {});
-      ToastService.showError(e.toString());
+      if (!mounted) return;
+      setState(() {});
+      showChatActionError(e, context.l10n.chat_settingsFailed);
     }
   }
 
@@ -192,10 +188,11 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
             widget.channelId,
             muted: muted,
           );
-      await ref.read(chatChannelsProvider.notifier).refresh();
-      if (mounted) setState(() {});
+      if (mounted) ref.invalidate(chatChannelsProvider);
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) {
+        showChatActionError(e, context.l10n.chat_notificationSettingsFailed);
+      }
     }
   }
 
@@ -240,50 +237,18 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
             widget.channelId,
             notificationLevel: picked,
           );
-      await ref.read(chatChannelsProvider.notifier).refresh();
-      if (mounted) setState(() {});
+      if (mounted) ref.invalidate(chatChannelsProvider);
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) {
+        showChatActionError(e, context.l10n.chat_notificationSettingsFailed);
+      }
     }
   }
 
-  Future<void> _leave() async {
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (dialogContext) => FluxAlertDialog(
-        title: Text(dialogContext.l10n.chat_leaveConfirm),
-        content: Text(dialogContext.l10n.chat_leaveHint),
-        actions: [
-          FluxButton(
-            variant: FluxButtonVariant.plain,
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(dialogContext.l10n.common_cancel),
-          ),
-          FluxButton(
-            variant: FluxButtonVariant.plain,
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              dialogContext.l10n.chat_leave,
-              style: TextStyle(
-                color: FluxTheme.of(dialogContext).colorScheme.error,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      final service = ref.read(discourseServiceProvider);
-      await service.leaveChatChannel(widget.channelId);
-      await ref.read(chatChannelsProvider.notifier).refresh();
-      if (mounted) {
-        // 退到会话列表(弹掉详情页 + 聊天窗)
-        Navigator.of(context).popUntil((route) => route.isFirst);
-      }
-    } catch (e) {
-      ToastService.showError(e.toString());
-    }
+  Future<void> _leave(ChatChannel channel) async {
+    final left = await showLeaveChatDialog(context, channel);
+    if (!left || !mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   @override
@@ -291,6 +256,11 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
     final theme = FluxTheme.of(context);
     // watch 列表使改名/成员数变化实时反映
     ref.watch(chatChannelsProvider);
+    if (widget.streamKey case final key?) {
+      ref.watch(
+        chatMessagesProvider(key).select((messages) => messages.value?.channel),
+      );
+    }
     final channel = _channel;
 
     if (channel == null) {
@@ -582,10 +552,10 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                   color: theme.colorScheme.error,
                 ),
                 title: Text(
-                  context.l10n.chat_leave,
+                  chatLeaveLabel(context.l10n, channel),
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
-                onTap: _leave,
+                onTap: () => _leave(channel),
               ),
             ],
           ),

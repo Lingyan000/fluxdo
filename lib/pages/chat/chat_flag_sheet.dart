@@ -8,6 +8,7 @@ import '../../models/topic.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
+import '../../utils/chat_action_feedback.dart';
 import '../../utils/dialog_utils.dart';
 import '../../widgets/common/flag_reason_list.dart';
 
@@ -96,8 +97,9 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
         ToastService.showSuccess(S.current.chat_flagSuccess);
       }
     } catch (e) {
-      ToastService.showError(e.toString().replaceFirst('Exception: ', ''));
-      if (mounted) setState(() => _isSubmitting = false);
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      showChatActionError(e, context.l10n.chat_flagFailed);
     }
   }
 

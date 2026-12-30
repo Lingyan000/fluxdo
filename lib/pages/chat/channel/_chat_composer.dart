@@ -968,7 +968,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
     try {
       templates = await ref.read(discourseServiceProvider).getTemplates();
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_templateFailed);
       return;
     }
     if (!mounted) return;

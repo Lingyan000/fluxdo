@@ -13,6 +13,7 @@ import 'package:fluxdo/models/chat/chat_user.dart';
 import 'package:fluxdo/pages/chat/chat_browse_channels_page.dart';
 import 'package:fluxdo/pages/chat/chat_channel_members_page.dart';
 import 'package:fluxdo/pages/chat/chat_search_page.dart';
+import 'package:fluxdo/providers/chat/chat_channels_provider.dart';
 import 'package:fluxdo/widgets/common/paged_list_footer.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
@@ -65,6 +66,29 @@ class _Chat extends Fake implements DiscourseService {
         user: ChatUser(id: i, username: 'member$i'),
       ),
   ];
+}
+
+class _JoinChat extends _Chat {
+  final joins = <int>[];
+  final requests = <Completer<void>>[];
+
+  @override
+  Future<List<ChatChannel>> browseChatChannels({
+    String? filter,
+    int offset = 0,
+    int limit = 25,
+  }) async => [
+    for (final id in filter == null ? [1, 2] : [2, 1])
+      ChatChannel(id: id, title: '频道 $id', chatableType: 'Category'),
+  ];
+
+  @override
+  Future<void> joinChatChannel(int channelId) {
+    joins.add(channelId);
+    final request = Completer<void>();
+    requests.add(request);
+    return request.future;
+  }
 }
 
 class _DelayedMembers extends _Chat {
@@ -131,6 +155,77 @@ Future<_Chat> _open(WidgetTester tester, Widget page, {_Chat? fake}) async {
 }
 
 void main() {
+  testWidgets('加入频道防连点，搜索重排后能独立重试，成功切换为进入', (tester) async {
+    final api = _JoinChat();
+    await _open(tester, const ChatBrowseChannelsPage(), fake: api);
+    final s = S.current;
+    final join = find.text(s.chat_joinChannel);
+    await tester.tap(join.first);
+    await tester.tap(join.first);
+    await tester.pumpAndSettle();
+    expect(api.joins, [1]);
+    expect(find.text(s.chat_joiningChannel), findsOneWidget);
+    await tester.tap(join);
+    await tester.pumpAndSettle();
+    expect(api.joins, [1, 2]);
+    await tester.enterText(find.byType(EditableText), '频道');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    api.requests[1].complete();
+    api.requests[0].completeError(StateError('raw server response'));
+    await tester.pumpAndSettle();
+    Finder inRow(int index, String label) => find.descendant(
+      of: find.byType(FluxListItem).at(index),
+      matching: find.text(label),
+    );
+    expect(inRow(0, s.chat_enterChannel), findsOneWidget);
+    expect(inRow(1, s.chat_joinChannelFailed), findsOneWidget);
+    expect(find.textContaining('raw server response'), findsNothing);
+    await tester.tap(inRow(1, s.common_retry));
+    await tester.pumpAndSettle();
+    expect(api.joins, [1, 2, 1]);
+    expect(find.text(s.chat_joinChannelFailed), findsNothing);
+    api.requests.last.complete();
+    await tester.pumpAndSettle();
+    expect(find.text(s.chat_enterChannel), findsNWidgets(2));
+  });
+
+  testWidgets('离开频道列表后加入失败不再更新界面', (tester) async {
+    final api = _JoinChat();
+    await _open(tester, const ChatBrowseChannelsPage(), fake: api);
+    await tester.tap(find.text(S.current.chat_joinChannel).first);
+    await tester.pumpAndSettle();
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    api.requests.single.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text(S.current.chat_joinChannelFailed), findsNothing);
+  });
+
+  testWidgets('离开浏览页后加入成功，仍会刷新会话列表', (tester) async {
+    final api = _JoinChat();
+    await _open(tester, const ChatBrowseChannelsPage(), fake: api);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ChatBrowseChannelsPage)),
+      listen: false,
+    );
+    var refreshed = false;
+    final sub = container.listen(chatChannelsProvider, (_, next) {
+      if (next.isRefreshing) refreshed = true;
+    });
+    addTearDown(sub.close);
+    await tester.tap(find.text(S.current.chat_joinChannel).first);
+    await tester.pumpAndSettle();
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(refreshed, isFalse);
+    api.requests.single.complete();
+    await tester.pumpAndSettle();
+    expect(refreshed, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('成员按需创建，翻页失败原位重试，输入变化后旧页不能写回', (tester) async {
     final api = _DelayedMembers();
     await _open(tester, const ChatChannelMembersPage(channelId: 7), fake: api);
@@ -168,7 +263,37 @@ void main() {
     await tester.pump(const Duration(milliseconds: 320));
     api.pages.last.complete([]);
     await tester.pumpAndSettle();
-    expect(find.text(S.current.chat_noMatchingMembers), findsOneWidget);
+    expect(
+      find.widgetWithText(FluxEmptyState, S.current.chat_noMatchingMembers),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<AppEmptyIcon>(find.byType(AppEmptyIcon)).icon,
+      AppIcons.searchEmpty,
+    );
+  });
+
+  testWidgets('聊天搜索在键盘弹出时区分输入提示、加载中和无匹配结果', (tester) async {
+    final api = await _open(tester, const ChatSearchPage(channelId: 7));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 420);
+    await tester.pumpAndSettle();
+    final icon = find.byType(AppEmptyIcon);
+    expect(tester.widget<AppEmptyIcon>(icon).icon, AppIcons.magnifier);
+    final field = find.byType(FluxSearchBar);
+    await tester.enterText(field, '未匹配');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(FluxEmptyState), findsNothing);
+    api.searches.single.complete((messages: <ChatMessage>[], hasMore: false));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppEmptyIcon>(icon).icon, AppIcons.searchEmpty);
+    final title = find.text(S.current.chat_searchNoResults);
+    expect(
+      tester.getTopLeft(icon).dy,
+      greaterThan(tester.getBottomLeft(field).dy),
+    );
+    final keyboardTop =
+        tester.view.physicalSize.height - tester.view.viewInsets.bottom;
+    expect(tester.getBottomLeft(title).dy, lessThanOrEqualTo(keyboardTop));
   });
 
   testWidgets('聊天消息翻页失败保留原列表，重试成功后继续显示', (tester) async {

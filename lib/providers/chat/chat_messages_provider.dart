@@ -19,6 +19,9 @@ import 'chat_channels_provider.dart';
 
 /// 单频道消息窗口状态
 class ChatMessagesState {
+  /// 首屏与消息并行获取的频道信息，供会话列表尚未同步时使用。
+  final ChatChannel? channel;
+
   /// 升序(旧→新);staged 消息追加在尾部
   final List<ChatMessage> messages;
   final bool canLoadMorePast;
@@ -30,6 +33,7 @@ class ChatMessagesState {
   final int? initialLastReadId;
 
   const ChatMessagesState({
+    this.channel,
     this.messages = const [],
     this.canLoadMorePast = false,
     this.canLoadMoreFuture = false,
@@ -47,6 +51,7 @@ class ChatMessagesState {
     int? initialLastReadId,
   }) {
     return ChatMessagesState(
+      channel: channel,
       messages: messages ?? this.messages,
       canLoadMorePast: canLoadMorePast ?? this.canLoadMorePast,
       canLoadMoreFuture: canLoadMoreFuture ?? this.canLoadMoreFuture,
@@ -278,9 +283,6 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
   @visibleForTesting
   int get debugStagedFallbackTimerCount => _stagedFallbackTimers.length;
 
-  /// 频道详情快照(删除事件按 can_moderate 判占位/移除)
-  ChatChannel? _channel;
-
   /// 已上报的最高已读位(去抖:可视上报只增不减,避免重复请求)
   int _reportedReadId = 0;
 
@@ -319,7 +321,6 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
       return const ChatMessagesState();
     }
     final channel = results[0] as ChatChannel;
-    _channel = channel;
     final page = results[1] as ChatMessagesResponse;
 
     final messages = [...page.messages]
@@ -349,6 +350,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     _reportedReadId = channel.currentUserMembership?.lastReadMessageId ?? 0;
 
     return ChatMessagesState(
+      channel: channel,
       messages: messages,
       canLoadMorePast: page.canLoadMorePast,
       canLoadMoreFuture: page.canLoadMoreFuture,
@@ -508,7 +510,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     final user = ref.read(currentUserProvider).value;
     if (user == null) return false;
     if (user.admin || user.moderator) return true;
-    if (_channel?.canModerate ?? false) return true;
+    if (state.value?.channel?.canModerate ?? false) return true;
     return message.user?.id == user.id;
   }
 

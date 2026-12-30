@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 
 import 'dart:async';
@@ -11,7 +12,6 @@ import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../providers/chat/chat_channels_provider.dart';
 import '../../providers/discourse_providers.dart';
-import '../../services/toast_service.dart';
 import '../../widgets/common/error_view.dart';
 import 'channel/chat_channel_page.dart';
 import 'chat_list_page.dart' show ChatChannelAvatar;
@@ -26,6 +26,8 @@ class ChatBrowseChannelsPage extends ConsumerStatefulWidget {
       _ChatBrowseChannelsPageState();
 }
 
+enum _JoinState { joining, joined, failed }
+
 class _ChatBrowseChannelsPageState
     extends ConsumerState<ChatBrowseChannelsPage> {
   final TextEditingController _searchController = TextEditingController();
@@ -35,8 +37,8 @@ class _ChatBrowseChannelsPageState
   bool _loading = true;
   int _searchVersion = 0;
 
-  /// 本页会话内已点过"加入"的频道 id(乐观标记)
-  final Set<int> _joined = {};
+  // 搜索和刷新会重排列表，同一频道的请求和重试状态跟随频道 ID。
+  final _joinStates = <int, _JoinState>{};
 
   @override
   void initState() {
@@ -87,7 +89,7 @@ class _ChatBrowseChannelsPageState
   }
 
   bool _isFollowing(ChatChannel channel) {
-    if (_joined.contains(channel.id)) return true;
+    if (_joinStates[channel.id] == _JoinState.joined) return true;
     if (channel.currentUserMembership?.following == true) return true;
     // 已在我的频道列表里也算已加入
     final mine = ref.read(chatChannelsProvider).value?.publicChannels;
@@ -95,23 +97,27 @@ class _ChatBrowseChannelsPageState
   }
 
   Future<void> _join(ChatChannel channel) async {
+    final id = channel.id;
+    if (_joinStates[id] == _JoinState.joining || _isFollowing(channel)) return;
+    setState(() => _joinStates[id] = _JoinState.joining);
     try {
-      final service = ref.read(discourseServiceProvider);
-      await service.joinChatChannel(channel.id);
-      if (!mounted) return;
-      setState(() => _joined.add(channel.id));
-      // 会话列表刷新拿到新频道(bus 订阅一并补上)
-      unawaited(ref.read(chatChannelsProvider.notifier).refresh());
-    } catch (e) {
-      ToastService.showError(e.toString());
+      await ref.read(chatChannelsProvider.notifier).joinChannel(id);
+    } catch (_) {
+      if (mounted) setState(() => _joinStates[id] = _JoinState.failed);
+      return;
     }
+    if (!mounted) return;
+    setState(() => _joinStates[id] = _JoinState.joined);
   }
 
   void _open(ChatChannel channel) {
     Navigator.push(
       context,
       InteractionPageRoute(
-        builder: (_) => ChatChannelPage(channelId: channel.id),
+        builder: (_) => ChatChannelPage(
+          channelId: channel.id,
+          initialChannel: channel,
+        ),
       ),
     );
   }
@@ -145,13 +151,13 @@ class _ChatBrowseChannelsPageState
     final channels = _channels ?? const [];
     if (channels.isEmpty) {
       return state(
-        Center(
-          child: Text(
-            context.l10n.chat_noChannelsFound,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+        FluxEmptyState(
+          icon: AppEmptyIcon(
+            _searchController.text.trim().isEmpty
+                ? AppIcons.compass
+                : AppIcons.searchEmpty,
           ),
+          title: context.l10n.chat_noChannelsFound,
         ),
       );
     }
@@ -166,6 +172,8 @@ class _ChatBrowseChannelsPageState
       itemBuilder: (context, index) {
         final channel = channels[index];
         final following = _isFollowing(channel);
+        final joining = _joinStates[channel.id] == _JoinState.joining;
+        final failed = !following && _joinStates[channel.id] == _JoinState.failed;
         return FluxListItem(
           index: index,
           count: channels.length,
@@ -202,12 +210,19 @@ class _ChatBrowseChannelsPageState
                           ),
                         ],
                         const SizedBox(height: 2),
-                        Text(
-                          context.l10n.chat_memberCount(
-                            channel.membershipsCount ?? 0,
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.outline,
+                        Semantics(
+                          liveRegion: failed,
+                          child: Text(
+                            failed
+                                ? context.l10n.chat_joinChannelFailed
+                                : context.l10n.chat_memberCount(
+                                    channel.membershipsCount ?? 0,
+                                  ),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: failed
+                                  ? theme.colorScheme.error
+                                  : theme.colorScheme.outline,
+                            ),
                           ),
                         ),
                       ],
@@ -221,8 +236,14 @@ class _ChatBrowseChannelsPageState
                           child: Text(context.l10n.chat_enterChannel),
                         )
                       : FluxButton(
-                          onPressed: () => _join(channel),
-                          child: Text(context.l10n.chat_joinChannel),
+                          onPressed: joining ? null : () => _join(channel),
+                          child: Text(
+                            joining
+                                ? context.l10n.chat_joiningChannel
+                                : failed
+                                ? context.l10n.common_retry
+                                : context.l10n.chat_joinChannel,
+                          ),
                         ),
                 ],
               ),

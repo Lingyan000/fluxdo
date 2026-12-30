@@ -8,12 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user.dart';
-import '../../pages/chat/channel/chat_channel_page.dart';
 import '../../providers/discourse_providers.dart';
 import '../../providers/selected_topic_provider.dart';
 import '../../services/app_error_handler.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
+import '../../utils/chat_action_feedback.dart';
+import '../../utils/chat_navigation.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/platform_utils.dart';
@@ -574,14 +575,11 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
                 upsert: true,
               );
       if (!anchorContext.mounted) return;
-      await Navigator.push(
-        anchorContext,
-        InteractionPageRoute(
-          builder: (_) => ChatChannelPage(channelId: channel.id),
-        ),
-      );
+      await openDirectMessage(anchorContext, channel);
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (anchorContext.mounted) {
+        showChatActionError(e, anchorContext.l10n.chat_startFailed);
+      }
     }
   }
 

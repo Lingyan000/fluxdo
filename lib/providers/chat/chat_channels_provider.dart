@@ -27,6 +27,10 @@ class ChatChannelsState {
     this.accountKey,
   });
 
+  ChatChannel? channelById(int id) =>
+      directMessageChannels.where((channel) => channel.id == id).firstOrNull ??
+      publicChannels.where((channel) => channel.id == id).firstOrNull;
+
   /// 底栏/入口徽章总数(对齐官方 chat-channel-unread-indicator 口径):
   /// DM = unread + mention;公共频道 = 仅 mention(普通闲聊不该轰炸
   /// 全局红点);muted 频道不计。
@@ -472,6 +476,37 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
     if (pubIndex < 0) return;
     publics[pubIndex] = update(publics[pubIndex]);
     state = AsyncData(current.copyWith(publicChannels: _sorted(publics)));
+  }
+
+  /// 加入后由会话列表补订阅，即使用户等待时已关闭频道浏览页。
+  Future<void> joinChannel(int channelId) async {
+    await ref.read(discourseServiceProvider).joinChatChannel(channelId);
+    // 列表刷新有独立的错误状态，不能将刷新失败当作加入失败。
+    if (ref.mounted) ref.invalidateSelf();
+  }
+
+  /// 取消关注成功后立即更新列表，订阅刷新失败不要求再次退出。
+  Future<void> leaveChannel(int channelId) async {
+    final requestRef = ref;
+    await requestRef.read(discourseServiceProvider).leaveChatChannel(channelId);
+    if (!requestRef.mounted) return;
+    final current = state.value;
+    if (current != null) {
+      state = AsyncData(
+        current.copyWith(
+          publicChannels: [
+            for (final channel in current.publicChannels)
+              if (channel.id != channelId) channel,
+          ],
+          directMessageChannels: [
+            for (final channel in current.directMessageChannels)
+              if (channel.id != channelId) channel,
+          ],
+          tracking: Map.of(current.tracking)..remove(channelId),
+        ),
+      );
+    }
+    requestRef.invalidateSelf();
   }
 
   Future<void> refresh() async {

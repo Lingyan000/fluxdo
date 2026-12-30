@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -7,9 +10,15 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/chat/chat_channel.dart';
 import 'package:fluxdo/models/chat/chat_message.dart';
+import 'package:fluxdo/pages/chat/channel/chat_channel_page.dart';
+import 'package:fluxdo/pages/chat/chat_browse_channels_page.dart';
+import 'package:fluxdo/pages/chat/chat_channel_info_page.dart';
 import 'package:fluxdo/pages/chat/chat_list_page.dart';
 import 'package:fluxdo/providers/chat/chat_channels_provider.dart';
+import 'package:fluxdo/providers/chat/chat_messages_provider.dart';
+import 'package:fluxdo/providers/chat/chat_typing_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
+import 'package:fluxdo/providers/emoji_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart'
     show sharedPreferencesProvider;
 import 'package:fluxdo/services/discourse/discourse_service.dart';
@@ -20,6 +29,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Chat extends Fake implements DiscourseService {
   final reads = <(int, int?)>[];
+  final leaves = <int>[];
+  final pending = <Completer<void>>[];
+
+  @override
+  Future<List<ChatChannel>> browseChatChannels({
+    String? filter,
+    int offset = 0,
+    int limit = 25,
+  }) async => const [
+    ChatChannel(
+      id: 7,
+      title: '新加入的频道',
+      chatableType: 'Category',
+      currentUserMembership: ChatChannelMembership(following: true),
+    ),
+  ];
+
+  @override
+  Future<List<ChatChannelMember>> getChatChannelMembers(
+    int channelId, {
+    int offset = 0,
+    int limit = 50,
+    String? username,
+  }) async => const [];
+
+  @override
+  Future<void> leaveChatChannel(int channelId) {
+    leaves.add(channelId);
+    final request = Completer<void>();
+    pending.add(request);
+    return request.future;
+  }
 
   @override
   Future<void> markChatChannelRead(int channelId, {int? messageId}) async {
@@ -47,7 +88,14 @@ const _channels = ChatChannelsState(
   tracking: {7: ChatChannelTracking(unreadCount: 3)},
 );
 
-Future<_Chat> _open(WidgetTester tester, {required bool desktop}) async {
+Future<_Chat> _open(
+  WidgetTester tester, {
+  required bool desktop,
+  Widget home = const ChatListPage(),
+  ChatChannelsState channels = _channels,
+  Future<ChatChannelsState>? pendingChannels,
+  ChatMessagesState messages = const ChatMessagesState(),
+}) async {
   PlatformUtils.debugDesktopOverride = desktop;
   addTearDown(() => PlatformUtils.debugDesktopOverride = null);
   tester.view.devicePixelRatio = 1;
@@ -64,14 +112,23 @@ Future<_Chat> _open(WidgetTester tester, {required bool desktop}) async {
         sharedPreferencesProvider.overrideWithValue(prefs),
         discourseServiceProvider.overrideWithValue(service),
         currentUserProvider.overrideWithBuild((_, _) => null),
-        chatChannelsProvider.overrideWithBuild((_, _) async => _channels),
+        chatChannelsProvider.overrideWithBuild(
+          (_, _) => pendingChannels ?? Future.value(channels),
+        ),
+        chatMessagesProvider((
+          channelId: 7,
+          threadId: null,
+          targetMessageId: null,
+        )).overrideWithBuild((_, _) async => messages),
+        chatTypingProvider(7).overrideWithBuild((_, _) => const []),
+        emojiGroupsProvider.overrideWith((_) => Stream.value(const {})),
       ],
       child: TranslationProvider(
         child: AppWindow(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
-          home: const ChatListPage(),
+          home: home,
         ),
       ),
     ),
@@ -94,6 +151,185 @@ Future<void> _rightClick(WidgetTester tester, Offset position) async {
 }
 
 void main() {
+  testWidgets('桌面频道和私信空列表使用各自的插图，右栏仍是选择提示', (tester) async {
+    await _open(tester, desktop: true, channels: const ChatChannelsState());
+    final l = S.current;
+    void checkList(String title, Object icon) {
+      final state = find.widgetWithText(FluxEmptyState, title);
+      final image = find.descendant(
+        of: state,
+        matching: find.byType(AppEmptyIcon),
+      );
+      expect(tester.widget<AppEmptyIcon>(image).icon, icon);
+      expect(find.byType(AppStateIllustration), findsOneWidget);
+      expect(find.text(l.chat_selectChannelHint), findsOneWidget);
+    }
+
+    checkList(l.chat_emptyChannels, AppIcons.hash);
+    await tester.tap(find.text(l.chat_sectionDirect));
+    await tester.pumpAndSettle();
+    checkList(l.chat_empty, AppIcons.chat);
+  });
+
+  testWidgets('公共频道菜单先确认，取消不发请求，等待时防连点，失败可原位重试', (tester) async {
+    final service = await _open(tester, desktop: true);
+    final l = S.current;
+    Future<void> openDialog() async {
+      await _rightClick(tester, tester.getCenter(find.byType(ChatChannelAvatar)));
+      await tester.tap(find.text(l.chat_leaveChannel));
+      await tester.pumpAndSettle();
+      expect(find.text(l.chat_leaveNamedChannelConfirm('开发调优')), findsOneWidget);
+      expect(find.text(l.chat_leaveChannelHint), findsOneWidget);
+      expect(find.text(l.chat_leaveHint), findsNothing);
+    }
+    await openDialog();
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    expect(service.leaves, isEmpty);
+    await openDialog();
+    final leave = find.text(l.chat_leaveChannel);
+    await tester.tap(leave);
+    await tester.tap(leave);
+    await tester.pump();
+    expect(service.leaves, [7]);
+    expect(find.byType(FluxSpinner), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byType(FluxAlertDialog), findsOneWidget);
+    service.pending.single.completeError(StateError('raw error'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.textContaining('raw error'), findsNothing);
+    expect(find.text(l.chat_leaveChannelFailed), findsOneWidget);
+    await tester.tap(leave);
+    await tester.pump();
+    expect(service.leaves, [7, 7]);
+    service.pending.last.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxAlertDialog), findsNothing);
+    expect(find.byType(ChatListPage), findsOneWidget);
+  });
+
+  testWidgets('退出请求完成时只移除被覆盖的确认框，不关闭新打开的页面', (tester) async {
+    final service = await _open(
+      tester,
+      desktop: false,
+      home: const ChatChannelInfoPage(channelId: 7),
+    );
+    final leave = find.text(S.current.chat_leaveChannel);
+    await tester.ensureVisible(leave);
+    await tester.tap(leave);
+    await tester.pumpAndSettle();
+    await tester.tap(leave.last);
+    await tester.pump();
+    expect(service.leaves, [7]);
+    final page = InteractionPageRoute<void>(
+      builder: (_) => const Center(child: Text('新页面')),
+    );
+    unawaited(navigatorKey.currentState!.push(page));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    service.pending.single.complete();
+    await tester.pump();
+    expect(page.isCurrent, isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('新页面'), findsOneWidget);
+    expect(find.byType(FluxAlertDialog, skipOffstage: false), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatChannelInfoPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('浏览页打开尚未同步的公共频道，保留标题、详情入口和正确的退出语义', (tester) async {
+    final service = await _open(
+      tester,
+      desktop: false,
+      channels: const ChatChannelsState(),
+      home: const ChatBrowseChannelsPage(),
+    );
+    final l = S.current;
+    await tester.tap(find.text(l.chat_enterChannel));
+    await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(FluxEmptyState, l.chat_noMessages),
+      findsOneWidget,
+    );
+    final title = find.text('新加入的频道', findRichText: true);
+    expect(title, findsOneWidget);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatChannelInfoPage), findsOneWidget);
+    expect(title, findsOneWidget);
+    await tester.ensureVisible(find.text(l.chat_leaveChannel));
+    await tester.tap(find.text(l.chat_leaveChannel));
+    await tester.pumpAndSettle();
+    expect(find.text(l.chat_leaveNamedChannelConfirm('新加入的频道')), findsOneWidget);
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    expect(service.leaves, isEmpty);
+    expect(find.byType(ChatChannelInfoPage), findsOneWidget);
+  });
+
+  testWidgets('消息详情补齐频道名，列表同步后仍以列表为准', (tester) async {
+    const snapshot = ChatChannel(id: 7, title: '浏览快照', chatableType: 'Category');
+    const remote = ChatChannel(id: 7, title: '服务端标题', chatableType: 'Category');
+    final messages = const ChatMessagesState(channel: remote).copyWith(loadingPast: false);
+    final pending = Completer<ChatChannelsState>();
+    await _open(
+      tester,
+      desktop: false,
+      home: const ChatChannelPage(channelId: 7, initialChannel: snapshot),
+      pendingChannels: pending.future,
+      messages: messages,
+    );
+    expect(find.text('服务端标题', findRichText: true), findsOneWidget);
+    expect(find.text('浏览快照', findRichText: true), findsNothing);
+    expect(find.text(S.current.chat_syncingChannel), findsOneWidget);
+    pending.complete(_channels);
+    await tester.pumpAndSettle();
+    expect(find.text('开发调优', findRichText: true), findsOneWidget);
+    expect(find.text('服务端标题', findRichText: true), findsNothing);
+    expect(find.text(S.current.chat_syncingChannel), findsNothing);
+  });
+
+  testWidgets('私聊从手机菜单退出时保留历史提示，点遮罩取消', (tester) async {
+    final service = await _open(tester, desktop: false);
+    final l = S.current;
+    await tester.tap(find.text(l.chat_sectionDirect));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byType(ChatChannelAvatar));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.chat_leave));
+    await tester.pumpAndSettle();
+    expect(find.text(l.chat_leaveHint), findsOneWidget);
+    expect(find.text(l.chat_leaveChannelHint), findsNothing);
+    await tester.tapAt(const Offset(22, 80));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxAlertDialog), findsNothing);
+    expect(service.leaves, isEmpty);
+  });
+
+  testWidgets('群聊取消关注只隐藏会话，不误导为退群', (tester) async {
+    final service = await _open(
+      tester,
+      desktop: false,
+      home: const ChatChannelInfoPage(
+        channelId: 15,
+        initialChannel: ChatChannel(id: 15, title: '同学群', chatableType: 'DirectMessage', isGroupDm: true),
+      ),
+    );
+    final l = S.current;
+    await tester.ensureVisible(find.text(l.chat_hideGroup));
+    await tester.tap(find.text(l.chat_hideGroup));
+    await tester.pumpAndSettle();
+    expect(find.text(l.chat_hideGroupConfirm), findsOneWidget);
+    expect(find.text(l.chat_hideGroupHint), findsOneWidget);
+    expect(service.leaves, isEmpty);
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('桌面右键在指针位置打开频道菜单，标为已读只提交一次最新消息', (tester) async {
     final service = await _open(tester, desktop: true);
     final avatar = tester.getCenter(find.byType(ChatChannelAvatar));

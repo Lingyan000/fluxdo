@@ -51,6 +51,7 @@ import '../services/topic_preview_preloader.dart';
 import '../widgets/post/post_boost/boost_content.dart';
 import '../widgets/badge/badge_ui_utils.dart';
 import '../services/toast_service.dart';
+import '../utils/chat_action_feedback.dart';
 import '../models/badge.dart' as badge_model;
 import 'topic_detail_page/topic_detail_page.dart';
 import 'search_page.dart';
@@ -59,7 +60,7 @@ import '../providers/following_feed_provider.dart';
 import 'image_viewer_page.dart';
 import 'badge_page.dart';
 import 'group_page.dart';
-import 'chat/channel/chat_channel_page.dart';
+import '../utils/chat_navigation.dart';
 import 'forum_preferences/forum_preferences_page.dart';
 
 import 'package:common_ui/common_ui.dart';
@@ -600,15 +601,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         targetUsernames: [_user!.username],
         upsert: true,
       );
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        InteractionPageRoute(
-          builder: (_) => ChatChannelPage(channelId: channel.id),
-        ),
-      );
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      openDirectMessage(context, channel);
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (mounted) showChatActionError(e, context.l10n.chat_startFailed);
     } finally {
       if (mounted) setState(() => _isStartingChat = false);
     }

@@ -12,7 +12,7 @@ import '../../models/chat/chat_user.dart';
 import '../../navigation/navigation_activity_scope.dart';
 import '../../providers/chat/chat_channels_provider.dart';
 import '../../providers/discourse_providers.dart';
-import '../../services/toast_service.dart';
+import '../../utils/chat_action_feedback.dart';
 import '../../utils/adaptive_menu.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
@@ -23,6 +23,7 @@ import '../../widgets/desktop_refresh_indicator.dart';
 import '../../widgets/layout/bottom_nav_clearance.dart';
 import '../../widgets/layout/master_detail_layout.dart';
 import 'chat_browse_channels_page.dart';
+import 'chat_leave_dialog.dart';
 import 'chat_search_page.dart';
 import 'channel/chat_channel_page.dart';
 import 'new_chat_sheet.dart';
@@ -50,6 +51,8 @@ class ChatListPage extends ConsumerStatefulWidget {
 
 class _ChatListPageState extends ConsumerState<ChatListPage>
     with SingleTickerProviderStateMixin {
+  ChatChannel? _selectedSnapshot;
+
   late final FluxTabController _tabController = FluxTabController(
     length: 2,
     vsync: this,
@@ -65,18 +68,25 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
     final channel = await showNewChatSheet(context);
     if (channel == null || !mounted) return;
     ref.read(chatChannelsProvider.notifier).upsertChannel(channel);
+    if (!widget.isActive || ModalRoute.isCurrentOf(context) == false) return;
     _openChannel(channel);
   }
 
   void _openChannel(ChatChannel channel) {
     final canShowDetailPane = MasterDetailLayout.canShowBothPanesFor(context);
     if (canShowDetailPane) {
+      _selectedSnapshot = channel;
       ref.read(selectedChatChannelProvider.notifier).state = channel.id;
       return;
     }
     Navigator.push(
       context,
-      InteractionPageRoute(builder: (_) => ChatChannelPage(channelId: channel.id)),
+      InteractionPageRoute(
+        builder: (_) => ChatChannelPage(
+          channelId: channel.id,
+          initialChannel: channel,
+        ),
+      ),
     );
   }
 
@@ -133,21 +143,18 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
         AdaptiveMenuItem(
           value: _ChannelAction.leave,
           icon: AppIcons.logout,
-          label: channel.isDirectMessage
-              ? labels.chat_leave
-              : labels.chat_leaveChannel,
+          label: chatLeaveLabel(labels, channel),
           destructive: true,
         ),
       ],
     );
     if (action == null || !mounted) return;
     final service = ref.read(discourseServiceProvider);
-    final notifier = ref.read(chatChannelsProvider.notifier);
     try {
       switch (action) {
         case _ChannelAction.star:
           await service.starChatChannel(channel.id, starred: !starred);
-          await notifier.refresh();
+          if (mounted) ref.invalidate(chatChannelsProvider);
         case _ChannelAction.read:
           final lastId = channel.lastMessage?.id;
           if (lastId != null) {
@@ -158,13 +165,25 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
             channel.id,
             muted: !muted,
           );
-          await notifier.refresh();
+          if (mounted) ref.invalidate(chatChannelsProvider);
         case _ChannelAction.leave:
-          await service.leaveChatChannel(channel.id);
-          await notifier.refresh();
+          final left = await showLeaveChatDialog(context, channel);
+          if (left &&
+              mounted &&
+              ref.read(selectedChatChannelProvider) == channel.id) {
+            ref.read(selectedChatChannelProvider.notifier).state = null;
+          }
       }
     } catch (e) {
-      ToastService.showError(e.toString());
+      if (!mounted) return;
+      showChatActionError(e, switch (action) {
+        _ChannelAction.star => labels.chat_starFailed,
+        _ChannelAction.read => labels.chat_readFailed,
+        _ChannelAction.mute => labels.chat_notificationSettingsFailed,
+        _ChannelAction.leave => channel.isDirectMessage
+            ? labels.chat_hideConversationFailed
+            : labels.chat_leaveChannelFailed,
+      });
     }
   }
 
@@ -287,10 +306,15 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
 
     return MasterDetailLayout(
       master: listScaffold,
+      emptyDetail: MasterDetailEmptyState(
+        icon: AppIcons.chat,
+        message: context.l10n.chat_selectChannelHint,
+      ),
       detail: selectedId != null
           ? ChatChannelPage(
               key: ValueKey('chat_pane_$selectedId'),
               channelId: selectedId,
+              initialChannel: _selectedSnapshot,
               embeddedMode: true,
               onEmbeddedBack: () =>
                   ref.read(selectedChatChannelProvider.notifier).state = null,
@@ -352,10 +376,9 @@ class _ChannelListView extends StatelessWidget {
     if (channels.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
-        child: MasterDetailEmptyState(
-          icon: AppIcons.chat,
-          message: emptyMessage,
-          detail: false,
+        child: FluxEmptyState(
+          icon: AppEmptyIcon(direct ? AppIcons.chat : AppIcons.hash),
+          title: emptyMessage,
         ),
       );
     }

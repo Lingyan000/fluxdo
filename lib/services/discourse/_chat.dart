@@ -5,6 +5,15 @@ part of 'discourse_service.dart';
 /// 路径分两族:新式 `/chat/api/*`;少数历史端点直接挂 `/chat/*`
 /// (发消息 POST /chat/:id、reaction PUT /chat/:id/react/:mid)。
 mixin _ChatMixin on _DiscourseServiceBase {
+  // 这些操作由界面显示对应的错误或原位重试，避免再弹一次通用请求错误。
+  // 仅关闭错误提示，保留验证流程、限流处理和网络日志。
+  Options _chatActionOptions({String? contentType, Duration? receiveTimeout}) =>
+      Options(
+        extra: const {FluxRequestKeys.showErrorToast: false},
+        contentType: contentType,
+        receiveTimeout: receiveTimeout,
+      );
+
   /// 我的频道列表:公共频道 + 全部 DM 频道 + 未读 tracking +
   /// 各 MessageBus 通道的订阅起始位点
   Future<MyChatChannelsResponse> getMyChatChannels() async {
@@ -43,22 +52,19 @@ mixin _ChatMixin on _DiscourseServiceBase {
     String? name,
     bool upsert = false,
   }) async {
-    try {
-      final response = await _dio.post(
-        '/chat/api/direct-message-channels',
-        data: {
-          'target_usernames': targetUsernames,
-          if (name != null && name.isNotEmpty) 'name': name,
-          if (upsert) 'upsert': true,
-        },
-      );
-      final data = response.data as Map<String, dynamic>;
-      return ChatChannel.fromJson(
-        data['channel'] as Map<String, dynamic>? ?? data,
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    final response = await _dio.post(
+      '/chat/api/direct-message-channels',
+      options: _chatActionOptions(),
+      data: {
+        'target_usernames': targetUsernames,
+        if (name != null && name.isNotEmpty) 'name': name,
+        if (upsert) 'upsert': true,
+      },
+    );
+    final data = response.data as Map<String, dynamic>;
+    return ChatChannel.fromJson(
+      data['channel'] as Map<String, dynamic>? ?? data,
+    );
   }
 
   /// 拉取频道消息(游标分页)
@@ -171,17 +177,14 @@ mixin _ChatMixin on _DiscourseServiceBase {
     int channelId, {
     required int originalMessageId,
   }) async {
-    try {
-      final response = await _dio.post(
-        '/chat/api/channels/$channelId/threads',
-        data: {'original_message_id': originalMessageId},
-      );
-      final data = response.data as Map<String, dynamic>;
-      final thread = data['thread'] as Map<String, dynamic>? ?? data;
-      return thread['id'] as int;
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    final response = await _dio.post(
+      '/chat/api/channels/$channelId/threads',
+      options: _chatActionOptions(),
+      data: {'original_message_id': originalMessageId},
+    );
+    final data = response.data as Map<String, dynamic>;
+    final thread = data['thread'] as Map<String, dynamic>? ?? data;
+    return thread['id'] as int;
   }
 
   /// 浏览公共频道(含未加入的;[filter] 搜索词,offset 分页)
@@ -212,11 +215,10 @@ mixin _ChatMixin on _DiscourseServiceBase {
 
   /// 加入公共频道(建立我的成员关系并 follow)
   Future<void> joinChatChannel(int channelId) async {
-    try {
-      await _dio.post('/chat/api/channels/$channelId/memberships/me');
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.post(
+      '/chat/api/channels/$channelId/memberships/me',
+      options: _chatActionOptions(),
+    );
   }
 
   /// 举报消息(flag_type_id 来自 post_action_types;服务端限流 4 次/分)
@@ -226,49 +228,37 @@ mixin _ChatMixin on _DiscourseServiceBase {
     required int flagTypeId,
     String? message,
   }) async {
-    try {
-      await _dio.post(
-        '/chat/api/channels/$channelId/messages/$messageId/flags',
-        data: {
-          'flag_type_id': flagTypeId,
-          if (message != null && message.isNotEmpty) 'message': message,
-        },
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.post(
+      '/chat/api/channels/$channelId/messages/$messageId/flags',
+      options: _chatActionOptions(),
+      data: {
+        'flag_type_id': flagTypeId,
+        if (message != null && message.isNotEmpty) 'message': message,
+      },
+    );
   }
 
   /// 引用多条消息:服务端生成 [chat] transcript markdown
-  Future<String> quoteChatMessages(
-    int channelId,
-    List<int> messageIds,
-  ) async {
-    try {
-      final response = await _dio.post(
-        '/chat/$channelId/quote',
-        data: {'message_ids': messageIds},
-      );
-      final data = response.data;
-      if (data is Map<String, dynamic>) {
-        return data['markdown'] as String? ?? '';
-      }
-      return '';
-    } on DioException catch (e) {
-      _throwApiError(e);
+  Future<String> quoteChatMessages(int channelId, List<int> messageIds) async {
+    final response = await _dio.post(
+      '/chat/$channelId/quote',
+      options: _chatActionOptions(),
+      data: {'message_ids': messageIds},
+    );
+    final data = response.data;
+    if (data is Map<String, dynamic>) {
+      return data['markdown'] as String? ?? '';
     }
+    return '';
   }
 
   /// 批量删除消息
   Future<void> deleteChatMessages(int channelId, List<int> messageIds) async {
-    try {
-      await _dio.delete(
-        '/chat/api/channels/$channelId/messages',
-        data: {'message_ids': messageIds},
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.delete(
+      '/chat/api/channels/$channelId/messages',
+      options: _chatActionOptions(),
+      data: {'message_ids': messageIds},
+    );
   }
 
   /// 搜索消息([channelId] 非空=会话内搜索;limit 服务端上限 40)
@@ -305,14 +295,11 @@ mixin _ChatMixin on _DiscourseServiceBase {
 
   /// 收藏/取消收藏会话(membership.starred)
   Future<void> starChatChannel(int channelId, {required bool starred}) async {
-    try {
-      await _dio.put(
-        '/chat/api/channels/$channelId/memberships/me',
-        data: {'starred': starred},
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.put(
+      '/chat/api/channels/$channelId/memberships/me',
+      options: _chatActionOptions(),
+      data: {'starred': starred},
+    );
   }
 
   /// AI 总结频道消息(discourse-ai 插件;[sinceHours] 只认
@@ -321,22 +308,16 @@ mixin _ChatMixin on _DiscourseServiceBase {
     int channelId, {
     required int sinceHours,
   }) async {
-    try {
-      final response = await _dio.post(
-        '/discourse-ai/summarization/channels/$channelId',
-        queryParameters: {'since': sinceHours},
-        options: Options(
-          receiveTimeout: const Duration(seconds: 120),
-        ),
-      );
-      final data = response.data;
-      if (data is Map<String, dynamic>) {
-        return data['summary'] as String? ?? '';
-      }
-      return '';
-    } on DioException catch (e) {
-      _throwApiError(e);
+    final response = await _dio.post(
+      '/discourse-ai/summarization/channels/$channelId',
+      queryParameters: {'since': sinceHours},
+      options: _chatActionOptions(receiveTimeout: const Duration(seconds: 120)),
+    );
+    final data = response.data;
+    if (data is Map<String, dynamic>) {
+      return data['summary'] as String? ?? '';
     }
+    return '';
   }
 
   /// 我的频道通知设置([muted] 静音;[notificationLevel]:
@@ -346,20 +327,16 @@ mixin _ChatMixin on _DiscourseServiceBase {
     bool? muted,
     String? notificationLevel,
   }) async {
-    try {
-      await _dio.put(
-        '/chat/api/channels/$channelId/notifications-settings/me',
-        data: {
-          'notifications_settings': {
-            if (muted != null) 'muted': muted,
-            if (notificationLevel != null)
-              'notification_level': notificationLevel,
-          },
+    await _dio.put(
+      '/chat/api/channels/$channelId/notifications-settings/me',
+      options: _chatActionOptions(),
+      data: {
+        'notifications_settings': {
+          'muted': ?muted,
+          'notification_level': ?notificationLevel,
         },
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+      },
+    );
   }
 
   /// 保存/清除聊天草稿([data] 为 null/空对象即清除;服务端发送成功
@@ -448,24 +425,18 @@ mixin _ChatMixin on _DiscourseServiceBase {
 
   /// 置顶消息
   Future<void> pinChatMessage(int channelId, int messageId) async {
-    try {
-      await _dio.post(
-        '/chat/api/channels/$channelId/messages/$messageId/pin',
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.post(
+      '/chat/api/channels/$channelId/messages/$messageId/pin',
+      options: _chatActionOptions(),
+    );
   }
 
   /// 取消置顶
   Future<void> unpinChatMessage(int channelId, int messageId) async {
-    try {
-      await _dio.delete(
-        '/chat/api/channels/$channelId/messages/$messageId/pin',
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.delete(
+      '/chat/api/channels/$channelId/messages/$messageId/pin',
+      options: _chatActionOptions(),
+    );
   }
 
   /// 标记频道置顶为已读(顶栏 pin 徽记消隐)
@@ -480,21 +451,19 @@ mixin _ChatMixin on _DiscourseServiceBase {
   /// 收藏聊天消息(标准 bookmarks API,bookmarkable_type=Chat::Message);
   /// 返回 bookmark id(取消收藏用)
   Future<int> bookmarkChatMessage(int messageId) async {
-    try {
-      final response = await _dio.post(
-        '/bookmarks.json',
-        data: {
-          'bookmarkable_id': messageId,
-          'bookmarkable_type': 'Chat::Message',
-        },
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-      );
-      final data = response.data;
-      if (data is Map && data['id'] != null) return data['id'] as int;
-      throw Exception(S.current.error_unrecognizedDataFormat);
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    final response = await _dio.post(
+      '/bookmarks.json',
+      data: {
+        'bookmarkable_id': messageId,
+        'bookmarkable_type': 'Chat::Message',
+      },
+      options: _chatActionOptions(
+        contentType: Headers.formUrlEncodedContentType,
+      ),
+    );
+    final data = response.data;
+    if (data is Map && data['id'] != null) return data['id'] as int;
+    throw Exception(S.current.error_unrecognizedDataFormat);
   }
 
   /// 表情回应 [reactAction]: 'add' | 'remove'
@@ -520,14 +489,11 @@ mixin _ChatMixin on _DiscourseServiceBase {
   /// 上报已读回执:把频道的 last_read_message_id 推进到 [messageId]
   /// (服务端要求单调不减,回退会被拒)
   Future<void> markChatChannelRead(int channelId, {int? messageId}) async {
-    try {
-      await _dio.put(
-        '/chat/api/channels/$channelId/read',
-        queryParameters: {if (messageId != null) 'message_id': messageId},
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.put(
+      '/chat/api/channels/$channelId/read',
+      options: _chatActionOptions(),
+      queryParameters: {'message_id': ?messageId},
+    );
   }
 
   // ========== 成员管理(群聊) ==========
@@ -563,34 +529,27 @@ mixin _ChatMixin on _DiscourseServiceBase {
     int channelId,
     List<String> usernames,
   ) async {
-    try {
-      await _dio.post(
-        '/chat/api/channels/$channelId/memberships',
-        data: {'usernames': usernames},
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.post(
+      '/chat/api/channels/$channelId/memberships',
+      options: _chatActionOptions(),
+      data: {'usernames': usernames},
+    );
   }
 
   /// 踢人(需 can_remove_members)
   Future<void> removeChatChannelMember(int channelId, int userId) async {
-    try {
-      await _dio.delete('/chat/api/channels/$channelId/memberships/$userId');
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.delete(
+      '/chat/api/channels/$channelId/memberships/$userId',
+      options: _chatActionOptions(),
+    );
   }
 
   /// 退出会话(unfollow:DM 语义=从列表隐藏,历史保留,有新消息会回来)
   Future<void> leaveChatChannel(int channelId) async {
-    try {
-      await _dio.delete(
-        '/chat/api/channels/$channelId/memberships/me/follows',
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.delete(
+      '/chat/api/channels/$channelId/memberships/me/follows',
+      options: _chatActionOptions(),
+    );
   }
 
   /// 改群名/描述/消息串开关(DM 成员可改;公共频道需管理权限)
@@ -600,17 +559,14 @@ mixin _ChatMixin on _DiscourseServiceBase {
     String? description,
     bool? threadingEnabled,
   }) async {
-    try {
-      await _dio.put(
-        '/chat/api/channels/$channelId',
-        data: {
-          if (name != null) 'name': name,
-          if (description != null) 'description': description,
-          if (threadingEnabled != null) 'threading_enabled': threadingEnabled,
-        },
-      );
-    } on DioException catch (e) {
-      _throwApiError(e);
-    }
+    await _dio.put(
+      '/chat/api/channels/$channelId',
+      options: _chatActionOptions(),
+      data: {
+        'name': ?name,
+        'description': ?description,
+        'threading_enabled': ?threadingEnabled,
+      },
+    );
   }
 }
