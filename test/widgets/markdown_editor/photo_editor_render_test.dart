@@ -4,6 +4,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:image/image.dart' as img;
+import 'package:fluxdo/services/ocr/image_mask_renderer.dart';
+import 'package:fluxdo/widgets/markdown_editor/image_editor/correction.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_editor/document.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_editor/geometry.dart';
 import 'package:fluxdo/widgets/markdown_editor/image_editor/layers.dart';
@@ -17,6 +19,94 @@ void main() {
     addTearDown(result.dispose);
     return result;
   }
+
+  test('自由变换用四角定义取样范围，边中点同步移动且不会折叠', () {
+    const unit = PhotoQuad();
+    final quad = unit
+        .move(0, const Offset(.2, .15))
+        .move(3, const Offset(-.12, 0));
+    expect(quad.b, const Offset(.88, 0));
+    expect(quad.c, const Offset(.88, 1));
+    final map = quad.projection();
+    for (final (i, p) in unit.corners.indexed) {
+      expect((map(p.dx, p.dy) - quad.corners[i]).distance, lessThan(.00001));
+    }
+    expect(quad.move(0, const Offset(1, 1)), quad);
+    final correction = PhotoCorrection(
+      quad: quad,
+      horizontal: -.5,
+      vertical: .33,
+      distortion: -.65,
+    );
+    final sample = correction.sampler();
+    final mirrored = correction.flip().sampler();
+    final turned = correction.rotateLeft().sampler();
+    for (var x = 0; x <= 10; x++) {
+      for (var y = 0; y <= 10; y++) {
+        final u = x / 10, v = y / 10;
+        final p = sample(u, v);
+        expect(p.dx, inInclusiveRange(0, 1));
+        expect(p.dy, inInclusiveRange(0, 1));
+        expect(
+          (mirrored(1 - u, v) - Offset(1 - p.dx, p.dy)).distance,
+          lessThan(.0001),
+        );
+        expect(
+          (turned(v, 1 - u) - Offset(p.dy, 1 - p.dx)).distance,
+          lessThan(.0001),
+        );
+      }
+    }
+  });
+
+  test('导出使用相同的透视、扭曲和自由变换取样，边角保持填满', () async {
+    final pixels = img.Image(width: 200, height: 160);
+    for (final p in pixels) {
+      p
+        ..r = p.x
+        ..g = p.y
+        ..b = 120;
+    }
+    final photo = await source(pixels);
+    final correction = PhotoCorrection(
+      horizontal: -.55,
+      vertical: .48,
+      distortion: -.7,
+      quad: const PhotoQuad().move(0, const Offset(.16, .08)),
+    );
+    final frame = PhotoFrame(photo.size).correct(correction);
+    final result = img.decodePng(
+      await photo.export(PhotoDocument(frame), PhotoOutput.png),
+    )!;
+    final sample = correction.sampler();
+    for (final (x, y) in [(0, 0), (84, 110), (199, 159), (199, 0), (0, 159)]) {
+      final expected = sample((x + .5) / 200, (y + .5) / 160);
+      final pixel = result.getPixel(x, y);
+      expect(pixel.a, 255);
+      expect(pixel.r, closeTo(200 * expected.dx, 2));
+      expect(pixel.g, closeTo(160 * expected.dy, 2));
+    }
+  });
+
+  test('水平翻转同步映射裁框与标注，重复翻转恢复原位置', () {
+    var frame = PhotoFrame(const Size(400, 300))
+        .withCrop(const Rect.fromLTWH(20, 40, 110, 180))
+        .straighten(.15);
+    for (var i = 0; i < 4; i++) {
+      for (final f in [frame, frame.flip()]) {
+        final reflected = f.flip();
+        expect(reflected.flip(), f);
+        expect(reflected.crop.top, f.crop.top);
+        expect(reflected.crop.left, f.size.width - f.crop.right);
+        const point = Offset(100, 60);
+        final original = f.toFrame(point);
+        final mirrored = reflected.toFrame(point);
+        expect(mirrored.dx, closeTo(f.size.width - original.dx, 1e-7));
+        expect(mirrored.dy, closeTo(original.dy, 1e-7));
+      }
+      frame = frame.rotateLeft();
+    }
+  });
 
   test('四种方向及镜像、校正组合下坐标可逆，缩放中心保持稳定', () {
     final original = PhotoFrame(const Size(400, 300))
@@ -206,25 +296,22 @@ void main() {
     expect(center.r, greaterThan(center.g));
   });
 
-  test('马赛克和模糊只作用于选定区域，输出不包含选框和控制点', () async {
+  test('三种打码只替换选区，切换样式或撤销时不复用旧底图', () async {
     final input = img.Image(width: 100, height: 100);
-    for (var y = 0; y < 100; y++) {
-      for (var x = 0; x < 100; x++) {
-        final v = (x + y).isEven ? 0 : 255;
-        input.setPixelRgb(x, y, v, v, v);
-      }
+    for (final p in input) {
+      final v = (p.x + p.y).isEven ? 0 : 255;
+      p
+        ..r = v
+        ..g = v
+        ..b = v;
     }
     final photo = await source(input);
     final frame = PhotoFrame(photo.size);
-    for (final tool in [MarkTool.pixelate, MarkTool.blur]) {
-      final mark = StrokeDraft(
-        tool: tool,
-        start: const Offset(20, 20),
-        width: 5,
-        color: FluxSwatches.red,
-        fill: false,
-      )..extend(const Offset(80, 80));
-      final doc = PhotoDocument(frame).add(mark.finish(frame)!);
+    const box = Rect.fromLTWH(20, 20, 60, 60);
+    final samples = <String>{};
+    for (final style in PrivacyMaskStyle.values) {
+      final masks = PhotoMasks(style: style, manual: const [box]);
+      final doc = PhotoDocument(frame, masks: masks);
       final png = img.decodePng(await photo.export(doc, PhotoOutput.png))!;
       expect(png.getPixel(0, 0).r, 0);
       expect(png.getPixel(0, 1).r, 255);
@@ -232,6 +319,97 @@ void main() {
         (png.getPixel(49, 50).r - png.getPixel(50, 50).r).abs(),
         lessThan(255),
       );
+      samples.add(
+        [for (var i = 20; i < 80; i++) png.getPixel(i, 41).r].join(','),
+      );
+    }
+    expect(samples, hasLength(3));
+    final clear = img.decodePng(
+      await photo.export(PhotoDocument(frame), PhotoOutput.png),
+    )!;
+    expect(clear.getPixel(49, 50).r, 255);
+    const moved = PhotoMasks(manual: [Rect.fromLTWH(2, 4, 12, 12)]);
+    final next = img.decodePng(
+      await photo.export(PhotoDocument(frame, masks: moved), PhotoOutput.png),
+    )!;
+    expect(next.getPixel(49, 50).r, 255);
+  });
+
+  test('遮挡先于取样：不同隐私内容在滤镜、翻转、裁剪、透视和扭曲后导出一致', () async {
+    const box = Rect.fromLTRB(60.4, 42.9, 119.2, 79.6);
+    Future<PhotoSource> input(int red) {
+      final pixels = img.Image(width: 180, height: 120, numChannels: 4);
+      for (final p in pixels) {
+        final inside = Rect.fromLTRB(
+          60,
+          42,
+          120,
+          80,
+        ).contains(Offset(p.x.toDouble(), p.y.toDouble()));
+        p
+          ..r = inside ? red : 200
+          ..g = inside ? 0 : 155
+          ..b = inside ? 255 - red : 70
+          ..a = inside ? red : 255;
+      }
+      return source(pixels);
+    }
+
+    final a = await input(0), b = await input(255);
+    final frame = PhotoFrame(a.size)
+        .rotateLeft()
+        .flip()
+        .straighten(.16)
+        .correct(
+          PhotoCorrection(
+            horizontal: .3,
+            vertical: -.1,
+            distortion: .25,
+            quad: const PhotoQuad().move(0, const Offset(.08, .03)),
+          ),
+        )
+        .fitRatio(.8);
+    final original = PhotoDocument(frame, look: const PhotoLook(blur: .3));
+    expect(
+      await a.export(original, PhotoOutput.png),
+      isNot(equals(await b.export(original, PhotoOutput.png))),
+    );
+    for (final style in PrivacyMaskStyle.values) {
+      final masked = original.copyWith(
+        masks: PhotoMasks(
+          style: style,
+          detected: {box},
+          manual: const [Rect.fromLTRB(104, 56, 135, 91)],
+        ),
+      );
+      expect(
+        await a.export(masked, PhotoOutput.png),
+        equals(await b.export(masked, PhotoOutput.png)),
+        reason: style.name,
+      );
+    }
+  });
+
+  test('框选与变形底图使用相同的三角形取样，裁切后选区仍覆盖内部像素', () {
+    final frame = PhotoFrame(const Size(900, 600))
+        .rotateLeft()
+        .straighten(-.05)
+        .flip()
+        .correct(
+          PhotoCorrection(
+            horizontal: -.6,
+            vertical: .18,
+            distortion: -.9,
+            quad: const PhotoQuad().move(4, const Offset(-.21, -.07)),
+          ),
+        );
+    const box = Rect.fromLTRB(42, 60, 457, 365);
+    final sourceRect = frame.pixelBounds(box).inflate(.0001);
+    for (var i = 0; i <= 40; i++) {
+      for (var j = 0; j <= 40; j++) {
+        final p = box.topLeft + Offset(i * box.width / 40, j * box.height / 40);
+        expect(sourceRect.contains(frame.pixelAt(p)), isTrue);
+      }
     }
   });
 }

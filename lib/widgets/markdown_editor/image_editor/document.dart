@@ -2,28 +2,73 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../services/ocr/image_mask_renderer.dart';
 import 'geometry.dart';
 import 'layers.dart';
 import 'look.dart';
+
+/// 图像像素坐标中的遮挡范围。历史不持有识别文本、纹理或整张位图。
+@immutable
+final class PhotoMasks {
+  const PhotoMasks({
+    this.detected = const {},
+    this.manual = const [],
+    this.style = PrivacyMaskStyle.mosaic,
+  });
+  final Set<Rect> detected;
+  final List<Rect> manual;
+  final PrivacyMaskStyle style;
+
+  bool get isEmpty => detected.isEmpty && manual.isEmpty;
+  List<Rect> get boxes => [...detected, ...manual];
+
+  PhotoMasks copyWith({
+    Set<Rect>? detected,
+    List<Rect>? manual,
+    PrivacyMaskStyle? style,
+  }) => PhotoMasks(
+    detected: detected == null ? this.detected : Set.unmodifiable(detected),
+    manual: manual == null ? this.manual : List.unmodifiable(manual),
+    style: style ?? this.style,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoMasks &&
+          style == other.style &&
+          setEquals(detected, other.detected) &&
+          listEquals(manual, other.manual);
+  @override
+  int get hashCode => Object.hash(
+    style,
+    Object.hashAllUnordered(detected),
+    Object.hashAll(manual),
+  );
+}
 
 @immutable
 final class PhotoDocument {
   const PhotoDocument(
     this.frame, {
     this.look = const PhotoLook(),
+    this.masks = const PhotoMasks(),
     this.layers = const [],
   });
   final PhotoFrame frame;
   final PhotoLook look;
+  final PhotoMasks masks;
   final List<PhotoLayer> layers;
 
   PhotoDocument copyWith({
     PhotoFrame? frame,
     PhotoLook? look,
+    PhotoMasks? masks,
     List<PhotoLayer>? layers,
   }) => PhotoDocument(
     frame ?? this.frame,
     look: look ?? this.look,
+    masks: masks ?? this.masks,
     layers: layers == null ? this.layers : List.unmodifiable(layers),
   );
 
@@ -47,9 +92,10 @@ final class PhotoDocument {
       other is PhotoDocument &&
       frame == other.frame &&
       look == other.look &&
+      masks == other.masks &&
       listEquals(layers, other.layers);
   @override
-  int get hashCode => Object.hash(frame, look, Object.hashAll(layers));
+  int get hashCode => Object.hash(frame, look, masks, Object.hashAll(layers));
 }
 
 /// 历史记录只保留不可变图层的引用。每次拖拽或滑杆交互最多产生一个撤销项。

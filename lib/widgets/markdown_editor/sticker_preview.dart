@@ -220,6 +220,16 @@ class StickerPreviewController {
   }
 }
 
+/// 有拖放目标的宿主可为收藏、订阅和搜索结果统一提供拖动手势。
+class StickerDragScope extends InheritedWidget {
+  const StickerDragScope({super.key, required this.wrap, required super.child});
+
+  final Widget Function(StickerItem sticker, Widget child) wrap;
+
+  @override
+  bool updateShouldNotify(StickerDragScope oldWidget) => oldWidget.wrap != wrap;
+}
+
 /// 表情网格里的单个格子:点按、长按滑动预览、右键菜单、悬停预览,
 /// 缩略图走贴纸缩略图管线。
 class StickerGridCell extends StatelessWidget {
@@ -255,7 +265,7 @@ class StickerGridCell extends StatelessWidget {
     final target = StickerPreviewTarget(sticker, origin: origin);
     // RepaintBoundary 隔离单 cell 的重绘 — 一张 sticker 解码完 setImage 时
     // 只这一格重绘,不连累整个 grid。30 张同时陆续 setImage 时这是关键优化。
-    return RepaintBoundary(
+    final cell = RepaintBoundary(
       child: MetaData(
         metaData: target,
         behavior: HitTestBehavior.opaque,
@@ -292,6 +302,8 @@ class StickerGridCell extends StatelessWidget {
         ),
       ),
     );
+    final drag = context.dependOnInheritedWidgetOfExactType<StickerDragScope>();
+    return drag?.wrap(sticker, cell) ?? cell;
   }
 }
 

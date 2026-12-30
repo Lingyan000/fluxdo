@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Alignment;
 
+import 'correction.dart';
+
 /// 按当前方向表达裁框。笔迹、文字始终锚定原图坐标，撤销和旋转无需拷贝像素。
 @immutable
 final class PhotoFrame {
@@ -15,14 +17,20 @@ final class PhotoFrame {
     this.turns,
     this.flipped,
     this.tilt,
-    this.crop,
-  );
+    this.crop, [
+    this.correction = const PhotoCorrection(),
+  ]);
 
   final Size sourceSize;
   final int turns;
   final bool flipped;
   final double tilt;
   final Rect crop;
+  final PhotoCorrection correction;
+
+  PhotoFrame correct(PhotoCorrection value) => correction == value
+      ? this
+      : PhotoFrame._(sourceSize, turns, flipped, tilt, crop, value);
   Size get size => turns.isOdd ? sourceSize.flipped : sourceSize;
   Rect get bounds => Offset.zero & size;
   double get direction => flipped ? -1 : 1;
@@ -46,6 +54,7 @@ final class PhotoFrame {
       crop.bottom,
       size.width - crop.left,
     ),
+    correction.rotateLeft(),
   );
 
   PhotoFrame flip() => PhotoFrame._(
@@ -59,6 +68,7 @@ final class PhotoFrame {
       size.width - crop.left,
       crop.bottom,
     ),
+    correction.flip(),
   );
 
   PhotoFrame straighten(double value) => PhotoFrame._(
@@ -67,12 +77,13 @@ final class PhotoFrame {
     flipped,
     value.clamp(-math.pi / 4, math.pi / 4),
     crop,
+    correction,
   );
 
   PhotoFrame withCrop(Rect value) {
     final next = value.intersect(bounds);
     if (next.isEmpty || next == crop) return this;
-    return PhotoFrame._(sourceSize, turns, flipped, tilt, next);
+    return PhotoFrame._(sourceSize, turns, flipped, tilt, next, correction);
   }
 
   PhotoFrame fitRatio(double? ratio) {
@@ -164,6 +175,69 @@ final class PhotoFrame {
         rotatePoint(Offset(p.dx * direction, p.dy), -angle);
   }
 
+  /// 与渲染网格的三角形划分一致。遮挡选区始终记录在原图上。
+  static const meshSteps = 48;
+
+  Offset pixelAt(Offset point) {
+    if (correction == const PhotoCorrection()) return toSource(point);
+    final sample = correction.sampler();
+    final x = (point.dx * meshSteps / size.width).clamp(
+      0.0,
+      meshSteps.toDouble(),
+    );
+    final y = (point.dy * meshSteps / size.height).clamp(
+      0.0,
+      meshSteps.toDouble(),
+    );
+    final i = math.min(x.floor(), meshSteps - 1),
+        j = math.min(y.floor(), meshSteps - 1);
+    final dx = x - i, dy = y - j;
+    Offset node(int a, int b) => sample(a / meshSteps, b / meshSteps);
+    final b = node(i + 1, j), c = node(i, j + 1);
+    final uv = dx + dy <= 1
+        ? node(i, j) * (1 - dx - dy) + b * dx + c * dy
+        : node(i + 1, j + 1) * (dx + dy - 1) + b * (1 - dy) + c * (1 - dx);
+    return toSource(Offset(uv.dx * size.width, uv.dy * size.height));
+  }
+
+  Rect pixelBounds(Rect box) {
+    final points = [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight];
+    if (correction != const PhotoCorrection()) {
+      // 分片仿射映射的极值在顶点或选框与网格边（含对角线）的交点上。
+      final w = size.width / meshSteps, h = size.height / meshSteps;
+      for (var i = 0; i <= meshSteps; i++) {
+        final x = i * w;
+        if (x >= box.left && x <= box.right) {
+          points.addAll([Offset(x, box.top), Offset(x, box.bottom)]);
+          for (var j = (box.top / h).ceil(); j <= box.bottom / h; j++) {
+            points.add(Offset(x, j * h));
+          }
+        }
+        final y = i * h;
+        if (y >= box.top && y <= box.bottom) {
+          points.addAll([Offset(box.left, y), Offset(box.right, y)]);
+        }
+      }
+      for (var i = 1; i < meshSteps * 2; i++) {
+        for (final x in [box.left, box.right]) {
+          final y = (i - x / w) * h;
+          if (y > box.top && y < box.bottom) points.add(Offset(x, y));
+        }
+        for (final y in [box.top, box.bottom]) {
+          final x = (i - y / h) * w;
+          if (x > box.left && x < box.right) points.add(Offset(x, y));
+        }
+      }
+    }
+    final first = pixelAt(points.first);
+    var result = Rect.fromPoints(first, first);
+    for (final point in points.skip(1)) {
+      final p = pixelAt(point);
+      result = result.expandToInclude(Rect.fromPoints(p, p));
+    }
+    return result.intersect(Offset.zero & sourceSize);
+  }
+
   @override
   bool operator ==(Object other) =>
       other is PhotoFrame &&
@@ -171,10 +245,12 @@ final class PhotoFrame {
       turns == other.turns &&
       flipped == other.flipped &&
       tilt == other.tilt &&
-      crop == other.crop;
+      crop == other.crop &&
+      correction == other.correction;
 
   @override
-  int get hashCode => Object.hash(sourceSize, turns, flipped, tilt, crop);
+  int get hashCode =>
+      Object.hash(sourceSize, turns, flipped, tilt, crop, correction);
 }
 
 Offset rotatePoint(Offset point, double angle) {
@@ -189,16 +265,18 @@ class PhotoViewport {
   PhotoViewport({
     required this.bounds,
     required this.box,
+    this.inset = 0,
     this.zoom = 1,
     this.pan = Offset.zero,
   });
   final Rect bounds;
   final Size box;
+  final double inset;
   final double zoom;
   final Offset pan;
   late final double fit = math.min(
-    box.width / bounds.width,
-    box.height / bounds.height,
+    math.max(1.0, box.width - 2 * inset) / bounds.width,
+    math.max(1.0, box.height - 2 * inset) / bounds.height,
   );
   late final double scale = fit * zoom;
   late final Offset center = box.center(Offset.zero) + pan;
@@ -206,6 +284,18 @@ class PhotoViewport {
   Offset frame(Offset p) => bounds.center + (p - center) / scale;
   Rect project(Rect rect) =>
       Rect.fromPoints(local(rect.topLeft), local(rect.bottomRight));
+
+  /// 工具栏、键盘或窗口尺寸变化时保留缩放比例和正在看的图片位置。
+  PhotoViewport resized(Size nextBox) {
+    if (box == nextBox) return this;
+    final next = PhotoViewport(
+      bounds: bounds,
+      box: nextBox,
+      zoom: zoom,
+      inset: inset,
+    );
+    return next.zoomAt(next.center, 1, delta: pan * (next.scale / scale));
+  }
 
   PhotoViewport zoomAt(
     Offset origin,
@@ -225,6 +315,7 @@ class PhotoViewport {
     return PhotoViewport(
       bounds: bounds,
       box: box,
+      inset: inset,
       zoom: next,
       pan: Offset(
         offset.dx.clamp(-limit.dx, limit.dx),

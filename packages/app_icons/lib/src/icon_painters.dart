@@ -16,6 +16,7 @@ part 'control_glyphs.dart';
 part 'integration_glyphs.dart';
 part 'community_glyphs.dart';
 part 'editing_glyphs.dart';
+part 'photo_glyphs.dart';
 
 /// 动态照片：同心圆与点状外环，实心圆心表示正在播放。
 class LivePhotoPainter extends CustomPainter {

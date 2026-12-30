@@ -18,7 +18,7 @@ final localOcrServiceProvider = Provider<LocalOcrService>((ref) {
   return service;
 });
 
-OcrEnginePreference _readOcrEnginePreference(WidgetRef ref) {
+OcrEnginePreference _readOcrEnginePreference(ProviderContainer ref) {
   try {
     return ref.read(preferencesProvider).ocrEngine;
   } catch (_) {
@@ -28,7 +28,13 @@ OcrEnginePreference _readOcrEnginePreference(WidgetRef ref) {
 }
 
 /// 当前是否应使用系统原生 Vision OCR 引擎（macOS / iOS 默认开启，免下载离线模型）。
-Future<bool> shouldUseSystemOcrEngine(WidgetRef ref) async {
+Future<bool> shouldUseSystemOcrEngine(WidgetRef ref) =>
+    shouldUseSystemOcrEngineIn(
+      ProviderScope.containerOf(ref.context, listen: false),
+    );
+
+/// 已提交的任务可以在原界面关闭后继续使用同一套本机识别策略。
+Future<bool> shouldUseSystemOcrEngineIn(ProviderContainer ref) async {
   if (!AppleVisionOcr.isSupportedPlatform) return false;
   if (_readOcrEnginePreference(ref) != OcrEnginePreference.system) {
     return false;

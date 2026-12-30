@@ -28,6 +28,22 @@ Future<int Function(double, double)> _coverage(
 }
 
 void main() {
+  testWidgets('滤镜三圆由空心过渡到实心，交叠处保留透底的镜片轮廓', (tester) async {
+    await tester.runAsync(() async {
+      for (final size in [20, 24, 26, 52]) {
+        final outline = await _coverage(AppIcons.photoFilter, 0, size);
+        final filled = await _coverage(AppIcons.photoFilter, 1, size);
+        for (final (x, y) in [(12.0, 7.6), (7.6, 15.6), (16.4, 15.6)]) {
+          expect(outline(x, y), 0);
+          expect(filled(x, y), greaterThan(240));
+        }
+        for (final (x, y) in [(9.8, 11.6), (14.2, 11.6), (12.0, 15.6)]) {
+          expect(filled(x, y), lessThan(100), reason: '$size 像素下 ($x, $y)');
+        }
+      }
+    });
+  });
+
   testWidgets('云下载填色时箭杆与箭尖连续，云身不侵入箭头两侧', (tester) async {
     await tester.runAsync(() async {
       for (final fill in [0.0, .5, 1.0]) {

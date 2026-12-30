@@ -39,7 +39,8 @@ import '../../../../../l10n/s.dart';
 /// 单个滚动列表展示所有已订阅分组（带文字标题），
 /// 顶部图标 Tab 作为锚点快速跳转。
 class StickerPicker extends ConsumerStatefulWidget {
-  final ValueChanged<String> onStickerSelected;
+  final ValueChanged<String>? onStickerSelected;
+  final ValueChanged<StickerItem>? onImageSelected;
 
   /// 列表末尾的留白，方便将最后一排滚到悬浮工具栏上方。
   final double bottomPadding;
@@ -60,13 +61,24 @@ class StickerPicker extends ConsumerStatefulWidget {
 
   const StickerPicker({
     super.key,
-    required this.onStickerSelected,
+    required ValueChanged<String> this.onStickerSelected,
     this.bottomPadding = 0,
     this.compact = false,
     this.showSearchButton = true,
     this.onDismissRequested,
     this.inlineSearch = false,
-  });
+  }) : onImageSelected = null;
+
+  /// 直接取用原图，不生成帖子内容或触发站外图片转存。
+  const StickerPicker.images({
+    super.key,
+    required ValueChanged<StickerItem> this.onImageSelected,
+    this.inlineSearch = false,
+  }) : onStickerSelected = null,
+       bottomPadding = 0,
+       compact = true,
+       showSearchButton = true,
+       onDismissRequested = null;
 
   @override
   ConsumerState<StickerPicker> createState() => StickerPickerState();
@@ -336,6 +348,11 @@ class StickerPickerState extends ConsumerState<StickerPicker>
         ..remove(sticker.groupId)
         ..add(sticker.groupId);
     }
+    final selectImage = widget.onImageSelected;
+    if (selectImage != null) {
+      selectImage(sticker);
+      return;
+    }
     final scale = ref.read(stickerInsertScaleProvider);
     var toSend = sticker;
     final transfer = ref.read(stickerTransferServiceProvider);
@@ -359,7 +376,7 @@ class StickerPickerState extends ConsumerState<StickerPicker>
         if (!mounted) return;
       }
     }
-    widget.onStickerSelected(toSend.toMarkdown(scale: scale));
+    widget.onStickerSelected!(toSend.toMarkdown(scale: scale));
   }
 
   // ==================== 搜索 ====================

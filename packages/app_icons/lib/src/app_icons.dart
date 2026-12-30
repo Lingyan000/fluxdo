@@ -103,6 +103,29 @@ abstract final class AppIcons {
   static final imageSize = AppCustomIcon(EditingGlyph.imageSize.painter);
   static final magicWand = AppCustomIcon(EditingGlyph.magicWand.painter);
   static final paintBrush = AppCustomIcon(EditingGlyph.paintBrush.painter);
+  static final crop = AppCustomIcon(PhotoGlyph.crop.painter);
+  static final photoFilter = AppCustomIcon(PhotoGlyph.photoFilter.painter);
+  static final aspectRatio = AppCustomIcon(PhotoGlyph.aspectRatio.painter);
+  static final straighten = AppCustomIcon(PhotoGlyph.straighten.painter);
+  static final flipHorizontal = AppCustomIcon(
+    PhotoGlyph.flipHorizontal.painter,
+  );
+  static final perspective = AppCustomIcon(PhotoGlyph.perspective.painter);
+  static final distortion = AppCustomIcon(PhotoGlyph.distortion.painter);
+  static final freeTransform = AppCustomIcon(PhotoGlyph.freeTransform.painter);
+  static final exposure = AppCustomIcon(PhotoGlyph.exposure.painter);
+  static final brightness = AppCustomIcon(PhotoGlyph.brightness.painter);
+  static final hue = AppCustomIcon(PhotoGlyph.hue.painter);
+  static final temperature = AppCustomIcon(PhotoGlyph.temperature.painter);
+  static final fade = AppCustomIcon(PhotoGlyph.fade.painter);
+  static final markRectangle = AppCustomIcon(PhotoGlyph.markRectangle.painter);
+  static final markCircle = AppCustomIcon(PhotoGlyph.markCircle.painter);
+  static final markLine = AppCustomIcon(PhotoGlyph.markLine.painter);
+  static final markDash = AppCustomIcon(PhotoGlyph.markDash.painter);
+  static final markDashDot = AppCustomIcon(PhotoGlyph.markDashDot.painter);
+  static final markHexagon = AppCustomIcon(PhotoGlyph.markHexagon.painter);
+  static final markPolygon = AppCustomIcon(PhotoGlyph.markPolygon.painter);
+  static final eraser = AppCustomIcon(PhotoGlyph.eraser.painter);
   static final password = AppCustomIcon(EditingGlyph.password.painter);
   static final pen = AppCustomIcon(EditingGlyph.pen.painter);
   static final pointRight = AppCustomIcon(EditingGlyph.pointRight.painter);

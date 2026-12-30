@@ -16,11 +16,8 @@ enum MarkTool {
   dashDot,
   hexagon,
   polygon,
-  pixelate,
-  blur,
   eraser;
 
-  bool get masks => this == pixelate || this == blur;
   bool get canFill => switch (this) {
     rectangle || circle || hexagon || polygon => true,
     _ => false,
@@ -30,6 +27,13 @@ enum MarkTool {
 enum ArrowTips { none, end, start, both }
 
 enum LabelFill { none, dark, light, ink }
+
+// 列表和导出段落使用同一组系统彩色表情字体，避免被正文的单色字形截获。
+const photoEmojiFonts = [
+  'Apple Color Emoji',
+  'Segoe UI Emoji',
+  'Noto Color Emoji',
+];
 
 /// 标注使用局部坐标。图层变换与底图的裁剪、旋转相互独立。
 @immutable
@@ -62,12 +66,13 @@ class PhotoLayer {
     Offset? position,
     double? angle,
     double? scale,
+    bool? flipped,
   }) => PhotoLayer(
     graphic: graphic ?? this.graphic,
     position: position ?? this.position,
     angle: angle ?? this.angle,
     scale: scale ?? this.scale,
-    flipped: flipped,
+    flipped: flipped ?? this.flipped,
   );
 
   double get _sx => flipped ? -scale : scale;
@@ -86,18 +91,17 @@ class PhotoLayer {
     canvas.scale(_sx, scale);
   }
 
-  void unapply(Canvas canvas) {
-    canvas.scale(1 / _sx, 1 / scale);
-    canvas.rotate(-angle);
-    canvas.translate(-position.dx, -position.dy);
-  }
-
   bool hit(Offset source, double tolerance) =>
       graphic.hit(local(source), tolerance / scale);
 }
 
 sealed class Graphic {
   Rect get bounds;
+  bool get canEdit => this is PhotoLabel || this is PhotoSticker;
+  bool get isSticker => switch (this) {
+    PhotoSticker() || PhotoLabel(emoji: true) => true,
+    _ => false,
+  };
   bool hit(Offset point, double tolerance) =>
       bounds.inflate(tolerance).contains(point);
   void paint(Canvas canvas);
@@ -112,6 +116,9 @@ final class PhotoLabel extends Graphic {
     required this.maxWidth,
     this.fontSizeBasis,
     this.emoji = false,
+    this.bold = false,
+    this.outline = false,
+    this.shadow = false,
     this.align = TextAlign.center,
     this.fill = LabelFill.none,
     this.direction = TextDirection.ltr,
@@ -127,6 +134,7 @@ final class PhotoLabel extends Graphic {
   /// 首次放置时的裁框短边。重开文字面板时沿用同一字号刻度。
   final double? fontSizeBasis;
   final bool emoji;
+  final bool bold, outline, shadow;
   final TextAlign align;
   final LabelFill fill;
   final TextDirection direction;
@@ -142,10 +150,14 @@ final class PhotoLabel extends Graphic {
 
   late final ui.Paragraph _paragraph = _layout();
 
-  ui.Paragraph _layout() {
+  late final ui.Paragraph _stroke = _layout(stroke: true);
+  ui.Paragraph _layout({bool stroke = false}) {
     final foreground = fill != LabelFill.ink
         ? color
         : color.computeLuminance() > .4
+        ? FluxSwatches.black
+        : FluxSwatches.white;
+    final edge = foreground.computeLuminance() > .4
         ? FluxSwatches.black
         : FluxSwatches.white;
     final builder =
@@ -159,9 +171,29 @@ final class PhotoLabel extends Graphic {
           )
           ..pushStyle(
             ui.TextStyle(
-              color: foreground,
+              color: stroke ? null : foreground,
+              foreground: !stroke
+                  ? null
+                  : (Paint()
+                      ..style = PaintingStyle.stroke
+                      ..strokeJoin = StrokeJoin.round
+                      ..strokeWidth = fontSize * .12
+                      ..color = edge.withValues(alpha: color.a)),
+              shadows: shadow && (stroke || !outline)
+                  ? [
+                      Shadow(
+                        color: FluxSwatches.black.withValues(
+                          alpha: color.a * .76,
+                        ),
+                        offset: Offset(fontSize * .04, fontSize * .08),
+                        blurRadius: fontSize * .13,
+                      ),
+                    ]
+                  : null,
+              // 指定后备字体时，段落样式中的主字体不会自动加入这个文字片段。
+              fontFamily: fontFamily,
               fontFamilyFallback: fontFamilyFallback,
-              fontWeight: emoji ? FontWeight.normal : FontWeight.w600,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.normal,
             ),
           )
           ..addText(text);
@@ -180,8 +212,8 @@ final class PhotoLabel extends Graphic {
   @override
   late final Rect bounds = Rect.fromCenter(
     center: Offset.zero,
-    width: _paragraph.width + fontSize * .48,
-    height: _paragraph.height + fontSize * .24,
+    width: _paragraph.width + fontSize * (emoji ? .12 : .48),
+    height: _paragraph.height + fontSize * (emoji ? 0 : .24),
   );
 
   @override
@@ -193,9 +225,75 @@ final class PhotoLabel extends Graphic {
         Paint()..color = background,
       );
     }
+    if (outline) {
+      canvas.drawParagraph(
+        _stroke,
+        Offset(-_paragraph.width / 2, -_paragraph.height / 2),
+      );
+    }
     canvas.drawParagraph(
       _paragraph,
       Offset(-_paragraph.width / 2, -_paragraph.height / 2),
+    );
+  }
+}
+
+/// 本机图片贴纸保留透明通道，副本共享同一份解码结果。
+final class PhotoSticker extends Graphic {
+  PhotoSticker(this.image, Size area) {
+    final size = Size(image.width.toDouble(), image.height.toDouble());
+    final target =
+        size *
+        math.min(
+          area.width * .38 / size.width,
+          area.height * .38 / size.height,
+        );
+    bounds = Rect.fromCenter(
+      center: Offset.zero,
+      width: target.width,
+      height: target.height,
+    );
+  }
+
+  final ui.Image image;
+  @override
+  late final Rect bounds;
+
+  @override
+  void paint(Canvas canvas) {
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      bounds,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+  }
+}
+
+/// 签名整组作为矢量图层保留，缩放和导出时无需放大位图。
+final class PhotoSignature extends Graphic {
+  PhotoSignature({
+    required this.path,
+    required this.color,
+    required this.width,
+  });
+
+  final Path path;
+  final Color color;
+  final double width;
+  @override
+  late final Rect bounds = path.getBounds().inflate(width * 2);
+
+  @override
+  void paint(Canvas canvas) {
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..color = color
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
     );
   }
 }
@@ -220,7 +318,7 @@ final class InkGraphic extends Graphic {
   @override
   bool hit(Offset point, double tolerance) {
     if (!super.hit(point, tolerance)) return false;
-    if (filled || tool.masks) return path.contains(point);
+    if (filled) return path.contains(point);
     // 先通过包围框筛选，细线和空心形状只有靠近笔迹时命中。
     final radius = width / 2 + tolerance;
     for (final metric in path.computeMetrics()) {
@@ -263,7 +361,7 @@ class StrokeDraft {
     required this.color,
     required bool fill,
     this.tips = ArrowTips.none,
-  }) : filled = tool.masks || (tool.canFill && fill),
+  }) : filled = tool.canFill && fill,
        end = start,
        _first = start,
        _last = start {
@@ -304,7 +402,7 @@ class StrokeDraft {
     switch (tool) {
       case MarkTool.circle:
         path.addOval(bounds);
-      case MarkTool.rectangle || MarkTool.pixelate || MarkTool.blur:
+      case MarkTool.rectangle:
         path.addRect(bounds);
       case MarkTool.hexagon:
         path.addPolygon([
