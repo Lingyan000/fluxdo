@@ -205,6 +205,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   String? _templateContent;
   bool _isLoadingDraft = false;
   Draft? _pendingRestoreDraft;
+  String? _initialDraftFingerprint;
   bool _userModifiedBeforeDraftReady = false;
   bool _categoryManuallySelected = false;
   String? _pendingAutoTemplateText;
@@ -239,16 +240,13 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   // 等待核对时，本机已有的未同步草稿和云端旧稿都可能与当前输入不同。
   // 空白页、自动模板及从草稿箱打开后没有修改的内容不生成副本。
   void _checkpointInput() {
-    final initial = widget.initialDraft?.data;
-    final changed =
-        initial == null ||
-        _titleController.text != (initial.title ?? '') ||
-        _contentController.text != (initial.reply ?? '');
-    final save = changed && _hasMeaningfulUserInput();
+    final data = _currentDraftData();
+    final save =
+        _hasMeaningfulUserInput() &&
+        (_initialDraftFingerprint == null ||
+            data.contentFingerprint != _initialDraftFingerprint);
     unawaited(
-      _draftController.checkpointTopic(
-        save ? _currentDraftData() : const DraftData(),
-      ),
+      _draftController.checkpointTopic(save ? data : const DraftData()),
     );
   }
 
@@ -301,6 +299,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     // 首帧同步装配：从草稿箱进入直接填草稿，否则乐观预填已缓存的分类/标签/模板
     if (initialDraft != null) {
       _prefillInitialDraftSynchronously(initialDraft);
+      // 用编辑器已装配的值比较，兼容缺少 action 的旧稿，标签顺序不计入修改。
+      _initialDraftFingerprint = _currentDraftData().contentFingerprint;
     } else {
       _prefillFilterSynchronously(allowTemplate: !hasInitialPrefill);
     }

@@ -698,6 +698,93 @@ void main() {
     });
   }
 
+  group('从草稿箱进入，核对完成前退出', () {
+    const draft = Draft(
+      draftKey: Draft.newTopicKey,
+      sequence: 8,
+      data: DraftData(
+        title: _title,
+        reply: _raw,
+        categoryId: 1,
+        tags: ['原标签', '次标签'],
+      ),
+    );
+
+    Future<MemoryDraftStore> exitAfter(
+      WidgetTester tester,
+      FutureOr<void> Function(ComposerMetaBar, MemoryDraftStore) edit,
+    ) async {
+      final loading = Completer<Draft?>();
+      final requests = <RequestOptions>[];
+      final store = MemoryDraftStore();
+      await _pumpPage(
+        tester,
+        CreateTopicPage(
+          initialDraft: draft,
+          preloadedDraftFuture: loading.future,
+        ),
+        requests,
+        draftStore: store,
+        rich: false,
+        openRoute: true,
+        canTagTopics: true,
+      );
+      await edit(
+        tester.widget<ComposerMetaBar>(find.byType(ComposerMetaBar)),
+        store,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(CreateTopicPage), findsNothing);
+      loading.complete(draft);
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.path.startsWith('/drafts')), isEmpty);
+      return store;
+    }
+
+    testWidgets('只改分类，保留正文和标签', (tester) async {
+      final store = await exitAfter(tester, (metadata, _) {
+        metadata.onCategorySelected(
+          Category.fromJson({
+            'id': 2,
+            'name': '另一个分类',
+            'color': '4b73e6',
+            'permission': 1,
+          }),
+        );
+      });
+      expect(store.entry?.synced, isFalse);
+      expect(store.entry?.data.categoryId, 2);
+      expect(store.entry?.data.tags, draft.data.tags);
+      expect(store.entry?.data.reply, _raw);
+    });
+
+    testWidgets('删除全部标签，保留原分类', (tester) async {
+      final store = await exitAfter(tester, (metadata, _) {
+        metadata.onTagsChanged([]);
+      });
+      expect(store.entry?.synced, isFalse);
+      expect(store.entry?.data.title, _title);
+      expect(store.entry?.data.categoryId, 1);
+      expect(store.entry?.data.tags, isNull);
+    });
+
+    testWidgets('恢复原标签但顺序变化时移除临时副本', (tester) async {
+      final store = await exitAfter(tester, (metadata, store) async {
+        metadata.onTagsChanged([]);
+        await tester.pump();
+        expect(store.entry, isNotNull);
+        metadata.onTagsChanged(['次标签', '原标签']);
+      });
+      expect(store.entry, isNull);
+    });
+
+    testWidgets('仅装配旧稿不生成副本', (tester) async {
+      final store = await exitAfter(tester, (_, _) {});
+      expect(store.writes, 0);
+    });
+  });
+
   testWidgets('恢复旧稿前本机保存失败，保留输入，重试成功后再切换', (tester) async {
     final requests = <RequestOptions>[];
     final store = MemoryDraftStore();
