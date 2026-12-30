@@ -4,10 +4,7 @@ class InviteLinkResponse {
   final String inviteLink;
   final InviteLinkDetails? invite;
 
-  const InviteLinkResponse({
-    required this.inviteLink,
-    this.invite,
-  });
+  const InviteLinkResponse({required this.inviteLink, this.invite});
 
   factory InviteLinkResponse.fromJson(Map<String, dynamic> json) {
     final linkValue =
@@ -20,15 +17,14 @@ class InviteLinkResponse {
     final inviteJson = json['invite'];
     if (inviteJson is Map<String, dynamic>) {
       invite = InviteLinkDetails.fromJson(inviteJson);
-    } else if (json.containsKey('invite_key') ||
+    } else if (json['id'] is int ||
+        json.containsKey('created_at') ||
+        json.containsKey('invite_key') ||
         json.containsKey('expires_at') ||
         json.containsKey('max_redemptions_allowed')) {
       invite = InviteLinkDetails.fromJson(json);
     }
-    return InviteLinkResponse(
-      inviteLink: inviteLink,
-      invite: invite,
-    );
+    return InviteLinkResponse(inviteLink: inviteLink, invite: invite);
   }
 
   Map<String, dynamic> toJson() {
@@ -48,6 +44,9 @@ class InviteLinkDetails {
   final DateTime? createdAt;
   final DateTime? expiresAt;
 
+  /// 仅在服务端明确返回空的到期时间时成立。缺少字段时有效期未知。
+  final bool noExpiry;
+
   const InviteLinkDetails({
     this.id,
     this.inviteKey,
@@ -56,6 +55,7 @@ class InviteLinkDetails {
     this.expired,
     this.createdAt,
     this.expiresAt,
+    this.noExpiry = false,
   });
 
   factory InviteLinkDetails.fromJson(Map<String, dynamic> json) {
@@ -67,6 +67,7 @@ class InviteLinkDetails {
       expired: json['expired'] as bool?,
       createdAt: TimeUtils.parseUtcTime(json['created_at'] as String?),
       expiresAt: TimeUtils.parseUtcTime(json['expires_at'] as String?),
+      noExpiry: json.containsKey('expires_at') && json['expires_at'] == null,
     );
   }
 
@@ -79,7 +80,8 @@ class InviteLinkDetails {
       if (redemptionCount != null) 'redemption_count': redemptionCount,
       if (expired != null) 'expired': expired,
       if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
-      if (expiresAt != null) 'expires_at': expiresAt!.toUtc().toIso8601String(),
+      if (expiresAt != null || noExpiry)
+        'expires_at': expiresAt?.toUtc().toIso8601String(),
     };
   }
 }

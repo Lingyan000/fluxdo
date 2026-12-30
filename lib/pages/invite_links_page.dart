@@ -16,41 +16,31 @@ import '../providers/discourse_providers.dart';
 import '../providers/theme_provider.dart';
 import '../services/network/exceptions/api_exception.dart';
 import '../services/toast_service.dart';
+import '../utils/responsive.dart';
 import '../utils/time_utils.dart';
 import '../l10n/s.dart';
 
-enum _InviteExpiryPreset { days1, days7, days30, days90, never }
+enum _InviteExpiryPreset {
+  days1(Duration(days: 1)),
+  days7(Duration(days: 7)),
+  days30(Duration(days: 30)),
+  days90(Duration(days: 90)),
+  never(null);
 
-extension on _InviteExpiryPreset {
-  String get label {
-    switch (this) {
-      case _InviteExpiryPreset.days1:
-        return S.current.time_days(1);
-      case _InviteExpiryPreset.days7:
-        return S.current.time_days(7);
-      case _InviteExpiryPreset.days30:
-        return S.current.time_days(30);
-      case _InviteExpiryPreset.days90:
-        return S.current.time_days(90);
-      case _InviteExpiryPreset.never:
-        return S.current.invite_never;
-    }
-  }
+  const _InviteExpiryPreset(this.duration);
+  final Duration? duration;
 
-  Duration? get duration {
-    switch (this) {
-      case _InviteExpiryPreset.days1:
-        return const Duration(days: 1);
-      case _InviteExpiryPreset.days7:
-        return const Duration(days: 7);
-      case _InviteExpiryPreset.days30:
-        return const Duration(days: 30);
-      case _InviteExpiryPreset.days90:
-        return const Duration(days: 90);
-      case _InviteExpiryPreset.never:
-        return null;
-    }
-  }
+  String label(AppLocalizations l) => switch (duration?.inDays) {
+    null => l.invite_never,
+    1 => l.forumPrefs_day1,
+    final days => l.time_days(days),
+  };
+
+  String summary(AppLocalizations l) => switch (this) {
+    days1 => l.invite_summaryDay1,
+    never => l.invite_summaryNever,
+    _ => l.invite_summaryExpiry(label(l)),
+  };
 }
 
 class InviteLinksPage extends ConsumerStatefulWidget {
@@ -73,9 +63,13 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   bool _showAdvancedOptions = false;
   bool _isSubmitting = false;
   bool _isLoadingPending = false;
+  bool _createdWithoutLink = false;
   InviteLinkResponse? _latestInvite;
   ProviderSubscription<AsyncValue<User?>>? _userSub;
-  bool _hasRequestedInitialRefresh = false;
+  (int, String)? _account;
+  int _revision = 0;
+
+  bool _isCurrent(int revision) => mounted && revision == _revision;
 
   @override
   void initState() {
@@ -84,12 +78,23 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       _,
       next,
     ) {
+      if (!next.hasValue) return;
       final user = next.value;
-      if (user == null) return;
-      _applyCachedInvite(user.username);
-      if (!_hasRequestedInitialRefresh) {
-        _hasRequestedInitialRefresh = true;
-        Future.microtask(() => _loadPendingInvites(force: true));
+      final account = user == null ? null : (user.id, user.username);
+      if (account == _account) return;
+      final revision = ++_revision;
+      setState(() {
+        _account = account;
+        _latestInvite = user == null ? null : _readCachedInvite(user.username);
+        _isSubmitting = false;
+        _createdWithoutLink = false;
+        _isLoadingPending = user != null;
+        _descriptionController.clear();
+        _restrictionController.clear();
+        _expiryPreset = _InviteExpiryPreset.days1;
+      });
+      if (user != null) {
+        Future.microtask(() => _loadPendingInvites(user.username, revision));
       }
     }, fireImmediately: true);
   }
@@ -106,16 +111,6 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     final duration = _expiryPreset.duration;
     if (duration == null) return null;
     return DateTime.now().add(duration);
-  }
-
-  String get _summaryText {
-    if (_expiryPreset == _InviteExpiryPreset.days1) {
-      return S.current.invite_summaryDay1;
-    }
-    if (_expiryPreset == _InviteExpiryPreset.never) {
-      return S.current.invite_summaryNever;
-    }
-    return S.current.invite_summaryExpiry(_expiryPreset.label);
   }
 
   String? get _effectiveInviteLink {
@@ -158,21 +153,19 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     });
   }
 
-  String _inviteIdentity(InviteLinkResponse? invite) {
-    if (invite == null) return '';
-    final key = invite.invite?.inviteKey?.trim();
-    if (key != null && key.isNotEmpty) {
-      return 'key:$key';
-    }
-    final link = invite.inviteLink.trim();
-    if (link.isNotEmpty) {
-      return 'link:$link';
-    }
-    return '';
-  }
-
-  bool _isSameInvite(InviteLinkResponse? a, InviteLinkResponse? b) {
-    return _inviteIdentity(a) == _inviteIdentity(b);
+  // 创建接口有时只返回邀请信息。不能把历史中另一条可用链接误当作本次结果。
+  InviteLinkResponse? _findCreatedInvite(
+    List<InviteLinkResponse> invites,
+    InviteLinkResponse created,
+  ) {
+    final id = created.invite?.id;
+    final time = created.invite?.createdAt;
+    if (id == null && time == null) return null;
+    final matches = invites.where((item) {
+      if (id != null) return item.invite?.id == id;
+      return item.invite?.createdAt?.isAtSameMomentAs(time!) == true;
+    });
+    return matches.length == 1 ? matches.single : null;
   }
 
   String _inviteCacheKey(String username) {
@@ -197,57 +190,57 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     return null;
   }
 
-  Future<void> _saveInviteCache(
+  Future<void> _setResult(
     String username,
-    InviteLinkResponse invite,
-  ) async {
-    final prefs = ref.read(sharedPreferencesProvider);
-    final payload = jsonEncode(invite.toJson());
-    await prefs.setString(_inviteCacheKey(username), payload);
+    InviteLinkResponse? invite, {
+    bool created = false,
+  }) async {
+    setState(() {
+      _latestInvite = invite;
+      _createdWithoutLink = created && !_hasInviteLink;
+    });
+    try {
+      final prefs = ref.read(sharedPreferencesProvider);
+      final key = _inviteCacheKey(username);
+      if (invite == null || !_hasInviteLink) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, jsonEncode(invite.toJson()));
+      }
+    } catch (_) {
+      // 本机缓存不可用时，仍以服务端已经确认的邀请为准。
+    }
   }
 
-  Future<void> _clearInviteCache(String username) async {
-    final prefs = ref.read(sharedPreferencesProvider);
-    await prefs.remove(_inviteCacheKey(username));
-  }
-
-  void _applyCachedInvite(String username) {
-    if (_latestInvite != null) return;
-    final cached = _readCachedInvite(username);
-    if (cached == null || !mounted) return;
-    setState(() => _latestInvite = cached);
-  }
-
-  Future<void> _loadPendingInvites({bool force = false}) async {
-    if (_isLoadingPending) return;
-    final user = ref.read(currentUserProvider).value;
-    if (user == null) return;
-
-    setState(() => _isLoadingPending = true);
+  Future<void> _loadPendingInvites(
+    String username,
+    int revision, {
+    InviteLinkResponse? created,
+  }) async {
+    if (!_isCurrent(revision)) return;
     try {
       final invites = await ref
           .read(discourseServiceProvider)
-          .getPendingInvites(user.username);
-      final latest = _pickLatestInvite(invites);
+          .getPendingInvites(username);
+      if (!_isCurrent(revision)) return;
+      final latest = created == null
+          ? _pickLatestInvite(invites)
+          : _findCreatedInvite(invites, created);
       final resolved = latest != null ? _resolveInviteLink(latest) : null;
-      if (!_isSameInvite(_latestInvite, resolved) && mounted) {
-        setState(() => _latestInvite = resolved);
-        if (resolved != null) {
-          await _saveInviteCache(user.username, resolved);
-        } else {
-          await _clearInviteCache(user.username);
-        }
+      if (created == null || resolved?.inviteLink.trim().isNotEmpty == true) {
+        await _setResult(username, resolved);
       }
     } catch (_) {
       // 忽略失败，避免干扰手动创建流程
     } finally {
-      if (mounted) {
+      if (_isCurrent(revision)) {
         setState(() => _isLoadingPending = false);
       }
     }
   }
 
-  Future<void> _createInviteLink({bool useAdvancedOptions = false}) async {
+  Future<void> _createInviteLink() async {
+    if (_isSubmitting) return;
     final user = ref.read(currentUserProvider).value;
     if (user == null) {
       ToastService.showError(S.current.common_pleaseLogin);
@@ -258,12 +251,13 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       return;
     }
 
-    final description = useAdvancedOptions
-        ? _descriptionController.text.trim()
-        : '';
-    final email = useAdvancedOptions ? _restrictionController.text.trim() : '';
-
-    setState(() => _isSubmitting = true);
+    final email = _restrictionController.text.trim();
+    // 创建开始即作废先前的历史查询，包括其缓存写入和加载状态。
+    final revision = ++_revision;
+    setState(() {
+      _isSubmitting = true;
+      _isLoadingPending = false;
+    });
 
     try {
       final result = await ref
@@ -271,31 +265,31 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
           .createInviteLink(
             maxRedemptionsAllowed: _maxRedemptionsAllowed,
             expiresAt: _expiresAt,
-            description: description,
+            description: _descriptionController.text.trim(),
             email: email.isEmpty ? null : email,
           );
-      if (!mounted) return;
+      if (!_isCurrent(revision)) return;
       final resolved = _resolveInviteLink(result);
-      if (resolved.inviteLink.trim().isNotEmpty) {
-        setState(() => _latestInvite = resolved);
-        await _saveInviteCache(user.username, resolved);
-      } else {
-        await _loadPendingInvites(force: true);
+      await _setResult(user.username, resolved, created: true);
+      if (!_isCurrent(revision)) return;
+      if (!_hasInviteLink) {
+        await _loadPendingInvites(user.username, revision, created: result);
+        if (!_isCurrent(revision)) return;
       }
       ToastService.showSuccess(
-        resolved.inviteLink.trim().isNotEmpty
+        _hasInviteLink
             ? S.current.invite_linkGenerated
             : S.current.invite_created,
       );
     } catch (error) {
-      if (!mounted) return;
+      if (!_isCurrent(revision)) return;
       final message = _normalizeErrorMessage(error);
       ToastService.showError(message);
       if (_latestInvite == null) {
-        await _loadPendingInvites(force: true);
+        await _loadPendingInvites(user.username, revision);
       }
     } finally {
-      if (mounted) {
+      if (_isCurrent(revision)) {
         setState(() => _isSubmitting = false);
       }
     }
@@ -509,186 +503,157 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
 
     return FluxScaffold(
       appBar: FluxPageBar(title: Text(context.l10n.invite_title)),
-      scrollBody: (topInset) => ListView(
-        padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
-        children: [
-          _buildSummaryCard(theme),
-          if (_showAdvancedOptions) ...[
-            const SizedBox(height: 16),
-            _buildAdvancedOptionsCard(theme),
-          ],
-          if (_hasInviteLink) ...[
-            const SizedBox(height: 16),
-            _buildResultCard(theme),
-          ] else if (!_isLoadingPending) ...[
-            const SizedBox(height: 16),
-            _buildEmptyStateCard(theme),
-          ],
-        ],
+      scrollBody: (topInset) => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: Breakpoints.maxContentWidth,
+          ),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
+            children: [
+              _buildCreateForm(theme),
+              if (_hasInviteLink) ...[
+                const SizedBox(height: 16),
+                _buildResultCard(theme),
+              ] else if (!_isLoadingPending) ...[
+                const SizedBox(height: 16),
+                _buildEmptyStateCard(theme),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildSummaryCard(FluxThemeData theme) {
-    return FluxCard(
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(16),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildCreateForm(FluxThemeData theme) {
+    final l = context.l10n;
+    final accent = context.emphasis.accent;
+    final note = _descriptionController.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l.invite_createLink,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 12),
+        FluxListGroup(
           children: [
-            Text(
-              context.l10n.invite_createLink,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _summaryText,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 12),
-            FluxButton(
-              variant: FluxButtonVariant.plain,
-              onPressed: () =>
-                  setState(() => _showAdvancedOptions = !_showAdvancedOptions),
-              style: FluxButtonStyle.fixed(padding: EdgeInsets.zero),
-              child: Text(
-                _showAdvancedOptions
-                    ? context.l10n.invite_collapseOptions
-                    : context.l10n.invite_expandOptions,
-              ),
-            ),
-            if (!_showAdvancedOptions) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FluxButton(
-                  onPressed: _isSubmitting ? null : () => _createInviteLink(),
-                  icon: _isSubmitting
-                      ? const FluxSpinner(size: 18)
-                      : AppIcon(AppIcons.link),
-                  child: Text(
-                    _isSubmitting
-                        ? context.l10n.invite_creating
-                        : context.l10n.invite_createLink,
+            FluxExpansionRow(
+              initiallyExpanded: _showAdvancedOptions,
+              onExpansionChanged: (expanded) =>
+                  setState(() => _showAdvancedOptions = expanded),
+              leading: Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: ShapeDecoration(
+                  color: accent.withValues(alpha: 0.15),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(13),
                   ),
                 ),
+                child: AppIcon(AppIcons.link, size: 20, color: accent),
               ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAdvancedOptionsCard(FluxThemeData theme) {
-    return FluxCard(
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(16),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              context.l10n.invite_inviteMembers,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 16),
-            FluxTextField(
-              controller: _descriptionController,
-              maxLength: 100,
-              decoration: FluxInputDecoration(
-                labelText: context.l10n.invite_description,
-              ),
-            ),
-            const SizedBox(height: 12),
-            FluxTextField(
-              controller: _restrictionController,
-              keyboardType: TextInputType.emailAddress,
-              decoration: FluxInputDecoration(
-                labelText: context.l10n.invite_restriction,
-                helperText: context.l10n.invite_restrictionHelper,
-                hintText: context.l10n.invite_restrictionHint,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.invite_maxRedemptions,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _buildReadOnlyField(theme, value: '1'),
-            const SizedBox(height: 16),
-            Text(
-              context.l10n.invite_expiryTime,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _InviteExpiryPreset.values.map((preset) {
-                return FluxChoiceChip(
-                  label: Text(preset.label),
-                  selected: _expiryPreset == preset,
-                  onSelected: (_) => setState(() => _expiryPreset = preset),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: FluxButton(
-                onPressed: _isSubmitting
-                    ? null
-                    : () => _createInviteLink(useAdvancedOptions: true),
-                icon: _isSubmitting
-                    ? const FluxSpinner(size: 18)
-                    : AppIcon(AppIcons.link),
-                child: Text(
-                  _isSubmitting
-                      ? context.l10n.invite_creating
-                      : context.l10n.invite_createLink,
+              title: Semantics(
+                hint: _showAdvancedOptions
+                    ? l.invite_collapseOptions
+                    : l.invite_expandOptions,
+                child: ValueListenableBuilder(
+                  valueListenable: _restrictionController,
+                  builder: (context, value, _) {
+                    final restriction = value.text.trim();
+                    return Text(
+                      restriction.isEmpty
+                          ? l.invite_summaryAny
+                          : l.invite_summaryRestricted(restriction),
+                    );
+                  },
                 ),
               ),
+              subtitle: Text(_expiryPreset.summary(l)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+              childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FluxTextField(
+                  controller: _restrictionController,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  autocorrect: false,
+                  decoration: FluxInputDecoration(
+                    labelText: l.invite_restriction,
+                    hintText: l.invite_restrictionHint,
+                    floatingLabelBehavior: FluxLabelBehavior.inside,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FluxTextField(
+                  controller: _descriptionController,
+                  maxLength: 100,
+                  decoration: FluxInputDecoration(
+                    labelText: l.invite_description,
+                    floatingLabelBehavior: FluxLabelBehavior.inside,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _buildExpirySelector(l),
+              ],
             ),
           ],
         ),
-      ),
+        if (!_showAdvancedOptions && note.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Text(
+              l.invite_summaryNote(note),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        const SizedBox(height: 16),
+        FluxButton(
+          onPressed: _isSubmitting ? null : _createInviteLink,
+          icon: _isSubmitting ? const FluxSpinner(size: 18) : null,
+          child: Text(_isSubmitting ? l.invite_creating : l.invite_createLink),
+        ),
+      ],
     );
   }
 
-  Widget _buildReadOnlyField(FluxThemeData theme, {required String value}) {
-    return FluxInputDecorator(
-      decoration: const FluxInputDecoration(
-        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-      ),
-      child: Row(
-        children: [
-          Expanded(child: Text(value, style: theme.textTheme.bodyLarge)),
-          Text(
-            context.l10n.invite_fixed,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
+  Widget _buildExpirySelector(AppLocalizations l) {
+    void select(_InviteExpiryPreset preset) =>
+        setState(() => _expiryPreset = preset);
+
+    return Semantics(
+      label: l.invite_expiryTime,
+      container: true,
+      explicitChildNodes: true,
+      child: FluxSegmentedControl<_InviteExpiryPreset>(
+        items: [
+          for (final preset in _InviteExpiryPreset.values)
+            FluxSegment(value: preset, label: preset.label(l)),
         ],
+        maxSegments: _InviteExpiryPreset.values.length,
+        selected: _expiryPreset,
+        onSelected: select,
+        fallbackBuilder: (context) => Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final preset in _InviteExpiryPreset.values)
+              FluxChoiceChip(
+                label: Text(preset.label(l)),
+                selected: _expiryPreset == preset,
+                onSelected: (_) => select(preset),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -696,6 +661,23 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   Widget _buildResultCard(FluxThemeData theme) {
     final invite = _latestInvite!;
     final inviteLink = _effectiveInviteLink ?? invite.inviteLink;
+    final details = invite.invite;
+    final metadata = [
+      if (details?.maxRedemptionsAllowed case final count?)
+        _MetaChip(
+          icon: AppIcons.repeat,
+          label: context.l10n.invite_usableCount(count),
+        ),
+      if (details?.expiresAt case final expiry?)
+        _MetaChip(
+          icon: AppIcons.clock,
+          label: context.l10n.invite_expiryDate(
+            TimeUtils.formatDetailTime(expiry),
+          ),
+        )
+      else if (details?.noExpiry == true)
+        _MetaChip(icon: AppIcons.infinity, label: context.l10n.invite_noExpiry),
+    ];
     return FluxCard(
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
@@ -728,39 +710,17 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
               ),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _MetaChip(
-                  icon: AppIcons.repeat,
-                  label: context.l10n.invite_usableCount(
-                    invite.invite?.maxRedemptionsAllowed ??
-                        _maxRedemptionsAllowed,
-                  ),
-                ),
-                if (invite.invite?.expiresAt != null)
-                  _MetaChip(
-                    icon: AppIcons.clock,
-                    label: context.l10n.invite_expiryDate(
-                      TimeUtils.formatDetailTime(invite.invite!.expiresAt),
-                    ),
-                  )
-                else
-                  _MetaChip(
-                    icon: AppIcons.infinity,
-                    label: context.l10n.invite_noExpiry,
-                  ),
-              ],
-            ),
+            if (metadata.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: metadata),
+            ],
             const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
                   child: FluxButton(
                     variant: FluxButtonVariant.outlined,
-                    onPressed: _copyInviteLink,
+                    onPressed: _isSubmitting ? null : _copyInviteLink,
                     icon: AppIcon(AppIcons.copy),
                     child: Text(context.l10n.common_copyLink),
                   ),
@@ -768,7 +728,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: FluxButton(
-                    onPressed: _shareInviteLink,
+                    onPressed: _isSubmitting ? null : _shareInviteLink,
                     icon: AppIcon(AppIcons.share),
                     child: Text(context.l10n.common_share),
                   ),
@@ -789,7 +749,9 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Text(
-          context.l10n.invite_noLinks,
+          _createdWithoutLink
+              ? context.l10n.invite_createdWithoutLink
+              : context.l10n.invite_noLinks,
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
