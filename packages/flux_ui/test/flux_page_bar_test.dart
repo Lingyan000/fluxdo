@@ -694,6 +694,25 @@ void main() {
     expect(_groups(tester).where((d) => (d.color?.a ?? 0) > 0), hasLength(1));
   });
 
+  testWidgets('实色顶栏可以独立开启按钮高光，不采样背景', (tester) async {
+    for (final highlight in [false, true, false]) {
+      await tester.pumpWidget(
+        _host(
+          FluxPageBar(
+            backgroundMode: FluxBarBackground.solid,
+            highlightActions: highlight,
+            leading: _back,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byWidget(_back));
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(FluxBarSurface.blurActiveOf(context), isFalse);
+      expect(FluxBarSurface.edgeProgressOf(context), highlight ? 1 : 0);
+    }
+  });
+
   testWidgets('三种材质保持输入状态，磨砂延伸至栏下渐隐区且不采样前景', (tester) async {
     const field = FluxTextField(key: ValueKey('栏内输入'));
     final scrolled = ValueNotifier(false);

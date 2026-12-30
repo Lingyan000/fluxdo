@@ -42,8 +42,12 @@ class FluxSlider extends StatefulWidget {
     this.focusNode,
     this.painterBuilder,
     this.horizontalPadding = FluxSpacing.large,
+    this.relativeExtent,
+    this.dragTrack = false,
+    this.showIndicator = true,
   }) : assert(min <= value && value <= max),
        assert(divisions == null || divisions > 0),
+       assert(relativeExtent == null || relativeExtent > 0),
        assert(horizontalPadding >= 0);
 
   final double value;
@@ -68,6 +72,14 @@ class FluxSlider extends StatefulWidget {
   /// 轨道两端留白。设置为零可与同一列的文字对齐，热区仍覆盖整行。
   final double horizontalPadding;
 
+  /// 自绘刻度尺从当前值开始拖动，走完全量程所需的逻辑像素。
+  /// 点按按距中心的偏移微调，提示居中。留空时按绝对位置取值。
+  final double? relativeExtent;
+
+  /// 指针固定时拖动刻度本身。点按仍直接选择所点刻度。
+  final bool dragTrack;
+  final bool showIndicator;
+
   /// 复用滑杆的手势、键盘和数值提示，只替换绘制。
   final CustomPainter Function(
     BuildContext context,
@@ -88,6 +100,8 @@ class _FluxSliderState extends State<FluxSlider> {
   bool _focused = false;
   bool _hovered = false;
   double? _lastRequest;
+  double _startX = 0;
+  double _startFraction = 0;
 
   bool get _enabled => widget.onChanged != null && widget.min < widget.max;
   double get _range => widget.max - widget.min;
@@ -212,8 +226,11 @@ class _FluxSliderState extends State<FluxSlider> {
               }
               return OverlayPortal.overlayChildLayoutBuilder(
                 controller: _indicator,
-                overlayChildBuilder: (_, layout) =>
-                    _label(theme, layout, thumb),
+                overlayChildBuilder: (_, layout) => _label(
+                  theme,
+                  layout,
+                  widget.relativeExtent == null ? thumb : width / 2,
+                ),
                 child: control,
               );
             },
@@ -268,7 +285,21 @@ class _FluxSliderState extends State<FluxSlider> {
     final highlighted =
         _enabled &&
         (_hovered || (_focused && FluxInputTracker.showFocusOf(context)));
-    void move(Offset point) => _change(_valueAt(track.fraction(point.dx)));
+    void move(Offset point, {bool tap = false}) {
+      final extent = widget.relativeExtent;
+      if (extent == null) {
+        _change(_valueAt(track.fraction(point.dx)));
+        return;
+      }
+      final distance = point.dx - (tap ? track.width / 2 : _startX);
+      final delta =
+          distance /
+          extent *
+          (track.rtl ? -1 : 1) *
+          (!tap && widget.dragTrack ? -1 : 1);
+      _change(_valueAt((tap ? _fraction : _startFraction) + delta));
+    }
+
     Widget paint(double press) => CustomPaint(
       size: Size(track.width, theme.density.minTarget),
       painter:
@@ -305,15 +336,17 @@ class _FluxSliderState extends State<FluxSlider> {
               ..dragStartBehavior = DragStartBehavior.down
               ..onTapDown = (_) {
                 setState(() => _pressed = true);
-                _indicator.show();
+                if (widget.showIndicator) _indicator.show();
               }
               // 等待横拖或点按胜出，纵向滚动、长按说明均不写入。
               ..onTapUp = (e) {
                 _start();
-                move(e.localPosition);
+                move(e.localPosition, tap: true);
                 _finish();
               }
-              ..onDragStart = (_) {
+              ..onDragStart = (e) {
+                _startX = e.localPosition.dx;
+                _startFraction = _fraction;
                 _start();
               }
               ..onDragUpdate = (_) {

@@ -67,6 +67,7 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
     this.automaticallyImplyLeading = true,
     this.primary = true,
     this.backgroundMode,
+    this.highlightActions = false,
     this.backgroundColor,
     this.foregroundColor,
     this.surfaceTintColor,
@@ -104,6 +105,9 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
   final bool automaticallyImplyLeading;
   final bool primary;
   final FluxBarBackground? backgroundMode;
+
+  /// 即使背景为实色，也保留操作组的边缘高光。
+  final bool highlightActions;
   final Color? backgroundColor;
   final Color? foregroundColor;
   final Color? surfaceTintColor;
@@ -358,6 +362,7 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
         enabled: primary && blur,
         child: FluxBarSurface(
           mode: background,
+          highlightActions: highlightActions,
           fadeBottom: !desktopHost,
           color: bg,
           elevation: scrolled ? raised : base,

@@ -28,6 +28,35 @@ Widget _host(
 void main() {
   final slider = find.byType(FluxSlider);
 
+  testWidgets('居中刻度按起手点相对拖动，重建不累加偏移，点按中心保持当前值', (tester) async {
+    double value = .25;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, update) => FluxSlider(
+            value: value,
+            relativeExtent: 400,
+            divisions: 100,
+            onChanged: (v) => update(() => value = v),
+          ),
+        ),
+      ),
+    );
+    final center = tester.getCenter(slider);
+    final drag = await tester.startGesture(center + const Offset(30, 0));
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(value, closeTo(.35, .0001));
+    await drag.moveBy(const Offset(20, 0));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(value, closeTo(.4, .0001));
+    await tester.tapAt(center);
+    expect(value, closeTo(.4, .0001));
+    await tester.tapAt(center - const Offset(40, 0));
+    expect(value, closeTo(.3, .0001));
+  });
+
   testWidgets('连续值按轨道位置换算，触控两端可达，宿主拒绝后仍显示原值', (tester) async {
     final values = <double>[];
     await tester.pumpWidget(
@@ -95,7 +124,7 @@ void main() {
     await tester.pump();
     expect(value, .75);
     expect(tester.getSemantics(slider), isSemantics(value: '75%'));
-    await tester.tapAt(center + const Offset(74, 0), pointer: 8);
+    await tester.tapAt(center + const Offset(74, 0));
     await tester.pump();
     expect(value, .75);
     await gesture.cancel();

@@ -405,31 +405,13 @@ class _DestinationIcon extends StatelessWidget {
 
   final AdaptiveDestination dest;
   final bool selected;
-  static const _duration = Duration(milliseconds: 220);
-  static final _curve = FluxMotion.defaultEffects.curveFor(_duration);
 
   @override
-  Widget build(BuildContext context) {
-    final child = selected ? _ActiveDestinationIcon(dest: dest) : dest.icon;
-    final fill = selected ? 1.0 : 0.0;
-    if (isReducedMotionEnabled(context)) {
-      return IconTheme.merge(
-        data: IconThemeData(fill: fill),
-        child: child,
-      );
-    }
-    return TweenAnimationBuilder<double>(
-      key: ValueKey(dest.id),
-      tween: Tween(end: fill),
-      duration: _duration,
-      curve: _curve,
-      builder: (_, value, child) => IconTheme.merge(
-        data: IconThemeData(fill: value),
-        child: child!,
-      ),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => FluxNavigationIcon(
+    key: ValueKey(dest.id),
+    selected: selected,
+    child: selected ? _ActiveDestinationIcon(dest: dest) : dest.icon,
+  );
 }
 
 /// 已选中 tab 的动态图标

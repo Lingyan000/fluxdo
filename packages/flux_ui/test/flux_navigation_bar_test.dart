@@ -44,6 +44,65 @@ void main() {
     return tester.getCenter(buttons.at(index)).dx - row.left;
   }
 
+  for (final direction in TextDirection.values) {
+    testWidgets('嵌入工具栏横滑不触发选择，切换和缩窄后完整显示当前项 $direction', (tester) async {
+      Widget strip(int selected, double width) => WidgetsApp(
+        color: theme.colors.surface,
+        builder: (_, _) => Directionality(
+          textDirection: direction,
+          child: FluxTheme(
+            data: theme,
+            child: Center(
+              child: SizedBox(
+                width: width,
+                child: FluxNavigationBar.strip(
+                  selectedIndex: selected,
+                  onDestinationSelected: calls.add,
+                  minItemWidth: 84,
+                  destinations: [
+                    for (var i = 0; i < 6; i++)
+                      FluxDestination(icon: const SizedBox(), label: '工具$i'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final bar = find.byType(FluxNavigationBar);
+      void checkVisible(int i) {
+        final viewport = tester.getRect(bar);
+        final rect = tester.getRect(buttons.at(i));
+        expect(rect.width, greaterThanOrEqualTo(84));
+        expect(rect.left, greaterThanOrEqualTo(viewport.left));
+        expect(rect.right, lessThanOrEqualTo(viewport.right));
+        expect(painted.last.center.dx, closeTo(center(tester, i), .01));
+      }
+
+      await tester.pumpWidget(strip(2, 375));
+      await tester.pumpAndSettle();
+      checkVisible(2);
+      expect(buttons.last.hitTestable(), findsNothing);
+      await tester.drag(
+        bar,
+        Offset(direction == TextDirection.ltr ? -180 : 180, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tester.tap(buttons.last);
+      expect(calls, [5]);
+      await tester.pumpWidget(strip(5, 375));
+      await tester.pumpAndSettle();
+      checkVisible(5);
+      await tester.pumpWidget(strip(5, 250));
+      await tester.pumpAndSettle();
+      checkVisible(5);
+      await tester.pumpWidget(strip(0, 250));
+      await tester.pumpAndSettle();
+      checkVisible(0);
+    });
+  }
+
   for (final floating in [true, false]) {
     Widget host(
       int index, {

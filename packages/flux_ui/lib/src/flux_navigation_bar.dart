@@ -123,6 +123,41 @@ class FluxDestination {
   final String label;
 }
 
+/// 让选中图标以当前填充进度继续过渡，快速切换时无需从头播放。
+class FluxNavigationIcon extends StatelessWidget {
+  const FluxNavigationIcon({
+    super.key,
+    required this.selected,
+    required this.child,
+  });
+
+  final bool selected;
+  final Widget child;
+  static const _duration = Duration(milliseconds: 220);
+  static final _curve = FluxMotion.defaultEffects.curveFor(_duration);
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = selected ? 1.0 : 0.0;
+    if (isReducedMotionEnabled(context)) {
+      return IconTheme.merge(
+        data: IconThemeData(fill: fill),
+        child: child,
+      );
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: fill),
+      duration: _duration,
+      curve: _curve,
+      builder: (_, value, child) => IconTheme.merge(
+        data: IconThemeData(fill: value),
+        child: child!,
+      ),
+      child: child,
+    );
+  }
+}
+
 /// 文字显隐独立于底栏的位置。隐藏文字时仍为所有入口保留朗读名称。
 enum FluxNavigationLabelMode { always, selected, never }
 
@@ -138,7 +173,22 @@ class FluxNavigationBar extends StatelessWidget {
     this.destinationLayoutBuilder,
     this.showIndicator = true,
     this.height,
-  });
+  }) : _minItemWidth = null;
+
+  /// 嵌入工具区，背景和安全区交给外层。空间不足时横滑浏览，点击才选中。
+  const FluxNavigationBar.strip({
+    super.key,
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+    required this.destinations,
+    required double minItemWidth,
+    this.labelMode = FluxNavigationLabelMode.always,
+    this.showIndicator = true,
+    this.height,
+  }) : assert(minItemWidth > 0),
+       _minItemWidth = minItemWidth,
+       floating = false,
+       destinationLayoutBuilder = null;
 
   static const compactHeight = 52.0;
   static const floatingMargin = EdgeInsets.fromLTRB(12, 0, 12, 8);
@@ -170,6 +220,7 @@ class FluxNavigationBar extends StatelessWidget {
   final FluxNavigationLabelMode labelMode;
   final bool floating;
   final double? height;
+  final double? _minItemWidth;
 
   /// 编辑时选中项被提到上层，避免原位留下另一枚选中标记。
   final bool showIndicator;
@@ -183,7 +234,7 @@ class FluxNavigationBar extends StatelessWidget {
     if (destinations.isEmpty) return const SizedBox.shrink();
     final theme = FluxTheme.of(context);
     final style = theme.navigationBarTheme;
-    final blur = FluxBarBackground.blur.usesBlur(context);
+    final minItemWidth = _minItemWidth;
     // 只显示选中项时也预留完整行高，切换入口不会改变页面的安全区。
     final showLabels = labelMode != FluxNavigationLabelMode.never;
     final bare = floating && !showLabels;
@@ -211,11 +262,15 @@ class FluxNavigationBar extends StatelessWidget {
       child: ChoiceDrag(
         values: [for (final d in destinations) d.id ?? d.label],
         selectedIndex: selectedIndex,
-        onSelected: editing ? null : onDestinationSelected,
+        onSelected: editing || minItemWidth != null
+            ? null
+            : onDestinationSelected,
         previewOnDown: true,
         builder: (context, position, child) {
           // 贴底栏直接用图文明暗响应手指，只有显式设置的主题标记参与绘制。
-          if (!floating && style.indicatorColor == null) {
+          if (!floating &&
+              minItemWidth == null &&
+              style.indicatorColor == null) {
             return _PressedDestination(index: position?.round(), child: child);
           }
           final reduced = isReducedMotionEnabled(context);
@@ -264,6 +319,15 @@ class FluxNavigationBar extends StatelessWidget {
       ),
     );
 
+    if (minItemWidth != null) {
+      return _NavigationStrip(
+        index: selectedIndex,
+        count: destinations.length,
+        minItemWidth: minItemWidth,
+        child: row,
+      );
+    }
+    final blur = FluxBarBackground.blur.usesBlur(context);
     if (!floating) {
       final content = SafeArea(top: false, child: row);
       if (blur) {
@@ -339,6 +403,85 @@ class FluxNavigationBar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _NavigationStrip extends StatefulWidget {
+  const _NavigationStrip({
+    required this.index,
+    required this.count,
+    required this.minItemWidth,
+    required this.child,
+  });
+
+  final int index;
+  final int count;
+  final double minItemWidth;
+  final Widget child;
+
+  @override
+  State<_NavigationStrip> createState() => _NavigationStripState();
+}
+
+class _NavigationStripState extends State<_NavigationStrip> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_NavigationStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.index != oldWidget.index) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _reveal(animate: true);
+      });
+    }
+  }
+
+  // 仅在选项或视口变化时补齐被裁切的格子，不打断用户横滑浏览。
+  void _reveal({bool animate = false}) {
+    if (!_scroll.hasClients || widget.index < 0) return;
+    final position = _scroll.position;
+    if (!position.hasContentDimensions || position.maxScrollExtent <= 0) return;
+    final start = widget.index * widget.minItemWidth;
+    final end = start + widget.minItemWidth;
+    final width = position.viewportDimension;
+    if (start >= position.pixels && end <= position.pixels + width) return;
+    final offset = ((start + end - width) / 2).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+    if (!animate || isReducedMotionEnabled(context)) {
+      _scroll.jumpTo(offset);
+    } else {
+      _scroll.animateTo(
+        offset,
+        duration: FluxMotion.controlDuration,
+        curve: FluxMotion.controlCurve,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0) _reveal();
+        return false;
+      },
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: math.max(box.maxWidth, widget.count * widget.minItemWidth),
+          child: widget.child,
+        ),
+      ),
+    ),
+  );
 }
 
 /// 位置用逻辑格表示，底栏给操作按钮让位、改变宽度时仍对齐原来的入口。

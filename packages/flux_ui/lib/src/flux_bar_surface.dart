@@ -48,6 +48,7 @@ class FluxBarSurface extends StatelessWidget {
     required this.mode,
     this.backdropRadius,
     this.fadeBottom = false,
+    this.highlightActions = false,
     this.color,
     this.elevation = 0,
     this.shadowColor,
@@ -63,6 +64,9 @@ class FluxBarSurface extends StatelessWidget {
 
   /// 栏下允许绘制渐隐区。没有可变半径采样时，按本地坐标淡出同样的范围。
   final bool fadeBottom;
+
+  /// 固定工具栏可单独开启前景高光，无需采样背后内容。
+  final bool highlightActions;
   final Color? color;
   final double elevation;
   final Color? shadowColor;
@@ -86,7 +90,7 @@ class FluxBarSurface extends StatelessWidget {
     // 折叠栏的透明内层直接沿用外层进度，避免对同一次吸顶做两次缓动。
     // 外壳保持稳定，首页切换透明与模糊时不重建操作区。
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: blur ? 1.0 : 0.0),
+      tween: Tween(end: blur || highlightActions ? 1.0 : 0.0),
       curve: FluxMotion.controlCurve,
       duration: isReducedMotionEnabled(context)
           ? Duration.zero
