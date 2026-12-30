@@ -70,6 +70,74 @@ void main() {
     expect(node.body, startsWith('周会 [date='));
   });
 
+  testWidgets('签署确认逐项提示并聚焦首个无效字段，纠正后清除错误并保留正文', (tester) async {
+    tester.view.physicalSize = const Size(320, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
+    final result = composeElement(
+      tester.element(find.byType(FluxScaffold)),
+      ComposerElement.policy,
+      '正文',
+    );
+    await tester.pumpAndSettle();
+    final s = S.current;
+    Finder field(String label) => find.byWidgetPredicate(
+      (w) => w is FluxTextField && w.decoration?.labelText == label,
+    );
+    Future<void> enter(String label, String value) async {
+      await tester.enterText(field(label), value);
+      await tester.pumpAndSettle();
+    }
+
+    String? error(String label) =>
+        tester.widget<FluxTextField>(field(label)).decoration?.errorText;
+    Future<void> submit(String label, String message) async {
+      final button = findFluxButton(FluxButtonVariant.filled).last;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FluxTextField>(field(label)).focusNode?.hasFocus,
+        isTrue,
+      );
+      expect(error(label), message);
+      expect(find.text(s.editor_invalidElement), findsNothing);
+      expect(
+        tester.getBottomLeft(find.text(message)).dy,
+        lessThan(tester.getTopLeft(button).dy),
+      );
+    }
+
+    await enter(s.editor_policyVersion, '0');
+    await enter(s.editor_policyRenew, '-2');
+    await enter(s.editor_policyAccept, '签[署]');
+    expect(error(s.editor_policyVersion), isNull);
+    await submit(s.editor_policyGroups, s.editor_policyGroupsRequired);
+    expect(error(s.editor_policyVersion), s.editor_invalidPolicyVersion);
+    expect(error(s.editor_policyRenew), s.editor_invalidPolicyRenew);
+    expect(error(s.editor_policyAccept), s.editor_invalidPolicyAccept);
+    await enter(s.editor_policyGroups, 'bad group');
+    expect(error(s.editor_policyGroups), s.editor_invalidPolicyGroups);
+    await enter(s.editor_policyGroups, 'staff，team,staff');
+    expect(error(s.editor_policyGroups), isNull);
+    await submit(s.editor_policyVersion, s.editor_invalidPolicyVersion);
+    await enter(s.editor_policyVersion, '2');
+    expect(error(s.editor_policyVersion), isNull);
+    await submit(s.editor_policyRenew, s.editor_invalidPolicyRenew);
+    await enter(s.editor_policyRenew, '');
+    expect(error(s.editor_policyRenew), isNull);
+    await submit(s.editor_policyAccept, s.editor_invalidPolicyAccept);
+    await enter(s.editor_policyAccept, '同意');
+    expect(error(s.editor_policyAccept), isNull);
+    await tester.tap(findFluxButton(FluxButtonVariant.filled).last);
+    await tester.pumpAndSettle();
+    expect(
+      await result,
+      '[policy groups="staff,team" version="2" accept="同意"]\n正文\n[/policy]',
+    );
+  });
+
   testWidgets('活动和签署确认打开预填表单，修改一个字段保留其余属性和正文', (tester) async {
     await pumpApp(tester, const FluxScaffold(body: SizedBox()));
     final ctx = tester.element(find.byType(FluxScaffold));

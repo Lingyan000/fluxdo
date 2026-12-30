@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -396,9 +397,50 @@ class _ElementDialogState extends State<_ElementDialog> {
 
   bool _option = false;
   String? _error;
+  late final _policyFocus = {
+    for (final field in [_value, _version, _renew, _accept]) field: FocusNode(),
+  };
+  Map<TextEditingController, String>? _policyErrors;
+
+  Set<String> get _policyGroups => _value.text
+      .split(RegExp(r'[,，]'))
+      .map((g) => g.trim())
+      .where((g) => g.isNotEmpty)
+      .toSet();
+
+  Map<TextEditingController, String> _validatePolicy() {
+    final s = context.l10n;
+    final groups = _policyGroups;
+    final renew = _renew.text.trim();
+    final reserved = RegExp(r'["\[\]\r\n]');
+    return {
+      if (groups.isEmpty)
+        _value: s.editor_policyGroupsRequired
+      else if (reserved.hasMatch(_value.text) ||
+          groups.any((g) => RegExp(r'[\s=]').hasMatch(g)))
+        _value: s.editor_invalidPolicyGroups,
+      if ((int.tryParse(_version.text.trim(), radix: 10) ?? 0) < 1)
+        _version: s.editor_invalidPolicyVersion,
+      if (renew.isNotEmpty && (int.tryParse(renew, radix: 10) ?? 0) < 1)
+        _renew: s.editor_invalidPolicyRenew,
+      if (reserved.hasMatch(_accept.text))
+        _accept: s.editor_invalidPolicyAccept,
+    };
+  }
+
+  void _revalidatePolicy(String _) {
+    if (_policyErrors == null) return;
+    final next = _validatePolicy();
+    if (!mapEquals(next, _policyErrors)) setState(() => _policyErrors = next);
+  }
 
   @override
   void dispose() {
+    if (element == ComposerElement.policy) {
+      for (final node in _policyFocus.values) {
+        node.dispose();
+      }
+    }
     _value.dispose();
     _version.dispose();
     _renew.dispose();
@@ -450,23 +492,11 @@ class _ElementDialogState extends State<_ElementDialog> {
         final open = '[wrap=$value${attributes.isEmpty ? '' : ' $attributes'}]';
         return _option ? '$open$content[/wrap]' : '$open\n$content\n[/wrap]';
       case ComposerElement.policy:
-        final groups = value
-            .split(RegExp(r'[,，]'))
-            .map((g) => g.trim())
-            .where((g) => g.isNotEmpty)
-            .toSet();
-        final version = int.tryParse(_version.text.trim()) ?? 0;
+        final version = int.parse(_version.text.trim(), radix: 10);
         final renew = _renew.text.trim();
         final accept = _accept.text.trim();
-        if (groups.isEmpty ||
-            groups.any((g) => RegExp(r'[\s=]').hasMatch(g)) ||
-            version < 1 ||
-            renew.isNotEmpty && (int.tryParse(renew) ?? 0) < 1 ||
-            RegExp(r'["\[\]\r\n]').hasMatch(accept)) {
-          return null;
-        }
         return _pluginResult({
-          if (value != _attrs['groups']) 'groups': groups.join(','),
+          if (value != _attrs['groups']) 'groups': _policyGroups.join(','),
           if (widget.initial == null ||
               _attrs.containsKey('version') ||
               version != 1)
@@ -490,6 +520,14 @@ class _ElementDialogState extends State<_ElementDialog> {
 
   void _submit() {
     final s = context.l10n;
+    if (element == ComposerElement.policy) {
+      final errors = _validatePolicy();
+      if (errors.isNotEmpty) {
+        setState(() => _policyErrors = errors);
+        fluxFocusInvalidField(_policyFocus[errors.keys.first]!);
+        return;
+      }
+    }
     if (element == ComposerElement.calendar &&
         _value.text.trim().isNotEmpty &&
         !TimeUtils.isValidTimezone(_value.text)) {
@@ -555,7 +593,7 @@ class _ElementDialogState extends State<_ElementDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (field != null)
+              if (field != null && element != ComposerElement.policy)
                 FluxTextField(
                   controller: _value,
                   autofocus: element != ComposerElement.calendar,
@@ -611,18 +649,28 @@ class _ElementDialogState extends State<_ElementDialog> {
                 ),
               if (element == ComposerElement.policy)
                 for (final (controller, label) in [
+                  (_value, s.editor_policyGroups),
                   (_version, s.editor_policyVersion),
                   (_renew, s.editor_policyRenew),
                   (_accept, s.editor_policyAccept),
                 ])
                   Padding(
-                    padding: const EdgeInsets.only(top: 12),
+                    padding: EdgeInsets.only(
+                      top: controller == _value ? 0 : 12,
+                    ),
                     child: FluxTextField(
                       controller: controller,
-                      keyboardType: controller == _accept
-                          ? null
-                          : TextInputType.number,
-                      decoration: FluxInputDecoration(labelText: label),
+                      focusNode: _policyFocus[controller],
+                      autofocus: controller == _value,
+                      keyboardType:
+                          controller == _version || controller == _renew
+                          ? TextInputType.number
+                          : null,
+                      onChanged: _revalidatePolicy,
+                      decoration: FluxInputDecoration(
+                        labelText: label,
+                        errorText: _policyErrors?[controller],
+                      ),
                     ),
                   ),
               if (element != ComposerElement.calendar) ...[
@@ -672,7 +720,9 @@ class _ElementDialogState extends State<_ElementDialog> {
               if (_error != null)
                 Text(
                   _error!,
-                  style: TextStyle(color: FluxTheme.of(context).colorScheme.error),
+                  style: TextStyle(
+                    color: FluxTheme.of(context).colorScheme.error,
+                  ),
                 ),
             ],
           ),
@@ -780,7 +830,9 @@ class _DiagramDialogState extends State<_DiagramDialog> {
                 style: FluxTheme.of(context).textTheme.bodyMedium
                     ?.copyWith(fontFamily: 'monospace'),
                 onChanged: (_) => setState(() {}),
-                decoration: FluxInputDecoration(hintText: s.editor_diagramSource),
+                decoration: FluxInputDecoration(
+                  hintText: s.editor_diagramSource,
+                ),
               ),
               const SizedBox(height: 12),
               DiagramPreview(
