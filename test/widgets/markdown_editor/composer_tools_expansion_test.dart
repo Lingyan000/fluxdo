@@ -376,6 +376,90 @@ void main() {
     expect(controller.text, '前\n\n[excerpt]\n**粗体**\n[/excerpt]\n\n后');
   });
 
+  testWidgets('粘贴显示实际数据行和最宽列，清空恢复手填值，插入时忽略隐藏字段', (tester) async {
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
+    final ctx = tester.element(find.byType(FluxScaffold));
+    final result = composeElement(ctx, ComposerElement.customTable, '');
+    await tester.pumpAndSettle();
+    final fields = find.byType(FluxTextField);
+    final s = S.current;
+    await tester.enterText(fields.first, '4');
+    await tester.enterText(fields.at(1), '7');
+    const data = 'A\tB\r\n1\t乙|丙\t\t\r\n2\t3\r\n4\r\n';
+    await tester.enterText(fields.last, data);
+    await tester.pumpAndSettle();
+    expect(fields, findsOneWidget);
+    expect(find.text(s.editor_tableSize(3, 4)), findsOneWidget);
+    expect(find.text(s.editor_tableHeader), findsOneWidget);
+    await tester.tap(find.text(s.common_clear));
+    await tester.pumpAndSettle();
+    expect(fields, findsNWidgets(3));
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text('7'), findsOneWidget);
+    await tester.enterText(fields.first, '[');
+    await tester.enterText(fields.last, data);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(s.composer_toolsInsert));
+    await tester.pumpAndSettle();
+    expect(await result, composerTable(data, 0, 0, s.editor_tableColumn));
+  });
+
+  testWidgets('行列独立校验，先聚焦首个错误，修正后插入空表格', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()), desktop: false);
+    final ctx = tester.element(find.byType(FluxScaffold));
+    final result = composeElement(ctx, ComposerElement.customTable, '');
+    await tester.pumpAndSettle();
+    final fields = find.byType(FluxTextField);
+    final s = S.current;
+    final insert = find.text(s.composer_toolsInsert);
+    await tester.enterText(fields.first, '0');
+    await tester.enterText(fields.at(1), '31');
+    await tester.tap(insert);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FluxTextField>(fields.first).focusNode!.hasFocus,
+      isTrue,
+    );
+    expect(find.text(s.editor_tableRowRange(100)), findsOneWidget);
+    expect(find.text(s.editor_tableColumnRange(30)), findsOneWidget);
+    await tester.enterText(fields.first, '1');
+    await tester.pumpAndSettle();
+    expect(find.text(s.editor_tableRowRange(100)), findsNothing);
+    await tester.tap(insert);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FluxTextField>(fields.at(1)).focusNode!.hasFocus,
+      isTrue,
+    );
+    await tester.enterText(fields.at(1), '3');
+    await tester.tap(insert);
+    await tester.pumpAndSettle();
+    expect(await result, composerTable('', 1, 3, s.editor_tableColumn));
+  });
+
+  testWidgets('选区预填的表格超限时在粘贴框提示，只有表头时补一行', (tester) async {
+    await pumpApp(tester, const FluxScaffold(body: SizedBox()));
+    final ctx = tester.element(find.byType(FluxScaffold));
+    final result = composeElement(ctx, ComposerElement.table, '列\n' * 102);
+    await tester.pumpAndSettle();
+    final s = S.current;
+    final field = find.byType(FluxTextField);
+    expect(find.text(s.editor_tableRowRange(100)), findsOneWidget);
+    await tester.tap(find.text(s.composer_toolsInsert));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FluxTextField>(field).focusNode!.hasFocus, isTrue);
+    await tester.enterText(field, '标题\t数字');
+    await tester.pumpAndSettle();
+    expect(find.text(s.editor_tableSize(1, 2)), findsOneWidget);
+    expect(find.text(s.editor_tableRowRange(100)), findsNothing);
+    await tester.tap(find.text(s.composer_toolsInsert));
+    await tester.pumpAndSettle();
+    expect(await result, '| 标题 | 数字 |\n| --- | --- |\n|  |  |');
+  });
+
   testWidgets('公式输入、清空和无效表达式不会移动弹窗', (tester) async {
     await pumpApp(tester, const FluxScaffold(body: SizedBox()));
     final ctx = tester.element(find.byType(FluxScaffold));

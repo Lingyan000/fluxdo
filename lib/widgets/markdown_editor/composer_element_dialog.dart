@@ -28,37 +28,61 @@ String fencedCode(String body, String language) {
 }
 
 /// 数据来自制表符分隔的剪贴板，第一行是表头。空单元格也占一列。
-String? composerTable(String data, int rows, int columns, String columnLabel) {
-  final cells = data.trim().isEmpty
-      ? <List<String>>[]
-      : data
-            .replaceAll('\r\n', '\n')
-            .replaceAll('\r', '\n')
-            .replaceFirst(RegExp(r'\n+$'), '')
-            .split('\n')
-            .map((line) => line.split('\t'))
-            .toList();
-  if (cells.isNotEmpty) {
-    rows = cells.length > 1 ? cells.length - 1 : 1;
-    columns = cells.fold<int>(
+String? composerTable(String data, int rows, int columns, String columnLabel) =>
+    (_ComposerTable.parse(data) ?? _ComposerTable(rows, columns)).markdown(
+      columnLabel,
+    );
+
+class _ComposerTable {
+  const _ComposerTable(this.rows, this.columns, [this.cells = const []]);
+
+  static const maxRows = 100;
+  static const maxColumns = 30;
+
+  // 行数只计数据行。只有表头时，也会补出一行供填写。
+  final int rows;
+  final int columns;
+  final List<List<String>> cells;
+
+  bool get validRows => rows >= 1 && rows <= maxRows;
+  bool get validColumns => columns >= 1 && columns <= maxColumns;
+
+  static _ComposerTable? parse(String data) {
+    if (data.trim().isEmpty) return null;
+    final cells = data
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceFirst(RegExp(r'\n+$'), '')
+        .split('\n')
+        .map((line) => line.split('\t'))
+        .toList();
+    final columns = cells.fold<int>(
       0,
       (max, row) => row.length > max ? row.length : max,
     );
-  }
-  if (rows < 1 || rows > 100 || columns < 1 || columns > 30) return null;
-  String row(Iterable<String> values) => '| ${values.join(' | ')} |';
-  String cell(int y, int x) {
-    if (cells.isEmpty) return y == 0 ? '$columnLabel ${x + 1}' : '';
-    if (y >= cells.length || x >= cells[y].length) return '';
-    return cells[y][x].trim().replaceAll(r'\', r'\\').replaceAll('|', r'\|');
+    return _ComposerTable(
+      cells.length > 1 ? cells.length - 1 : 1,
+      columns,
+      cells,
+    );
   }
 
-  return [
-    for (var y = 0; y <= rows; y++) ...[
-      row(List.generate(columns, (x) => cell(y, x))),
-      if (y == 0) row(List.filled(columns, '---')),
-    ],
-  ].join('\n');
+  String? markdown(String columnLabel) {
+    if (!validRows || !validColumns) return null;
+    String row(Iterable<String> values) => '| ${values.join(' | ')} |';
+    String cell(int y, int x) {
+      if (cells.isEmpty) return y == 0 ? '$columnLabel ${x + 1}' : '';
+      if (y >= cells.length || x >= cells[y].length) return '';
+      return cells[y][x].trim().replaceAll(r'\', r'\\').replaceAll('|', r'\|');
+    }
+
+    return [
+      for (var y = 0; y <= rows; y++) ...[
+        row(List.generate(columns, (x) => cell(y, x))),
+        if (y == 0) row(List.filled(columns, '---')),
+      ],
+    ].join('\n');
+  }
 }
 
 Future<String?> composeElement(
@@ -105,6 +129,11 @@ Future<String?> composeElement(
       return '[grid$mode]\n$selected\n[/grid]';
     case ComposerElement.table:
     case ComposerElement.customTable:
+      return showAppDialog<String>(
+        context: context,
+        builder: (_) =>
+            _TableDialog(element.label(s), initial?.body ?? selected),
+      );
     case ComposerElement.codeBlock:
     case ComposerElement.details:
     case ComposerElement.math:
@@ -127,6 +156,182 @@ Future<String?> composeElement(
           saveToPost,
         ),
       );
+  }
+}
+
+class _TableDialog extends StatefulWidget {
+  const _TableDialog(this.title, this.selected);
+
+  final String title;
+  final String selected;
+
+  @override
+  State<_TableDialog> createState() => _TableDialogState();
+}
+
+class _TableDialogState extends State<_TableDialog> {
+  final _rows = TextEditingController(text: '2');
+  final _columns = TextEditingController(text: '2');
+  late final _body = TextEditingController(text: widget.selected);
+  final _rowsFocus = FocusNode();
+  final _columnsFocus = FocusNode();
+  final _bodyFocus = FocusNode();
+  late _ComposerTable? _pasted = _ComposerTable.parse(widget.selected);
+  bool _validateCounts = false;
+
+  _ComposerTable get _table =>
+      _pasted ??
+      _ComposerTable(
+        int.tryParse(_rows.text.trim()) ?? 0,
+        int.tryParse(_columns.text.trim()) ?? 0,
+      );
+
+  @override
+  void dispose() {
+    _rows.dispose();
+    _columns.dispose();
+    _body.dispose();
+    _rowsFocus.dispose();
+    _columnsFocus.dispose();
+    _bodyFocus.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final table = _table;
+    final result = table.markdown(context.l10n.editor_tableColumn);
+    if (result != null) {
+      Navigator.pop(context, result);
+      return;
+    }
+    setState(() => _validateCounts = true);
+    fluxFocusInvalidField(
+      _pasted != null
+          ? _bodyFocus
+          : !table.validRows
+          ? _rowsFocus
+          : _columnsFocus,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.l10n;
+    final theme = FluxTheme.of(context);
+    final table = _table;
+    final pasted = _pasted != null;
+    final rowsError = table.validRows
+        ? null
+        : s.editor_tableRowRange(_ComposerTable.maxRows);
+    final columnsError = table.validColumns
+        ? null
+        : s.editor_tableColumnRange(_ComposerTable.maxColumns);
+    Widget count(
+      TextEditingController controller,
+      FocusNode focus,
+      String label,
+      String? error,
+    ) => Expanded(
+      child: FluxTextField(
+        controller: controller,
+        focusNode: focus,
+        keyboardType: TextInputType.number,
+        onChanged: (_) {
+          if (_validateCounts) setState(() {});
+        },
+        decoration: FluxInputDecoration(
+          labelText: label,
+          floatingLabelBehavior: FluxLabelBehavior.inside,
+          errorText: _validateCounts ? error : null,
+        ),
+      ),
+    );
+
+    return FluxAlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (pasted)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              s.editor_tableSize(table.rows, table.columns),
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          Text(
+                            s.editor_tableHeader,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    FluxButton(
+                      variant: FluxButtonVariant.plain,
+                      onPressed: () {
+                        _body.clear();
+                        setState(() => _pasted = null);
+                      },
+                      child: Text(s.common_clear),
+                    ),
+                  ],
+                )
+              else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    count(_rows, _rowsFocus, s.editor_tableRows, rowsError),
+                    const SizedBox(width: 12),
+                    count(
+                      _columns,
+                      _columnsFocus,
+                      s.editor_tableColumns,
+                      columnsError,
+                    ),
+                  ],
+                ),
+              const SizedBox(height: 12),
+              FluxTextField(
+                controller: _body,
+                focusNode: _bodyFocus,
+                minLines: 3,
+                maxLines: 8,
+                onChanged: (value) =>
+                    setState(() => _pasted = _ComposerTable.parse(value)),
+                decoration: FluxInputDecoration(
+                  labelText: pasted
+                      ? s.editor_tableSource
+                      : s.editor_tablePaste,
+                  floatingLabelBehavior: FluxLabelBehavior.inside,
+                  errorText: pasted ? rowsError ?? columnsError : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        FluxButton(
+          variant: FluxButtonVariant.plain,
+          onPressed: () => Navigator.pop(context),
+          child: Text(s.common_cancel),
+        ),
+        FluxButton(onPressed: _submit, child: Text(s.composer_toolsInsert)),
+      ],
+    );
   }
 }
 
@@ -155,7 +360,6 @@ class _ElementDialogState extends State<_ElementDialog> {
   late final _value = TextEditingController(
     text: switch (element) {
       ComposerElement.codeBlock => widget.prefs?.getString(_lastLanguage),
-      ComposerElement.table || ComposerElement.customTable => '2',
       ComposerElement.wrap => 'box',
       ComposerElement.calendar =>
         widget.initial == null
@@ -165,7 +369,6 @@ class _ElementDialogState extends State<_ElementDialog> {
       _ => '',
     },
   );
-  final _columns = TextEditingController(text: '2');
   late final _version = TextEditingController(text: _attrs['version'] ?? '1');
   late final _renew = TextEditingController(text: _attrs['renew']);
   late final _accept = TextEditingController(text: _attrs['accept']);
@@ -197,7 +400,6 @@ class _ElementDialogState extends State<_ElementDialog> {
   @override
   void dispose() {
     _value.dispose();
-    _columns.dispose();
     _version.dispose();
     _renew.dispose();
     _accept.dispose();
@@ -223,14 +425,6 @@ class _ElementDialogState extends State<_ElementDialog> {
     final content = body.isEmpty ? s.toolbar_calloutPlaceholder : body;
     if (RegExp(r'["\[\]\r\n]').hasMatch(value)) return null;
     switch (element) {
-      case ComposerElement.table:
-      case ComposerElement.customTable:
-        return composerTable(
-          body,
-          int.tryParse(value) ?? 0,
-          int.tryParse(_columns.text) ?? 0,
-          s.editor_tableColumn,
-        );
       case ComposerElement.codeBlock:
         if (!RegExp(r'^[\w+#.-]*$').hasMatch(value)) return null;
         return fencedCode(
@@ -304,13 +498,7 @@ class _ElementDialogState extends State<_ElementDialog> {
     }
     final result = _buildResult(s);
     if (result == null) {
-      setState(
-        () => _error =
-            element == ComposerElement.table ||
-                element == ComposerElement.customTable
-            ? s.editor_tableLimits
-            : s.editor_invalidElement,
-      );
+      setState(() => _error = s.editor_invalidElement);
       return;
     }
     widget.prefs?.setString(_lastLanguage, _value.text.trim());
@@ -324,9 +512,6 @@ class _ElementDialogState extends State<_ElementDialog> {
     final math =
         element == ComposerElement.math ||
         element == ComposerElement.inlineMath;
-    final table =
-        element == ComposerElement.table ||
-        element == ComposerElement.customTable;
     final field = switch (element) {
       ComposerElement.details => s.editor_detailsTitle,
       ComposerElement.codeBlock => s.editor_language,
@@ -361,14 +546,6 @@ class _ElementDialogState extends State<_ElementDialog> {
         },
       ),
     );
-    Widget count(TextEditingController controller, String label) => Expanded(
-      child: FluxTextField(
-        controller: controller,
-        keyboardType: TextInputType.number,
-        enabled: _body.text.trim().isEmpty,
-        decoration: FluxInputDecoration(labelText: label),
-      ),
-    );
     return FluxAlertDialog(
       title: Text(title),
       content: SizedBox(
@@ -378,14 +555,6 @@ class _ElementDialogState extends State<_ElementDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (table)
-                Row(
-                  children: [
-                    count(_value, s.editor_tableRows),
-                    const SizedBox(width: 12),
-                    count(_columns, s.editor_tableColumns),
-                  ],
-                ),
               if (field != null)
                 FluxTextField(
                   controller: _value,
@@ -457,23 +626,19 @@ class _ElementDialogState extends State<_ElementDialog> {
                     ),
                   ),
               if (element != ComposerElement.calendar) ...[
-                if (field != null || table) const SizedBox(height: 12),
+                if (field != null) const SizedBox(height: 12),
                 FluxTextField(
                   controller: _body,
-                  autofocus: field == null && !table,
+                  autofocus: field == null,
                   minLines: element == ComposerElement.inlineMath ? 1 : 3,
                   maxLines: switch (element) {
                     ComposerElement.inlineMath => 1,
                     ComposerElement.math => 3,
                     _ => 8,
                   },
-                  onChanged: table || math ? (_) => setState(() {}) : null,
+                  onChanged: math ? (_) => setState(() {}) : null,
                   decoration: FluxInputDecoration(
-                    labelText: table
-                        ? s.editor_tablePaste
-                        : math
-                        ? 'LaTeX'
-                        : s.toolbar_calloutPlaceholder,
+                    labelText: math ? 'LaTeX' : s.toolbar_calloutPlaceholder,
                     hintText: math ? 'E=mc^2' : null,
                   ),
                 ),

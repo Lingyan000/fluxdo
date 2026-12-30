@@ -231,6 +231,23 @@
   "editor_tableRows": "数据行数",
   "editor_tableColumns": "列数",
   "editor_tablePaste": "粘贴电子表格，首行用作表头",
+  "editor_tableSource": "粘贴电子表格",
+  "editor_tableSize": "{rows} 行 × {columns} 列",
+  "@editor_tableSize": {
+    "placeholders": {
+      "rows": { "type": "int" },
+      "columns": { "type": "int" }
+    }
+  },
+  "editor_tableHeader": "首行用作表头",
+  "editor_tableRowRange": "数据行数需在 1 到 {limit} 之间",
+  "@editor_tableRowRange": {
+    "placeholders": { "limit": { "type": "int" } }
+  },
+  "editor_tableColumnRange": "列数需在 1 到 {limit} 之间",
+  "@editor_tableColumnRange": {
+    "placeholders": { "limit": { "type": "int" } }
+  },
   "editor_tableLimits": "行数 1–100，列数 1–30",
   "editor_tableColumn": "列",
   "editor_insertBlock": "插入块",
@@ -350,6 +367,13 @@
   "editor_eventName": "活动名称（可选）",
   "editor_eventLocation": "活动地点（可选）",
   "editor_eventLimit": "人数上限（可选）",
+  "editor_eventNoLimit": "不限人数",
+  "editor_invalidEventLimit": "人数上限至少为 1，不限人数可留空",
+  "editor_invalidEventGroups": "群组名不能含空格或等号，多个群组请用逗号分隔",
+  "editor_invalidRepeat": "重复间隔请用正整数和单位，例如 1.weeks",
+  "editor_invalidEndDate": "请输入有效的日期，例如 2026-12-31",
+  "editor_invalidEndTime": "请输入有效的时间，例如 18:30",
+  "editor_eventEndTimeNeedsStart": "全天活动请留空结束时间，或先设置开始时间",
   "editor_eventGroups": "仅限群组参加（逗号分隔，留空公开）",
   "editor_eventDescription": "活动介绍",
   "editor_policyGroups": "签署群组（逗号分隔）",

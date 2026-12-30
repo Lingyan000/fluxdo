@@ -382,14 +382,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
         _errors = errors;
         if (first == _groupsFocus) _showAdvanced = true;
       });
-      if (first.context != null) {
-        fluxFocusInvalidField(first);
-      } else {
-        // 高级区刚刚展开，群组输入框要等到下一帧才挂载。
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) fluxFocusInvalidField(first);
-        });
-      }
+      fluxFocusInvalidField(first);
       return;
     }
     Navigator.of(context).pop(_spec());

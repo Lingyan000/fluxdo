@@ -11,6 +11,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -88,14 +89,27 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   late final TextEditingController _recurring;
   late final TextEditingController _zones;
   late final TextEditingController _format;
+  final _groupsFocus = FocusNode();
+  final _limitFocus = FocusNode();
+  final _endDateFocus = FocusNode();
+  final _endTimeFocus = FocusNode();
+  final _timezoneFocus = FocusNode();
+  final _zonesFocus = FocusNode();
+  final _recurringFocus = FocusNode();
+  Map<FocusNode, String>? _errors;
+
+  Set<String> get _groupNames => _groups.text
+      .split(RegExp(r'[,，]'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toSet();
+
   List<String> get _zoneList => _zones.text
       .split(RegExp(r'[,，|]'))
       .map((s) => s.trim())
       .where((s) => s.isNotEmpty)
       .toSet()
       .toList();
-  String? _timezoneError;
-  String? _rangeError;
 
   AppLocalizations _l10n(BuildContext context) =>
       context.findAncestorWidgetOfExactType<TranslationProvider>() != null
@@ -153,6 +167,13 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
     _timezoneController.dispose();
     _endDateController.dispose();
     _endTimeController.dispose();
+    _groupsFocus.dispose();
+    _limitFocus.dispose();
+    _endDateFocus.dispose();
+    _endTimeFocus.dispose();
+    _timezoneFocus.dispose();
+    _zonesFocus.dispose();
+    _recurringFocus.dispose();
     super.dispose();
   }
 
@@ -180,10 +201,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
       lastDate: lastDate,
     );
     if (picked != null && mounted) {
-      setState(() {
-        _date = picked;
-        _rangeError = null;
-      });
+      _updateRange(() => _date = picked);
     }
   }
 
@@ -193,12 +211,18 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
       initialTime: _time ?? const FluxTime(hour: 12, minute: 0),
     );
     if (picked != null && mounted) {
-      setState(() {
+      _updateRange(() {
         _time = picked;
         _timeChanged = true;
-        _rangeError = null;
       });
     }
+  }
+
+  void _updateRange(VoidCallback change) {
+    setState(() {
+      change();
+      if (_errors != null) _errors = _validate();
+    });
   }
 
   DateTime? _parseEndDate() {
@@ -264,63 +288,84 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
     );
   }
 
-  void _submit() {
+  // 首次提交后才显示错误，按表单从上到下的顺序定位。
+  Map<FocusNode, String> _validate() {
     final l10n = _l10n(context);
-    final tz = _timezoneController.text.trim();
-    if ((tz.isNotEmpty && !TimeUtils.isValidTimezone(tz)) ||
-        _zoneList.any((zone) => !TimeUtils.isValidTimezone(zone))) {
-      setState(() => _timezoneError = l10n.editor_invalidTimezone);
-      return;
+    final errors = <FocusNode, String>{};
+    if (widget.event) {
+      if (_groupNames.any((name) => RegExp(r'[\s=]').hasMatch(name))) {
+        errors[_groupsFocus] = l10n.editor_invalidEventGroups;
+      }
+      final limit = _limit.text.trim();
+      if (limit.isNotEmpty && (int.tryParse(limit, radix: 10) ?? 0) < 1) {
+        errors[_limitFocus] = l10n.editor_invalidEventLimit;
+      }
     }
-    final repeat = _recurring.text.trim();
-    if (repeat.isNotEmpty &&
-        repeat != widget.initial?.recurring &&
-        !RegExp(r'^[1-9]\d*\.(?:days|weeks|months|years)$').hasMatch(repeat)) {
-      setState(() => _timezoneError = l10n.editor_invalidElement);
-      return;
-    }
+
     if (_range) {
-      final endDate = _parseEndDate();
-      final endTimeRaw = _endTimeController.text.trim();
-      final endTimeSec = endTimeRaw.isEmpty
-          ? null
-          : _parseTimeSeconds(endTimeRaw);
-      if (endDate == null || (endTimeRaw.isNotEmpty && endTimeSec == null)) {
-        setState(() => _rangeError = l10n.editor_invalidDateRange);
-        return;
-      }
       final startDate = DateTime(_date.year, _date.month, _date.day);
-      if (endDate.isBefore(startDate)) {
-        setState(() => _rangeError = l10n.editor_invalidDateRange);
-        return;
+      final endDate = _parseEndDate();
+      if (endDate == null) {
+        errors[_endDateFocus] = l10n.editor_invalidEndDate;
+      } else if (endDate.isBefore(startDate)) {
+        errors[_endDateFocus] = l10n.editor_invalidDateRange;
       }
-      if (endDate == startDate) {
-        final startTimeSec = _parseTimeSeconds(_timeStr);
-        if (startTimeSec != null &&
-            endTimeSec != null &&
-            endTimeSec < startTimeSec) {
-          setState(() => _rangeError = l10n.editor_invalidDateRange);
-          return;
+
+      final endTime = _endTimeController.text.trim();
+      if (endTime.isNotEmpty) {
+        final startSeconds = _parseTimeSeconds(_timeStr);
+        final endSeconds = _parseTimeSeconds(endTime);
+        if (endSeconds == null) {
+          errors[_endTimeFocus] = l10n.editor_invalidEndTime;
+        } else if (widget.event && _timeStr == null) {
+          errors[_endTimeFocus] = l10n.editor_eventEndTimeNeedsStart;
+        } else if (endDate == startDate &&
+            startSeconds != null &&
+            endSeconds < startSeconds) {
+          errors[_endTimeFocus] = l10n.editor_invalidDateRange;
         }
       }
+    }
+
+    final tz = _timezoneController.text.trim();
+    if (tz.isNotEmpty && !TimeUtils.isValidTimezone(tz)) {
+      errors[_timezoneFocus] = l10n.editor_invalidTimezone;
+    }
+    if (!widget.event) {
+      if (_zoneList.any((zone) => !TimeUtils.isValidTimezone(zone))) {
+        errors[_zonesFocus] = l10n.editor_invalidTimezone;
+      }
+      final repeat = _recurring.text.trim();
+      if (repeat.isNotEmpty &&
+          repeat != widget.initial?.recurring &&
+          !RegExp(r'^[1-9]\d*\.(?:days|weeks|months|years)$')
+              .hasMatch(repeat)) {
+        errors[_recurringFocus] = l10n.editor_invalidRepeat;
+      }
+    }
+    return errors;
+  }
+
+  void _revalidate() {
+    if (_errors == null) return;
+    final next = _validate();
+    if (!mapEquals(next, _errors)) setState(() => _errors = next);
+  }
+
+  void _submit() {
+    final errors = _validate();
+    if (errors.isNotEmpty) {
+      setState(() => _errors = errors);
+      fluxFocusInvalidField(errors.keys.first);
+      return;
     }
     final date = _build();
     if (!widget.event) {
       Navigator.pop(context, date);
       return;
     }
-    final groups = _groups.text
-        .split(RegExp(r'[,，]'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toSet();
+    final groups = _groupNames;
     final limit = _limit.text.trim();
-    if ((limit.isNotEmpty && (int.tryParse(limit) ?? 0) < 1) ||
-        groups.any((e) => RegExp(r'[\s=]').hasMatch(e)) ||
-        (date.time == null && date.endTime != null)) {
-      setState(() => _timezoneError = l10n.editor_invalidElement);
-      return;
-    }
     final allDay = date.time == null;
     final attributes = {
       'start': allDay ? date.date : '${date.date} ${date.time}',
@@ -342,7 +387,8 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
       final options = <String, String?>{
         if (date.date != previous?.date || date.time != previous?.time)
           'start': attributes['start'],
-        if (date.endDate != previous?.endDate || date.endTime != previous?.endTime)
+        if (date.endDate != previous?.endDate ||
+            date.endTime != previous?.endTime)
           'end': attributes['end'],
         if (allDay != (previous?.time == null)) 'allDay': attributes['allDay'],
         if (date.timezone != previous?.timezone) 'timezone': date.timezone,
@@ -353,7 +399,10 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
         for (final key in ['name', 'location', 'maxAttendees'])
           key: attributes[key],
       };
-      Navigator.pop(context, event.updateSource(options, body: _description.text));
+      Navigator.pop(
+        context,
+        event.updateSource(options, body: _description.text),
+      );
       return;
     }
     final attrs = attributes.entries
@@ -366,10 +415,38 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
     );
   }
 
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    FocusNode? focus,
+    String? hint,
+    bool multiline = false,
+    bool numeric = false,
+  }) {
+    return FluxTextField(
+      controller: controller,
+      focusNode: focus,
+      maxLines: multiline ? 4 : 1,
+      minLines: multiline ? 2 : 1,
+      keyboardType: numeric ? TextInputType.number : null,
+      inputFormatters: multiline
+          ? null
+          : [FilteringTextInputFormatter.deny(_forbiddenControlChars)],
+      onChanged: focus == null ? null : (_) => _revalidate(),
+      decoration: FluxInputDecoration(
+        floatingLabelBehavior: FluxLabelBehavior.inside,
+        labelText: label,
+        hintText: hint,
+        isDense: true,
+        errorText: _errors?[focus],
+        errorMaxLines: 6,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = _l10n(context);
-    final scheme = FluxTheme.of(context).colorScheme;
     final hasTime = _timeStr != null && _timeStr!.trim().isNotEmpty;
     return FluxAlertDialog(
       title: Text(widget.event ? l10n.editor_event : l10n.editor_dateTime),
@@ -378,36 +455,44 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.event)
-              for (final (controller, label) in [
-                (_name, l10n.editor_eventName),
-                (_location, l10n.editor_eventLocation),
-                (_groups, l10n.editor_eventGroups),
-                (_limit, l10n.editor_eventLimit),
-                (_description, l10n.editor_eventDescription),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: FluxTextField(
-                    controller: controller,
-                    maxLines: controller == _description ? 4 : 1,
-                    minLines: controller == _description ? 2 : 1,
-                    keyboardType: controller == _limit
-                        ? TextInputType.number
-                        : null,
-                    inputFormatters: controller == _description
-                        ? null
-                        : [
-                            FilteringTextInputFormatter.deny(
-                              _forbiddenControlChars,
-                            ),
-                          ],
-                    decoration: FluxInputDecoration(
-                      labelText: label,
-                      isDense: true,
-                    ),
-                  ),
+            if (widget.event) ...[
+              _field(_name, l10n.editor_eventName),
+              const SizedBox(height: 12),
+              _field(_location, l10n.editor_eventLocation),
+              const SizedBox(height: 12),
+              _field(_groups, l10n.editor_eventGroups, focus: _groupsFocus),
+              const SizedBox(height: 12),
+              _field(
+                _limit,
+                l10n.editor_eventLimit,
+                focus: _limitFocus,
+                numeric: true,
+              ),
+              ValueListenableBuilder(
+                valueListenable: _limit,
+                builder: (_, value, child) => value.text.isEmpty
+                    ? const SizedBox.shrink()
+                    : Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: child,
+                      ),
+                child: FluxButton(
+                  variant: FluxButtonVariant.plain,
+                  onPressed: () {
+                    _limit.clear();
+                    _revalidate();
+                  },
+                  child: Text(l10n.editor_eventNoLimit),
                 ),
+              ),
+              const SizedBox(height: 12),
+              _field(
+                _description,
+                l10n.editor_eventDescription,
+                multiline: true,
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: [
                 Expanded(
@@ -431,10 +516,9 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                   FluxIconButton(
                     label: l10n.editor_clearTime,
                     icon: AppIcon(AppIcons.close, size: 16),
-                    onPressed: () => setState(() {
+                    onPressed: () => _updateRange(() {
                       _time = null;
                       _timeChanged = true;
-                      _rangeError = null;
                     }),
                   ),
               ],
@@ -445,93 +529,42 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
               dense: true,
               title: Text(l10n.editor_endDate),
               controlPosition: FluxControlPosition.leading,
-              onChanged: (value) => setState(() {
+              onChanged: (value) => _updateRange(() {
                 _range = value;
                 if (_range && _endDateController.text.isEmpty) {
                   _endDateController.text = _dateStr;
                 }
-                _rangeError = null;
               }),
             ),
             if (_range) ...[
               const SizedBox(height: 12),
-              FluxTextField(
-                controller: _endDateController,
-                inputFormatters: [
-                  FilteringTextInputFormatter.deny(_forbiddenControlChars),
-                ],
-                onChanged: (_) {
-                  if (_rangeError != null) setState(() => _rangeError = null);
-                },
-                decoration: FluxInputDecoration(
-                  labelText: '${l10n.editor_endDate} (YYYY-MM-DD)',
-                ),
+              _field(
+                _endDateController,
+                '${l10n.editor_endDate} (YYYY-MM-DD)',
+                focus: _endDateFocus,
               ),
-              FluxTextField(
-                controller: _endTimeController,
-                inputFormatters: [
-                  FilteringTextInputFormatter.deny(_forbiddenControlChars),
-                ],
-                onChanged: (_) {
-                  if (_rangeError != null) setState(() => _rangeError = null);
-                },
-                decoration: FluxInputDecoration(
-                  labelText: '${l10n.editor_endTime} (HH:mm)',
-                ),
+              const SizedBox(height: 12),
+              _field(
+                _endTimeController,
+                '${l10n.editor_endTime} (HH:mm)',
+                focus: _endTimeFocus,
               ),
-              if (_rangeError != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  _rangeError!,
-                  style: FluxTheme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: scheme.error),
-                ),
-              ],
             ],
             const SizedBox(height: 12),
-            FluxTextField(
-              controller: _timezoneController,
-              inputFormatters: [
-                FilteringTextInputFormatter.deny(_forbiddenControlChars),
-              ],
-              onChanged: (_) {
-                if (_timezoneError != null) {
-                  setState(() => _timezoneError = null);
-                }
-              },
-              decoration: FluxInputDecoration(
-                labelText: l10n.editor_timezone,
-                hintText: 'Asia/Shanghai',
-                errorText: _timezoneError,
-                isDense: true,
-              ),
+            _field(
+              _timezoneController,
+              l10n.editor_timezone,
+              focus: _timezoneFocus,
+              hint: 'Asia/Shanghai',
             ),
             const SizedBox(height: 4),
-            if (!widget.event)
-              for (final (controller, label) in [
-                (_zones, l10n.editor_zones),
-                (_recurring, l10n.editor_repeat),
-                (_format, l10n.editor_dateFormat),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: FluxTextField(
-                    controller: controller,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.deny(_forbiddenControlChars),
-                    ],
-                    decoration: FluxInputDecoration(
-                      labelText: label,
-                      isDense: true,
-                    ),
-                    onChanged: (_) {
-                      if (_timezoneError != null) {
-                        setState(() => _timezoneError = null);
-                      }
-                    },
-                  ),
-                ),
-            if (!widget.event)
+            if (!widget.event) ...[
+              const SizedBox(height: 12),
+              _field(_zones, l10n.editor_zones, focus: _zonesFocus),
+              const SizedBox(height: 12),
+              _field(_recurring, l10n.editor_repeat, focus: _recurringFocus),
+              const SizedBox(height: 12),
+              _field(_format, l10n.editor_dateFormat),
               FluxCheckboxRow(
                 value: _countdown,
                 onChanged: (v) => setState(() => _countdown = v),
@@ -543,6 +576,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 contentPadding: EdgeInsets.zero,
                 controlPosition: FluxControlPosition.leading,
               ),
+            ],
           ],
         ),
       ),

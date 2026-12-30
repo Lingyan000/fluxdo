@@ -9,7 +9,19 @@ import 'motion.dart';
 /// 提交失败时聚焦首个错误项。等提示完成布局后再让整个输入框可见，
 /// 避免只滚到光标、把下方的错误文字留在键盘或弹窗操作区后面。
 void fluxFocusInvalidField(FocusNode node) {
-  if (node.context == null || !node.canRequestFocus) return;
+  if (node.context?.mounted != true) {
+    // 校验可能刚刚展开了折叠区，只等这一帧，不追踪已移除的字段。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (node.context?.mounted == true) _focusInvalidField(node);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    return;
+  }
+  _focusInvalidField(node);
+}
+
+void _focusInvalidField(FocusNode node) {
+  if (!node.canRequestFocus) return;
   node.requestFocus();
   WidgetsBinding.instance.addPostFrameCallback((_) {
     final context = node.context;
