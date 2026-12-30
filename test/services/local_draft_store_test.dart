@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/models/draft.dart';
+import 'package:fluxdo/services/discourse/discourse_service.dart';
+import 'package:fluxdo/services/draft_controller.dart';
 import 'package:fluxdo/services/local_draft_store.dart';
 import 'package:hive_ce/hive.dart';
+
+class _OfflineService extends Fake implements DiscourseService {}
 
 void main() {
   late Directory tempDir;
@@ -27,6 +32,102 @@ void main() {
 
   LocalDraftStore createStore() =>
       LocalDraftStore(boxFactory: () async => box, now: () => now);
+
+  DraftController createController(
+    LocalDraftStore store, {
+    bool online = false,
+  }) {
+    final controller = DraftController(
+      draftKey: Draft.newTopicKey,
+      service: _OfflineService(),
+      localStore: store,
+      accountIdResolver: () async => 'alice',
+      isConnected: () => online,
+      connectionStream: const Stream.empty(),
+    );
+    addTearDown(controller.dispose);
+    return controller;
+  }
+
+  test('核对时退出，本机旧稿与最新输入分别可从草稿箱打开', () async {
+    final store = createStore();
+    final controller = createController(store);
+    await store.write(
+      accountId: 'alice',
+      draftKey: Draft.newTopicKey,
+      data: const DraftData(reply: '已有本机草稿'),
+      sequence: 7,
+    );
+    unawaited(controller.checkpointTopic(const DraftData(title: '新标题')));
+    final saved = controller.checkpointTopic(
+      const DraftData(title: '新标题', reply: '末次输入'),
+    );
+    controller.dispose();
+    await saved;
+    final local = await store.list('alice');
+    expect(local[Draft.newTopicKey]!.sequence, 7);
+    final merged = mergeLocalDrafts([], local, serverAvailable: true);
+    expect(
+      merged.map((d) => d.data.reply),
+      unorderedEquals(['已有本机草稿', '末次输入']),
+    );
+    expect(merged.every((d) => Draft.isNewTopicKey(d.draftKey)), isTrue);
+    expect(await store.list('bob'), isEmpty);
+  });
+
+  test('云端旧稿返回时本机输入仍显示待同步，清空后才恢复旧稿状态', () async {
+    final store = createStore();
+    final controller = createController(store, online: true);
+    final remote = Completer<Draft?>();
+    final loading = controller.loadDraft(preloadedDraftFuture: remote.future);
+    await controller.checkpointTopic(const DraftData(title: '本机新输入'));
+    expect(controller.status, DraftSaveStatus.local);
+    remote.complete(
+      const Draft(
+        draftKey: Draft.newTopicKey,
+        data: DraftData(title: '云端旧稿'),
+        sequence: 8,
+      ),
+    );
+    expect((await loading)?.data.title, '云端旧稿');
+    expect(controller.status, DraftSaveStatus.local);
+    await controller.clearCheckpoint();
+    expect(controller.status, DraftSaveStatus.saved);
+    expect((await store.list('alice')).values.single.data.title, '云端旧稿');
+  });
+
+  test('恢复旧稿后继续编辑旧稿，不清理另存的本机输入', () async {
+    final store = createStore();
+    final controller = createController(store);
+    unawaited(controller.checkpointTopic(const DraftData(title: '输入中')));
+    final saving = controller.retainCheckpoint();
+    await controller.checkpointTopic(const DraftData(title: '最后输入'));
+    expect(await saving, isFalse);
+    final key = controller.checkpointKey!;
+    expect(await controller.retainCheckpoint(), isTrue);
+    expect(controller.checkpointKey, isNull);
+    await controller.saveNow(const DraftData(title: '恢复后编辑的标题'));
+    final local = await store.list('alice');
+    expect(local[key]!.data.title, '最后输入');
+    expect(local[Draft.newTopicKey]!.data.title, '恢复后编辑的标题');
+  });
+
+  test('普通保存接管、清空或撤销待写入的输入都不会残留临时稿', () async {
+    final store = createStore();
+    final controller = createController(store);
+    const first = DraftData(title: '临时标题');
+    const latest = DraftData(title: '最终标题');
+    await controller.checkpointTopic(first);
+    unawaited(controller.checkpointTopic(latest));
+    await controller.checkpointTopic(const DraftData());
+    expect(await store.list('alice'), isEmpty);
+    await controller.checkpointTopic(latest);
+    await controller.saveNow(latest);
+    expect(controller.checkpointKey, isNull);
+    final local = await store.list('alice');
+    expect(local.keys, [Draft.newTopicKey]);
+    expect(local.values.single.data.title, latest.title);
+  });
 
   test('云端确认只更新对应版本，不能覆盖较新的本地输入', () async {
     final store = createStore();

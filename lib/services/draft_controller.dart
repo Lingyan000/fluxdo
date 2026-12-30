@@ -49,6 +49,8 @@ class DraftController {
   static const _maxWait = Duration(seconds: 15);
   final _openedAt = DateTime.now();
   final _statusNotifier = ValueNotifier<DraftSaveStatus>(DraftSaveStatus.idle);
+  DraftSaveStatus _primaryStatus = DraftSaveStatus.idle;
+  DraftSaveStatus? _checkpointStatus;
   ValueNotifier<DraftSaveStatus> get statusNotifier => _statusNotifier;
   DraftSaveStatus get status => _statusNotifier.value;
   int _sequence = 0;
@@ -81,12 +83,113 @@ class DraftController {
   Future<void>? _saveFuture;
   Future<void>? _remoteCheck;
   Future<void> _localTail = Future.value();
+  ({String key, DraftData data})? _checkpoint;
+  ({String key, DraftData data})? _writtenCheckpoint;
+  String? get checkpointKey => _checkpoint?.key;
+
+  /// 核对旧稿期间先在本机另存一份，不改变原稿的序号、指纹或上传队列。
+  /// 复用本控制器的账号和本地队列，关闭页面后仍能写完最后一次输入。
+  Future<void> checkpointTopic(DraftData data) {
+    if (_disabled || _disposed || kIsWeb) return Future.value();
+    if (!data.hasContent) return clearCheckpoint();
+    final previous = _checkpoint;
+    if (previous?.data.contentFingerprint == data.contentFingerprint &&
+        _checkpointStatus != DraftSaveStatus.error) {
+      return _localTail;
+    }
+    final checkpoint = (
+      key:
+          previous?.key ??
+          '${Draft.newTopicKey}_${DateTime.now().microsecondsSinceEpoch}',
+      data: data.copyWith(tags: data.tags?.toList(growable: false)),
+    );
+    _checkpoint = checkpoint;
+    return _enqueueLocal(() async {
+      if (_checkpoint != checkpoint) return;
+      var saved = false;
+      try {
+        final account = await _resolveAccountId();
+        if (account == null) return;
+        await _localStore.write(
+          accountId: account,
+          draftKey: checkpoint.key,
+          data: checkpoint.data,
+          sequence: 0,
+        );
+        _writtenCheckpoint = checkpoint;
+        saved = true;
+      } finally {
+        if (_checkpoint == checkpoint) {
+          _checkpointStatus = saved
+              ? DraftSaveStatus.local
+              : DraftSaveStatus.error;
+          _publishStatus();
+        }
+      }
+    });
+  }
+
+  /// 手动恢复旧稿时，新输入成为独立的本机草稿。后续编辑或提交旧稿
+  /// 都不能再清理它。写入失败或等待期间继续输入时，留在当前编辑器。
+  Future<bool> retainCheckpoint() async {
+    final checkpoint = _checkpoint;
+    if (checkpoint == null) return true;
+    await _localTail;
+    if (_disposed ||
+        _disabled ||
+        _checkpoint != checkpoint ||
+        _writtenCheckpoint != checkpoint) {
+      return false;
+    }
+    if (checkpoint.data.contentFingerprint == _latestData?.contentFingerprint) {
+      await clearCheckpoint();
+      return true;
+    }
+    _checkpoint = null;
+    _writtenCheckpoint = null;
+    _checkpointStatus = null;
+    _publishStatus();
+    return true;
+  }
+
+  /// 只清理本编辑器写入的版本，不能删掉已经从草稿箱打开并更新的内容。
+  Future<void> clearCheckpoint() {
+    if (_checkpoint == null) return _localTail;
+    _checkpoint = null;
+    return _enqueueLocal(_removeWrittenCheckpoint);
+  }
+
+  // 末次输入可能还在排队就已清空，按真正落盘的快照清理。
+  Future<void> _removeWrittenCheckpoint() async {
+    _checkpointStatus = null;
+    _publishStatus();
+    final written = _writtenCheckpoint;
+    _writtenCheckpoint = null;
+    if (written == null) return;
+    final account = await _resolveAccountId();
+    if (account == null) return;
+    await _localStore.deleteIfMatches(
+      accountId: account,
+      draftKey: written.key,
+      data: written.data,
+    );
+  }
 
   void _setStatus(DraftSaveStatus value) {
     if (value == DraftSaveStatus.conflict) _cancelTimers();
     if (!_disposed && (!_disabled || value == DraftSaveStatus.idle)) {
-      _statusNotifier.value = value;
+      _primaryStatus = value;
+      _publishStatus();
     }
+  }
+
+  // 旧稿的云端回执不代表用户刚写的新内容已同步。冲突提示仍需优先展示。
+  void _publishStatus() {
+    if (_disposed) return;
+    _statusNotifier.value =
+        _disabled || _primaryStatus == DraftSaveStatus.conflict
+        ? _primaryStatus
+        : _checkpointStatus ?? _primaryStatus;
   }
 
   bool get _dirty =>
@@ -178,6 +281,9 @@ class DraftController {
 
   bool _accept(DraftData data) {
     if (_latestData?.contentFingerprint == data.contentFingerprint) {
+      if (_checkpoint != null && _localFingerprint == data.contentFingerprint) {
+        unawaited(clearCheckpoint());
+      }
       return false;
     }
     final hadContent = _latestData?.hasContent == true;
@@ -580,6 +686,7 @@ class DraftController {
     final data = _latestData!;
     final revision = _revision;
     final sequence = _confirmedSequence;
+    final checkpoint = _checkpoint;
     final synced =
         !_pendingDelete && data.contentFingerprint == _lastSavedFingerprint;
     final base = _lastSavedFingerprint;
@@ -606,6 +713,13 @@ class DraftController {
           synced: synced,
           baseFingerprint: base,
         );
+        // 普通保存接管后再清理临时稿。云端回执和旧稿缓存不能触发清理。
+        if (checkpoint != null &&
+            checkpoint == _checkpoint &&
+            revision == _revision) {
+          _checkpoint = null;
+          await _removeWrittenCheckpoint();
+        }
       }
       if (revision == _revision) {
         _localFingerprint = data.contentFingerprint;
@@ -645,6 +759,7 @@ class DraftController {
 
   void enable() {
     _disabled = false;
+    _publishStatus();
     if (_dirty && !_disposed) {
       _debounceTimer = Timer(_debounceDelay, () => unawaited(retryPending()));
     }

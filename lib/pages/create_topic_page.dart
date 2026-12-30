@@ -103,10 +103,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   bool _richModeEnabled = false;
 
   Future<void> _closeWithCurrentContent(dynamic result) async {
-    if (_closePending || _allowClose) return;
+    if (_closePending || _allowClose || _isSubmitting) return;
     _closePending = true;
     try {
-      if (!_submitted && !_discarded && !_isSubmitting) {
+      if (!_submitted && !_discarded) {
         final ready = _richKey.currentState?.prepareToClose() ?? true;
         if (!ready) {
           final discard = await confirmComposerDiscard(
@@ -233,6 +233,24 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   bool get _shouldAutoRestoreDraft =>
       widget.initialDraft != null || widget.autoRestoreDraft;
+
+  bool get _awaitingDraft => _isLoadingDraft || _pendingRestoreDraft != null;
+
+  // 等待核对时，本机已有的未同步草稿和云端旧稿都可能与当前输入不同。
+  // 空白页、自动模板及从草稿箱打开后没有修改的内容不生成副本。
+  void _checkpointInput() {
+    final initial = widget.initialDraft?.data;
+    final changed =
+        initial == null ||
+        _titleController.text != (initial.title ?? '') ||
+        _contentController.text != (initial.reply ?? '');
+    final save = changed && _hasMeaningfulUserInput();
+    unawaited(
+      _draftController.checkpointTopic(
+        save ? _currentDraftData() : const DraftData(),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -450,9 +468,26 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   }
 
   /// 点击顶部草稿提示条的「恢复」
-  void _acceptPendingDraft() {
+  Future<void> _acceptPendingDraft() async {
     final pending = _pendingRestoreDraft;
-    if (pending == null) return;
+    if (pending == null || _isSubmitting || !_flushRichContent()) return;
+    if (_hasPendingUploads) {
+      FluxMessenger.of(context).show(
+        FluxMessage(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
+      );
+      return;
+    }
+    if (_hasMeaningfulUserInput()) {
+      _checkpointInput();
+      final saved = await _draftController.retainCheckpoint();
+      if (!mounted || _pendingRestoreDraft != pending || _isSubmitting) return;
+      if (!saved) {
+        if (_draftController.status == DraftSaveStatus.error) {
+          ToastService.showError(context.l10n.composer_draftError);
+        }
+        return;
+      }
+    }
     final target = _draftController.currentDraft ?? pending;
     _pendingRestoreDraft = null;
     _userModifiedBeforeDraftReady = false;
@@ -542,11 +577,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   /// 草稿内容变化时触发保存
   void _onDraftContentChanged() {
-    if (_restoringDraft) return;
-    if (_isLoadingDraft || _pendingRestoreDraft != null) {
-      // 后台核对草稿或顶部恢复提示条待决定期间，只记录用户已动手输入，
-      // 绝不提前上传覆写云端草稿。
+    if (_restoringDraft || _isSubmitting) return;
+    if (_awaitingDraft) {
       _userModifiedBeforeDraftReady = true;
+      _checkpointInput();
       return;
     }
     _draftController.scheduleSave(_currentDraftData());
@@ -563,12 +597,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   AppLifecycleListener? _draftLifecycle;
   void _flushDraftForLifecycle({bool refresh = false}) {
-    if (!mounted ||
-        _isSubmitting ||
-        _isLoadingDraft ||
-        _pendingRestoreDraft != null ||
-        _submitted ||
-        _discarded) {
+    if (!mounted || _isSubmitting || _submitted || _discarded) return;
+    if (_awaitingDraft) {
+      _syncRichToControllerSilently();
+      _checkpointInput();
       return;
     }
     if (!_flushRichContent()) return;
@@ -605,6 +637,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     _retryingDraft = true;
     try {
       if (!_flushRichContent()) return;
+      if (_awaitingDraft) {
+        _checkpointInput();
+        return;
+      }
       final force = _draftController.hasConflict;
       if (force &&
           !await confirmComposerDraftOverwrite(
@@ -644,7 +680,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     if (confirm == true && mounted) {
       _discarded = true;
       _draftController.disable();
-      await _draftController.deleteDraft();
+      if (_awaitingDraft && widget.initialDraft == null) {
+        await _draftController.clearCheckpoint();
+      } else {
+        await _draftController.deleteDraft();
+      }
       if (mounted) Navigator.of(context).pop();
     }
   }
@@ -767,15 +807,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     _contentController.removeListener(_onContentControllerChanged);
     _composerMessage.dispose();
 
-    // 关闭时处理草稿：已提交或已舍弃则跳过；存在待恢复提示条时仅当用户已写入
-    // 新内容才覆盖保存，切勿因空白直接删除原有的云端草稿。
-    if (currentContentSafe && !_submitted && !_discarded && !_isLoadingDraft) {
-      final hasUserInput = _hasMeaningfulUserInput();
-      if (_pendingRestoreDraft != null) {
-        if (hasUserInput) {
-          _draftController.saveNow(_currentDraftData());
-        }
-      } else if (hasUserInput) {
+    // 等待核对或等待用户选择时，退出不替用户决定是否覆盖旧稿。
+    if (currentContentSafe && !_submitted && !_discarded && !_isSubmitting) {
+      if (_awaitingDraft) {
+        _checkpointInput();
+      } else if (_hasMeaningfulUserInput()) {
         _draftController.saveNow(_currentDraftData());
       } else {
         // 内容为空或仅剩未修改的自动模板，删除草稿
@@ -1247,9 +1283,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   }
 
   void _showQuickPanel() {
+    if (_isSubmitting) return;
     if (_showPreview) _togglePreview();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _isSubmitting) return;
       _editorKey.currentState?.showQuickPanel();
       _richKey.currentState?.showQuickPanel();
     });
@@ -1392,8 +1429,21 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     )) {
       return;
     }
+    final independent = _awaitingDraft && widget.initialDraft == null;
+    if (independent) _checkpointInput();
     setState(() => _isSubmitting = true);
+    FocusScope.of(context).unfocus();
     _draftController.disable();
+
+    Future<void> finishDraft() async {
+      _pendingRestoreDraft = null;
+      if (independent) {
+        await _draftController.clearCheckpoint();
+      } else {
+        await _draftController.deleteDraft();
+      }
+      _submitted = true;
+    }
 
     try {
       final service = ref.read(discourseServiceProvider);
@@ -1404,22 +1454,20 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         tags: _selectedTags.isNotEmpty ? _selectedTags : null,
         featuredLink: _featuredLink,
         createAsPostVoting: _createAsPostVoting,
-        draftKey: _draftController.draftKey,
-        onDraftSequence: _draftController.syncSequence,
+        draftKey: independent
+            ? _draftController.checkpointKey
+            : _draftController.draftKey,
+        onDraftSequence: independent ? null : _draftController.syncSequence,
       );
 
       // 发送成功后删除草稿
-      _pendingRestoreDraft = null;
-      await _draftController.deleteDraft();
-      _submitted = true;
+      await finishDraft();
 
       if (!mounted || _allowClose) return;
       Navigator.of(context).pop(topicId);
     } on PostEnqueuedException {
       // 审核场景：删除草稿，提示用户（带「查看」入口），关闭编辑器
-      _pendingRestoreDraft = null;
-      await _draftController.deleteDraft();
-      _submitted = true;
+      await finishDraft();
       if (!mounted || _allowClose) return;
       ToastService.show(
         S.current.createTopic_pendingReview,
@@ -1434,12 +1482,14 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       Navigator.of(context).pop();
     } on DioException catch (_) {
       // 网络错误已由 ErrorInterceptor 处理
-      _draftController.enable();
     } catch (e, s) {
-      _draftController.enable();
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
+      if (!_submitted) {
+        _draftController.enable();
+        if (mounted) _onDraftContentChanged();
+      }
     }
   }
 
@@ -1635,9 +1685,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     final page = PopScope(
       // 非活跃富文本模式下退出由 dispose 直接保存/清理草稿，无需拦截确认，
       // 放行 canPop 以支持 Android 预测式返回。
-      canPop: (_allowClose || !richActive) && !_showEmojiPanel,
+      canPop:
+          !_isSubmitting && (_allowClose || !richActive) && !_showEmojiPanel,
       onPopInvokedWithResult: (bool didPop, dynamic result) async {
-        if (didPop) return;
+        if (didPop || _isSubmitting) return;
         if (!_showEmojiPanel) {
           _closeWithCurrentContent(result);
           return;
@@ -1981,7 +2032,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       child: ComposerChromeScope(
         controller: _chrome,
         topInset: _topChromeInset,
-        child: page,
+        child: ExcludeFocus(
+          excluding: _isSubmitting,
+          child: AbsorbPointer(absorbing: _isSubmitting, child: page),
+        ),
       ),
     );
   }

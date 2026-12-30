@@ -87,6 +87,7 @@ Future<void> _pumpPage(
   MemoryDraftStore? draftStore,
   Future<void>? postLoad,
   Future<void>? draftLoad,
+  Future<bool> Function()? submitTopic,
 }) async {
   PlatformUtils.debugDesktopOverride = false;
   addTearDown(() => PlatformUtils.debugDesktopOverride = null);
@@ -102,6 +103,18 @@ Future<void> _pumpPage(
       }
       if (request.method == 'GET' && request.path.startsWith('/drafts/')) {
         await draftLoad;
+      }
+      if (request.path == '/posts.json' &&
+          request.method == 'POST' &&
+          submitTopic != null) {
+        if (await submitTopic()) {
+          handler.resolve(
+            Response(requestOptions: request, data: {'topic_id': 42}),
+          );
+        } else {
+          handler.reject(DioException(requestOptions: request));
+        }
+        return;
       }
       // 所有请求均在 Dio 边界终止，保存返回真实 API 的 post 包装结构。
       handler.resolve(
@@ -559,6 +572,216 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  for (final rich in [false, true]) {
+    testWidgets('草稿核对未结束先退出，最后输入保存在本机且不写云端 rich=$rich', (tester) async {
+      final loading = Completer<void>();
+      final requests = <RequestOptions>[];
+      final store = MemoryDraftStore();
+      await _pumpPage(
+        tester,
+        const CreateTopicPage(),
+        requests,
+        draftLoad: loading.future,
+        rich: rich,
+        openRoute: true,
+        draftStore: store,
+        expectedRaw: '',
+      );
+      final title = find.byType(FluxTextFormField).first;
+      await tester.enterText(title, _title);
+      await tester.pump();
+      expect(store.entry?.data.title, _title);
+      expect(store.entry?.synced, isFalse);
+      if (rich) {
+        final state = tester
+            .widget<FluxdoEditor>(find.byType(FluxdoEditor))
+            .state;
+        state.updateSelection(
+          EditorSelection.collapsed(
+            EditorPosition(blockId: state.blocks.first.id, offset: 0),
+          ),
+        );
+        state.insertText(_raw);
+        expect(docToMarkdown(state.blocks).trim(), _raw);
+      } else {
+        final editor = tester.widget<MarkdownEditor>(
+          find.byType(MarkdownEditor),
+        );
+        editor.controller.text = _raw;
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(CreateTopicPage), findsNothing);
+      expect(store.entry?.data.title, _title);
+      expect(store.entry?.data.reply, _raw);
+      loading.complete();
+      await tester.pumpAndSettle();
+      expect(
+        requests.where(
+          (r) => r.path.startsWith('/drafts') && r.method != 'GET',
+        ),
+        isEmpty,
+      );
+      expect(store.entry?.data.reply, _raw);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('发布等待期间禁止编辑与退出，失败后可继续输入并重试 rich=$rich', (tester) async {
+      final response = Completer<bool>();
+      final requests = <RequestOptions>[];
+      var count = 0;
+      await _pumpPage(
+        tester,
+        const CreateTopicPage(initialTitle: _title, initialContent: _raw),
+        requests,
+        rich: rich,
+        openRoute: true,
+        submitTopic: () => ++count == 1 ? response.future : Future.value(true),
+      );
+      tester
+          .widget<ComposerMetaBar>(find.byType(ComposerMetaBar))
+          .onCategorySelected(
+            Category.fromJson({
+              'id': 1,
+              'name': '测试分类',
+              'color': '4b73e6',
+              'permission': 1,
+            }),
+          );
+      await tester.pump();
+      final title = find.byType(FluxTextFormField).first;
+      final editor = rich
+          ? find.byType(FluxdoEditor)
+          : find.byType(MarkdownEditor);
+      final submit = find.byKey(const ValueKey('composer-header-submit'));
+      await tester.tap(title);
+      await tester.pump();
+      await tester.tap(submit);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(count, 1);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      final field = find.descendant(
+        of: title,
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(field).focusNode.canRequestFocus,
+        isFalse,
+      );
+      await tester.tap(editor, warnIfMissed: false);
+      await tester.tap(title, warnIfMissed: false);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.byType(CreateTopicPage), findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(count, 1);
+      response.complete(false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(field).focusNode.canRequestFocus,
+        isTrue,
+      );
+      expect(tester.widget<FluxTextFormField>(title).controller!.text, _title);
+      await tester.enterText(title, '$_title修订');
+      await tester.pump();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(count, 2);
+      final last = requests.lastWhere((r) => r.path == '/posts.json');
+      expect((last.data as Map)['title'], '$_title修订');
+      expect((last.data as Map)['raw'], _raw);
+      expect(find.byType(CreateTopicPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('恢复旧稿前本机保存失败，保留输入，重试成功后再切换', (tester) async {
+    final requests = <RequestOptions>[];
+    final store = MemoryDraftStore();
+    const previous = Draft(
+      draftKey: Draft.newTopicKey,
+      sequence: 8,
+      data: DraftData(title: '旧标题', reply: '原有的草稿内容'),
+    );
+    await _pumpPage(
+      tester,
+      CreateTopicPage(preloadedDraftFuture: Future.value(previous)),
+      requests,
+      draftStore: store,
+      rich: false,
+      openRoute: true,
+      expectedRaw: '',
+    );
+    final restore = find.byKey(const ValueKey('create-topic-draft-restore'));
+    final title = find.byType(FluxTextFormField).first;
+    store.failWrite = true;
+    await tester.enterText(title, _title);
+    await tester.pumpAndSettle();
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(find.text(_title), findsOneWidget);
+    expect(restore, findsOneWidget);
+    store.failWrite = false;
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(find.text('旧标题'), findsOneWidget);
+    expect(restore, findsNothing);
+    expect(store.entry?.data.title, _title);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(CreateTopicPage), findsNothing);
+    for (final request in requests.where(
+      (r) => r.path == '/drafts.json' && r.method == 'POST',
+    )) {
+      final data = jsonDecode((request.data as Map)['data'] as String);
+      expect(data['title'], '旧标题');
+    }
+  });
+
+  testWidgets('未决定是否恢复旧稿时发布新话题，不消费或删除云端旧稿', (tester) async {
+    final requests = <RequestOptions>[];
+    const previous = Draft(
+      draftKey: Draft.newTopicKey,
+      sequence: 8,
+      data: DraftData(title: '旧标题', reply: '未处理的云端旧稿'),
+    );
+    await _pumpPage(
+      tester,
+      CreateTopicPage(preloadedDraftFuture: Future.value(previous)),
+      requests,
+      expectedRaw: '',
+      rich: false,
+      openRoute: true,
+      submitTopic: () async => true,
+    );
+    await tester.enterText(find.byType(FluxTextFormField).first, _title);
+    final editor = tester.widget<MarkdownEditor>(find.byType(MarkdownEditor));
+    editor.controller.text = _raw;
+    tester
+        .widget<ComposerMetaBar>(find.byType(ComposerMetaBar))
+        .onCategorySelected(
+          Category.fromJson({
+            'id': 1,
+            'name': '测试分类',
+            'color': '4b73e6',
+            'permission': 1,
+          }),
+        );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('composer-header-submit')));
+    await tester.pumpAndSettle();
+    final posted = requests.singleWhere((r) => r.path == '/posts.json');
+    expect((posted.data as Map)['draft_key'], startsWith('new_topic_'));
+    expect(
+      requests.where((r) => r.path.startsWith('/drafts') && r.method != 'GET'),
+      isEmpty,
+    );
+    expect(find.byType(CreateTopicPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final page in [const CreateTopicPage(), const ReplySheet(topicId: 11)]) {
     testWidgets('${page.runtimeType}草稿加载中退出不会删除或覆盖已有草稿', (tester) async {
