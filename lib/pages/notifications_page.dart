@@ -21,6 +21,7 @@ import '../widgets/common/paged_list_footer.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/notification/notification_card.dart';
 import '../widgets/notification/notification_list_skeleton.dart';
+import '../widgets/notification/notification_read_button.dart';
 import '../widgets/post/post_boost/boost_content.dart';
 import '../widgets/user/activity_card_layout.dart';
 import '../widgets/user/activity_post_card.dart';
@@ -149,16 +150,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
           appBar: FluxPageBar(
             title: Text(context.l10n.common_notification),
             actions: [
-              FluxIconButton(
-                icon: AppIcon(AppIcons.checkAll),
-                onPressed: canMarkRead
-                    ? () async {
-                        await ref
-                            .read(notificationCountStateProvider.notifier)
-                            .markAllNotificationsRead();
-                      }
-                    : null,
-                label: context.l10n.notification_markAllRead,
+              NotificationReadButton(
+                tab: NotificationPanelTab.all,
+                enabled: canMarkRead,
               ),
             ],
             bottom: wide ? null : _buildTabBar(context),

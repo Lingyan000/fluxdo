@@ -21,6 +21,7 @@ import '../common/predictive_back_overlay_handler.dart';
 import '../layout/master_detail_layout.dart';
 import 'notification_item.dart';
 import 'notification_list_skeleton.dart';
+import 'notification_read_button.dart';
 
 /// 通知快捷面板控制器
 /// 侧栏模式：在 widget 树中渲染（低于路由层，新页面自然覆盖）
@@ -421,27 +422,7 @@ class _NotificationHeader extends ConsumerWidget {
       ],
     );
     final actions = [
-      FluxIconButton(
-        onPressed: canMarkRead
-            ? () async {
-                // 分类下只标记本分类，与网页通知面板一致
-                final currentTab = ref.read(notificationPanelTabProvider);
-                if (currentTab == NotificationPanelTab.all) {
-                  await ref
-                      .read(notificationCountStateProvider.notifier)
-                      .markAllNotificationsRead();
-                } else {
-                  await ref
-                      .read(
-                        categorizedNotificationsProvider(currentTab).notifier,
-                      )
-                      .markAllAsRead();
-                }
-              }
-            : null,
-        icon: AppIcon(AppIcons.checkAll, size: 20),
-        label: context.l10n.notification_markAllRead,
-      ),
+      NotificationReadButton(tab: tab, enabled: canMarkRead, iconSize: 20),
       FluxIconButton(
         onPressed: () {
           final navigator = Navigator.of(context, rootNavigator: true);
@@ -505,16 +486,6 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
     super.dispose();
   }
 
-  String _label(NotificationPanelTab tab) => switch (tab) {
-    NotificationPanelTab.all => context.l10n.common_all,
-    NotificationPanelTab.replies => context.l10n.notification_tabReplies,
-    NotificationPanelTab.likes => context.l10n.notification_tabLikes,
-    NotificationPanelTab.messages =>
-      context.l10n.notification_typePrivateMessage,
-    NotificationPanelTab.bookmarks => context.l10n.notification_tabBookmarks,
-    NotificationPanelTab.other => context.l10n.notification_tabOther,
-  };
-
   @override
   Widget build(BuildContext context) {
     final siteTypes =
@@ -528,7 +499,7 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
       items: [
         for (final tab in NotificationPanelTab.values)
           FluxMenuTabItem(
-            label: _label(tab),
+            label: tab.label(context),
             badgeCount: tab.unreadCount(siteTypes, grouped),
           ),
       ],

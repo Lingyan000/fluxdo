@@ -12,6 +12,7 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/notification_list_provider.dart';
 import 'package:fluxdo/providers/recent_notifications_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/widgets/desktop_refresh_indicator.dart';
@@ -27,6 +28,17 @@ class _CountingRecentNotifications extends RecentNotificationsNotifier {
 
   @override
   Future<List<DiscourseNotification>> build() => onBuild();
+}
+
+class _DelayedMarkRead extends Fake implements DiscourseService {
+  final pending = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<void> markAllNotificationsRead() {
+    calls++;
+    return pending.future;
+  }
 }
 
 class _History extends NotificationListNotifier {
@@ -47,6 +59,7 @@ Future<BuildContext> _pumpPanel(
   VoidCallback? onTap,
   List<DiscourseNotification> items = const [],
   List<DiscourseNotification> history = const [],
+  DiscourseService? service,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -57,6 +70,10 @@ Future<BuildContext> _pumpPanel(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        if (service != null) ...[
+          discourseServiceProvider.overrideWithValue(service),
+          currentUserProvider.overrideWithBuild((_, _) async => null),
+        ],
         recentNotificationsProvider.overrideWith(
           () => _CountingRecentNotifications(() async => items),
         ),
@@ -110,6 +127,40 @@ List<DiscourseNotification> _notifications() => [
 ];
 
 void main() {
+  testWidgets('双勾提交时原位显示进度并禁用，完成后同步未读状态', (tester) async {
+    final service = _DelayedMarkRead();
+    final host = await _pumpPanel(
+      tester,
+      items: _notifications(),
+      service: service,
+    );
+    final l10n = host.l10n;
+    NotificationQuickPanel.show(host);
+    await tester.pumpAndSettle();
+    final action = find.byTooltip(l10n.notification_markAllRead);
+    final before = tester.getCenter(action);
+    await tester.tap(action);
+    await tester.pump();
+    final busy = find.byTooltip(l10n.notification_markingRead);
+    expect(tester.getCenter(busy), before);
+    expect(
+      find.descendant(of: busy, matching: find.byType(FluxSpinner)),
+      findsOneWidget,
+    );
+    await tester.tap(busy);
+    expect(service.calls, 1);
+    service.pending.complete();
+    await tester.pumpAndSettle();
+    expect(action, findsOneWidget);
+    final button = find.ancestor(
+      of: action,
+      matching: find.byType(FluxIconButton),
+    );
+    expect(tester.widget<FluxIconButton>(button).onPressed, isNull);
+    NotificationQuickPanel.dismiss();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('通知历史首行和刷新避让整条顶栏，滚动时模糊，宽屏保留固定侧栏', (tester) async {
     final host = await _pumpPanel(tester, history: _notifications());
     tester.view.padding = const FakeViewPadding(top: 32);
@@ -189,6 +240,12 @@ void main() {
     // 回复分类为空，不能沿用后台「全部」列表的滚动状态。
     await tester.tap(find.text(l10n.notification_tabReplies));
     await tester.pumpAndSettle();
+    expect(
+      find.byTooltip(
+        l10n.notification_markCategoryRead(l10n.notification_tabReplies),
+      ),
+      findsOneWidget,
+    );
     expect(find.text(l10n.notification_empty), findsOneWidget);
     expect(filter, findsNothing);
     await tester.tap(find.text(l10n.common_all));
@@ -252,6 +309,7 @@ void main() {
     await tester.tap(find.text(l10n.notification_tabReplies));
     await tester.pumpAndSettle();
     expect(bar().controller!.index, 1);
+    expect(find.byTooltip(l10n.notification_markAllRead), findsOneWidget);
     await tester.tap(find.text(l10n.common_all));
     await tester.pumpAndSettle();
     expect(find.text(l10n.notification_filterUnread), findsNothing);

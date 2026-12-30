@@ -234,7 +234,15 @@
       }
     }
   },
-  "notification_markAllRead": "全部标为已读",
+  "notification_markAllRead": "将所有通知标为已读",
+  "notification_markCategoryRead": "将「{category}」中的通知标为已读",
+  "@notification_markCategoryRead": {
+    "placeholders": {
+      "category": { "type": "String" }
+    }
+  },
+  "notification_markReadFailed": "标记已读失败，请重试",
+  "notification_markingRead": "正在标记已读",
   "notification_membershipAccepted": "加入 '{groupName}' 的申请已被接受",
   "@notification_membershipAccepted": {
     "placeholders": {

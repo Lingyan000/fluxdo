@@ -69,29 +69,19 @@ class NotificationCountNotifier extends Notifier<NotificationCountState> {
     );
   }
 
-  /// 服务端确认后，同步已打开的历史列表、快捷面板及其分类。
-  Future<void> markAllNotificationsRead() async {
-    final requestRef = ref;
-    await requestRef.read(discourseServiceProvider).markAllNotificationsRead();
-    if (!requestRef.mounted) return;
-
-    markAllRead();
-    if (ref.read(recentNotificationsProvider.exists)) {
-      ref.read(recentNotificationsProvider.notifier).markLocalRead();
-    }
-    for (final tab in NotificationPanelTab.values) {
-      if (tab == NotificationPanelTab.all) continue;
-      final provider = categorizedNotificationsProvider(tab);
-      if (ref.read(provider.exists)) {
-        ref.read(provider.notifier).markAllLocalRead();
-      }
-    }
-    for (final filter in NotificationReadFilter.values) {
-      final provider = notificationListProvider(filter);
-      if (ref.read(provider.exists)) {
-        ref.read(provider.notifier).markAllLocalRead();
-      }
-    }
+  void markTypesRead(Set<int> typeIds) {
+    // 未看过的数量可能小于未读数。缺少分组统计时由推送校准，
+    // 不从总数扣除可能早已看过的通知。
+    if (!state.grouped.keys.any(typeIds.contains)) return;
+    final grouped = Map.of(state.grouped)
+      ..removeWhere((id, _) => typeIds.contains(id));
+    final remaining = grouped.values.fold(0, (sum, count) => sum + count);
+    update(
+      grouped: grouped,
+      allUnread: state.allUnread.clamp(0, remaining),
+      unread: state.unread.clamp(0, remaining),
+      highPriority: state.highPriority.clamp(0, remaining),
+    );
   }
 
   /// 标记所有已读后重置计数(视为实时事实,服务端旧值不得复活徽章)
@@ -105,6 +95,76 @@ final notificationCountStateProvider =
     NotifierProvider<NotificationCountNotifier, NotificationCountState>(() {
   return NotificationCountNotifier();
 });
+
+/// 快捷面板、侧栏和历史页共享一次写入。关闭面板不取消同步，切换账号则丢弃旧回执。
+class NotificationReadNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    ref.watch(currentUserProvider.select((user) => user.value?.id));
+    return false;
+  }
+
+  Future<void> markRead(NotificationPanelTab tab) async {
+    if (state) return;
+    final requestRef = ref;
+    final siteTypes = tab == NotificationPanelTab.all
+        ? const <String, int>{}
+        : ref.read(siteNotificationTypesProvider).value ?? const <String, int>{};
+    final types = tab.typeNames(siteTypes);
+    if (types != null && types.isEmpty) return;
+    final typeIds = types == null
+        ? null
+        : {for (final name in types) siteTypes[name]!};
+    final before = ref.read(notificationCountStateProvider);
+    final service = ref.read(discourseServiceProvider);
+
+    // 只处理点击时已加载的通知，避免把等待回执时推送的新通知一并清掉。
+    final lists = [
+      recentNotificationsProvider,
+      for (final category in NotificationPanelTab.values)
+        if (category != NotificationPanelTab.all &&
+            (types == null || category == tab))
+          categorizedNotificationsProvider(category),
+      for (final filter in NotificationReadFilter.values)
+        notificationListProvider(filter),
+    ];
+    final snapshots = {
+      for (final provider in lists)
+        if (ref.read(provider.exists))
+          provider: ref.read(provider.notifier).unreadIds(typeIds),
+    };
+
+    state = true;
+    try {
+      if (types == null) {
+        await service.markAllNotificationsRead();
+      } else {
+        await service.markNotificationsReadByTypes(types);
+      }
+      if (!requestRef.mounted) return;
+      // 推送可能比写入回执先到。服务端的新计数优先，不再重复扣减。
+      if (identical(before, ref.read(notificationCountStateProvider))) {
+        final counts = ref.read(notificationCountStateProvider.notifier);
+        if (typeIds == null) {
+          counts.markAllRead();
+        } else {
+          counts.markTypesRead(typeIds);
+        }
+      }
+      for (final provider in lists) {
+        if (ref.read(provider.exists)) {
+          ref.read(provider.notifier).markLocalRead(snapshots[provider]);
+        }
+      }
+    } finally {
+      if (requestRef.mounted) state = false;
+    }
+  }
+}
+
+final notificationReadProvider = NotifierProvider<NotificationReadNotifier, bool>(
+  NotificationReadNotifier.new,
+);
 
 /// 通知频道监听器
 /// 当收到通知消息时更新计数并刷新通知列表

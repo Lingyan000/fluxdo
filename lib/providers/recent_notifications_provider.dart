@@ -1,11 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/notification.dart';
 import 'core_providers.dart';
+import 'notification_list_provider.dart';
 
 /// 最近通知 Notifier（非分页，供快捷面板和 messageBus 使用）
-class RecentNotificationsNotifier extends AsyncNotifier<List<DiscourseNotification>> {
-  bool _reloadSilently = false;
-
+class RecentNotificationsNotifier extends NotificationReadListNotifier {
   @override
   Future<List<DiscourseNotification>> build() async {
     // 响应已解析的账号身份（id + username）：
@@ -30,8 +29,7 @@ class RecentNotificationsNotifier extends AsyncNotifier<List<DiscourseNotificati
     }
 
     final service = ref.read(discourseServiceProvider);
-    final silent = _reloadSilently;
-    _reloadSilently = false;
+    final silent = takeReadReload();
     final response = await service.getRecentNotifications(
       silent: silent,
       // 仅首次加载允许合并，已读写入后的静默重载不搭车旧快照
@@ -104,25 +102,6 @@ class RecentNotificationsNotifier extends AsyncNotifier<List<DiscourseNotificati
       );
     });
   }
-
-  /// 更新已加载的通知；请求仍在途时，静默重读服务端的最新状态。
-  void markLocalRead({Set<int>? typeIds}) {
-    if (state.isLoading) {
-      _reloadSilently = true;
-      ref.invalidateSelf(asReload: true);
-      return;
-    }
-    state.whenData((list) {
-      state = AsyncValue.data([
-        for (final n in list)
-          if (!n.read &&
-              (typeIds == null || typeIds.contains(n.notificationType.id)))
-            n.copyWith(read: true)
-          else
-            n,
-      ]);
-    });
-  }
 }
 
 final recentNotificationsProvider =
@@ -176,27 +155,23 @@ enum NotificationPanelTab {
 
 /// 通知面板某个分类的最近通知（非分页）。推送到达时按类型并入新通知、
 /// 同步已读状态；列表只含本分类，不按全局 recent 移除旧条目。
-class CategorizedNotificationsNotifier
-    extends AsyncNotifier<List<DiscourseNotification>> {
+class CategorizedNotificationsNotifier extends NotificationReadListNotifier {
   CategorizedNotificationsNotifier(this.tab);
 
   final NotificationPanelTab tab;
   Set<int> _typeIds = const {};
-  List<String> _typeNames = const [];
-  bool _reloadingAfterMutation = false;
 
   @override
   Future<List<DiscourseNotification>> build() async {
-    final reloading = _reloadingAfterMutation;
-    _reloadingAfterMutation = false;
+    final reloading = takeReadReload();
     final siteTypes = await ref.watch(siteNotificationTypesProvider.future);
-    _typeNames = tab.typeNames(siteTypes) ?? const [];
-    _typeIds = {for (final name in _typeNames) ?siteTypes[name]};
-    if (_typeNames.isEmpty) return const [];
+    final typeNames = tab.typeNames(siteTypes) ?? const [];
+    _typeIds = {for (final name in typeNames) ?siteTypes[name]};
+    if (typeNames.isEmpty) return const [];
     final response = await ref
         .read(discourseServiceProvider)
         .getRecentNotifications(
-          types: _typeNames,
+          types: typeNames,
           allowCoalescing: !reloading,
         );
     return response.notifications;
@@ -229,36 +204,6 @@ class CategorizedNotificationsNotifier
 
   void markAsRead(int notificationId) =>
       applyReadStatus({notificationId: true});
-
-  void markAllLocalRead() {
-    if (state.isLoading) {
-      // 旧请求可能返回标记前的快照；分类重查为 silent，不推进已看位置。
-      _reloadingAfterMutation = true;
-      ref.invalidateSelf(asReload: true);
-      return;
-    }
-    state.whenData((list) {
-      if (list.every((n) => n.read)) return;
-      state = AsyncValue.data([for (final n in list) n.copyWith(read: true)]);
-    });
-  }
-
-  /// 只把本分类标为已读
-  Future<void> markAllAsRead() async {
-    if (_typeNames.isEmpty) return;
-    final requestRef = ref;
-    await requestRef
-        .read(discourseServiceProvider)
-        .markNotificationsReadByTypes(_typeNames);
-    if (!requestRef.mounted) return;
-    // 计数由服务端推送校正。
-    if (ref.read(recentNotificationsProvider.exists)) {
-      ref.read(recentNotificationsProvider.notifier).markLocalRead(
-        typeIds: _typeIds,
-      );
-    }
-    markAllLocalRead();
-  }
 }
 
 final categorizedNotificationsProvider = AsyncNotifierProvider.family

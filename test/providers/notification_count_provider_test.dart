@@ -37,6 +37,8 @@ class _NotificationsService extends Fake implements DiscourseService {
   final nextHistoryPage = Completer<NotificationListResponse>();
   bool markedAll = false;
   final recentSilent = <bool>[];
+  final markedTypes = <List<String>>[];
+  Completer<void>? write;
 
   NotificationListResponse response({required bool read}) =>
       NotificationListResponse.fromJson({
@@ -64,7 +66,10 @@ class _NotificationsService extends Fake implements DiscourseService {
   }
 
   @override
-  Future<void> markAllNotificationsRead() async => markedAll = true;
+  Future<void> markAllNotificationsRead() async {
+    await write?.future;
+    markedAll = true;
+  }
 
   @override
   Future<NotificationListResponse> getNotifications({
@@ -82,10 +87,142 @@ class _NotificationsService extends Fake implements DiscourseService {
   }
 
   @override
-  Future<void> markNotificationsReadByTypes(List<String> types) async {}
+  Future<void> markNotificationsReadByTypes(List<String> types) async {
+    markedTypes.add(types);
+    await write?.future;
+  }
 }
 
 void main() {
+  test('分类只提交一次，失败不改计数，重试成功同步面板和历史并保留其他分类', () async {
+    final service = _NotificationsService()..write = Completer<void>();
+    final container = ProviderContainer(
+      overrides: [
+        currentUserProvider.overrideWith(() => _FakeCurrentUser(_user(id: 1))),
+        discourseServiceProvider.overrideWithValue(service),
+        siteNotificationTypesProvider.overrideWith(
+          (ref) async => {'replied': 2, 'liked': 5},
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final history = notificationListProvider(NotificationReadFilter.all);
+    final replies = categorizedNotificationsProvider(
+      NotificationPanelTab.replies,
+    );
+    container.listen(replies, (_, _) {});
+    container.listen(history, (_, _) {});
+    service.firstCategory.complete(service.response(read: false));
+    service.firstRecent.complete(
+      NotificationListResponse.fromJson({
+        'notifications': [
+          {'id': 1, 'user_id': 1, 'notification_type': 2, 'read': false},
+          {'id': 2, 'user_id': 1, 'notification_type': 5, 'read': false},
+        ],
+      }),
+    );
+    await container.read(currentUserProvider.future);
+    await container.read(replies.future);
+    await container.read(history.future);
+    await container.read(recentNotificationsProvider.future);
+    container
+        .read(notificationCountStateProvider.notifier)
+        .update(allUnread: 6, grouped: {2: 4, 5: 2});
+    final action = container.read(notificationReadProvider.notifier);
+    final pending = action.markRead(NotificationPanelTab.replies);
+    await action.markRead(NotificationPanelTab.all);
+    expect(service.markedTypes, [
+      ['replied'],
+    ]);
+    expect(service.markedAll, isFalse);
+    expect(container.read(notificationReadProvider), isTrue);
+    expect(container.read(notificationCountStateProvider).totalUnread, 6);
+    service.write!.completeError(StateError('未成功'));
+    await expectLater(pending, throwsStateError);
+    expect(container.read(notificationReadProvider), isFalse);
+    expect(container.read(notificationCountStateProvider).totalUnread, 6);
+    expect(container.read(replies).requireValue.single.read, isFalse);
+    service.write = null;
+    await action.markRead(NotificationPanelTab.replies);
+    expect(service.markedTypes, [
+      ['replied'],
+      ['replied'],
+    ]);
+    expect(container.read(notificationCountStateProvider).grouped, {5: 2});
+    expect(container.read(notificationCountStateProvider).allUnread, 2);
+    expect(container.read(history).requireValue.single.read, isTrue);
+    expect(container.read(replies).requireValue.single.read, isTrue);
+    expect(
+      container
+          .read(recentNotificationsProvider)
+          .requireValue
+          .map((n) => n.read),
+      [true, false],
+    );
+    await action.markRead(NotificationPanelTab.messages);
+    expect(service.markedTypes.length, 2);
+    expect(service.markedAll, isFalse);
+  });
+
+  test('全部已读回执不清掉中途推送的新通知和新计数', () async {
+    final service = _NotificationsService()..write = Completer<void>();
+    final container = ProviderContainer(
+      overrides: [
+        currentUserProvider.overrideWith(
+          () => _FakeCurrentUser(_user(id: 1, allUnread: 4)),
+        ),
+        discourseServiceProvider.overrideWithValue(service),
+      ],
+    );
+    addTearDown(container.dispose);
+    service.firstRecent.complete(service.response(read: false));
+    await container.read(recentNotificationsProvider.future);
+    final pending = container
+        .read(notificationReadProvider.notifier)
+        .markRead(NotificationPanelTab.all);
+    container
+        .read(recentNotificationsProvider.notifier)
+        .addNotification(service.response(read: true).notifications.last);
+    container
+        .read(notificationCountStateProvider.notifier)
+        .update(allUnread: 1, grouped: {2: 1});
+    service.write!.complete();
+    await pending;
+    expect(service.markedAll, isTrue);
+    expect(container.read(notificationCountStateProvider).totalUnread, 1);
+    expect(
+      {
+        for (final n
+            in container.read(recentNotificationsProvider).requireValue)
+          n.id: n.read,
+      },
+      {1: true, 2: false},
+    );
+  });
+
+  test('旧列表先于标记回执返回时仍静默重查，不能把旧未读重新显示出来', () async {
+    final service = _NotificationsService()..write = Completer<void>();
+    final container = ProviderContainer(
+      overrides: [
+        currentUserProvider.overrideWith(() => _FakeCurrentUser(_user(id: 1))),
+        discourseServiceProvider.overrideWithValue(service),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(currentUserProvider.future);
+    final loading = container.read(recentNotificationsProvider.future);
+    final pending = container
+        .read(notificationReadProvider.notifier)
+        .markRead(NotificationPanelTab.all);
+    service.firstRecent.complete(service.response(read: false));
+    await loading;
+    service.write!.complete();
+    await pending;
+    final latest = await container.read(recentNotificationsProvider.future);
+    expect(service.recentSilent, [false, true]);
+    expect([for (final n in latest) (n.id, n.read)], [(1, true), (2, false)]);
+  });
+
   test('看过面板后仍按全部分类统计未读，缺少分类数据时回退', () async {
     final container = ProviderContainer(
       overrides: [
@@ -119,8 +256,8 @@ void main() {
     await container.read(history.future);
     final pending = container.read(history.notifier).loadMore();
     await container
-        .read(notificationCountStateProvider.notifier)
-        .markAllNotificationsRead();
+        .read(notificationReadProvider.notifier)
+        .markRead(NotificationPanelTab.all);
     await container.read(history.future);
     service.nextHistoryPage.complete(service.response(read: false));
     await pending;
@@ -153,13 +290,11 @@ void main() {
       container.listen(recentNotificationsProvider, (_, _) {});
       await service.categoryRequested.future;
       await container.read(currentUserProvider.future);
-      if (global) {
-        await container
-            .read(notificationCountStateProvider.notifier)
-            .markAllNotificationsRead();
-      } else {
-        await container.read(replies.notifier).markAllAsRead();
-      }
+      await container
+          .read(notificationReadProvider.notifier)
+          .markRead(
+            global ? NotificationPanelTab.all : NotificationPanelTab.replies,
+          );
       await container.pump();
       final category = await container.read(replies.future);
       final recent = await container.read(recentNotificationsProvider.future);
