@@ -21,6 +21,8 @@
   "invite_inviteMembers": "邀請成員",
   "invite_latestResult": "最新生成結果",
   "invite_linkCopied": "邀請鏈接已複製",
+  "invite_linkExpired": "鏈接已過期",
+  "invite_linkExhausted": "使用次數已用完",
   "invite_linkGenerated": "邀請鏈接已生成",
   "invite_maxRedemptions": "最大使用次數",
   "invite_never": "永久",

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:common_ui/common_ui.dart';
@@ -44,7 +45,9 @@ enum _InviteExpiryPreset {
 }
 
 class InviteLinksPage extends ConsumerStatefulWidget {
-  const InviteLinksPage({super.key});
+  const InviteLinksPage({super.key, this.clock = DateTime.now});
+
+  final DateTime Function() clock;
 
   @override
   ConsumerState<InviteLinksPage> createState() => _InviteLinksPageState();
@@ -65,6 +68,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   bool _isLoadingPending = false;
   bool _createdWithoutLink = false;
   InviteLinkResponse? _latestInvite;
+  Timer? _expiryTimer;
+  late final AppLifecycleListener _lifecycle;
   ProviderSubscription<AsyncValue<User?>>? _userSub;
   (int, String)? _account;
   int _revision = 0;
@@ -74,6 +79,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refreshExpiry);
     _userSub = ref.listenManual<AsyncValue<User?>>(currentUserProvider, (
       _,
       next,
@@ -93,6 +99,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
         _restrictionController.clear();
         _expiryPreset = _InviteExpiryPreset.days1;
       });
+      _scheduleExpiry();
       if (user != null) {
         Future.microtask(() => _loadPendingInvites(user.username, revision));
       }
@@ -101,6 +108,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _expiryTimer?.cancel();
     _descriptionController.dispose();
     _restrictionController.dispose();
     _userSub?.close();
@@ -110,7 +119,25 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   DateTime? get _expiresAt {
     final duration = _expiryPreset.duration;
     if (duration == null) return null;
-    return DateTime.now().add(duration);
+    return widget.clock().add(duration);
+  }
+
+  // 到期时才重绘。应用从后台恢复后按当前时间重新核对。
+  void _scheduleExpiry() {
+    _expiryTimer?.cancel();
+    final details = _latestInvite?.invite;
+    final expiry = details?.expiresAt;
+    final now = widget.clock();
+    if (expiry == null || details?.unavailableAt(now) != null) return;
+    _expiryTimer = Timer(
+      expiry.difference(now) + const Duration(milliseconds: 1),
+      _refreshExpiry,
+    );
+  }
+
+  void _refreshExpiry() {
+    if (_latestInvite?.invite?.expiresAt == null) return;
+    setState(_scheduleExpiry);
   }
 
   String? get _effectiveInviteLink {
@@ -124,6 +151,13 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   }
 
   bool get _hasInviteLink => (_effectiveInviteLink?.isNotEmpty ?? false);
+
+  InviteLinkUnavailable? get _unavailable =>
+      _latestInvite?.invite?.unavailableAt(widget.clock());
+
+  // 点击时再核对，避免长按或切回前台时用到上一帧的链接。
+  String? get _shareableLink =>
+      _isSubmitting || _unavailable != null ? null : _effectiveInviteLink;
 
   String _buildInviteLink(String key) {
     return '${AppConstants.baseUrl}/invites/$key';
@@ -199,6 +233,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       _latestInvite = invite;
       _createdWithoutLink = created && !_hasInviteLink;
     });
+    _scheduleExpiry();
     try {
       final prefs = ref.read(sharedPreferencesProvider);
       final key = _inviteCacheKey(username);
@@ -296,14 +331,14 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   }
 
   Future<void> _copyInviteLink() async {
-    final inviteLink = _effectiveInviteLink;
+    final inviteLink = _shareableLink;
     if (inviteLink == null || inviteLink.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: inviteLink));
     ToastService.showSuccess(S.current.invite_linkCopied);
   }
 
   void _shareInviteLink() {
-    final inviteLink = _effectiveInviteLink;
+    final inviteLink = _shareableLink;
     if (inviteLink == null || inviteLink.isEmpty) return;
     SharePlus.instance.share(
       ShareParams(text: inviteLink, subject: S.current.invite_shareSubject),
@@ -403,7 +438,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
   String? _estimateInviteCooldownWait() {
     final createdAt = _latestInvite?.invite?.createdAt;
     if (createdAt == null) return null;
-    final elapsed = DateTime.now().difference(createdAt);
+    final elapsed = widget.clock().difference(createdAt);
     final remaining = _inviteCooldownDuration - elapsed;
     if (remaining.inSeconds <= 0) return null;
     return _formatWaitDuration(remaining.inSeconds);
@@ -425,7 +460,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
         headers.value('X-RateLimit-Reset');
     final resetSeconds = int.tryParse(resetValue ?? '');
     if (resetSeconds != null && resetSeconds > 0) {
-      final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final nowSeconds = widget.clock().millisecondsSinceEpoch ~/ 1000;
       final delta = resetSeconds > 1000000000
           ? (resetSeconds - nowSeconds)
           : resetSeconds;
@@ -662,21 +697,36 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
     final invite = _latestInvite!;
     final inviteLink = _effectiveInviteLink ?? invite.inviteLink;
     final details = invite.invite;
+    final unavailable = _unavailable;
+    final canShare = !_isSubmitting && unavailable == null;
+    final linkStyle = theme.textTheme.bodyMedium?.copyWith(height: 1.5);
     final metadata = [
-      if (details?.maxRedemptionsAllowed case final count?)
+      if (unavailable == InviteLinkUnavailable.expired)
+        _MetaChip(icon: AppIcons.clock, label: context.l10n.invite_linkExpired)
+      else if (unavailable == InviteLinkUnavailable.exhausted)
         _MetaChip(
           icon: AppIcons.repeat,
-          label: context.l10n.invite_usableCount(count),
-        ),
-      if (details?.expiresAt case final expiry?)
-        _MetaChip(
-          icon: AppIcons.clock,
-          label: context.l10n.invite_expiryDate(
-            TimeUtils.formatDetailTime(expiry),
-          ),
+          label: context.l10n.invite_linkExhausted,
         )
-      else if (details?.noExpiry == true)
-        _MetaChip(icon: AppIcons.infinity, label: context.l10n.invite_noExpiry),
+      else ...[
+        if (details?.remainingUses case final count?)
+          _MetaChip(
+            icon: AppIcons.repeat,
+            label: context.l10n.invite_usableCount(count),
+          ),
+        if (details?.expiresAt case final expiry?)
+          _MetaChip(
+            icon: AppIcons.clock,
+            label: context.l10n.invite_expiryDate(
+              TimeUtils.formatDetailTime(expiry),
+            ),
+          )
+        else if (details?.noExpiry == true)
+          _MetaChip(
+            icon: AppIcons.infinity,
+            label: context.l10n.invite_noExpiry,
+          ),
+      ],
     ];
     return FluxCard(
       shape: RoundedSuperellipseBorder(
@@ -705,10 +755,9 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: FluxSelectableText(
-                inviteLink,
-                style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
-              ),
+              child: unavailable == null
+                  ? FluxSelectableText(inviteLink, style: linkStyle)
+                  : Text(inviteLink, style: linkStyle),
             ),
             if (metadata.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -720,7 +769,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 Expanded(
                   child: FluxButton(
                     variant: FluxButtonVariant.outlined,
-                    onPressed: _isSubmitting ? null : _copyInviteLink,
+                    onPressed: canShare ? _copyInviteLink : null,
                     icon: AppIcon(AppIcons.copy),
                     child: Text(context.l10n.common_copyLink),
                   ),
@@ -728,7 +777,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: FluxButton(
-                    onPressed: _isSubmitting ? null : _shareInviteLink,
+                    onPressed: canShare ? _shareInviteLink : null,
                     icon: AppIcon(AppIcons.share),
                     child: Text(context.l10n.common_share),
                   ),

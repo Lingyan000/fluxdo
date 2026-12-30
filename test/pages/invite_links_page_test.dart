@@ -79,6 +79,7 @@ Future<_Invites> _open(
   int trustLevel = 3,
   _Invites? fake,
   InviteLinkResponse? cached,
+  DateTime Function() clock = DateTime.now,
 }) async {
   tester.view.physicalSize = const Size(390, 800);
   tester.view.devicePixelRatio = 1;
@@ -102,7 +103,7 @@ Future<_Invites> _open(
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
           theme: FluxThemeData.standard(platform: TargetPlatform.android),
-          home: const InviteLinksPage(),
+          home: InviteLinksPage(clock: clock),
         ),
       ),
     ),
@@ -116,6 +117,20 @@ Finder _field(String label) => find.byWidgetPredicate(
 );
 
 Finder get _submit => findFluxButton(FluxButtonVariant.filled, '创建邀请链接');
+
+void _expectLinkActions(WidgetTester tester, {required bool enabled}) {
+  for (final label in [S.current.common_copyLink, S.current.common_share]) {
+    final button = tester.widget<FluxButton>(
+      find.ancestor(of: find.text(label), matching: find.byType(FluxButton)),
+    );
+    expect(button.onPressed != null, enabled, reason: label);
+  }
+  expect(tester.widget<FluxButton>(_submit).onPressed, isNotNull);
+  expect(
+    find.byType(FluxSelectableText),
+    enabled ? findsOneWidget : findsNothing,
+  );
+}
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);
@@ -132,6 +147,79 @@ Future<void> _create(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('离线保留已过期的缓存链接，停用分享和复制但能创建新链接', (tester) async {
+    final history = Completer<List<InviteLinkResponse>>();
+    final api = _Invites()..pending.add(history.future);
+    final cached = InviteLinkResponse(
+      inviteLink: _oldInvite.inviteLink,
+      invite: InviteLinkDetails(
+        expiresAt: DateTime.now().subtract(const Duration(days: 1)),
+        expired: false,
+        maxRedemptionsAllowed: 1,
+      ),
+    );
+    await _open(tester, fake: api, cached: cached);
+    history.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.invite_linkExpired), findsOneWidget);
+    expect(find.text(S.current.invite_usableCount(1)), findsNothing);
+    _expectLinkActions(tester, enabled: false);
+    await _create(tester);
+    expect(find.text(S.current.invite_linkExpired), findsNothing);
+    expect(_shownLink(tester), _newInvite.inviteLink);
+    _expectLinkActions(tester, enabled: true);
+  });
+
+  testWidgets('只有过期标记时也停用链接，缺失有效期不能当作已过期', (tester) async {
+    final invite = InviteLinkResponse.fromJson({
+      'invite_link': _oldInvite.inviteLink,
+      'expired': true,
+    });
+    final api = _Invites()..pending.add(Future.value([invite]));
+    await _open(tester, fake: api);
+    expect(find.text(S.current.invite_linkExpired), findsOneWidget);
+    _expectLinkActions(tester, enabled: false);
+    await _create(tester);
+    expect(find.text(S.current.invite_noExpiry), findsNothing);
+    _expectLinkActions(tester, enabled: true);
+  });
+
+  testWidgets('按剩余次数展示，名单刷新后次数耗尽立即停用', (tester) async {
+    InviteLinkResponse invite(int used) => InviteLinkResponse.fromJson({
+      'invite_link': _oldInvite.inviteLink,
+      'max_redemptions_allowed': 3,
+      'redemption_count': used,
+      'expires_at': null,
+    });
+    final history = Completer<List<InviteLinkResponse>>();
+    final api = _Invites()..pending.add(history.future);
+    await _open(tester, fake: api, cached: invite(2));
+    expect(find.text(S.current.invite_usableCount(1)), findsOneWidget);
+    _expectLinkActions(tester, enabled: true);
+    history.complete([invite(3)]);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.invite_linkExhausted), findsOneWidget);
+    expect(find.text(S.current.invite_noExpiry), findsNothing);
+    _expectLinkActions(tester, enabled: false);
+  });
+
+  testWidgets('页面停留期间跨过到期时间，原位更新链接和操作状态', (tester) async {
+    final clock = tester.binding.clock.now;
+    final invite = InviteLinkResponse(
+      inviteLink: _oldInvite.inviteLink,
+      invite: InviteLinkDetails(
+        expiresAt: clock().add(const Duration(minutes: 1)),
+      ),
+    );
+    final api = _Invites()..pending.add(Future.value([invite]));
+    await _open(tester, fake: api, clock: clock);
+    _expectLinkActions(tester, enabled: true);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.invite_linkExpired), findsOneWidget);
+    _expectLinkActions(tester, enabled: false);
+  });
+
   testWidgets('历史请求晚于创建结果，显示、复制和本机缓存都保留新链接', (tester) async {
     final old = Completer<List<InviteLinkResponse>>();
     final api = _Invites()..pending.add(old.future);

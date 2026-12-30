@@ -20,6 +20,7 @@ class InviteLinkResponse {
     } else if (json['id'] is int ||
         json.containsKey('created_at') ||
         json.containsKey('invite_key') ||
+        json.containsKey('expired') ||
         json.containsKey('expires_at') ||
         json.containsKey('max_redemptions_allowed')) {
       invite = InviteLinkDetails.fromJson(json);
@@ -34,6 +35,8 @@ class InviteLinkResponse {
     };
   }
 }
+
+enum InviteLinkUnavailable { expired, exhausted }
 
 class InviteLinkDetails {
   final int? id;
@@ -57,6 +60,22 @@ class InviteLinkDetails {
     this.expiresAt,
     this.noExpiry = false,
   });
+
+  int? get remainingUses {
+    final limit = maxRedemptionsAllowed;
+    if (limit == null || limit <= 0) return null;
+    return (limit - (redemptionCount ?? 0)).clamp(0, limit);
+  }
+
+  /// 只在有明确依据时停用邀请。缓存里的未过期标记可能早于当前时间。
+  InviteLinkUnavailable? unavailableAt(DateTime now) {
+    final expiry = expiresAt;
+    if (expired == true || (expiry != null && !expiry.isAfter(now))) {
+      return InviteLinkUnavailable.expired;
+    }
+    if (remainingUses == 0) return InviteLinkUnavailable.exhausted;
+    return null;
+  }
 
   factory InviteLinkDetails.fromJson(Map<String, dynamic> json) {
     return InviteLinkDetails(

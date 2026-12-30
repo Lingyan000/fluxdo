@@ -14,6 +14,8 @@
   "invite_inviteMembers": "Invite members",
   "invite_latestResult": "Latest result",
   "invite_linkCopied": "Invite link copied",
+  "invite_linkExpired": "Link expired",
+  "invite_linkExhausted": "No uses left",
   "invite_linkGenerated": "Invite link generated",
   "invite_maxRedemptions": "Max redemptions",
   "invite_never": "Never",
