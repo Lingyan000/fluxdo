@@ -15,6 +15,7 @@ import '../../providers/discourse_providers.dart';
 import '../../utils/chat_action_feedback.dart';
 import '../../utils/adaptive_menu.dart';
 import '../../widgets/common/emoji_text.dart';
+import '../../widgets/common/empty_list_view.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/relative_time_text.dart';
 import '../../widgets/common/skeleton.dart';
@@ -374,9 +375,9 @@ class _ChannelListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (channels.isEmpty) {
-      return Padding(
+      return EmptyListView(
         padding: EdgeInsets.only(top: topInset),
-        child: FluxEmptyState(
+        state: FluxEmptyState(
           icon: AppEmptyIcon(direct ? AppIcons.chat : AppIcons.hash),
           title: emptyMessage,
         ),

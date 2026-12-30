@@ -5,8 +5,8 @@ import 'package:flux_ui/flux_ui.dart';
 class EmptyListView extends StatelessWidget {
   const EmptyListView({
     super.key,
-    required this.controller,
-    required this.padding,
+    this.controller,
+    this.padding = EdgeInsets.zero,
     required this.state,
     this.headers = const [],
   });

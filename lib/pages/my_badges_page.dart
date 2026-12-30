@@ -103,6 +103,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
           : FluxRefreshIndicator(
               onRefresh: _loadBadges,
               child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   _buildAppBar(context, totalCount),
                   if (_groupedBadges == null || _groupedBadges!.isEmpty)

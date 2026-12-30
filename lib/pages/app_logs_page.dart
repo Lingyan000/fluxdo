@@ -965,12 +965,10 @@ class _AppLogsPageState extends State<AppLogsPage> {
   }
 
   Widget _buildBody(double topInset) {
-    if (_entries.isEmpty) {
+    if (_entries.isEmpty && _loading) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
-        child: _loading
-            ? const Center(child: FluxSpinner())
-            : _emptyMessage(noLogs: true),
+        child: const Center(child: FluxSpinner()),
       );
     }
 
@@ -979,6 +977,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
       onRefresh: _loadLogs,
       edgeOffset: topInset,
       child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
             padding: EdgeInsets.only(
@@ -988,7 +987,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             sliver: _filtered.isEmpty
                 ? SliverFillRemaining(
                     hasScrollBody: false,
-                    child: _emptyMessage(noLogs: false),
+                    child: _emptyMessage(noLogs: _entries.isEmpty),
                   )
                 : SliverList.builder(
                     itemCount: _filtered.length,

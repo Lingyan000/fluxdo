@@ -363,9 +363,10 @@ class BookmarksListContent extends ConsumerWidget {
     Map<int, Category>? categoryMap,
   ) {
     if (topics.isEmpty) {
-      return Padding(
+      return EmptyListView(
+        controller: scrollController,
         padding: EdgeInsets.only(top: topInset),
-        child: _buildEmptyState(context),
+        state: _buildEmptyState(context),
       );
     }
 
@@ -682,7 +683,7 @@ class BookmarksListContent extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context) {
+  FluxEmptyState _buildEmptyState(BuildContext context) {
     if (!syncState.isFailed) {
       return FluxEmptyState(
         icon: AppEmptyIcon.bookmarks(),

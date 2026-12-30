@@ -13,6 +13,7 @@ import 'package:flux_ui/flux_ui.dart';
 
 import '../models/user.dart';
 import '../providers/core_providers.dart';
+import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/common/trust_level_skeleton.dart';
 import '../services/network/discourse_dio.dart';
@@ -492,14 +493,16 @@ class _TrustLevelRequirementsPageState
               stackTrace: _errorStack,
               onRetry: _fetchData,
             )
-          : _data == null
-          ? FluxEmptyState(
-              icon: AppEmptyIcon(AppIcons.verifiedUser),
-              title: context.l10n.common_noData,
-            )
           : FluxRefreshIndicator(
               onRefresh: _fetchData,
-              child: TrustLevelProgressView(data: _data!),
+              child: _data == null
+                  ? EmptyListView(
+                      state: FluxEmptyState(
+                        icon: AppEmptyIcon(AppIcons.verifiedUser),
+                        title: context.l10n.common_noData,
+                      ),
+                    )
+                  : TrustLevelProgressView(data: _data!),
             ),
     );
   }
@@ -516,6 +519,7 @@ class TrustLevelProgressView extends StatelessWidget {
     if (data.isEmptyState) return _buildTrustLevelEmptyState(context);
     return LayoutBuilder(
       builder: (context, constraints) => CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           _buildAppBar(context, constraints.maxWidth),
           SliverToBoxAdapter(

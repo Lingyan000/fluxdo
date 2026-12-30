@@ -54,15 +54,22 @@ class _FollowService extends Fake implements DiscourseService {
   _FollowService(this.users);
 
   final List<FollowUser> users;
+  int loads = 0;
 
   @override
   Future<List<FollowUser>> getFollowing(
     String username, {
     bool isSilent = false,
-  }) async => users;
+  }) async {
+    loads++;
+    return List.of(users);
+  }
 
   @override
-  Future<List<FollowUser>> getFollowers(String username) async => [];
+  Future<List<FollowUser>> getFollowers(String username) async {
+    loads++;
+    return List.of(users);
+  }
 }
 
 class _RouteObserver extends NavigatorObserver {
@@ -328,6 +335,34 @@ void main() {
       expect(findAppIcon(AppIcons.about), findsNothing);
       expect(find.text('暂无关注动态'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final isFollowing in [true, false]) {
+    testWidgets('关注和粉丝列表为空时可下拉刷新并显示新用户 $isFollowing', (tester) async {
+      final users = <FollowUser>[];
+      final container = await _pumpFeed(
+        tester,
+        desktop: false,
+        users: users,
+        home: FollowListPage(username: 'alice', isFollowing: isFollowing),
+      );
+      await tester.pumpAndSettle();
+      final service = container.read(discourseServiceProvider) as _FollowService;
+      expect(service.loads, 1);
+      final empty = find.byType(FluxEmptyState);
+      expect(empty, findsOneWidget);
+      users.add(FollowUser(id: 2, username: 'bob'));
+      final start = isFollowing
+          ? tester.getCenter(empty)
+          : tester.getTopLeft(empty) + const Offset(28, 60);
+      await tester.dragFrom(start, const Offset(0, 320));
+      await tester.pumpAndSettle();
+      expect(service.loads, 2);
+      expect(find.text('@bob'), findsOneWidget);
+      expect(empty, findsNothing);
+      expect(find.text('旧追觅名单'), isFollowing ? findsOneWidget : findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -824,6 +859,7 @@ Future<ProviderContainer> _pumpFeed(
   FollowingFeedLoader? load,
   List<FollowUser> users = const [],
   bool loggedIn = true,
+  bool desktop = true,
   double bottomPadding = 0,
   Map<int, Category> categories = const {},
   Map<String, Object> preferences = const {
@@ -841,7 +877,7 @@ Future<ProviderContainer> _pumpFeed(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final desktopOverride = PlatformUtils.debugDesktopOverride;
-  PlatformUtils.debugDesktopOverride = true;
+  PlatformUtils.debugDesktopOverride = desktop;
   addTearDown(() => PlatformUtils.debugDesktopOverride = desktopOverride);
   SharedPreferences.setMockInitialValues({
     'pref_dialog_blur': false,

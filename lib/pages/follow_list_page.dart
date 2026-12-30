@@ -8,6 +8,7 @@ import '../models/user.dart';
 import '../providers/discourse_providers.dart';
 import '../providers/following_feed_migration_provider.dart';
 import '../providers/selected_topic_provider.dart';
+import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/layout/master_detail_layout.dart';
@@ -45,7 +46,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
 
   Future<void> _loadUsers() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = _users == null;
       _error = null;
       _errorStack = null;
     });
@@ -123,14 +124,20 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                     onRetry: _loadUsers,
                   )
                 : !hasUsers
-                ? FluxEmptyState(
-                    icon: AppEmptyIcon(AppIcons.people),
-                    title: context.l10n.common_noData,
+                ? FluxRefreshIndicator(
+                    onRefresh: _loadUsers,
+                    child: EmptyListView(
+                      state: FluxEmptyState(
+                        icon: AppEmptyIcon(AppIcons.people),
+                        title: context.l10n.common_noData,
+                      ),
+                    ),
                   )
                 : FluxRefreshIndicator(
                     edgeOffset: topInset,
                     onRefresh: _loadUsers,
                     child: ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
                       itemCount: _users!.length,
                       itemBuilder: (context, index) {

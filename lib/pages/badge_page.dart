@@ -111,6 +111,7 @@ class _BadgePageState extends ConsumerState<BadgePage> {
           : FluxRefreshIndicator(
               onRefresh: _onRefresh,
               child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   // Modern Sliver App Bar
                   _buildSliverAppBar(context),

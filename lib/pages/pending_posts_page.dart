@@ -10,6 +10,7 @@ import '../providers/discourse_providers.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import '../services/discourse/discourse_service.dart';
 import '../widgets/common/skeleton.dart';
+import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/post/reply_sheet.dart';
 import '../services/toast_service.dart';
@@ -57,9 +58,9 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
         child: pendingAsync.when(
           data: (pendingPosts) {
             if (pendingPosts.isEmpty) {
-              return Padding(
+              return EmptyListView(
                 padding: EdgeInsets.only(top: topInset),
-                child: FluxEmptyState(
+                state: FluxEmptyState(
                   icon: AppEmptyIcon(AppIcons.pending),
                   title: context.l10n.review_empty,
                 ),

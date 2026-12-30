@@ -94,6 +94,7 @@ Future<_Chat> _open(
   Widget home = const ChatListPage(),
   ChatChannelsState channels = _channels,
   Future<ChatChannelsState>? pendingChannels,
+  VoidCallback? onLoadChannels,
   ChatMessagesState messages = const ChatMessagesState(),
 }) async {
   PlatformUtils.debugDesktopOverride = desktop;
@@ -112,9 +113,10 @@ Future<_Chat> _open(
         sharedPreferencesProvider.overrideWithValue(prefs),
         discourseServiceProvider.overrideWithValue(service),
         currentUserProvider.overrideWithBuild((_, _) => null),
-        chatChannelsProvider.overrideWithBuild(
-          (_, _) => pendingChannels ?? Future.value(channels),
-        ),
+        chatChannelsProvider.overrideWithBuild((_, _) {
+          onLoadChannels?.call();
+          return pendingChannels ?? Future.value(channels);
+        }),
         chatMessagesProvider((
           channelId: 7,
           threadId: null,
@@ -151,6 +153,31 @@ Future<void> _rightClick(WidgetTester tester, Offset position) async {
 }
 
 void main() {
+  testWidgets('手机频道和私信空列表都可以从插画下拉刷新一次', (tester) async {
+    var loads = 0;
+    await _open(
+      tester,
+      desktop: false,
+      channels: const ChatChannelsState(),
+      onLoadChannels: () => loads++,
+    );
+    final l = S.current;
+    expect(loads, 1);
+    for (final label in [l.chat_emptyChannels, l.chat_empty]) {
+      if (label == l.chat_empty) {
+        await tester.tap(find.text(l.chat_sectionDirect));
+        await tester.pumpAndSettle();
+      }
+      final state = find.widgetWithText(FluxEmptyState, label);
+      final icon = find.descendant(of: state, matching: find.byType(AppEmptyIcon));
+      final before = loads;
+      await tester.drag(icon, const Offset(0, 320));
+      await tester.pumpAndSettle();
+      expect(loads, before + 1);
+      expect(state, findsOneWidget);
+    }
+  });
+
   testWidgets('桌面频道和私信空列表使用各自的插图，右栏仍是选择提示', (tester) async {
     await _open(tester, desktop: true, channels: const ChatChannelsState());
     final l = S.current;

@@ -18,6 +18,7 @@ import '../widgets/topic/topic_card_prewarmer.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../providers/preferences_provider.dart';
+import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
 import '../l10n/s.dart';
 import '../widgets/desktop_refresh_indicator.dart';
@@ -191,9 +192,9 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
       child: myTopicsAsync.when(
         data: (topics) {
           if (topics.isEmpty) {
-            return Padding(
+            return EmptyListView(
               padding: EdgeInsets.only(top: topInset),
-              child: FluxEmptyState(
+              state: FluxEmptyState(
                 icon: AppEmptyIcon(AppIcons.article),
                 title: context.l10n.myTopics_empty,
               ),
