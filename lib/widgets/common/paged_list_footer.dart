@@ -12,6 +12,7 @@ class PagedListFooter extends StatelessWidget {
     required this.isLoadingMore,
     required this.isLoadMoreFailed,
     required this.onRetry,
+    this.onLoadMore,
     this.padding = const EdgeInsets.all(16),
   });
 
@@ -19,6 +20,10 @@ class PagedListFooter extends StatelessWidget {
   final bool isLoadingMore;
   final bool isLoadMoreFailed;
   final VoidCallback onRetry;
+
+  /// 自动补页暂停时，允许用户主动继续。
+  final VoidCallback? onLoadMore;
+
   final EdgeInsetsGeometry padding;
 
   @override
@@ -37,6 +42,12 @@ class PagedListFooter extends StatelessWidget {
       child = Text(
         context.l10n.common_noMore,
         style: TextStyle(color: context.appColors.grey),
+      );
+    } else if (onLoadMore != null) {
+      child = FluxButton(
+        variant: FluxButtonVariant.plain,
+        onPressed: onLoadMore,
+        child: Text(context.l10n.common_nextPage),
       );
     } else {
       child = const SizedBox(height: 16);

@@ -2,7 +2,6 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/topic.dart';
@@ -11,12 +10,11 @@ import '../providers/discourse_providers.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/preferences_provider.dart';
 import '../utils/color_utils.dart';
-import '../utils/load_more_coordinator.dart';
 import '../utils/pagination_helper.dart';
-import '../utils/topic_keyword_filter.dart';
 import '../widgets/common/category_tile.dart';
 import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/paged_list_footer.dart';
+import '../widgets/topic/filtered_topic_pagination.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../widgets/topic/keyword_filter_hint_bar.dart';
 import '../widgets/topic/topic_list_update_banner.dart';
@@ -54,10 +52,21 @@ class CategoryTopicsPage extends ConsumerStatefulWidget {
 class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     with TopicListUpdatesMixin<CategoryTopicsPage> {
   final ScrollController _scrollController = ScrollController();
-  final TopicLoadMoreCoordinator _loadMoreCoordinator =
-      TopicLoadMoreCoordinator();
+  late final _pagination = FilteredTopicPagination(
+    topics: () => _topics,
+    canLoad: () =>
+        mounted &&
+        _error == null &&
+        !_isLoading &&
+        !_isLoadingMore &&
+        !_isLoadMoreFailed &&
+        !isLoadingTopicUpdates &&
+        _hasMore,
+    loadMore: _loadMore,
+  );
   List<Topic> _topics = [];
   bool _isLoading = true;
+  bool _keepListWhileLoading = false;
   bool _isLoadingMore = false;
   bool _isUpdatingNotificationLevel = false;
   bool _isLoadMoreFailed = false;
@@ -72,9 +81,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
   TopicSortOrder _currentOrder = TopicSortOrder.defaultOrder;
   bool _ascending = false;
   List<String> _selectedTags = [];
-  List<String> _lastAutoLoadKeywords = const [];
-  Set<String> _lastAutoLoadBlockedUsernames = const <String>{};
-  bool? _lastAutoLoadWholeWord;
 
   TopicListUpdateQuery get _topicUpdatesQuery => TopicListUpdateQuery(
     filter: _currentFilter,
@@ -87,8 +93,8 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
   );
 
   Future<void> _showTopicUpdates() async {
+    if (_isLoading || _isLoadingMore) return;
     final inserted = await loadTopicUpdates((ids) async {
-      if (_isLoading || _isLoadingMore) return null;
       final generation = topicUpdates.generation;
       final query = _topicUpdatesQuery;
       final response = await ref
@@ -138,7 +144,9 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     _currentSubset = ref.read(topicNewSubsetProvider);
     _currentOrder = ref.read(topicSortOrderProvider);
     _ascending = ref.read(topicSortAscendingProvider);
-    _scrollController.addListener(_onScroll);
+    _scrollController.addListener(
+      () => _pagination.onScroll(_scrollController.position.extentAfter),
+    );
     _resolveParentSlug();
     _loadTopics();
   }
@@ -158,52 +166,21 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     }
   }
 
-  void _onScroll() {
-    final distance =
-        _scrollController.position.maxScrollExtent -
-        _scrollController.position.pixels;
-    if (_loadMoreCoordinator.shouldTriggerForDistance(distance)) {
-      _loadMoreWithAutoContinue();
-    }
-  }
-
-  /// 触发 loadMore；若关键词命中率高、可见增量不足，自动续加载至多 3 次。
-  Future<void> _loadMoreWithAutoContinue() async {
-    final prefs = ref.read(preferencesProvider);
-    final keywords = prefs.normalizedFilterKeywords;
-    final wholeWord = prefs.topicFilterWholeWord;
-    final blockedUsernames = prefs.normalizedBlockedUsernames;
-
-    int visibleItemCount() {
-      final (visible, _, _) = TopicKeywordFilter.apply(
-        _topics,
-        normalizedKeywords: keywords,
-        wholeWord: wholeWord,
-        blockedUsernames: blockedUsernames,
-      );
-      return visible.length;
-    }
-
-    await _loadMoreCoordinator.loadTopicPage(
-      loadMore: _loadMore,
-      hasMore: () => _hasMore,
-      isActive: () => mounted,
-      itemCount: () => _topics.length,
-      visibleItemCount: visibleItemCount,
-      hasKeywordFilter: keywords.isNotEmpty || blockedUsernames.isNotEmpty,
-    );
-  }
-
-  Future<void> _loadTopics() async {
+  // 发帖返回时保留原列表，首屏请求期间同样暂停翻页，避免旧页混入新列表。
+  Future<void> _loadTopics({bool keepList = false}) async {
+    _pagination.reset();
     final ticket = beginTopicUpdatesRefresh(_topicUpdatesQuery);
     setState(() {
       _isLoading = true;
+      _keepListWhileLoading = keepList;
       _isLoadingMore = false;
       _isLoadMoreFailed = false;
       _error = null;
     });
     // 筛选后会用骨架替换列表，先让顶栏收到原视口的回顶通知。
-    if (_scrollController.hasClients && _scrollController.offset > 0) {
+    if (!keepList &&
+        _scrollController.hasClients &&
+        _scrollController.offset > 0) {
       _scrollController.jumpTo(0);
     }
 
@@ -242,63 +219,16 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
           _page = 0;
           _isLoading = false;
         });
-        _loadMoreCoordinator.resetCooldown();
       }
-    } catch (e) {
-      if (isCurrentTopicUpdatesRefresh(ticket.generation)) {
-        setState(() {
-          _error = e;
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
-  /// 静默刷新（不显示 loading）
-  Future<void> _silentRefresh() async {
-    final ticket = beginTopicUpdatesRefresh(_topicUpdatesQuery);
-    try {
-      final service = ref.read(discourseServiceProvider);
-      final response = await service.getFilteredTopics(
-        filter: _currentFilter.filterName,
-        categoryId: widget.category.id,
-        categorySlug: widget.category.slug,
-        parentCategorySlug: _parentSlug,
-        tags: _selectedTags.isNotEmpty ? _selectedTags : null,
-        period: _currentFilter.period,
-        page: 0,
-        order: _currentOrder.apiValue,
-        ascending: _currentOrder != TopicSortOrder.defaultOrder
-            ? _ascending
-            : null,
-        subset: _currentFilter == TopicListFilter.newTopics
-            ? _currentSubset.apiValue
-            : null,
-      );
-
-      if (!isCurrentTopicUpdatesRefresh(ticket.generation)) return;
-      completeTopicUpdatesRefresh(ticket.snapshot, response);
-      final result = _paginationHelper.processRefresh(
-        PaginationResult(
-          items: syncFirstPageWithTracking(response.topics),
-          moreUrl: response.moreTopicsUrl,
-        ),
-      );
-
-      if (isCurrentTopicUpdatesRefresh(ticket.generation)) {
-        setState(() {
-          _topics = result.items;
-          _hasMore = result.hasMore;
-          _page = 0;
-          _isLoadingMore = false;
-          _isLoadMoreFailed = false;
-        });
-        _loadMoreCoordinator.resetCooldown();
-      }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
     } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
+      if (!isCurrentTopicUpdatesRefresh(ticket.generation)) return;
+      setState(() {
+        if (!keepList) _error = e;
+        _isLoading = false;
+      });
+      if (keepList && e is! DioException) {
+        AppErrorHandler.handleUnexpected(e, s);
+      }
     }
   }
 
@@ -403,7 +333,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     if (filter == _currentFilter) return;
     setState(() => _currentFilter = filter);
     ref.read(topicFilterProvider.notifier).setFilter(filter);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
@@ -411,20 +340,17 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     if (subset == _currentSubset) return;
     setState(() => _currentSubset = subset);
     ref.read(topicNewSubsetProvider.notifier).setSubset(subset);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
   void _setOrder(TopicSortOrder order) {
     if (order == _currentOrder) return;
     setState(() => _currentOrder = order);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
   void _toggleAscending() {
     setState(() => _ascending = !_ascending);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
@@ -432,24 +358,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     setState(
       () => _selectedTags = _selectedTags.where((t) => t != tag).toList(),
     );
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
-  }
-
-  void _syncAutoLoadFilter(
-    List<String> keywords,
-    bool wholeWord,
-    Set<String> blockedUsernames,
-  ) {
-    if (listEquals(_lastAutoLoadKeywords, keywords) &&
-        _lastAutoLoadWholeWord == wholeWord &&
-        setEquals(_lastAutoLoadBlockedUsernames, blockedUsernames)) {
-      return;
-    }
-    _lastAutoLoadKeywords = List.unmodifiable(keywords);
-    _lastAutoLoadWholeWord = wholeWord;
-    _lastAutoLoadBlockedUsernames = Set.unmodifiable(blockedUsernames);
-    _loadMoreCoordinator.resetCooldown();
   }
 
   Future<void> _setCategoryNotificationLevel(
@@ -517,7 +426,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
 
     if (result != null && mounted) {
       setState(() => _selectedTags = result);
-      _loadMoreCoordinator.resetCooldown();
       _loadTopics();
     }
   }
@@ -533,7 +441,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
       ),
     );
     if (topicId != null && mounted) {
-      _silentRefresh();
+      _loadTopics(keepList: true);
     }
   }
 
@@ -662,7 +570,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     final updateCount = topicUpdateSnapshot.length;
     EdgeInsets listPadding(double top) =>
         EdgeInsets.fromLTRB(12, top + 12, 12, 12);
-    if (_isLoading) {
+    if (_isLoading && !_keepListWhileLoading) {
       return (top) => TopicListSkeleton(padding: listPadding(top));
     }
 
@@ -676,27 +584,12 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     final enableLongPress = ref.watch(
       preferencesProvider.select((p) => p.longPressPreview),
     );
-    final keywords = ref.watch(
-      preferencesProvider.select((p) => p.normalizedFilterKeywords),
-    );
-    final wholeWord = ref.watch(
-      preferencesProvider.select((p) => p.topicFilterWholeWord),
-    );
-    final blockedUsernames = ref.watch(
-      preferencesProvider.select((p) => p.normalizedBlockedUsernames),
-    );
     final showFilterHint = ref.watch(
       preferencesProvider.select((p) => p.showFilterHint),
     );
     // 话题卡自定义样式:改设置触发 rebuild(自绘排版直读全局快照)
     ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
-    _syncAutoLoadFilter(keywords, wholeWord, blockedUsernames);
-    final (visible, hidden, hiddenByBlocked) = TopicKeywordFilter.apply(
-      _topics,
-      normalizedKeywords: keywords,
-      wholeWord: wholeWord,
-      blockedUsernames: blockedUsernames,
-    );
+    final (visible, hidden, hiddenByBlocked) = _pagination.watch(ref);
     final headers = <Widget>[
       if (updateCount > 0 || isLoadingTopicUpdates)
         TopicListUpdateBanner(
@@ -748,9 +641,12 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
                 hasMore: _hasMore,
                 isLoadingMore: _isLoadingMore,
                 isLoadMoreFailed: _isLoadMoreFailed,
+                onLoadMore: _pagination.needsManualLoad
+                    ? _pagination.retry
+                    : null,
                 onRetry: () {
                   setState(() => _isLoadMoreFailed = false);
-                  _loadMore();
+                  _pagination.retry();
                 },
               );
             }

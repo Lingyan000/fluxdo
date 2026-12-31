@@ -13,7 +13,10 @@ import '../../models/chat/chat_channel.dart';
 import '../../providers/chat/chat_channels_provider.dart';
 import '../../providers/discourse_providers.dart';
 import '../../utils/chat_action_feedback.dart';
+import '../../widgets/common/empty_list_view.dart';
 import '../../widgets/common/error_view.dart';
+import '../../widgets/common/paged_list_footer.dart';
+import '../../widgets/desktop_refresh_indicator.dart';
 import 'channel/chat_channel_page.dart';
 import 'chat_list_page.dart' show ChatChannelAvatar;
 import '../../widgets/common/emoji_text.dart';
@@ -49,11 +52,17 @@ final class _JoinFailure implements _JoinState {
 
 class _ChatBrowseChannelsPageState
     extends ConsumerState<ChatBrowseChannelsPage> {
+  static const _pageSize = 25;
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
   List<ChatChannel>? _channels;
   Object? _error;
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _loadMoreFailed = false;
+  bool _hasMore = false;
+  int _offset = 0;
+  String _query = '';
   int _searchVersion = 0;
 
   // 搜索和刷新会重排列表，同一频道的请求和重试状态跟随频道 ID。
@@ -75,37 +84,83 @@ class _ChatBrowseChannelsPageState
     super.dispose();
   }
 
-  Future<void> _load() async {
-    _debounce?.cancel();
-    final version = ++_searchVersion;
+  Future<void> _load({bool more = false, bool refresh = false}) async {
+    if (more) {
+      if (_loading ||
+          _loadingMore ||
+          !_hasMore ||
+          _channels == null ||
+          (_debounce?.isActive ?? false)) {
+        return;
+      }
+    } else {
+      _debounce?.cancel();
+      _searchVersion++;
+    }
+    final version = _searchVersion;
     final term = _searchController.text.trim();
+    final offset = more ? _offset : 0;
+    final keepList = refresh && term == _query && _channels != null;
     setState(() {
-      _loading = true;
+      _loading = !more;
+      _loadingMore = more;
+      if (!keepList) _loadMoreFailed = false;
       _error = null;
+      if (!more && !keepList) _channels = null;
     });
     try {
-      final service = ref.read(discourseServiceProvider);
-      final channels = await service.browseChatChannels(
-        filter: term.isEmpty ? null : term,
-      );
-      if (mounted && version == _searchVersion) {
-        setState(() {
-          // 重新获取频道后允许再次检查权限，限流计时则跨搜索保留。
+      final page = await ref
+          .read(discourseServiceProvider)
+          .browseChatChannels(
+            filter: term.isEmpty ? null : term,
+            offset: offset,
+            limit: _pageSize,
+          );
+      if (!mounted || version != _searchVersion) return;
+      setState(() {
+        if (!more) {
+          // 搜索和刷新后再检查权限，翻页不重置其他频道的失败与限流状态。
           _joinStates.removeWhere(
             (_, state) => state is _JoinFailure && state.retryDelay == null,
           );
-          _channels = channels;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && version == _searchVersion) {
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
+          _channels = [];
+          _query = term;
+        }
+        final channels = _channels!;
+        final existing = channels.map((channel) => channel.id).toSet();
+        final before = channels.length;
+        channels.addAll(page.where((channel) => existing.add(channel.id)));
+        // 偏移按服务端返回条数推进，整页重复时停止以免循环请求。
+        _offset = offset + page.length;
+        _hasMore = page.length >= _pageSize && channels.length > before;
+        _loading = _loadingMore = _loadMoreFailed = false;
+      });
+    } catch (error) {
+      if (!mounted || version != _searchVersion) return;
+      setState(() {
+        if (more) {
+          _loadMoreFailed = true;
+        } else if (!keepList) {
+          _error = error;
+        }
+        _loading = _loadingMore = false;
+      });
+      if (keepList) {
+        showChatActionError(error, context.l10n.common_loadFailedRetry);
       }
     }
+  }
+
+  bool _onScroll(Notification notification) {
+    final metrics = switch (notification) {
+      ScrollUpdateNotification(depth: 0, :final metrics) => metrics,
+      ScrollMetricsNotification(depth: 0, :final metrics) => metrics,
+      _ => null,
+    };
+    if (metrics != null && !_loadMoreFailed && metrics.extentAfter < 300) {
+      _load(more: true);
+    }
+    return false;
   }
 
   void _onSearchChanged(String term) {
@@ -181,32 +236,57 @@ class _ChatBrowseChannelsPageState
       padding: EdgeInsets.only(top: topInset),
       child: child,
     );
-    if (_loading) return state(const Center(child: FluxSpinner()));
+    if (_loading && _channels == null) {
+      return state(const Center(child: FluxSpinner()));
+    }
     if (_error != null) {
       return state(ErrorView(error: _error!, onRetry: _load));
     }
-    final channels = _channels ?? const [];
-    if (channels.isEmpty) {
-      return state(
-        FluxEmptyState(
-          icon: AppEmptyIcon(
-            _searchController.text.trim().isEmpty
-                ? AppIcons.compass
-                : AppIcons.searchEmpty,
-          ),
-          title: context.l10n.chat_noChannelsFound,
-        ),
-      );
-    }
+    final channels = _channels!;
+    return DesktopRefreshIndicator(
+      edgeOffset: topInset,
+      onRefresh: () => _load(refresh: true),
+      child: channels.isEmpty
+          ? EmptyListView(
+              padding: EdgeInsets.only(top: topInset),
+              state: FluxEmptyState(
+                icon: AppEmptyIcon(
+                  _query.isEmpty ? AppIcons.compass : AppIcons.searchEmpty,
+                ),
+                title: context.l10n.chat_noChannelsFound,
+              ),
+            )
+          : NotificationListener<Notification>(
+              onNotification: _onScroll,
+              child: _channelList(theme, topInset, channels),
+            ),
+    );
+  }
+
+  Widget _channelList(
+    FluxThemeData theme,
+    double topInset,
+    List<ChatChannel> channels,
+  ) {
     return ListView.builder(
+      key: ValueKey(_query),
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
         12,
         4 + topInset,
         12,
         16 + MediaQuery.paddingOf(context).bottom,
       ),
-      itemCount: channels.length,
+      itemCount: channels.length + 1,
       itemBuilder: (context, index) {
+        if (index == channels.length) {
+          return PagedListFooter(
+            hasMore: _hasMore,
+            isLoadingMore: _loadingMore,
+            isLoadMoreFailed: _loadMoreFailed,
+            onRetry: () => _load(more: true),
+          );
+        }
         final channel = channels[index];
         final following = _isFollowing(channel);
         final progress = _joinStates[channel.id];
@@ -215,6 +295,7 @@ class _ChatBrowseChannelsPageState
             ? progress
             : null;
         return FluxListItem(
+          key: ValueKey(channel.id),
           index: index,
           count: channels.length,
           gap: 3,

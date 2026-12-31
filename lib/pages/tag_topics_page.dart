@@ -2,17 +2,15 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/topic.dart';
 import '../providers/discourse_providers.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/preferences_provider.dart';
-import '../utils/load_more_coordinator.dart';
 import '../utils/pagination_helper.dart';
-import '../utils/topic_keyword_filter.dart';
 import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/paged_list_footer.dart';
+import '../widgets/topic/filtered_topic_pagination.dart';
 import '../widgets/topic/keyword_filter_hint_bar.dart';
 import '../widgets/topic/topic_list_update_banner.dart';
 import '../widgets/topic/topic_list_updates_mixin.dart';
@@ -45,8 +43,18 @@ class TagTopicsPage extends ConsumerStatefulWidget {
 class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     with TopicListUpdatesMixin<TagTopicsPage> {
   final ScrollController _scrollController = ScrollController();
-  final TopicLoadMoreCoordinator _loadMoreCoordinator =
-      TopicLoadMoreCoordinator();
+  late final _pagination = FilteredTopicPagination(
+    topics: () => _topics,
+    canLoad: () =>
+        mounted &&
+        _error == null &&
+        !_isLoading &&
+        !_isLoadingMore &&
+        !_isLoadMoreFailed &&
+        !isLoadingTopicUpdates &&
+        _hasMore,
+    loadMore: _loadMore,
+  );
   List<Topic> _topics = [];
   bool _isLoading = true;
   bool _isLoadingMore = false;
@@ -60,9 +68,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
   late NewSubset _currentSubset;
   TopicSortOrder _currentOrder = TopicSortOrder.defaultOrder;
   bool _ascending = false;
-  List<String> _lastAutoLoadKeywords = const [];
-  Set<String> _lastAutoLoadBlockedUsernames = const <String>{};
-  bool? _lastAutoLoadWholeWord;
 
   TopicListUpdateQuery get _topicUpdatesQuery => TopicListUpdateQuery(
     filter: _currentFilter,
@@ -74,8 +79,8 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
   );
 
   Future<void> _showTopicUpdates() async {
+    if (_isLoading || _isLoadingMore) return;
     final inserted = await loadTopicUpdates((ids) async {
-      if (_isLoading || _isLoadingMore) return null;
       final generation = topicUpdates.generation;
       final query = _topicUpdatesQuery;
       final response = await ref
@@ -122,7 +127,9 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     _currentSubset = ref.read(topicNewSubsetProvider);
     _currentOrder = ref.read(topicSortOrderProvider);
     _ascending = ref.read(topicSortAscendingProvider);
-    _scrollController.addListener(_onScroll);
+    _scrollController.addListener(
+      () => _pagination.onScroll(_scrollController.position.extentAfter),
+    );
     _loadTopics();
   }
 
@@ -132,43 +139,8 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     super.dispose();
   }
 
-  void _onScroll() {
-    final distance =
-        _scrollController.position.maxScrollExtent -
-        _scrollController.position.pixels;
-    if (_loadMoreCoordinator.shouldTriggerForDistance(distance)) {
-      _loadMoreWithAutoContinue();
-    }
-  }
-
-  /// 触发 loadMore；若关键词命中率高、可见增量不足，自动续加载至多 3 次。
-  Future<void> _loadMoreWithAutoContinue() async {
-    final prefs = ref.read(preferencesProvider);
-    final keywords = prefs.normalizedFilterKeywords;
-    final wholeWord = prefs.topicFilterWholeWord;
-    final blockedUsernames = prefs.normalizedBlockedUsernames;
-
-    int visibleItemCount() {
-      final (visible, _, _) = TopicKeywordFilter.apply(
-        _topics,
-        normalizedKeywords: keywords,
-        wholeWord: wholeWord,
-        blockedUsernames: blockedUsernames,
-      );
-      return visible.length;
-    }
-
-    await _loadMoreCoordinator.loadTopicPage(
-      loadMore: _loadMore,
-      hasMore: () => _hasMore,
-      isActive: () => mounted,
-      itemCount: () => _topics.length,
-      visibleItemCount: visibleItemCount,
-      hasKeywordFilter: keywords.isNotEmpty || blockedUsernames.isNotEmpty,
-    );
-  }
-
   Future<void> _loadTopics() async {
+    _pagination.reset();
     final ticket = beginTopicUpdatesRefresh(_topicUpdatesQuery);
     setState(() {
       _isLoading = true;
@@ -213,7 +185,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
           _page = 0;
           _isLoading = false;
         });
-        _loadMoreCoordinator.resetCooldown();
       }
     } catch (e) {
       if (isCurrentTopicUpdatesRefresh(ticket.generation)) {
@@ -320,7 +291,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     if (filter == _currentFilter) return;
     setState(() => _currentFilter = filter);
     ref.read(topicFilterProvider.notifier).setFilter(filter);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
@@ -328,37 +298,18 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     if (subset == _currentSubset) return;
     setState(() => _currentSubset = subset);
     ref.read(topicNewSubsetProvider.notifier).setSubset(subset);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
   void _setOrder(TopicSortOrder order) {
     if (order == _currentOrder) return;
     setState(() => _currentOrder = order);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
   }
 
   void _toggleAscending() {
     setState(() => _ascending = !_ascending);
-    _loadMoreCoordinator.resetCooldown();
     _loadTopics();
-  }
-
-  void _syncAutoLoadFilter(
-    List<String> keywords,
-    bool wholeWord,
-    Set<String> blockedUsernames,
-  ) {
-    if (listEquals(_lastAutoLoadKeywords, keywords) &&
-        _lastAutoLoadWholeWord == wholeWord &&
-        setEquals(_lastAutoLoadBlockedUsernames, blockedUsernames)) {
-      return;
-    }
-    _lastAutoLoadKeywords = List.unmodifiable(keywords);
-    _lastAutoLoadWholeWord = wholeWord;
-    _lastAutoLoadBlockedUsernames = Set.unmodifiable(blockedUsernames);
-    _loadMoreCoordinator.resetCooldown();
   }
 
   /// 本页专属平行视界栈(按 tagName family 隔离)。
@@ -468,27 +419,12 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     final enableLongPress = ref.watch(
       preferencesProvider.select((p) => p.longPressPreview),
     );
-    final keywords = ref.watch(
-      preferencesProvider.select((p) => p.normalizedFilterKeywords),
-    );
-    final wholeWord = ref.watch(
-      preferencesProvider.select((p) => p.topicFilterWholeWord),
-    );
-    final blockedUsernames = ref.watch(
-      preferencesProvider.select((p) => p.normalizedBlockedUsernames),
-    );
     final showFilterHint = ref.watch(
       preferencesProvider.select((p) => p.showFilterHint),
     );
     // 话题卡自定义样式:改设置触发 rebuild(自绘排版直读全局快照)
     ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
-    _syncAutoLoadFilter(keywords, wholeWord, blockedUsernames);
-    final (visible, hidden, hiddenByBlocked) = TopicKeywordFilter.apply(
-      _topics,
-      normalizedKeywords: keywords,
-      wholeWord: wholeWord,
-      blockedUsernames: blockedUsernames,
-    );
+    final (visible, hidden, hiddenByBlocked) = _pagination.watch(ref);
     final headers = <Widget>[
       if (updateCount > 0 || isLoadingTopicUpdates)
         TopicListUpdateBanner(
@@ -540,9 +476,12 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
               hasMore: _hasMore,
               isLoadingMore: _isLoadingMore,
               isLoadMoreFailed: _isLoadMoreFailed,
+              onLoadMore: _pagination.needsManualLoad
+                  ? _pagination.retry
+                  : null,
               onRetry: () {
                 setState(() => _isLoadMoreFailed = false);
-                _loadMore();
+                _pagination.retry();
               },
             );
           }
