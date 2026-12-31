@@ -53,23 +53,30 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
     final badges = username == null ? null : ref.watch(_myBadges(username));
     final groups = badges?.value;
     final l10n = context.l10n;
-    Widget content(int columns) {
+    Widget content(int columns, double topInset) {
       if (username == null || badges == null) {
-        return ErrorView(
-          error: account.error ?? Exception(l10n.error_unauthorizedExpired),
-          stackTrace: account.stackTrace,
-          onRetry: () => ref.invalidate(currentUserProvider),
+        return Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: ErrorView(
+            error: account.error ?? Exception(l10n.error_unauthorizedExpired),
+            stackTrace: account.stackTrace,
+            onRetry: () => ref.invalidate(currentUserProvider),
+          ),
         );
       }
       final provider = _myBadges(username);
       if (badges.hasError) {
-        return ErrorView(
-          error: badges.error!,
-          stackTrace: badges.stackTrace,
-          onRetry: () => ref.invalidate(provider),
+        return Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: ErrorView(
+            error: badges.error!,
+            stackTrace: badges.stackTrace,
+            onRetry: () => ref.invalidate(provider),
+          ),
         );
       }
       return FluxRefreshIndicator(
+        edgeOffset: topInset,
         onRefresh: () async {
           // 请求失败通过上面的 ErrorView 展示。
           await AsyncValue.guard(() => ref.refresh(provider.future));
@@ -79,6 +86,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
           groups: groups ?? const {},
           list: _list,
           columns: columns,
+          topInset: topInset,
           onOpen: (badge) => Navigator.of(context).push(
             InteractionPageRoute<void>(
               builder: (_) => BadgePage(
@@ -107,7 +115,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
             ),
         ],
       ),
-      body: SafeArea(
+      scrollBody: (topInset) => SafeArea(
         top: false,
         child: Center(
           child: ConstrainedBox(
@@ -124,9 +132,11 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
                   loading:
                       groups == null &&
                       (badges?.isLoading ?? account.isLoading),
-                  loadingBuilder: (_) =>
-                      MyBadgesSkeleton(list: _list, columns: columns),
-                  child: content(columns),
+                  loadingBuilder: (_) => Padding(
+                    padding: EdgeInsets.only(top: topInset),
+                    child: MyBadgesSkeleton(list: _list, columns: columns),
+                  ),
+                  child: content(columns, topInset),
                 );
               },
             ),

@@ -82,17 +82,23 @@ class _BadgePageState extends ConsumerState<BadgePage> {
           data?.grants.any((grant) => grant.entry.topicId != null) == true,
       master: FluxScaffold(
         appBar: FluxPageBar(title: Text(context.l10n.badge_defaultName)),
-        body: SafeArea(
+        scrollBody: (topInset) => SafeArea(
           top: false,
           child: FluxLoadingSwitcher(
             identity: query,
             loading: state.isLoading && data == null,
-            loadingBuilder: (_) => const Center(child: FluxSpinner()),
+            loadingBuilder: (_) => Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: const Center(child: FluxSpinner()),
+            ),
             child: state.hasError
-                ? ErrorView(
-                    error: state.error!,
-                    stackTrace: state.stackTrace,
-                    onRetry: () => ref.invalidate(provider),
+                ? Padding(
+                    padding: EdgeInsets.only(top: topInset),
+                    child: ErrorView(
+                      error: state.error!,
+                      stackTrace: state.stackTrace,
+                      onRetry: () => ref.invalidate(provider),
+                    ),
                   )
                 : data == null
                 ? const SizedBox.shrink()
@@ -100,12 +106,13 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 710),
                       child: FluxRefreshIndicator(
+                        edgeOffset: topInset,
                         onRefresh: () async {
                           await AsyncValue.guard(
                             () => ref.refresh(provider.future),
                           );
                         },
-                        child: _buildContent(context, data),
+                        child: _buildContent(context, data, topInset),
                       ),
                     ),
                   ),
@@ -115,12 +122,17 @@ class _BadgePageState extends ConsumerState<BadgePage> {
     );
   }
 
-  Widget _buildContent(BuildContext context, _BadgeDetail data) {
+  Widget _buildContent(
+    BuildContext context,
+    _BadgeDetail data,
+    double topInset,
+  ) {
     final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        SliverPadding(padding: EdgeInsets.only(top: topInset)),
         SliverToBoxAdapter(child: _BadgeHeader(badge: data.badge)),
         SliverToBoxAdapter(
           child: Padding(

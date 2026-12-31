@@ -100,6 +100,7 @@ Future<void> _open(
   _Service service, {
   double width = 390,
   double scale = 1,
+  bool blur = true,
   Brightness brightness = Brightness.light,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -124,7 +125,10 @@ Future<void> _open(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
             child: AppThemeBridge(
-              child: RepaintBoundary(key: _window, child: child!),
+              child: BlurSettingsScope(
+                settings: BlurSettings(enabled: blur),
+                child: RepaintBoundary(key: _window, child: child!),
+              ),
             ),
           ),
           home: const MyBadgesPage(),
@@ -138,6 +142,21 @@ Future<void> _open(
 Future<void> _switch(WidgetTester tester, AppIconSpec icon) async {
   await tester.tap(findAppIconButton(icon));
   await tester.pumpAndSettle();
+}
+
+void _expectBar(WidgetTester tester, {required bool blurred}) {
+  final bar = find.byType(FluxPageBar);
+  final filter = find.descendant(
+    of: bar,
+    matching: find.byType(BackdropFilter),
+  );
+  expect(filter, blurred ? findsOneWidget : findsNothing);
+  if (blurred) {
+    expect(
+      tester.getRect(filter).bottom,
+      greaterThan(tester.getRect(bar).bottom),
+    );
+  }
 }
 
 void main() {
@@ -213,15 +232,57 @@ void main() {
     int pixel(double x, double y) =>
         bytes!.getUint32((y.floor() * image.width + x.floor()) * 4);
 
-    final background = pixel(viewport.left, viewport.top);
-    expect(pixel(medal.dx, viewport.top), background);
+    final headerTop = tester.getRect(find.byType(FluxPageBar)).bottom + 1;
+    final background = pixel(viewport.left, headerTop);
+    expect(pixel(medal.dx, headerTop), background);
     expect(pixel(viewport.left, medal.dy), background);
     expect(pixel(viewport.right, medal.dy), background);
     // 月桂枝外侧仍有柔光，避免直接移除渐变也能通过检查。
     expect(pixel(medal.dx - 90, medal.dy), isNot(background));
   });
 
-  testWidgets('切换视图分别恢复滚动位置，窗口变宽重新排版且不重发请求', (tester) async {
+  for (final blur in [true, false]) {
+    testWidgets('徽章页和详情按顶栏实测高度避让，滚动响应模糊设置 $blur', (tester) async {
+      tester.view.padding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.resetPadding);
+      await _open(tester, _Service(), blur: blur);
+      tester.view.physicalSize = const Size(390, 320);
+      await tester.pumpAndSettle();
+
+      Future<void> checkScroll() async {
+        final bar = tester.getRect(find.byType(FluxPageBar));
+        final view = tester.getRect(find.byType(CustomScrollView));
+        final refresh = tester.widget<FluxRefreshIndicator>(
+          find.byType(FluxRefreshIndicator),
+        );
+        expect(view.top, blur ? bar.top : bar.bottom);
+        expect(view.top + refresh.edgeOffset, bar.bottom);
+        expect(
+          tester.getTopLeft(find.byType(BadgeMedallion).first).dy,
+          greaterThan(bar.bottom),
+        );
+        _expectBar(tester, blurred: false);
+        final scroll = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        expect(scroll.maxScrollExtent, greaterThan(0));
+        scroll.jumpTo(60);
+        await tester.pumpAndSettle();
+        _expectBar(tester, blurred: blur);
+        scroll.jumpTo(0);
+        await tester.pumpAndSettle();
+        _expectBar(tester, blurred: false);
+      }
+
+      await checkScroll();
+      await tester.tap(find.byType(BadgeMedallion).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(BadgePage), findsOneWidget);
+      await checkScroll();
+    });
+  }
+
+  testWidgets('切换视图分别恢复滚动位置和顶栏模糊，窗口变宽重新排版且不重发请求', (tester) async {
     final service = _Service()
       ..entries = List.generate(48, (index) => _earned(index + 1));
     await _open(tester, service);
@@ -239,10 +300,13 @@ void main() {
 
     position().jumpTo(360);
     await tester.pumpAndSettle();
+    _expectBar(tester, blurred: true);
     await _switch(tester, AppIcons.detailedList);
     expect(position().pixels, 0);
+    _expectBar(tester, blurred: false);
     position().jumpTo(180);
     await tester.pumpAndSettle();
+    _expectBar(tester, blurred: true);
     await _switch(tester, AppIcons.grid);
     expect(position().pixels, 360);
     position().jumpTo(0);
@@ -254,6 +318,7 @@ void main() {
     );
     await _switch(tester, AppIcons.detailedList);
     expect(position().pixels, 180);
+    _expectBar(tester, blurred: true);
     expect(service.loads, 1);
   });
 

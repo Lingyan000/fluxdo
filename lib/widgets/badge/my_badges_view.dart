@@ -17,6 +17,7 @@ class MyBadgesView extends StatelessWidget {
     required this.groups,
     required this.list,
     required this.columns,
+    required this.topInset,
     required this.onOpen,
   });
 
@@ -24,6 +25,7 @@ class MyBadgesView extends StatelessWidget {
   final Map<BadgeType, List<UserBadge>> groups;
   final bool list;
   final int columns;
+  final double topInset;
   final ValueChanged<Badge> onOpen;
 
   @override
@@ -32,6 +34,7 @@ class MyBadgesView extends StatelessWidget {
     key: PageStorageKey((username, list)),
     physics: const AlwaysScrollableScrollPhysics(),
     slivers: [
+      SliverPadding(padding: EdgeInsets.only(top: topInset)),
       if (groups.isEmpty)
         SliverFillRemaining(
           hasScrollBody: false,
