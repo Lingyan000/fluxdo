@@ -414,14 +414,14 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
           ? FluxTime.fromDateTime(_close!)
           : const FluxTime(hour: 12, minute: 0),
     );
-    if (!mounted) return;
+    if (time == null || !mounted) return;
     setState(() {
       _close = DateTime(
         date.year,
         date.month,
         date.day,
-        time?.hour ?? 12,
-        time?.minute ?? 0,
+        time.hour,
+        time.minute,
       );
     });
   }

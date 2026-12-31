@@ -66,6 +66,56 @@ void _expectInvalid(WidgetTester tester, String label, String error) {
 }
 
 void main() {
+  // 已过期的截止日期会被日历调整到今天，取消时不能把调整后的日期写回。
+  final oldClose = DateTime(2020, 1, 1, 10, 30);
+  for (final (name, original, confirm) in [
+    ('取消选择时间保留不自动关闭', null, false),
+    ('取消选择时间保留原截止日期和时间', oldClose, false),
+    ('确认日期和时间后写入新截止时间', oldClose, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      PollSpec? result;
+      await _open(
+        tester,
+        initial: PollSpec(
+          type: kPollTypeRegular,
+          results: 'always',
+          public: true,
+          chartType: 'bar',
+          title: '',
+          options: const ['湖边', '老城'],
+          close: original,
+        ),
+        onResult: (value) => result = value,
+      );
+      final l = tester.element(find.byType(FluxAlertDialog)).l10n;
+      if (original == null) await _tap(tester, l.editor_pollAdvanced);
+      final label = original == null
+          ? l.editor_pollNoClose
+          : '2020-01-01 10:30';
+      await _tap(tester, label);
+      final date = tester.widget<FluxDatePicker>(find.byType(FluxDatePicker));
+      await _tap(tester, date.labels.confirm);
+      final picker = find.byType(FluxTimePicker);
+      final labels = tester.widget<FluxTimePicker>(picker).labels;
+      await tester.enterText(_field(labels.minute), '45');
+      await tester.tap(
+        find.descendant(
+          of: picker,
+          matching: find.text(confirm ? labels.confirm : labels.cancel),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (!confirm) expect(find.text(label), findsOneWidget);
+      await _tap(tester, l.composer_toolsApply);
+      final day = date.initialDate;
+      expect(
+        result!.close,
+        confirm ? DateTime(day.year, day.month, day.day, 10, 45) : original,
+      );
+    });
+  }
+
   testWidgets('创建时不提前报错，空选项提交后聚焦首项，输入即清除', (tester) async {
     await _open(tester);
     final l = tester.element(find.byType(FluxAlertDialog)).l10n;
