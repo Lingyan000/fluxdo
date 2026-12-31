@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'action_surface.dart';
+import 'flux_glyph.dart';
 import 'flux_list_item.dart';
 import 'flux_pressable.dart';
 import 'flux_switch.dart';
@@ -77,6 +78,23 @@ class FluxListStyle extends InheritedTheme {
       oldWidget.dense != dense || oldWidget.controlPosition != controlPosition;
 }
 
+/// 列表末尾的导航提示。使用轮廓色，避免继承前导操作图标的强调色。
+class FluxListChevron extends StatelessWidget {
+  const FluxListChevron({super.key, this.enabled = true});
+
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = FluxTheme.of(context).colors;
+    return FluxGlyph(
+      FluxGlyphKind.chevronRight,
+      size: 19,
+      color: enabled ? colors.outline : colors.disabled,
+    );
+  }
+}
+
 /// 通用列表行。省略主操作时只布局，允许尾部按钮保留独立焦点与反馈。
 /// [value] 在标题旁显示，空间不足时整块移到下一行。
 class FluxListRow extends StatelessWidget {
@@ -88,6 +106,7 @@ class FluxListRow extends StatelessWidget {
     this.leading,
     this.trailing,
     this.onTap,
+    this.onLongPress,
     this.enabled = true,
     this.excludeStateSemantics = false,
     this.focusNode,
@@ -112,6 +131,7 @@ class FluxListRow extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final bool enabled;
 
   /// 由开关、复选框等外层控件朗读状态时，保留行内标题和辅助操作的语义。
@@ -244,7 +264,7 @@ class FluxListRow extends StatelessWidget {
         child: layout,
       );
     }
-    if (onTap == null) {
+    if (onTap == null && onLongPress == null) {
       if (!excludeStateSemantics && (selected || !enabled)) {
         return Semantics(
           selected: selected ? true : null,
@@ -257,6 +277,7 @@ class FluxListRow extends StatelessWidget {
     return FluxListAction(
       selected: selected,
       onTap: enabled ? onTap : null,
+      onLongPress: enabled ? onLongPress : null,
       focusNode: focusNode,
       autofocus: autofocus,
       child: layout,

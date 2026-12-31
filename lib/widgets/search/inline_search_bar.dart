@@ -16,7 +16,7 @@ abstract final class InlineSearchBar {
     preferredSize: const Size.fromHeight(FluxSpacing.touchTarget + 16),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: _field(
+      child: field(
         context,
         controller: controller,
         hintText: hintText,
@@ -25,8 +25,12 @@ abstract final class InlineSearchBar {
     ),
   );
 
-  static FluxSearchBar _field(
+  /// 在自定义操作栏中使用同一套搜索、清除与焦点行为。
+  static FluxSearchBar field(
     BuildContext context, {
+    Key? key,
+    double height = FluxSpacing.touchTarget,
+    bool showIcon = true,
     required TextEditingController controller,
     FocusNode? focusNode,
     bool autofocus = false,
@@ -34,16 +38,19 @@ abstract final class InlineSearchBar {
     ValueChanged<String>? onSubmitted,
     ValueChanged<String>? onChanged,
   }) => FluxSearchBar(
+    key: key,
     controller: controller,
     focusNode: focusNode,
     autofocus: autofocus,
     hintText: hintText,
-    constraints: const BoxConstraints.tightFor(height: FluxSpacing.touchTarget),
-    leading: AppIcon(
-      AppIcons.magnifier,
-      size: 20,
-      color: FluxTheme.of(context).colors.secondary,
-    ),
+    constraints: BoxConstraints.tightFor(height: height),
+    leading: !showIcon
+        ? null
+        : AppIcon(
+            AppIcons.magnifier,
+            size: 20,
+            color: FluxTheme.of(context).colors.secondary,
+          ),
     onSubmitted: onSubmitted,
     onChanged: onChanged,
     trailing: [
@@ -89,7 +96,7 @@ abstract final class InlineSearchBar {
           : FluxBarBackground.solid,
       backgroundColor: backgroundColor,
       bottom: bottom,
-      title: _field(
+      title: field(
         context,
         controller: controller,
         focusNode: focusNode,

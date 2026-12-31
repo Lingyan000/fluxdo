@@ -93,6 +93,9 @@ class SwipeActionCell extends StatefulWidget {
   final double borderRadius;
   final bool enableLongPressMenu;
 
+  /// 嵌入分组列表时，外层条目负责底色、圆角与按压裁剪。
+  final bool embedded;
+
   const SwipeActionCell({
     super.key,
     required this.child,
@@ -100,6 +103,7 @@ class SwipeActionCell extends StatefulWidget {
     this.actionWidth = 74.0,
     this.borderRadius = 16.0,
     this.enableLongPressMenu = true,
+    this.embedded = false,
   });
 
   @override
@@ -368,14 +372,18 @@ class _SwipeActionCellState extends State<SwipeActionCell>
               ),
       },
       child: ClipRSuperellipse(
-        borderRadius: context.shapes.borderRadius(widget.borderRadius),
+        borderRadius: widget.embedded
+            ? BorderRadius.zero
+            : context.shapes.borderRadius(widget.borderRadius),
         child: SizedBox(
           child: Stack(
             children: [
               if (hasReveal)
                 Positioned.fill(
                   child: ColoredBox(
-                    color: _actionBackgroundColor(revealWidth),
+                    color: widget.embedded
+                        ? FluxSwatches.transparent
+                        : _actionBackgroundColor(revealWidth),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: _buildActionButtons(revealWidth),
@@ -386,16 +394,18 @@ class _SwipeActionCellState extends State<SwipeActionCell>
                 offset: Offset(_dragExtent, 0),
                 child: GestureDetector(
                   onTap: hasReveal ? _closeActions : null,
-                  child: FluxSurface(
-                    color: theme.cardTheme.color ??
-                        theme.colorScheme.surfaceContainerLow,
-                    elevation: theme.cardTheme.elevation ?? 1,
-                    shape: RoundedSuperellipseBorder(
-                        borderRadius:
-                            context.shapes.borderRadius(widget.borderRadius)),
-                    clipBehavior: hasReveal ? Clip.antiAlias : Clip.none,
-                    child: widget.child,
-                  ),
+                  child: widget.embedded
+                      ? widget.child
+                      : FluxSurface(
+                          color: theme.cardTheme.color ??
+                              theme.colorScheme.surfaceContainerLow,
+                          elevation: theme.cardTheme.elevation ?? 1,
+                          shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes
+                                  .borderRadius(widget.borderRadius)),
+                          clipBehavior: hasReveal ? Clip.antiAlias : Clip.none,
+                          child: widget.child,
+                        ),
                 ),
               ),
             ],

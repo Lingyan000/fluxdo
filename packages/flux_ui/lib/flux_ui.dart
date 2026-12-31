@@ -56,6 +56,7 @@ export 'src/flux_list_group_style.dart';
 export 'src/flux_list_item.dart' show FluxListItemShapes, FluxListItemSurface;
 export 'src/flux_large_title_scaffold.dart';
 export 'src/flux_list_row.dart';
+export 'src/flux_section_header.dart';
 export 'src/flux_menu.dart';
 export 'src/flux_menu_tab_bar.dart';
 export 'src/flux_messenger.dart';

@@ -98,6 +98,7 @@ class FluxSearchSurface extends StatefulWidget {
   const FluxSearchSurface({
     super.key,
     this.backgroundColor,
+    this.borderRadius,
     required this.child,
   });
 
@@ -106,6 +107,9 @@ class FluxSearchSurface extends StatefulWidget {
       !MediaQuery.highContrastOf(context);
 
   final Color? backgroundColor;
+
+  /// 输入框展开成多行面板时，让按压底色和高光跟随同一轮廓。
+  final BorderRadius? borderRadius;
   final Widget child;
 
   @override
@@ -116,14 +120,16 @@ class _FluxSearchSurfaceState extends State<FluxSearchSurface> {
   int? _pointer;
 
   void _release(PointerEvent event) {
-    if (event.pointer == _pointer) setState(() => _pointer = null);
+    // 转屏或分屏可能在手指离开前替换原来的搜索框，抬手仍会沿命中路径送达。
+    if (!mounted || event.pointer != _pointer) return;
+    setState(() => _pointer = null);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final fill = widget.backgroundColor ?? theme.colors.panel;
-    final radius = theme.shapes.borderRadius(999);
+    final radius = widget.borderRadius ?? theme.shapes.borderRadius(999);
     return Listener(
       onPointerDown: (event) => setState(() => _pointer = event.pointer),
       onPointerUp: _release,

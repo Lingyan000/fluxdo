@@ -31,6 +31,13 @@ class SearchCapsule extends StatelessWidget {
     );
   }
 
+  static Color backgroundOf(FluxThemeData theme, double editProgress) =>
+      Color.lerp(
+        theme.colorScheme.surfaceContainerHighest.withValues(alpha: .5),
+        theme.colors.panel,
+        editProgress,
+      )!;
+
   static const _iconInset = 16.0;
   static const _iconSize = 20.0;
   static const _iconGap = 8.0;
@@ -46,6 +53,8 @@ class SearchCapsule extends StatelessWidget {
     this.editProgress = 0,
     this.iconLeftPadding = _iconInset,
     this.iconSize = _iconSize,
+    this.iconOpacity = 1,
+    this.borderRadius,
     this.backgroundOpacity = 1,
     this.dockProgress = 0,
     this.editor,
@@ -56,6 +65,10 @@ class SearchCapsule extends StatelessWidget {
   final double editProgress;
   final double iconLeftPadding;
   final double iconSize;
+
+  /// 多行编辑时淡出放大镜，外壳和输入框同步展开。
+  final double iconOpacity;
+  final BorderRadius? borderRadius;
   final double backgroundOpacity;
 
   /// 完成底色交接时，由操作组绘制合并轮廓，输入状态仍由本控件持有。
@@ -85,15 +98,19 @@ class SearchCapsule extends StatelessWidget {
         PositionedDirectional(
           start: lerpDouble(iconLeftPadding, _iconInset, editProgress),
           top: 0,
-          bottom: 0,
+          bottom: iconOpacity == 1 ? 0 : null,
+          height: iconOpacity == 1 ? null : editHeight,
           child: ExcludeSemantics(
-            child: AppIcon(
-              AppIcons.magnifier,
-              size: lerpDouble(iconSize, _iconSize, editProgress),
-              color: Color.lerp(
-                context.emphasis.accent,
-                theme.colors.secondary,
-                editProgress,
+            child: Opacity(
+              opacity: iconOpacity,
+              child: AppIcon(
+                AppIcons.magnifier,
+                size: lerpDouble(iconSize, _iconSize, editProgress),
+                color: Color.lerp(
+                  context.emphasis.accent,
+                  theme.colors.secondary,
+                  editProgress,
+                ),
               ),
             ),
           ),
@@ -124,18 +141,16 @@ class SearchCapsule extends StatelessWidget {
           ),
       ],
     );
-    final radius = context.shapes.borderRadius(
-      lerpDouble(height, editHeight, editProgress)! / 2,
-    );
+    final radius =
+        borderRadius ??
+        context.shapes.borderRadius(
+          lerpDouble(height, editHeight, editProgress)! / 2,
+        );
     // 收起后由顶栏操作组统一画底色和高光，图标只保留自己的按压反馈。
     if (isIcon || dockProgress == 1) {
       return ClipRSuperellipse(borderRadius: radius, child: content);
     }
-    final fill = Color.lerp(
-      colors.surfaceContainerHighest.withValues(alpha: .5),
-      theme.colors.panel,
-      editProgress,
-    )!;
+    final fill = backgroundOf(theme, editProgress);
     final color = dockProgress == 0
         ? fill.withValues(alpha: fill.a * backgroundOpacity)
         : Color.lerp(
@@ -148,7 +163,11 @@ class SearchCapsule extends StatelessWidget {
       child: FluxSearchSurface.useFor(context)
           ? ClipRSuperellipse(
               borderRadius: radius,
-              child: FluxSearchSurface(backgroundColor: color, child: content),
+              child: FluxSearchSurface(
+                backgroundColor: color,
+                borderRadius: borderRadius,
+                child: content,
+              ),
             )
           : FluxSurface(
               animationDuration: Duration.zero,
@@ -298,6 +317,63 @@ class SearchCapsuleOrigin {
   }
 }
 
+/// 搜索编辑态共用聚焦轮廓，输入内容可按用途保留自己的键盘行为。
+class SearchCapsuleInputShell extends StatelessWidget {
+  const SearchCapsuleInputShell({
+    super.key,
+    required this.height,
+    required this.progress,
+    this.borderRadius,
+    required this.child,
+  });
+
+  final double height;
+  final double progress;
+  final BorderRadius? borderRadius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final softFocus = FluxSearchSurface.useFor(context);
+    final outline = RoundedSuperellipseBorder(
+      borderRadius: borderRadius ?? context.shapes.borderRadius(height / 2),
+    );
+    return FluxInputShell(
+      height: height,
+      // 聚焦只过渡主题边框；外轮廓跟随本帧的搜索框尺寸，不能滞后于位移。
+      surfaceBuilder: (border, child) => softFocus
+          ? child
+          : TweenAnimationBuilder<ShapeBorder?>(
+              tween: FluxShapeTween(end: border ?? FluxInputBorder.none),
+              duration: isReducedMotionEnabled(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 110),
+              builder: (_, value, child) {
+                final current = value is FluxInputBorder ? value : border;
+                return DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: ShapeDecoration(
+                    shape: FluxInputShell.borderShape(
+                      outline,
+                      current?.copyWith(
+                        borderSide: BorderSide.lerp(
+                          BorderSide.none,
+                          current.borderSide,
+                          progress,
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: child,
+                );
+              },
+              child: child,
+            ),
+      child: child,
+    );
+  }
+}
+
 /// 从首页移入的输入控件保持同一份选区，左内边距随放大镜让位。
 class SearchCapsuleEditor extends StatelessWidget {
   const SearchCapsuleEditor({
@@ -348,40 +424,9 @@ class SearchCapsuleEditor extends StatelessWidget {
           SearchCapsule.editHeight,
           t,
         )!;
-        final outline = RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(height / 2),
-        );
-        return FluxInputShell(
+        return SearchCapsuleInputShell(
           height: height,
-          // 聚焦只过渡主题边框；外轮廓跟随本帧的搜索框尺寸，不能滞后于位移。
-          surfaceBuilder: (border, child) => softFocus
-              ? child
-              : TweenAnimationBuilder<ShapeBorder?>(
-                  tween: FluxShapeTween(end: border ?? FluxInputBorder.none),
-                  duration: isReducedMotionEnabled(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 110),
-                  builder: (_, value, child) {
-                    final current = value is FluxInputBorder ? value : border;
-                    return DecoratedBox(
-                      position: DecorationPosition.foreground,
-                      decoration: ShapeDecoration(
-                        shape: FluxInputShell.borderShape(
-                          outline,
-                          current?.copyWith(
-                            borderSide: BorderSide.lerp(
-                              BorderSide.none,
-                              current.borderSide,
-                              t,
-                            ),
-                          ),
-                        ),
-                      ),
-                      child: child,
-                    );
-                  },
-                  child: child,
-                ),
+          progress: t,
           child: Semantics(
             label: context.l10n.common_search,
             hint: active ? context.l10n.search_hintText : null,
