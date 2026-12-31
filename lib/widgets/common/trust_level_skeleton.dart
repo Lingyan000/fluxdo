@@ -1,196 +1,133 @@
-import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:app_icons/app_icons.dart';
 
-import '../common/skeleton.dart';
+import '../../l10n/s.dart';
+import 'skeleton.dart';
 
-/// 信任级别要求页骨架屏
+/// 与信任要求页共用摘要和分组的内容宽度。
+const trustLevelContentWidth = 680.0;
+
 class TrustLevelSkeleton extends StatelessWidget {
   const TrustLevelSkeleton({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-
+    final safe = MediaQuery.paddingOf(context);
     return Skeleton(
       child: CustomScrollView(
         slivers: [
-          // AppBar 骨架
           FluxSliverBar.large(
-            title: const Text('信任要求'),
-            expandedHeight: 200,
-            expandedContent: Align(
-              alignment: Alignment.bottomLeft,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 20 + MediaQuery.paddingOf(context).left,
-                  right: 20 + MediaQuery.paddingOf(context).right,
-                  bottom: 20,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SkeletonBox(width: 120, height: 16),
-                    const SizedBox(height: 8),
-                    SkeletonBox(width: 180, height: 28),
-                    const SizedBox(height: 12),
-                    SkeletonBox(width: 60, height: 20, borderRadius: 20),
-                  ],
-                ),
-              ),
-            ),
-            background: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    colorScheme.surface,
-                    colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: Stack(
-                children: [
-                  Positioned(
-                    right: -20,
-                    top: -20,
-                    child: AppIcon(
-                      AppIcons.verifiedUser,
-                      size: 200,
-                      color: context.emphasis.accent.withValues(alpha: 0.05),
+            title: Text(context.l10n.trustLevel_appBarTitle),
+            backgroundMode:
+                FluxBarTheme.of(context).backgroundMode ??
+                FluxBarBackground.blur,
+            expandedHeight: 180,
+            expandedContent: Padding(
+              padding: EdgeInsets.only(left: safe.left, right: safe.right),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: trustLevelContentWidth,
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
+                    child: Row(
+                      spacing: 12,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 9,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SkeletonBox(width: 132, height: 16),
+                              SkeletonBox(width: 110, height: 28),
+                              SkeletonBox(width: 165, height: 14),
+                            ],
+                          ),
+                        ),
+                        SkeletonCircle(size: 92),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
-          // 内容骨架
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                // 活跃程度卡片
-                _buildCardSkeleton(
-                  context,
-                  height: 160,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _buildRingSkeleton(),
-                      _buildRingSkeleton(),
-                      _buildRingSkeleton(),
-                    ],
+          SliverSafeArea(
+            top: false,
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: trustLevelContentWidth,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FluxListGroup(
+                          outerRadius: 16,
+                          children: [
+                            for (var i = 0; i < 2; i++)
+                              const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 12,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        SkeletonBox(width: 70, height: 16),
+                                        SkeletonBox(
+                                          width: 60,
+                                          height: 24,
+                                          borderRadius: 16,
+                                        ),
+                                      ],
+                                    ),
+                                    SkeletonBox(width: 92, height: 20),
+                                    SkeletonBox(
+                                      width: double.infinity,
+                                      height: 5,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+                          child: SkeletonBox(width: 110, height: 18),
+                        ),
+                        FluxListGroup(
+                          outerRadius: 16,
+                          children: [
+                            for (var i = 0; i < 3; i++)
+                              const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Row(
+                                  spacing: 12,
+                                  children: [
+                                    SkeletonCircle(size: 18),
+                                    SkeletonBox(width: 68, height: 16),
+                                    Spacer(),
+                                    SkeletonBox(width: 40, height: 14),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                // 互动参与卡片
-                _buildCardSkeleton(
-                  context,
-                  height: 300,
-                  child: Column(
-                    children: List.generate(
-                      5,
-                      (index) => _buildBarSkeleton(),
-                    ).toList(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                // 合规记录卡片
-                _buildCardSkeleton(
-                  context,
-                  height: 220,
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SkeletonBox(height: 80, borderRadius: 12),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: SkeletonBox(height: 80, borderRadius: 12),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SkeletonBox(height: 100, borderRadius: 12),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: SkeletonBox(height: 100, borderRadius: 12),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ]),
+              ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCardSkeleton(
-    BuildContext context, {
-    required double height,
-    required Widget child,
-  }) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: ShapeDecoration(
-        color: colorScheme.surfaceContainerLow,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(16),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SkeletonBox(width: 80, height: 18),
-          const SizedBox(height: 20),
-          child,
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRingSkeleton() {
-    return Column(
-      children: [
-        SkeletonCircle(size: 80),
-        const SizedBox(height: 12),
-        SkeletonBox(width: 40, height: 12),
-      ],
-    );
-  }
-
-  Widget _buildBarSkeleton() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              SkeletonBox(width: 60, height: 14),
-              SkeletonBox(width: 40, height: 14),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SkeletonBox(width: double.infinity, height: 8),
         ],
       ),
     );

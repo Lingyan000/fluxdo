@@ -29,6 +29,51 @@ Widget _host(Widget child) => Directionality(
 );
 
 void main() {
+  testWidgets('恢复折叠位置时立即启用顶栏模糊，切换偏好不改变滚动位置', (tester) async {
+    final controller = ScrollController(initialScrollOffset: 160);
+    addTearDown(controller.dispose);
+    final enabled = ValueNotifier(true);
+    addTearDown(enabled.dispose);
+    await tester.pumpWidget(
+      _host(
+        ValueListenableBuilder<bool>(
+          valueListenable: enabled,
+          builder: (context, blur, child) => BlurSettingsScope(
+            settings: BlurSettings(enabled: blur),
+            child: child!,
+          ),
+          child: CustomScrollView(
+            controller: controller,
+            slivers: const [
+              FluxSliverBar.large(
+                backgroundMode: FluxBarBackground.blur,
+                title: Text('标题'),
+                expandedContent: Text('摘要'),
+              ),
+              SliverToBoxAdapter(child: SizedBox(height: 1800)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final filter = find.byType(BackdropFilter);
+    final back = find.byType(FluxIconButton);
+    final initial = tester.getRect(back);
+    expect(find.text('标题'), findsOneWidget);
+    expect(filter, findsOneWidget);
+    for (final blur in [false, true]) {
+      enabled.value = blur;
+      await tester.pumpAndSettle();
+      expect(filter, blur ? findsOneWidget : findsNothing);
+      expect(tester.getRect(back), initial);
+      expect(controller.offset, 160);
+    }
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('首页'), findsOneWidget);
+  });
+
   testWidgets('Android 触底时只拉伸正文，吸顶标题和工具栏保持原位', (tester) async {
     final controller = ScrollController();
     addTearDown(controller.dispose);

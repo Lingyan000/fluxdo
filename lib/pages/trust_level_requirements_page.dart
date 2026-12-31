@@ -1,26 +1,26 @@
 import 'dart:math' as math;
 
-import '../theme/app_colors.dart';
-
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:app_icons/app_icons.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:flux_ui/flux_ui.dart';
+import 'package:intl/intl.dart';
 
+import '../l10n/s.dart';
 import '../models/user.dart';
 import '../providers/core_providers.dart';
+import '../services/log/log_writer.dart';
+import '../services/network/discourse_dio.dart';
+import '../services/network/webview/webview_adapter_settings_service.dart';
+import '../theme/app_colors.dart';
+import '../widgets/browser/browser_document_loader.dart';
 import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/common/trust_level_skeleton.dart';
-import '../services/network/discourse_dio.dart';
-import '../services/network/webview/webview_adapter_settings_service.dart';
-import '../services/log/log_writer.dart';
-import '../widgets/browser/browser_document_loader.dart';
-import '../l10n/s.dart';
 
 class TrustLevelRequirementsPage extends ConsumerStatefulWidget {
   const TrustLevelRequirementsPage({super.key});
@@ -176,7 +176,7 @@ class _TrustLevelRequirementsPageState
 
         return TlBarData(
           label: label,
-          current: nums,
+          current: nums.isEmpty && max > 0 ? val.toStringAsFixed(0) : nums,
           target: max.toStringAsFixed(0),
           progress: max > 0 ? (val / max).clamp(0.0, 1.0) : 0.0,
           isMet: isMet,
@@ -199,7 +199,7 @@ class _TrustLevelRequirementsPageState
           value: nums,
           isMet: isMet,
           usedSlots: slots,
-          totalSlots: 5, // Default assumption from visual
+          totalSlots: el.querySelectorAll('.tl3-slot').length,
         );
       }).toList();
 
@@ -219,7 +219,7 @@ class _TrustLevelRequirementsPageState
         final desc =
             targetFace?.querySelector('.tl3-veto-desc')?.text.trim() ?? '';
         final value =
-            targetFace?.querySelector('.tl3-veto-value')?.text.trim() ?? '0';
+            targetFace?.querySelector('.tl3-veto-value')?.text.trim() ?? '';
 
         return TlVetoData(label: label, desc: desc, value: value, isMet: isMet);
       }).toList();
@@ -278,6 +278,7 @@ class _TrustLevelRequirementsPageState
     final allText = [title, ...paragraphs].whereType<String>().join(' ');
     final currentLevel = _parseCurrentTrustLevel(allText);
     final summary = await _loadUserSummaryOrNull();
+    if (!mounted) return null;
 
     return TrustLevelData(
       title: title?.isNotEmpty == true ? title! : S.current.trustLevel_title,
@@ -325,126 +326,89 @@ class _TrustLevelRequirementsPageState
     int? level,
     UserSummary? summary,
   ) {
-    final readingMinutes = summary == null ? null : summary.timeRead ~/ 60;
+    final l10n = context.l10n;
+    final minutes = summary == null ? null : summary.timeRead ~/ 60;
+
+    TlFallbackRequirement activity(
+      String label,
+      int? value,
+      int target, {
+      String unit = '',
+    }) => TlFallbackRequirement(
+      label: label,
+      currentValue: value,
+      requiredValue: target,
+      unit: unit,
+    );
+    TlFallbackRequirement interaction(String label, int? value, int target) =>
+        TlFallbackRequirement(
+          label: label,
+          currentValue: value,
+          requiredValue: target,
+          section: TlSection.interaction,
+        );
+    // 个人统计不包含合规记录，不能把缺失的值视作零次。
+    TlFallbackRequirement limit(String label, int target) =>
+        TlFallbackRequirement(
+          label: label,
+          currentValue: null,
+          requiredValue: target,
+          section: TlSection.compliance,
+        );
 
     switch (level) {
       case 0:
         return [
-          TlFallbackRequirement(
-            label: '浏览话题',
-            currentValue: summary?.topicsEntered,
-            requiredValue: 5,
-          ),
-          TlFallbackRequirement(
-            label: '已读帖子',
-            currentValue: summary?.postsReadCount,
-            requiredValue: 30,
-          ),
-          TlFallbackRequirement(
-            label: '阅读时间',
-            currentValue: readingMinutes,
-            requiredValue: 10,
-            unit: '分钟',
+          activity(l10n.profileStats_topicsEntered, summary?.topicsEntered, 5),
+          activity(l10n.profileStats_postsRead, summary?.postsReadCount, 30),
+          activity(
+            l10n.profileStats_timeRead,
+            minutes,
+            10,
+            unit: l10n.common_minute,
           ),
         ];
       case 1:
         return [
-          TlFallbackRequirement(
-            label: '访问天数',
-            currentValue: summary?.daysVisited,
-            requiredValue: 15,
-            unit: '天',
+          activity(l10n.profileStats_daysVisited, summary?.daysVisited, 15),
+          interaction(l10n.profileStats_likesGiven, summary?.likesGiven, 1),
+          interaction(
+            l10n.profileStats_likesReceived,
+            summary?.likesReceived,
+            1,
           ),
-          TlFallbackRequirement(
-            label: '送出赞',
-            currentValue: summary?.likesGiven,
-            requiredValue: 1,
-          ),
-          TlFallbackRequirement(
-            label: '获赞',
-            currentValue: summary?.likesReceived,
-            requiredValue: 1,
-          ),
-          TlFallbackRequirement(
-            label: '回复',
-            currentValue: summary?.postCount,
-            requiredValue: 3,
-          ),
-          TlFallbackRequirement(
-            label: '浏览话题',
-            currentValue: summary?.topicsEntered,
-            requiredValue: 20,
-          ),
-          TlFallbackRequirement(
-            label: '已读帖子',
-            currentValue: summary?.postsReadCount,
-            requiredValue: 100,
-          ),
-          TlFallbackRequirement(
-            label: '阅读时间',
-            currentValue: readingMinutes,
-            requiredValue: 60,
-            unit: '分钟',
+          interaction(l10n.common_reply, summary?.postCount, 3),
+          activity(l10n.profileStats_topicsEntered, summary?.topicsEntered, 20),
+          activity(l10n.profileStats_postsRead, summary?.postsReadCount, 100),
+          activity(
+            l10n.profileStats_timeRead,
+            minutes,
+            60,
+            unit: l10n.common_minute,
           ),
         ];
       case 2:
       case 3:
       case 4:
         return [
-          TlFallbackRequirement(
-            label: '访问次数',
-            currentValue: summary?.daysVisited,
-            requiredValue: 50,
+          activity(l10n.profileStats_daysVisited, summary?.daysVisited, 50),
+          interaction(l10n.common_reply, summary?.postCount, 10),
+          activity(
+            l10n.profileStats_topicsEntered,
+            summary?.topicsEntered,
+            500,
           ),
-          TlFallbackRequirement(
-            label: '回复',
-            currentValue: summary?.postCount,
-            requiredValue: 10,
+          activity(l10n.profileStats_postsRead, summary?.postsReadCount, 20000),
+          interaction(l10n.profileStats_likesGiven, summary?.likesGiven, 30),
+          interaction(
+            l10n.profileStats_likesReceived,
+            summary?.likesReceived,
+            20,
           ),
-          TlFallbackRequirement(
-            label: '浏览话题',
-            currentValue: summary?.topicsEntered,
-            requiredValue: 500,
-          ),
-          TlFallbackRequirement(
-            label: '已读帖子',
-            currentValue: summary?.postsReadCount,
-            requiredValue: 20000,
-          ),
-          TlFallbackRequirement(
-            label: '点赞',
-            currentValue: summary?.likesGiven,
-            requiredValue: 30,
-          ),
-          TlFallbackRequirement(
-            label: '获赞',
-            currentValue: summary?.likesReceived,
-            requiredValue: 20,
-          ),
-          const TlFallbackRequirement(
-            label: '被举报帖子',
-            currentValue: 0,
-            requiredValue: 5,
-            isReverse: true,
-          ),
-          const TlFallbackRequirement(
-            label: '发起举报用户',
-            currentValue: 0,
-            requiredValue: 5,
-            isReverse: true,
-          ),
-          const TlFallbackRequirement(
-            label: '被禁言',
-            currentValue: 0,
-            requiredValue: 0,
-            isReverse: true,
-          ),
-          const TlFallbackRequirement(
-            label: '被封禁',
-            currentValue: 0,
-            requiredValue: 0,
-            isReverse: true,
-          ),
+          limit(l10n.trustLevel_flaggedPosts, 5),
+          limit(l10n.trustLevel_flaggingUsers, 5),
+          limit(l10n.trustLevel_silenced, 0),
+          limit(l10n.trustLevel_suspended, 0),
         ];
       default:
         return const [];
@@ -508,7 +472,7 @@ class _TrustLevelRequirementsPageState
   }
 }
 
-/// 已加载的信任要求，展示区根据窗格宽度独立排版。
+/// 已加载的信任要求。总数只统计站点实际返回的条目，参考进度不参与。
 class TrustLevelProgressView extends StatelessWidget {
   const TrustLevelProgressView({super.key, required this.data});
 
@@ -516,849 +480,710 @@ class TrustLevelProgressView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (data.isEmptyState) return _buildTrustLevelEmptyState(context);
+    final l10n = context.l10n;
+    final theme = FluxTheme.of(context);
+    final items = _Requirement.fromData(context, data);
+    final pending = [
+      for (final item in items)
+        if (item.met == false && item.isCompliance) item,
+      for (final item in items)
+        if (item.met == false && !item.isCompliance) item,
+    ];
+    final met = items.where((item) => item.met == true).toList();
+    final unknown = items.where((item) => item.met == null).toList();
+    final groups = <TlSection, List<_Requirement>>{};
+    for (final item in met) {
+      (groups[item.section] ??= []).add(item);
+    }
+    final hasTotal = !data.isEmptyState && items.isNotEmpty;
+    final headline = switch (pending) {
+      _ when !hasTotal => data.badgeText,
+      [] when data.badgeText.isNotEmpty => data.badgeText,
+      [] when data.statusText.isNotEmpty && !data.isStatusMet =>
+        l10n.trustLevel_notMet,
+      [] => l10n.trustLevel_allMet,
+      _ when pending.every((item) => item.isCompliance) =>
+        l10n.trustLevel_complianceFailed,
+      _ => l10n.trustLevel_remaining(pending.length),
+    };
+    final notes = {
+      if (data.statusText.isNotEmpty && data.statusText != headline)
+        data.statusText,
+      if (data.footerHint.isNotEmpty) data.footerHint,
+    };
+    final safe = MediaQuery.paddingOf(context);
     return LayoutBuilder(
-      builder: (context, constraints) => CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          _buildAppBar(context, constraints.maxWidth),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - safe.horizontal).clamp(
+          0.0,
+          trustLevelContentWidth,
+        );
+        final inset = (constraints.maxWidth - safe.horizontal - width) / 2;
+        final left = safe.left + inset + 16;
+        final right = safe.right + inset + 16;
+        return CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            _summary(
+              context,
+              padding: EdgeInsets.fromLTRB(left + 4, 8, right + 4, 16),
+              width: width - 40,
+              headline: headline,
+              done: met.length,
+              total: hasTotal ? items.length : 0,
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(left, 4, right, 32 + safe.bottom),
+              sliver: SliverList.list(
                 children: [
-                  const SizedBox(height: 24),
-                  _buildCard(
-                    context,
-                    title: context.l10n.trustLevel_activity,
-                    child: _buildRings(context),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildCard(
-                    context,
-                    title: context.l10n.trustLevel_interaction,
-                    child: _buildBars(context),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildCard(
-                    context,
-                    title: context.l10n.trustLevel_compliance,
-                    child: _buildCompliance(context),
-                  ),
-                  const SizedBox(height: 24),
-                  _buildFooter(context),
+                  if (data.isEmptyState && items.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          Text(
+                            data.currentLevel == null
+                                ? l10n.trustLevel_reference
+                                : l10n.trustLevel_referenceLevel(
+                                    data.currentLevel! + 1,
+                                  ),
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          Text(
+                            l10n.trustLevel_referenceHint,
+                            style: theme.text.detail,
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (pending.isNotEmpty)
+                    FluxListGroup(
+                      outerRadius: 16,
+                      children: [for (final item in pending) _PendingRow(item)],
+                    ),
+                  if (met.isNotEmpty) ...[
+                    _sectionTitle(context, l10n.trustLevel_met, met.length),
+                    FluxListGroup(
+                      outerRadius: 16,
+                      children: [
+                        for (final entry in groups.entries)
+                          _completedGroup(
+                            context,
+                            entry.key,
+                            entry.value,
+                            initiallyExpanded: entry.key == groups.keys.first,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (unknown.isNotEmpty) ...[
+                    _sectionTitle(context, l10n.common_unknown, unknown.length),
+                    FluxListGroup(
+                      outerRadius: 16,
+                      children: [
+                        for (final item in unknown)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 4,
+                            ),
+                            child: _CompactRow(item),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (notes.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 16, 4, 0),
+                      child: Text(
+                        notes.join('\n'),
+                        style: theme.text.detail.copyWith(
+                          color: theme.colors.secondary,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAppBar(BuildContext context, double width) {
-    final theme = FluxTheme.of(context);
-    final colors = theme.colorScheme;
-    final accent = switch (data.badgeType) {
-      TlBadgeType.success => context.appColors.green,
-      TlBadgeType.danger => context.appColors.red,
-      TlBadgeType.warning => context.appColors.orange,
-    };
-    final subtitle = TextStyle(
-      fontSize: 14,
-      color: colors.secondary,
-      fontWeight: FontWeight.w500,
-    );
-    final title = TextStyle(
-      fontSize: 28,
-      fontWeight: FontWeight.w600,
-      color: colors.onSurface,
-      height: 1.2,
-    );
-    final badge = (theme.textTheme.labelSmall ?? theme.text.detail).copyWith(
-      color: accent,
-      fontWeight: FontWeight.w600,
-    );
-    final safe = MediaQuery.paddingOf(context);
-    final padding = EdgeInsets.fromLTRB(20 + safe.left, 0, 20 + safe.right, 20);
-    const badgePadding = EdgeInsets.symmetric(horizontal: 10, vertical: 4);
-
-    // 在滚动视口外按栏宽和实际字体换行测高，折叠过程中无需重新排版。
-    double textHeight(String value, TextStyle style, [double inset = 0]) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: value,
-          style: DefaultTextStyle.of(context).style.merge(style),
-        ),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        locale: Localizations.maybeLocaleOf(context),
-      )..layout(maxWidth: math.max(1, width - padding.horizontal - inset));
-      final height = painter.height;
-      painter.dispose();
-      return height;
-    }
-
-    const toolbarHeight = 64.0;
-    final contentHeight =
-        textHeight(data.title, title) +
-        (data.subtitle.isEmpty ? 0 : textHeight(data.subtitle, subtitle) + 4) +
-        (data.badgeText.isEmpty
-            ? 0
-            : textHeight(data.badgeText, badge, badgePadding.horizontal) +
-                  badgePadding.vertical +
-                  8);
-
-    return FluxSliverBar.large(
-      title: Text(context.l10n.trustLevel_appBarTitle),
-      toolbarHeight: toolbarHeight,
-      expandedHeight: math.max(
-        200,
-        toolbarHeight + 8 + contentHeight + padding.vertical,
-      ),
-      background: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              colors.surface,
-              colors.surfaceContainerHighest.withValues(alpha: 0.5),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -20,
-              top: -20,
-              child: AppIcon(
-                AppIcons.verifiedUser,
-                size: 200,
-                color: context.emphasis.accent.withValues(alpha: 0.05),
-              ),
-            ),
-          ],
-        ),
-      ),
-      expandedContent: Padding(
-        padding: padding,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.end,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (data.subtitle.isNotEmpty) ...[
-              Text(data.subtitle, style: subtitle),
-              const SizedBox(height: 4),
-            ],
-            Semantics(header: true, child: Text(data.title, style: title)),
-            if (data.badgeText.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: badgePadding,
-                decoration: ShapeDecoration(
-                  color: accent.withValues(alpha: 0.1),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(20),
-                    side: BorderSide(color: accent.withValues(alpha: 0.2)),
-                  ),
-                ),
-                child: Text(data.badgeText, style: badge),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCard(
-    BuildContext context, {
-    required String title,
-    required Widget child,
-  }) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: ShapeDecoration(
-        color: colorScheme.surfaceContainerLow,
-        shadows: [
-          BoxShadow(
-            color: colorScheme.shadow.withValues(alpha: 0.02),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(16),
-          side: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 20),
-            child: Text(
-              title,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.5,
-                color: theme.colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.8,
-                ),
-              ),
-            ),
-          ),
-          child,
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRings(BuildContext context) {
-    final size = math.max(80.0, MediaQuery.textScalerOf(context).scale(16) * 5);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (data.rings.isEmpty) return const SizedBox.shrink();
-        final columns = (constraints.maxWidth / size).floor().clamp(
-          1,
-          data.rings.length,
-        );
-        final width = constraints.maxWidth / columns;
-        return Wrap(
-          alignment: WrapAlignment.center,
-          runSpacing: 16,
-          children: [
-            for (final ring in data.rings)
-              SizedBox(
-                width: width,
-                child: _buildRingItem(context, ring, math.min(width, size)),
-              ),
           ],
         );
       },
     );
   }
 
-  Widget _buildRingItem(BuildContext context, TlRingData ring, double size) {
+  Widget _sectionTitle(BuildContext context, String label, int count) {
     final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-    final progress = ring.max > 0
-        ? (ring.current / ring.max).clamp(0.0, 1.0)
-        : 0.0;
-    final color = ring.isMet
-        ? context.appColors.green
-        : context.appColors.orange;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+      child: Semantics(
+        header: true,
+        child: Text.rich(
+          TextSpan(
+            text: label,
+            style: theme.textTheme.titleSmall,
+            children: [
+              TextSpan(
+                text: ' · ${context.l10n.trustLevel_items(count)}',
+                style: theme.text.detail.copyWith(
+                  color: theme.colors.secondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-    return Column(
+  Widget _completedGroup(
+    BuildContext context,
+    TlSection section,
+    List<_Requirement> entries, {
+    required bool initiallyExpanded,
+  }) {
+    final l10n = context.l10n;
+    final theme = FluxTheme.of(context);
+    final (label, icon) = switch (section) {
+      TlSection.activity => (l10n.trustLevel_activity, AppIcons.pulse),
+      TlSection.interaction => (l10n.trustLevel_interaction, AppIcons.comment),
+      TlSection.compliance => (
+        l10n.trustLevel_compliance,
+        AppIcons.verifiedUser,
+      ),
+    };
+    return FluxExpansionRow(
+      key: PageStorageKey(section),
+      initiallyExpanded: initiallyExpanded,
+      leading: AppIcon(icon, size: 18, color: theme.colors.secondary),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      title: FluxRowContent(
+        title: Text(label, style: theme.textTheme.titleSmall),
+        value: Text(
+          l10n.trustLevel_items(entries.length),
+          style: theme.text.detail.copyWith(color: theme.colors.secondary),
+        ),
+      ),
       children: [
-        Stack(
-          alignment: Alignment.center,
+        for (final (i, item) in entries.indexed) ...[
+          if (i > 0) const FluxDivider(height: 1, thickness: .5),
+          _CompactRow(item),
+        ],
+      ],
+    );
+  }
+
+  Widget _summary(
+    BuildContext context, {
+    required EdgeInsets padding,
+    required double width,
+    required String headline,
+    required int done,
+    required int total,
+  }) {
+    final theme = FluxTheme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final scale = scaler.scale(16) / 16;
+    final diameter = total > 0
+        ? math.min(width, 92 * scale.clamp(1.0, 1.5))
+        : 0.0;
+    final stack = total > 0 && width < diameter + 12 + 160 * scale;
+    final columnWidth = total > 0 && !stack ? width - diameter - 12 : width;
+    final mainStyle = theme.text.title.copyWith(
+      fontSize: 28,
+      height: 1.25,
+      fontWeight: FontWeight.w600,
+    );
+    final titleStyle = headline.isEmpty
+        ? mainStyle
+        : theme.text.body.copyWith(
+            fontSize: 15,
+            color: theme.colors.secondary,
+            fontWeight: FontWeight.w500,
+          );
+    final subtitleStyle = theme.text.detail.copyWith(
+      fontSize: 13,
+      color: theme.colors.secondary,
+    );
+    // 按窗格内实际可用文字宽度测高，滚动折叠时沿用展开布局。
+    double measure(String text, TextStyle style, [double inset = 0]) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout(maxWidth: math.max(1, columnWidth - inset));
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    final textHeight =
+        math.max(18.0, measure(data.title, titleStyle, 24)) +
+        (headline.isEmpty ? 0 : 6 + measure(headline, mainStyle)) +
+        (data.subtitle.isEmpty ? 0 : 4 + measure(data.subtitle, subtitleStyle));
+    final height = stack
+        ? textHeight + 12 + diameter
+        : math.max(textHeight, diameter);
+    final summary = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            FluxCircularProgress(
-              value: progress,
-              size: size,
-              strokeWidth: size / 10,
-              color: color,
-              trackColor: colorScheme.secondaryContainer.withValues(alpha: 0.5),
+            AppIcon(
+              AppIcons.verifiedUser,
+              size: 18,
+              color: theme.colors.secondary,
             ),
-            // 限制在圆环内侧，长数字整体缩放，避免分行或压到进度线。
-            SizedBox(
-              width: size * .66,
-              height: size * .5,
+            const SizedBox(width: 6),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(data.title, style: titleStyle),
+              ),
+            ),
+          ],
+        ),
+        if (headline.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          if (data.badgeText.isNotEmpty && data.badgeText != headline)
+            FluxTooltip(
+              message: data.badgeText,
+              child: Text(headline, style: mainStyle),
+            )
+          else
+            Text(headline, style: mainStyle),
+        ],
+        if (data.subtitle.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(data.subtitle, style: subtitleStyle),
+        ],
+      ],
+    );
+    final ring = _RequirementRing(done: done, total: total, diameter: diameter);
+    const toolbarHeight = 64.0;
+    return FluxSliverBar.large(
+      title: Text(context.l10n.trustLevel_appBarTitle),
+      backgroundMode:
+          FluxBarTheme.of(context).backgroundMode ?? FluxBarBackground.blur,
+      toolbarHeight: toolbarHeight,
+      expandedHeight: toolbarHeight + height.ceil() + padding.vertical,
+      expandedContent: Padding(
+        padding: padding,
+        child: total == 0
+            ? Align(alignment: Alignment.centerLeft, child: summary)
+            : stack
+            ? Column(spacing: 12, children: [summary, ring])
+            : Row(
+                spacing: 12,
+                children: [
+                  Expanded(child: summary),
+                  ring,
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+/// 合并站点上的圆环、条形、合规上限与限制记录。只在数值明确时计算差额，
+/// 是否达标始终以站点标记为准。缺少个人统计时 [met] 为 null。
+class _Requirement {
+  const _Requirement({
+    required this.section,
+    required this.label,
+    required this.met,
+    required this.current,
+    this.target,
+    this.difference,
+    this.progress,
+    this.description = '',
+  });
+
+  final TlSection section;
+  final String label;
+  final bool? met;
+  final String current;
+  final String? target;
+  final String? difference;
+  final double? progress;
+  final String description;
+
+  bool get isCompliance => section == TlSection.compliance;
+
+  static final _ratio = RegExp(r'^([0-9]+)(?:[/／]([0-9]+))?$');
+  static final _days = RegExp(r'天[数數]|日數|\bdays?\b', caseSensitive: false);
+
+  static List<_Requirement> fromData(
+    BuildContext context,
+    TrustLevelData data,
+  ) {
+    final l10n = context.l10n;
+    final decimal = NumberFormat.decimalPattern(
+      Localizations.localeOf(context).toString(),
+    );
+
+    _Requirement numeric(
+      TlSection section,
+      String label,
+      bool? met,
+      int? current,
+      int target, {
+      String unit = '',
+    }) {
+      final isLimit = section == TlSection.compliance;
+      String withUnit(int n) {
+        final value = decimal.format(n);
+        if (unit.isNotEmpty) return '$value $unit';
+        if (_days.hasMatch(label)) return l10n.trustLevel_days(value);
+        return met == false ? l10n.trustLevel_quantity(value) : value;
+      }
+
+      final known = current != null && target > 0 && !isLimit;
+      return _Requirement(
+        section: section,
+        label: label,
+        met: met,
+        current: current == null ? '—' : decimal.format(current),
+        target: isLimit
+            ? l10n.trustLevel_limit(decimal.format(target))
+            : target > 0
+            ? withUnit(target)
+            : null,
+        difference: known && current < target && met == false
+            ? l10n.trustLevel_difference(withUnit(target - current))
+            : null,
+        progress: known ? (current / target).clamp(0.0, 1.0) : null,
+      );
+    }
+
+    if (data.isEmptyState) {
+      return [
+        for (final item in data.fallbackRequirements)
+          numeric(
+            item.section,
+            item.label,
+            item.isMet,
+            item.currentValue,
+            item.requiredValue,
+            unit: item.unit,
+          ),
+      ];
+    }
+
+    _Requirement fromText(
+      TlSection section,
+      String label,
+      bool met,
+      String text,
+      int? fallbackTarget, {
+      double? progress,
+    }) {
+      final match = _ratio.firstMatch(text.replaceAll(RegExp(r'[,，\s]'), ''));
+      final current = int.tryParse(match?[1] ?? '');
+      final target = int.tryParse(match?[2] ?? '') ?? fallbackTarget;
+      if (current != null && target != null && target > 0) {
+        return numeric(section, label, met, current, target);
+      }
+      return _Requirement(
+        section: section,
+        label: label,
+        met: met,
+        current: text.isEmpty ? '—' : text,
+        progress: progress,
+      );
+    }
+
+    return [
+      for (final ring in data.rings)
+        numeric(
+          TlSection.activity,
+          ring.label,
+          ring.isMet,
+          ring.current,
+          ring.max,
+        ),
+      for (final bar in data.bars)
+        fromText(
+          TlSection.interaction,
+          bar.label,
+          bar.isMet,
+          bar.current,
+          int.tryParse(bar.target),
+          progress: bar.progress,
+        ),
+      for (final quota in data.quotas)
+        fromText(
+          TlSection.compliance,
+          quota.label,
+          quota.isMet,
+          quota.value.isEmpty && quota.totalSlots > 0
+              ? quota.usedSlots.toString()
+              : quota.value,
+          quota.totalSlots,
+        ),
+      for (final veto in data.vetos)
+        _Requirement(
+          section: TlSection.compliance,
+          label: veto.label,
+          met: veto.isMet,
+          current: veto.value.isEmpty ? '—' : veto.value,
+          description: veto.desc,
+        ),
+    ];
+  }
+}
+
+const _digits = [FontFeature.tabularFigures()];
+
+class _RequirementRing extends StatelessWidget {
+  const _RequirementRing({
+    required this.done,
+    required this.total,
+    required this.diameter,
+  });
+  final int done;
+  final int total;
+  final double diameter;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final met = context.l10n.trustLevel_met;
+    return Semantics(
+      label: met,
+      value: '$done / $total',
+      excludeSemantics: true,
+      child: CustomPaint(
+        painter: _SegmentPainter(
+          done,
+          total,
+          done == total ? context.appColors.green : context.emphasis.accent,
+          theme.colorScheme.outlineVariant.withValues(alpha: .48),
+        ),
+        child: SizedBox.square(
+          dimension: diameter,
+          child: Center(
+            child: SizedBox(
+              width: diameter * .7,
+              height: diameter * .56,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      '${ring.current}',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: colorScheme.onSurface,
+                    Text.rich(
+                      TextSpan(
+                        text: '$done',
+                        style: theme.text.title.copyWith(
+                          fontFeatures: _digits,
+                          fontSize: 22,
+                          height: 1.2,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: ' / $total',
+                            style: theme.text.detail.copyWith(
+                              fontSize: 13,
+                              color: theme.colors.secondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     Text(
-                      '/${ring.max}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.outline,
-                        fontSize: 10,
+                      met,
+                      style: theme.text.detail.copyWith(
+                        color: theme.colors.secondary,
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text(
-          ring.label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontWeight: FontWeight.w500,
-            color: colorScheme.secondary,
           ),
-          textAlign: TextAlign.center,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBars(BuildContext context) {
-    return Column(
-      children: data.bars.map((bar) => _buildBarItem(context, bar)).toList(),
-    );
-  }
-
-  Widget _buildBarItem(BuildContext context, TlBarData bar) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    final labelColor = bar.isMet
-        ? context.appColors.green
-        : context.appColors.orange;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 8,
-            children: [
-              Text(
-                bar.label,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.secondary,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              Text(
-                bar.current,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: labelColor,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRSuperellipse(
-            borderRadius: context.shapes.borderRadius(4),
-            child: Container(
-              height: 8,
-              width: double.infinity,
-              color: colorScheme.secondaryContainer.withValues(alpha: 0.5),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: bar.progress,
-                child: Container(
-                  decoration: ShapeDecoration(
-                    gradient: LinearGradient(
-                      colors: bar.isMet
-                          ? [
-                              context.appColors.green,
-                              context.appColors.green.shade300,
-                            ]
-                          : [
-                              context.appColors.orange,
-                              context.appColors.orange.shade300,
-                            ],
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                    ),
-                    shadows: [
-                      BoxShadow(
-                        color: bar.isMet
-                            ? context.appColors.green.withValues(alpha: 0.4)
-                            : context.appColors.orange.withValues(alpha: 0.4),
-                        blurRadius: 6,
-                        spreadRadius: 0,
-                        offset: const Offset(0, 0),
-                      ),
-                    ],
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: context.shapes.borderRadius(4),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCompliance(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          children: data.quotas
-              .map(
-                (quota) => Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: _buildQuotaCard(context, quota),
-                  ),
-                ),
-              )
-              .toList(),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: data.vetos
-              .map(
-                (veto) => Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: _buildVetoCard(context, veto),
-                  ),
-                ),
-              )
-              .toList(),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuotaCard(BuildContext context, TlQuotaData quota) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    // Met: default card style
-    // Unmet: red border, red bg tint
-
-    final borderColor = quota.isMet
-        ? colorScheme.outlineVariant.withValues(alpha: 0.4)
-        : context.appColors.red.withValues(alpha: 0.3);
-
-    final bgColor = quota.isMet
-        ? colorScheme.surface
-        : (Color.alphaBlend(
-            context.appColors.red.withValues(alpha: .08),
-            theme.colorScheme.surface,
-          ));
-
-    final textColor = quota.isMet
-        ? colorScheme.onSurfaceVariant
-        : context.appColors.red;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: ShapeDecoration(
-        color: bgColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(12),
-          side: BorderSide(color: borderColor),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                quota.label,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colorScheme.secondary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              Text(
-                quota.value,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: textColor,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: List.generate(5, (index) {
-              // Used slots are danger style, unused are success style
-              final isUsed = index < quota.usedSlots;
-              final color = isUsed
-                  ? context.appColors.red
-                  : context.appColors.green;
-
-              return Expanded(
-                child: Container(
-                  height: 6,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: ShapeDecoration(
-                    color: color.withValues(alpha: isUsed ? 0.9 : 0.2),
-                    shadows: isUsed
-                        ? [
-                            BoxShadow(
-                              color: color.withValues(alpha: 0.3),
-                              blurRadius: 4,
-                            ),
-                          ]
-                        : null,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: context.shapes.borderRadius(3),
-                    ),
-                  ),
-                ),
-              );
-            }),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVetoCard(BuildContext context, TlVetoData veto) {
-    final theme = FluxTheme.of(context);
-    // If Met -> Green style
-    // If Unmet -> Red style
-
-    Color bgColor;
-    Color borderColor;
-    Color iconBg;
-    Color iconColor;
-
-    if (veto.isMet) {
-      bgColor = Color.alphaBlend(
-        context.appColors.green.withValues(alpha: .08),
-        theme.colorScheme.surface,
-      );
-      borderColor = context.appColors.green.withValues(alpha: 0.2);
-      iconBg = context.appColors.green.withValues(alpha: 0.15);
-      iconColor = context.appColors.green;
-    } else {
-      bgColor = Color.alphaBlend(
-        context.appColors.red.withValues(alpha: .08),
-        theme.colorScheme.surface,
-      );
-      borderColor = context.appColors.red.withValues(alpha: 0.2);
-      iconBg = context.appColors.red.withValues(alpha: 0.15);
-      iconColor = context.appColors.red;
-    }
-
-    return Container(
-      constraints: const BoxConstraints(minHeight: 100),
-      padding: const EdgeInsets.all(16),
-      decoration: ShapeDecoration(
-        color: bgColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(12),
-          side: BorderSide(color: borderColor),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: ShapeDecoration(
-                  color: iconBg,
-                  shape: context.shapes.circle(),
-                ),
-                child: AppIcon(
-                  veto.isMet ? AppIcons.check : AppIcons.close,
-                  size: 16,
-                  color: iconColor,
-                ),
-              ),
-              Text(
-                veto.value,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: iconColor,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            veto.label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurface,
-            ),
-          ),
-          Text(
-            veto.desc,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 10,
-              color: theme.colorScheme.secondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFooter(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final statusColor = data.isStatusMet
-        ? context.appColors.green
-        : context.appColors.red;
-
-    return Column(
-      children: [
-        const FluxDivider(height: 32, thickness: 0.5),
-        if (data.footerHint.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              data.footerHint,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        if (data.statusText.isNotEmpty)
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: ShapeDecoration(
-              color: statusColor.withValues(alpha: 0.08),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(12),
-                side: BorderSide(color: statusColor.withValues(alpha: 0.2)),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                AppIcon(
-                  data.isStatusMet
-                      ? AppIcons.checkCircle
-                      : AppIcons.cancelCircle,
-                  color: statusColor,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    data.statusText,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildTrustLevelEmptyState(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return CustomScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        FluxSliverBar.large(
-          title: Text(context.l10n.trustLevel_appBarTitle),
-        ),
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: ShapeDecoration(
-                    color: colorScheme.surfaceContainerLow,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: context.shapes.borderRadius(16),
-                      side: BorderSide(
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.3,
-                        ),
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 56,
-                        height: 56,
-                        decoration: ShapeDecoration(
-                          color: colorScheme.primaryContainer.withValues(
-                            alpha: 0.45,
-                          ),
-                          shape: context.shapes.circle(),
-                        ),
-                        child: AppIcon(
-                          AppIcons.star,
-                          color: context.emphasis.accent,
-                          size: 28,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        data.title,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: colorScheme.onSurface,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      if (data.subtitle.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          data.subtitle,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                      if (data.footerHint.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          data.footerHint,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.outline,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                      if (data.fallbackRequirements.isNotEmpty) ...[
-                        const SizedBox(height: 24),
-                        _buildFallbackRequirementList(context),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFallbackRequirementList(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-    final currentLevel = data.currentLevel;
-    final targetLevel = currentLevel == null ? null : currentLevel + 1;
-    final title = targetLevel == null ? '可参考要求' : '升至信任级别 $targetLevel 的参考要求';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FluxDivider(color: colorScheme.outlineVariant.withValues(alpha: 0.6)),
-        const SizedBox(height: 16),
-        Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-            color: colorScheme.onSurface,
-          ),
-          textAlign: TextAlign.left,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '当前页面未开放 connect 详情，以下进度来自个人统计数据。',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colorScheme.outline,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Column(
-          children: data.fallbackRequirements
-              .map((item) => _buildFallbackRequirementItem(context, item))
-              .toList(),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFallbackRequirementItem(
-    BuildContext context,
-    TlFallbackRequirement item,
-  ) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-    final isMet = item.isMet;
-    final progress = item.progress;
-    final color = isMet ? context.appColors.green : context.appColors.orange;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: ShapeDecoration(
-          color: colorScheme.surface,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(12),
-            side: BorderSide(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-            ),
-          ),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                AppIcon(
-                  isMet ? AppIcons.checkCircle : AppIcons.radioButtonOff,
-                  color: color,
-                  size: 18,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    item.label,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurface,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Text(
-                  item.valueText,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            FluxLinearProgress(
-              value: progress,
-              color: color,
-              trackColor: colorScheme.secondaryContainer.withValues(alpha: 0.5),
-            ),
-          ],
         ),
       ),
     );
   }
 }
 
-// Models
+/// 每一段代表一项要求，直接绘制静态分段，避免常驻波形动画。
+class _SegmentPainter extends CustomPainter {
+  const _SegmentPainter(this.done, this.total, this.active, this.track);
+
+  final int done;
+  final int total;
+  final Color active;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = size.shortestSide * .06;
+    final rect = (Offset.zero & size).deflate(stroke);
+    final step = 2 * math.pi / total;
+    final gap = total == 1 ? 0.0 : math.min(.08, step * .24);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke;
+    for (var i = 0; i < total; i++) {
+      paint.color = i < done ? active : track;
+      canvas.drawArc(
+        rect,
+        -math.pi / 2 + step * i + gap / 2,
+        step - gap,
+        false,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SegmentPainter oldDelegate) =>
+      done != oldDelegate.done ||
+      total != oldDelegate.total ||
+      active != oldDelegate.active ||
+      track != oldDelegate.track;
+}
+
+class _PendingRow extends StatelessWidget {
+  const _PendingRow(this.item);
+  final _Requirement item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final color = item.isCompliance
+        ? context.appColors.red
+        : context.emphasis.accent;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FluxRowContent(
+            title: Text(item.label, style: theme.textTheme.titleSmall),
+            value: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: ShapeDecoration(
+                color: color.withValues(alpha: .1),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(16),
+                ),
+              ),
+              child: Text(
+                item.difference ?? context.l10n.trustLevel_notMet,
+                style: theme.text.detail.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: _digits,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          _Reading(item, prominent: true),
+          if (item.description.isNotEmpty)
+            Text(
+              item.description,
+              style: theme.text.detail.copyWith(color: theme.colors.secondary),
+            ),
+          if (item.progress case final progress?) ...[
+            const SizedBox(height: 10),
+            FluxLinearProgress(
+              value: progress,
+              minHeight: 5,
+              color: color,
+              trackColor: theme.colorScheme.outlineVariant.withValues(
+                alpha: .48,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactRow extends StatelessWidget {
+  const _CompactRow(this.item);
+  final _Requirement item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: FluxRowContent(
+        title: Text(item.label, style: theme.text.body),
+        value: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: _Reading(item)),
+            if (item.met == true) ...[
+              const SizedBox(width: 10),
+              AppIcon(
+                AppIcons.check,
+                size: 17,
+                color: context.appColors.green,
+                semanticLabel: context.l10n.trustLevel_met,
+              ),
+            ],
+          ],
+        ),
+        subtitle: item.description.isEmpty
+            ? null
+            : Text(
+                item.description,
+                style: theme.text.detail.copyWith(
+                  color: theme.colors.secondary,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _Reading extends StatelessWidget {
+  const _Reading(this.item, {this.prominent = false});
+  final _Requirement item;
+  final bool prominent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final unit = item.isCompliance ? ' · ' : ' / ';
+    return Text.rich(
+      TextSpan(
+        text: item.current,
+        style: theme.text.body.copyWith(
+          fontFeatures: _digits,
+          fontWeight: FontWeight.w600,
+          fontSize: prominent ? 23 : 14,
+        ),
+        children: [
+          if (item.target case final target?)
+            TextSpan(
+              text: '$unit$target',
+              style: theme.text.detail.copyWith(
+                fontFeatures: _digits,
+                color: theme.colors.secondary,
+                fontSize: prominent ? 14 : 13,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 enum TlBadgeType { success, warning, danger }
 
 class TrustLevelData {
@@ -1395,43 +1220,29 @@ class TrustLevelData {
   });
 }
 
+enum TlSection { activity, interaction, compliance }
+
 class TlFallbackRequirement {
   final String label;
   final int? currentValue;
   final int requiredValue;
   final String unit;
-  final bool isReverse;
+  final TlSection section;
 
   const TlFallbackRequirement({
     required this.label,
     required this.currentValue,
     required this.requiredValue,
     this.unit = '',
-    this.isReverse = false,
+    this.section = TlSection.activity,
   });
 
-  bool get isMet {
+  bool? get isMet {
     final current = currentValue;
-    if (current == null) return false;
-    return isReverse ? current <= requiredValue : current >= requiredValue;
-  }
-
-  double get progress {
-    final current = currentValue;
-    if (current == null) return 0;
-    if (isReverse) {
-      if (requiredValue == 0) return current <= 0 ? 1 : 0;
-      return (1 - current / requiredValue).clamp(0.0, 1.0);
-    }
-    if (requiredValue <= 0) return isMet ? 1 : 0;
-    return (current / requiredValue).clamp(0.0, 1.0);
-  }
-
-  String get valueText {
-    final currentText = currentValue == null ? '-' : '$currentValue';
-    final targetText = isReverse ? '≤ $requiredValue' : '$requiredValue';
-    final suffix = unit.isEmpty ? '' : ' $unit';
-    return '$currentText / $targetText$suffix';
+    if (current == null) return null;
+    return section == TlSection.compliance
+        ? current <= requiredValue
+        : current >= requiredValue;
   }
 }
 

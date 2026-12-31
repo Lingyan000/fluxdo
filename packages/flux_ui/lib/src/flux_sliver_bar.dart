@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'flux_bar_surface.dart';
 import 'flux_page_bar.dart';
 import 'flux_pinned_header.dart';
+import 'flux_scroll_metrics.dart';
 import 'flux_swatch.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
@@ -44,7 +45,7 @@ class FluxSliverBar extends StatelessWidget {
   final bool large;
   final Widget? title;
 
-  /// 替代默认大标题的摘要区。装饰背景与摘要分开，折叠时摘要不会经过按钮下方。
+  /// 替代默认大标题的摘要区。滚入磨砂顶栏时只模糊经过栏后的部分。
   final Widget? expandedContent;
   final bool pinned;
   final double toolbarHeight;
@@ -92,12 +93,24 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
     bool overlapsContent,
   ) {
     final theme = FluxTheme.of(context);
-    final open = math.max(0.0, maxExtent - minExtent - shrinkOffset);
+    final remaining = math.max(0.0, maxExtent - shrinkOffset);
+    final open = math.max(0.0, remaining - minExtent);
     final custom = bar.expandedContent;
     final expanded = bar.large && open > (custom == null ? 40 : 0);
-    final height = math.max(minExtent, maxExtent - shrinkOffset);
+    final height = math.max(minExtent, remaining);
+    final mode = bar.backgroundMode ?? FluxBarBackground.solid;
+    // 只让固定的工具行取样，展开区保持清晰。短列表回弹和回顶时释放滤镜。
+    final pinnedBlur = bar.pinned && mode == FluxBarBackground.blur;
+    final surfaceMode = pinnedBlur ? FluxBarBackground.solid : mode;
+    final blur =
+        pinnedBlur &&
+        shrinkOffset > 0 &&
+        mode.usesBlur(context) &&
+        _hasScrolledContent(context);
+    // 紧凑标题出现后，摘要剩余部分仍在栏后连续滚出，避免滤镜的底图突然消失。
+    final summaryHeight = blur ? remaining : open;
     return FluxBarSurface(
-      mode: bar.backgroundMode ?? FluxBarBackground.solid,
+      mode: blur ? null : surfaceMode,
       color: bar.backgroundColor ?? theme.colors.surface,
       elevation: bar.elevation,
       child: Stack(
@@ -114,23 +127,10 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
                 child: bar.background,
               ),
             ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: minExtent,
-            child: FluxPageBar(
-              toolbarHeight: bar.toolbarHeight,
-              title: expanded ? null : bar.title,
-              backgroundColor: FluxSwatches.transparent,
-              foregroundColor: bar.iconTheme?.color,
-              centerTitle: bar.centerTitle,
-            ),
-          ),
-          if (expanded && custom != null)
+          if (custom != null && summaryHeight > 0)
             Positioned(
-              top: minExtent,
-              bottom: 0,
+              top: blur ? 0 : minExtent,
+              height: summaryHeight,
               left: 0,
               right: 0,
               child: ClipRect(
@@ -138,7 +138,10 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
                   minHeight: maxExtent - minExtent,
                   maxHeight: maxExtent - minExtent,
                   alignment: Alignment.bottomCenter,
-                  child: custom,
+                  child: ExcludeSemantics(
+                    excluding: !expanded,
+                    child: IgnorePointer(ignoring: !expanded, child: custom),
+                  ),
                 ),
               ),
             )
@@ -161,8 +164,32 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
                 ),
               ),
             ),
+          // 工具行最后绘制，沿用页面顶栏的渐隐范围、着色器回退和命中区域。
+          Positioned(
+            key: const ValueKey('toolbar'),
+            left: 0,
+            right: 0,
+            top: 0,
+            height: minExtent,
+            child: FluxPageBar(
+              toolbarHeight: bar.toolbarHeight,
+              title: expanded ? null : bar.title,
+              backgroundMode: blur ? mode : null,
+              backgroundColor: blur
+                  ? bar.backgroundColor
+                  : FluxSwatches.transparent,
+              foregroundColor: bar.iconTheme?.color,
+              centerTitle: bar.centerTitle,
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  bool _hasScrolledContent(BuildContext context) {
+    final position = Scrollable.of(context).position;
+    // 恢复滚动位置的首轮布局已有折叠量，视口还没提交正文长度。
+    return !position.hasContentDimensions || position.extentAboveViewport > 0;
   }
 }

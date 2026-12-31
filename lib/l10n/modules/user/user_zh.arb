@@ -389,6 +389,44 @@
   "trustLevel_appBarTitle": "信任要求",
   "trustLevel_compliance": "合规记录",
   "trustLevel_interaction": "互动参与",
+  "trustLevel_remaining": "还差 {count} 项",
+  "@trustLevel_remaining": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "trustLevel_allMet": "全部达标",
+  "trustLevel_met": "已达标",
+  "trustLevel_notMet": "未达标",
+  "trustLevel_complianceFailed": "合规未达标",
+  "trustLevel_items": "{count} 项",
+  "@trustLevel_items": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "trustLevel_difference": "差 {value}",
+  "@trustLevel_difference": {
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "trustLevel_days": "{value} 天",
+  "@trustLevel_days": {
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "trustLevel_quantity": "{value} 个",
+  "@trustLevel_quantity": {
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "trustLevel_limit": "上限 {value}",
+  "@trustLevel_limit": {
+    "placeholders": { "value": { "type": "String" } }
+  },
+  "trustLevel_reference": "参考要求",
+  "trustLevel_referenceLevel": "升至信任级别 {level} 的参考要求",
+  "@trustLevel_referenceLevel": {
+    "placeholders": { "level": { "type": "int" } }
+  },
+  "trustLevel_referenceHint": "Connect 暂未开放进度详情。以下为个人统计，仅供参考。",
+  "trustLevel_flaggedPosts": "被举报帖子",
+  "trustLevel_flaggingUsers": "发起举报用户",
+  "trustLevel_silenced": "被禁言",
+  "trustLevel_suspended": "被封禁",
   "trustLevel_parseFailed": "解析失败: {error}",
   "@trustLevel_parseFailed": {
     "placeholders": {
