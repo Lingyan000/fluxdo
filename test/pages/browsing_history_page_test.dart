@@ -9,13 +9,19 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/search_filter.dart';
 import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/browsing_history_page.dart';
+import 'package:fluxdo/pages/topic_detail_page/topic_detail_page.dart';
 import 'package:fluxdo/providers/category_provider.dart';
+import 'package:fluxdo/providers/core_providers.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
+import 'package:fluxdo/providers/selected_topic_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/providers/user_content_search_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/common/morphing_dialog_anchor.dart';
 import 'package:fluxdo/widgets/desktop_refresh_indicator.dart';
 import 'package:fluxdo/widgets/search/search_filter_panel.dart';
 import 'package:fluxdo/widgets/search/user_content_search_view.dart';
@@ -28,6 +34,8 @@ class _History extends BrowsingHistoryNotifier {
 
   void clear() => state = const AsyncData([]);
 
+  void replace(List<Topic> items) => state = AsyncData(items);
+
   @override
   Future<List<Topic>> build() {
     resetPagingState(hasMore: false);
@@ -35,7 +43,130 @@ class _History extends BrowsingHistoryNotifier {
   }
 }
 
+class _HistoryRoutes extends NavigatorObserver {
+  Route<dynamic>? latest;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      latest = route;
+}
+
+class _HistoryUser extends CurrentUserNotifier {
+  @override
+  User build() => User(id: 1, username: 'alice', trustLevel: 2);
+
+  void switchUser() =>
+      state = AsyncData(User(id: 2, username: 'bob', trustLevel: 2));
+}
+
 void main() {
+  testWidgets('手机历史只续读本次平铺访问，保留列表位置，换账号和刷新后以新记录为准', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.display.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final routes = _HistoryRoutes();
+    final user = _HistoryUser();
+    final history = _History();
+    List<Topic> topics(int read) => [
+      for (var i = 1; i <= 24; i++)
+        Topic(
+          id: i,
+          title: '话题 $i',
+          slug: 'topic-$i',
+          postsCount: 100,
+          replyCount: 99,
+          lastReadPostNumber: read,
+          views: 0,
+          likeCount: 0,
+          categoryId: '1',
+        ),
+    ];
+    history.firstPage.complete(topics(18));
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        categoryMapProvider.overrideWith((ref) => const AsyncData({})),
+        currentUserProvider.overrideWith(() => user),
+        browsingHistoryProvider.overrideWith(() => history),
+      ],
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(Duration.zero);
+      container.dispose();
+    });
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: TranslationProvider(
+          child: AppWindow(
+            navigatorKey: navigatorKey,
+            navigatorObservers: [routes],
+            home: const BrowsingHistoryPage(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final list = find.descendant(
+      of: find.byType(DesktopRefreshIndicator),
+      matching: find.byType(ListView),
+    );
+    final scroll = tester.widget<ListView>(list).controller!;
+    scroll.jumpTo(130);
+    await tester.pumpAndSettle();
+    final card = find
+        .descendant(of: list, matching: find.byType(MorphingDialogAnchor))
+        .hitTestable()
+        .first;
+
+    // 读取实际推入的路由，并在详情返回之前模拟该实例上报的视口楼层。
+    Future<void> visit(int? start, {int? stop}) async {
+      final context = tester.element(card);
+      routes.latest = null;
+      await tester.tap(card);
+      await tester.idle();
+      final route = routes.latest! as InteractionPageRoute;
+      final detail = route.builder(context) as TopicDetailPage;
+      expect(detail.scrollToPostNumber, start);
+      final viewport = detailScrollPositionProvider((
+        topicId: detail.topicId,
+        instanceId: detail.instanceId!,
+      ));
+      // 与话题详情的保活范围一致，不能让模拟的位置在返回前被自动释放。
+      final subscription = container.listen(viewport, (_, _) {});
+      if (stop != null) {
+        container.read(viewport.notifier).state = stop;
+      }
+      Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+      subscription.close();
+      expect(scroll.offset, 130);
+    }
+
+    await visit(18, stop: 46);
+    await visit(46);
+    final settings = container.read(preferencesProvider.notifier);
+    await settings.setDefaultNestedView(true);
+    await visit(null, stop: 91);
+    await settings.setDefaultNestedView(false);
+    await visit(46, stop: 12);
+    await visit(12);
+    user.switchUser();
+    await tester.pumpAndSettle();
+    await visit(18, stop: 43);
+    history.replace(topics(59));
+    await tester.pumpAndSettle();
+    await visit(59);
+  });
+
   testWidgets('历史骨架、列表和刷新避让顶栏，退出搜索保留列表滚动位置', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);

@@ -3,6 +3,8 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
 import '../models/search_filter.dart';
 import '../models/topic.dart';
 import '../navigation/nav_action_bus.dart';
@@ -43,6 +45,9 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
   final ScrollController _scrollController = ScrollController();
   final LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
   late final UserContentSearchNotifier _searchNotifier;
+
+  // 仅记住当前这批历史条目的停留位置。刷新后即使话题 ID 相同也以新条目为准。
+  var _positions = Expando<int>();
 
   /// 在 build 里取（不能在点击回调里读 MediaQuery）
   bool _canShowBothPanes = false;
@@ -102,33 +107,44 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
     await ref.read(browsingHistoryProvider.notifier).refresh();
   }
 
-  void _onItemTap(Topic topic) {
+  Future<void> _onItemTap(Topic topic) async {
     // 树形视图从完整话题开始，续读楼层只用于平铺视图。
-    final scrollToPostNumber = ref.read(preferencesProvider).defaultNestedView
-        ? null
-        : topic.lastReadPostNumber;
+    final nested = ref.read(preferencesProvider).defaultNestedView;
     // 宽屏进右栏,窄屏全屏 push——与草稿页同一套形态
     if (_canShowBothPanes) {
       ref.read(selectedHistoryPaneProvider.notifier).select(
             topicId: topic.id,
             initialTitle: topic.title,
-            scrollToPostNumber: scrollToPostNumber,
+            scrollToPostNumber: nested ? null : topic.lastReadPostNumber,
           );
       return;
     }
-    Navigator.push(
+    final positions = _positions;
+    final instanceId = const Uuid().v4();
+    final start = nested ? null : positions[topic] ?? topic.lastReadPostNumber;
+    await Navigator.push<void>(
       context,
-      InteractionPageRoute(
+      InteractionPageRoute<void>(
         builder: (_) => TopicDetailPage(
           topicId: topic.id,
-          scrollToPostNumber: scrollToPostNumber,
+          instanceId: instanceId,
+          scrollToPostNumber: start,
         ),
       ),
     );
+    if (!mounted || nested) return;
+    // 详情只上报本次实例实际显示的楼层。加载中返回不应覆盖上一次位置。
+    final viewport = detailScrollPositionProvider((
+      topicId: topic.id,
+      instanceId: instanceId,
+    ));
+    final position = ref.read(viewport.exists) ? ref.read(viewport) : null;
+    if (position != null && position > 0) positions[topic] = position;
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(browsingAccount, (_, _) => _positions = Expando<int>());
     final historyAsync = ref.watch(browsingHistoryProvider);
     final searchState = ref.watch(userContentSearchProvider(SearchInType.seen));
     final selectedTopicId = ref.watch(
