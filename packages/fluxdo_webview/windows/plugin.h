@@ -8,6 +8,8 @@ struct Engine;
 using Cookies = ICoreWebView2CookieManager;
 using Call = flutter::MethodCall<V>;
 
+void captureScreenshot(Web* web, double scale, const Map& args, const Reply& reply);
+
 // 同一份环境的并发 Cookie 请求共用一个入口，有可借用的业务页面时不另开网页。
 struct Profile : std::enable_shared_from_this<Profile> {
   explicit Profile(std::weak_ptr<Engine> owner) : owner_(std::move(owner)) {}

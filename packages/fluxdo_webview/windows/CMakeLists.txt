@@ -15,7 +15,8 @@ if(NOT EXISTS "${WEBVIEW_ROOT}/include/WebView2.h")
   endif()
 endif()
 
-add_library(${PLUGIN_NAME} SHARED plugin.cpp page.cpp events.cpp requests.cpp actions.cpp surface.cpp storage.cpp)
+add_library(${PLUGIN_NAME} SHARED plugin.cpp page.cpp events.cpp requests.cpp actions.cpp
+  surface.cpp snapshot.cpp storage.cpp)
 target_compile_features(${PLUGIN_NAME} PRIVATE cxx_std_17)
 target_compile_options(${PLUGIN_NAME} PRIVATE /utf-8 /W4 /wd4100 /bigobj /EHsc)
 target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
