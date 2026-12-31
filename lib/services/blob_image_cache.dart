@@ -1124,6 +1124,19 @@ class BlobImageCache {
     return true;
   }
 
+  /// 用户重试解码失败的图片时，仅丢弃仍与失败内容相同的普通位图。
+  /// 不影响同地址的缩略图、带响应策略的资源或已经被其他请求替换的文件。
+  static Future<void> discardFailedBitmap(
+    String bucket,
+    String url,
+    Uint8List bytes,
+  ) async {
+    if (ImageDataUri.hasScheme(url) || _isSvg(url, bytes)) return;
+    final key = _requestKey(bucket, url);
+    final file = await _fileFor(bucket, url);
+    await _removeObsoleteBitmap(bucket, url, key, file, bytes);
+  }
+
   static Future<void> _removeObsoleteBitmap(
     String bucket,
     String url,

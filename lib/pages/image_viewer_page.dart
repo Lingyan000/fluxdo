@@ -638,8 +638,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   Timer? _predecodeDelay;
   int _pageDirection = 1;
   bool _predecodePaused = false;
-  final _isSaving = ValueNotifier(false);
-  final _isSharing = ValueNotifier(false);
+  // 相册允许不同图片分别保存，系统分享面板和桌面文件选择器一次只打开一个。
+  final _savingPages = ValueNotifier<Set<int>>(const {});
+  final _sharingPage = ValueNotifier<int?>(null);
+  bool get _isSaving => PlatformUtils.isDesktop
+      ? _savingPages.value.isNotEmpty
+      : _savingPages.value.contains(currentIndex);
   final _isEditing = ValueNotifier(false);
   final _toolCancellation = CancelToken();
   Uint8List? _pendingReplyImage;
@@ -959,8 +963,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             ),
       onDoubleTap: (state) => _zoomImage(state, index, url: url),
       onImageLoaded: (info) => _imageReady(index, info, url: url),
-      decodeFallbackBuilder: (context, _, error) =>
-          _buildSvgFallback(url, error),
+      decodeFallbackBuilder: desktop
+          ? (context, _, error) => _buildSvgFallback(url, error)
+          : null,
+      recoveryBuilder: desktop
+          ? null
+          : (context, recovery) => _buildImageRecovery(url, index, recovery),
       progressBuilder: _buildImageLoadingProgress,
       // 避免飞行期间耗尽本地解码的宽限期，落位时闪出进度环。
       progressDelay:
@@ -1297,8 +1305,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     _liveOverlayMode.dispose();
     _thumbScrollController?.dispose();
     _naturalSizeNotifier.dispose();
-    _isSaving.dispose();
-    _isSharing.dispose();
+    _savingPages.dispose();
+    _sharingPage.dispose();
     _isEditing.dispose();
     _toolCancellation.cancel();
     _predecodeDelay?.cancel();
@@ -2126,13 +2134,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   /// 保存当前图片（移动端进相册、桌面端另存为文件）
   Future<void> _saveCurrentImage() async {
-    if (_isSaving.value) return;
-
-    _isSaving.value = true;
+    if (_isSaving) return;
+    final index = currentIndex;
+    final imageUrl = _currentImageUrl;
+    final filename = _currentFilename;
+    _savingPages.value = {..._savingPages.value, index};
 
     try {
       // 使用缓存管理器获取图片字节（优先从缓存读取）
-      final imageUrl = _currentImageUrl;
       final Uint8List imageBytes = await BlobImageCache.fetch(
         BlobImageCache.originalBucket,
         imageUrl,
@@ -2146,17 +2155,26 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       // 落点与提示由 ImageSaveUtils 按平台统一处理。
       final ext = BlobImageCache.httpUrlExtension(imageUrl);
       final name =
-          ShareUtils.safeFileBaseName(_currentFilename) ??
+          ShareUtils.safeFileBaseName(filename) ??
           'fluxdo_${DateTime.now().millisecondsSinceEpoch}';
-      await ImageSaveUtils.saveBytes(imageBytes, fileName: '$name.$ext');
+      await ImageSaveUtils.saveBytes(
+        imageBytes,
+        fileName: '$name.$ext',
+        galleryPosition: () =>
+            mounted && currentIndex != index ? index + 1 : null,
+      );
     } catch (e) {
       debugPrint('Save image error: $e');
       if (mounted) {
-        ToastService.showError(S.current.imageViewer_saveFailedRetry);
+        ToastService.showError(
+          index == currentIndex || PlatformUtils.isDesktop
+              ? S.current.imageViewer_saveFailedRetry
+              : S.current.imageViewer_gallerySaveFailed(index + 1),
+        );
       }
     } finally {
       if (mounted) {
-        _isSaving.value = false;
+        _savingPages.value = {..._savingPages.value}..remove(index);
       }
     }
   }
@@ -2164,8 +2182,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   /// 保存内存图片（移动端进相册、桌面端另存为文件）
   Future<void> _saveMemoryImage() async {
     final image = _memoryImage;
-    if (_isSaving.value || image == null) return;
-    _isSaving.value = true;
+    if (_isSaving || image == null) return;
+    _savingPages.value = {currentIndex};
     try {
       await ImageSaveUtils.saveBytes(
         await image.readBytes(),
@@ -2176,7 +2194,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       debugPrint('[ImageViewerPage] saveMemoryImage error: $e');
       if (mounted) ToastService.showError(S.current.share_saveFailed);
     } finally {
-      if (mounted) _isSaving.value = false;
+      if (mounted) _savingPages.value = const {};
     }
   }
 
@@ -2204,8 +2222,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   /// 分享内存图片
   Future<void> _shareMemoryImage() async {
     final image = _memoryImage;
-    if (image == null || _isSharing.value) return;
-    _isSharing.value = true;
+    if (image == null || _sharingPage.value != null) return;
+    _sharingPage.value = currentIndex;
     try {
       final bytes = await image.readBytes();
       if (!mounted) return;
@@ -2221,7 +2239,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       debugPrint('[ImageViewerPage] shareMemoryImage error: $e');
       if (mounted) ToastService.showError(S.current.common_shareFailed);
     } finally {
-      if (mounted) _isSharing.value = false;
+      if (mounted) _sharingPage.value = null;
     }
   }
 
@@ -2382,11 +2400,13 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   /// 分享当前图片
   Future<void> _shareImage() async {
-    if (_isSharing.value) return;
-    _isSharing.value = true;
+    if (_sharingPage.value != null) return;
+    final index = currentIndex;
+    final imageUrl = _currentImageUrl;
+    final filename = _currentFilename;
+    _sharingPage.value = index;
 
     try {
-      final imageUrl = _currentImageUrl;
       // 获取缓存文件（如果不存在会自动下载）
       final file = await BlobImageCache.getFile(
         BlobImageCache.originalBucket,
@@ -2398,17 +2418,21 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       await ShareUtils.shareImageFile(
         file,
         ext: BlobImageCache.httpUrlExtension(imageUrl),
-        fileName: _currentFilename,
+        fileName: filename,
         urlHint: imageUrl,
       );
     } catch (e) {
       debugPrint('Share image error: $e');
       if (mounted) {
-        ToastService.showError(S.current.common_shareFailed);
+        ToastService.showError(
+          index == currentIndex || PlatformUtils.isDesktop
+              ? S.current.common_shareFailed
+              : S.current.imageViewer_galleryShareFailed(index + 1),
+        );
       }
     } finally {
       if (mounted) {
-        _isSharing.value = false;
+        _sharingPage.value = null;
       }
     }
   }
@@ -3135,14 +3159,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                             _desktopBarButton(
                               context,
                               icon: AppIcons.share,
-                              busy: _isSharing.value,
+                              busy: _sharingPage.value != null,
                               tooltip: l10n.common_shareImage,
                               onTap: onShare,
                             ),
                           _desktopBarButton(
                             context,
                             icon: AppIcons.download,
-                            busy: _isSaving.value,
+                            busy: _isSaving,
                             tooltip: saveTooltip,
                             onTap: onSave,
                           ),
@@ -3467,8 +3491,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     _showUI,
     _zoomScale,
     _liveOverlayMode,
-    _isSaving,
-    _isSharing,
+    _savingPages,
+    _sharingPage,
     _isEditing,
     _activeHeroPage,
   ]);
@@ -3723,14 +3747,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                   if (onShare != null)
                                     _dockButton(
                                       AppIcons.share,
-                                      onShare,
-                                      busy: _isSharing.value,
+                                      _sharingPage.value == null ? onShare : null,
+                                      busy: _sharingPage.value == currentIndex,
                                       tooltip: l10n.common_shareImage,
                                     ),
                                   _dockButton(
                                     AppIcons.download,
                                     onSave,
-                                    busy: _isSaving.value,
+                                    busy: _isSaving,
                                     tooltip: saveTooltip,
                                   ),
                                   _dockButton(
@@ -3959,6 +3983,32 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         thumbnailUrls: widget.thumbnailUrls,
       );
 
+  Widget _buildImageRecovery(
+    String url,
+    int index,
+    GestureImageRecovery recovery,
+  ) {
+    Widget message(VoidCallback? retry) => _ImageRetryMessage(
+      retry: retry,
+      hasThumbnail: recovery.hasPlaceholder,
+      chromeVisible: _showUI,
+      hasFilename:
+          widget.filenames?.elementAtOrNull(index)?.isNotEmpty ?? false,
+    );
+
+    if (recovery.retry == null) return message(null);
+    if (DiscourseSvgView.isKnownSvg(url) ||
+        recovery.error is SvgImageResponse) {
+      return _buildSvgFallback(url, recovery.error);
+    }
+    return _ImageDecodeFallback(
+      key: ValueKey(url),
+      imageUrl: url,
+      onRetry: recovery.retry,
+      recoveryBuilder: message,
+    );
+  }
+
   /// 构建图片解码 fallback 组件（SVG / AVIF）
   Widget _buildSvgFallback(String imageUrl, [Object? error]) {
     if (DiscourseSvgView.isKnownSvg(imageUrl) || error is SvgImageResponse) {
@@ -3980,22 +4030,118 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 }
 
-/// 图片解码 fallback 组件
+/// 保留可看的缩略图，只有连缩略图也没有时才在中央显示加载状态。
+class _ImageRetryMessage extends StatelessWidget {
+  const _ImageRetryMessage({
+    required this.retry,
+    required this.hasThumbnail,
+    required this.chromeVisible,
+    required this.hasFilename,
+  });
+
+  final VoidCallback? retry;
+  final bool hasThumbnail;
+  final ValueListenable<bool> chromeVisible;
+  final bool hasFilename;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final message = Semantics(
+      liveRegion: true,
+      child: ImageViewerPill(
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start: 16,
+            end: retry == null ? 16 : 4,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (retry == null) ...[
+                  const FluxSpinner(size: 16, color: FluxSwatches.white),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    retry == null
+                        ? l.imageViewer_loadingOriginal
+                        : l.imageViewer_originalLoadFailed,
+                    style: FluxTheme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: FluxSwatches.white),
+                  ),
+                ),
+                if (retry != null) ...[
+                  const SizedBox(width: 6),
+                  FluxButton(
+                    variant: FluxButtonVariant.plain,
+                    style: FluxButtonStyle.fixed(
+                      foregroundColor: FluxTheme.of(context)
+                          .colorScheme
+                          .primaryFixedDim,
+                    ),
+                    onPressed: retry,
+                    icon: AppIcon(AppIcons.reload, size: 16),
+                    child: Text(l.common_retry),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return SafeArea(
+      minimum: const EdgeInsets.symmetric(horizontal: 16),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: chromeVisible,
+        child: message,
+        builder: (context, visible, child) {
+          if (!hasThumbnail) return Center(child: child);
+          final filenameHeight = hasFilename
+              ? MediaQuery.textScalerOf(context).scale(12.5) * 1.5 + 8
+              : 0.0;
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              // 留出底部操作坞（40 高按钮 + 上下各 3）与文件名的空间。
+              padding: EdgeInsets.only(
+                bottom: 16 + (visible ? 46 + 12 + filenameHeight : 0),
+              ),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// 当普通图片解码失败时，依次检测 SVG 和 AVIF 并渲染
 class _ImageDecodeFallback extends StatefulWidget {
   final String imageUrl;
+  final VoidCallback? onRetry;
+  final Widget Function(VoidCallback? retry)? recoveryBuilder;
 
-  const _ImageDecodeFallback({required this.imageUrl});
+  const _ImageDecodeFallback({
+    super.key,
+    required this.imageUrl,
+    this.onRetry,
+    this.recoveryBuilder,
+  });
 
   @override
   State<_ImageDecodeFallback> createState() => _ImageDecodeFallbackState();
 }
 
 class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
-  Uint8List? _svgBytes;
+  Uint8List? _bytes;
   bool _checked = false;
   bool _isSvg = false;
   bool _isAvif = false;
+  bool _retrying = false;
 
   @override
   void initState() {
@@ -4005,55 +4151,42 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
 
   Future<void> _detectAndDecode() async {
     try {
-      final bytes = await BlobImageCache.fetch(
-        BlobImageCache.originalBucket,
-        widget.imageUrl,
-      );
-
-      if (bytes.isEmpty || !mounted) return;
-
-      // 1. 先检测 SVG
-      if (SvgUtils.isSvgBytes(bytes)) {
-        setState(() {
-          _svgBytes = bytes;
-          _isSvg = true;
-          _checked = true;
-        });
-        return;
-      }
-      // 2. 检测 AVIF magic bytes，交给 AvifImageProvider 解码（支持动画）
-      if (_isAvifContent(bytes)) {
-        if (mounted) {
-          setState(() {
-            _isAvif = true;
-            _checked = true;
-          });
-        }
-        return;
-      }
-
-      if (mounted) {
-        setState(() => _checked = true);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _checked = true);
-      }
+      // 仅嗅探已收到的内容，网络失败后由用户明确重试整条加载流程。
+      final bytes = widget.onRetry != null
+          ? await BlobImageCache.read(
+              BlobImageCache.originalBucket,
+              widget.imageUrl,
+            )
+          : await BlobImageCache.fetch(
+              BlobImageCache.originalBucket,
+              widget.imageUrl,
+            );
+      if (!mounted || bytes == null || bytes.isEmpty) return;
+      _isSvg = SvgUtils.isSvgBytes(bytes);
+      _isAvif = bytesLookLikeAvif(bytes);
+      if (_isSvg || widget.onRetry != null) _bytes = bytes;
+    } catch (_) {
+      // 本地嗅探失败也允许用户重试。
+    } finally {
+      if (mounted) setState(() => _checked = true);
     }
   }
 
-  /// 检测 AVIF magic bytes
-  /// AVIF 文件: offset 4-7 为 "ftyp"，offset 8-11 为 "avif"/"avis"/"mif1"
-  bool _isAvifContent(List<int> bytes) {
-    if (bytes.length < 12) return false;
-
-    // offset 4-7: "ftyp"
-    final ftyp = String.fromCharCodes(bytes.sublist(4, 8));
-    if (ftyp != 'ftyp') return false;
-
-    // offset 8-11: brand
-    final brand = String.fromCharCodes(bytes.sublist(8, 12));
-    return brand == 'avif' || brand == 'avis' || brand == 'mif1';
+  Future<void> _retry() async {
+    if (_retrying || widget.onRetry == null) return;
+    setState(() => _retrying = true);
+    try {
+      if (_bytes case final bytes?) {
+        await BlobImageCache.discardFailedBitmap(
+          BlobImageCache.originalBucket,
+          widget.imageUrl,
+          bytes,
+        );
+      }
+    } catch (error) {
+      debugPrint('[ImageViewer] 清理失败位图时出错 $error');
+    }
+    if (mounted) widget.onRetry!();
   }
 
   @override
@@ -4062,12 +4195,16 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
       return Center(
         child: DiscourseSvgView(
           url: widget.imageUrl,
-          initialBytes: _svgBytes,
+          initialBytes: _bytes,
           alignment: Alignment.center,
           autoPlayAnimated: true,
           highResolution: true,
         ),
       );
+    }
+    final recovery = widget.recoveryBuilder;
+    if (recovery != null && (!_checked || _retrying)) {
+      return _retrying ? recovery(null) : const SizedBox.shrink();
     }
     if (_isAvif) {
       // 使用 AvifImageProvider 解码并渲染，自动支持动画 AVIF
@@ -4081,6 +4218,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
             bucket: BlobImageCache.originalBucket,
           ),
           fit: BoxFit.contain,
+          errorBuilder: recovery == null ? null : (_, _, _) => recovery(_retry),
         ),
       );
     }
@@ -4089,7 +4227,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
       return const Center(child: FluxSpinner());
     }
 
-    // 不是 SVG 也不是 AVIF，显示错误图标
+    if (recovery != null) return recovery(_retry);
     return Center(
       child: AppIcon(
         AppIcons.imageBroken,

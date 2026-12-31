@@ -32,9 +32,11 @@ abstract final class ImageSaveUtils {
   /// 保存图片字节。返回是否成功落地（用户取消 = false，且不弹任何提示）。
   ///
   /// [fileName] 需带扩展名，如 `foo.png`；为空时用时间戳兜底。
+  /// [galleryPosition] 在相册写入完成时读取，用户已经翻页才标注原图序号。
   static Future<bool> saveBytes(
     Uint8List bytes, {
     required String fileName,
+    int? Function()? galleryPosition,
   }) async {
     if (bytes.isEmpty) {
       ToastService.showError(S.current.image_fetchFailed);
@@ -43,7 +45,7 @@ abstract final class ImageSaveUtils {
     final safeName = _resolveFileName(fileName, bytes);
     return PlatformUtils.isDesktop
         ? _saveAsFile(bytes, safeName)
-        : _saveToGallery(bytes, safeName);
+        : _saveToGallery(bytes, safeName, galleryPosition);
   }
 
   /// 桌面：写临时文件再走另存为对话框（失败提示由 ShareUtils 给出）。
@@ -66,7 +68,11 @@ abstract final class ImageSaveUtils {
   }
 
   /// 移动端：存进系统相册。
-  static Future<bool> _saveToGallery(Uint8List bytes, String fileName) async {
+  static Future<bool> _saveToGallery(
+    Uint8List bytes,
+    String fileName,
+    int? Function()? galleryPosition,
+  ) async {
     Directory? stagingDir;
     try {
       if (!await Gal.hasPermission() && !await Gal.requestPermission()) {
@@ -85,7 +91,12 @@ abstract final class ImageSaveUtils {
       } else {
         await Gal.putImageBytes(bytes, name: fileName);
       }
-      ToastService.showSuccess(S.current.share_imageSaved);
+      final position = galleryPosition?.call();
+      ToastService.showSuccess(
+        position == null
+            ? S.current.share_imageSaved
+            : S.current.imageViewer_gallerySaved(position),
+      );
       return true;
     } on GalException catch (e) {
       debugPrint('[ImageSaveUtils] GalException: ${e.type.message}');
@@ -93,7 +104,12 @@ abstract final class ImageSaveUtils {
       return false;
     } catch (e) {
       debugPrint('[ImageSaveUtils] saveToGallery failed: $e');
-      ToastService.showError(S.current.share_saveFailed);
+      final position = galleryPosition?.call();
+      ToastService.showError(
+        position == null
+            ? S.current.share_saveFailed
+            : S.current.imageViewer_gallerySaveFailed(position),
+      );
       return false;
     } finally {
       try {

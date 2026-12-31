@@ -334,6 +334,11 @@
     }
   },
   "imageViewer_saveFailedRetry": "保存失敗，請重試",
+  "imageViewer_originalLoadFailed": "原圖載入失敗",
+  "imageViewer_loadingOriginal": "正在載入原圖…",
+  "imageViewer_gallerySaved": "第 {index} 張已保存到相冊",
+  "imageViewer_gallerySaveFailed": "第 {index} 張保存失敗，請重試",
+  "imageViewer_galleryShareFailed": "第 {index} 張分享失敗，請重試",
   "image_copied": "圖片已複製",
   "image_copyFailed": "複製圖片失敗",
   "image_copyImage": "複製圖片",

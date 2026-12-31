@@ -14,6 +14,10 @@ typedef _SlideTransform = ({Offset offset, double scale});
 typedef GestureImageFailedBuilder =
     Widget Function(BuildContext context, ImageGestureController controller);
 
+/// 仅在主图失败后提供。重试期间保留这一层，将 retry 置空直到新流返回。
+typedef GestureImageRecovery =
+    ({Object error, bool hasPlaceholder, VoidCallback? retry});
+
 /// 主图加载进度构建器。[event] 为 null 表示尚未收到字节进度，或服务端
 /// 没有提供可计算的总大小；调用方应回退为不定态进度。
 typedef GestureImageProgressBuilder =
@@ -48,6 +52,7 @@ class GestureImageView extends StatefulWidget {
     this.failedBuilder,
     this.contentBuilder,
     this.decodeFallbackBuilder,
+    this.recoveryBuilder,
     this.loadingBuilder,
     this.progressBuilder,
     this.progressDelay = defaultProgressDelay,
@@ -80,6 +85,9 @@ class GestureImageView extends StatefulWidget {
   /// 将解码异常交给宿主；异常可携带已下载内容，避免兜底重复请求。
   final Widget Function(BuildContext, ImageGestureController, Object?)?
   decodeFallbackBuilder;
+
+  /// 宿主可在此提供原位恢复操作，优先于静态失败层。
+  final Widget Function(BuildContext, GestureImageRecovery)? recoveryBuilder;
 
   /// 无缩略图且主图未就绪时的加载指示。
   final WidgetBuilder? loadingBuilder;
@@ -226,6 +234,19 @@ class _GestureImageViewState extends State<GestureImageView>
     }
   }
 
+  void _retryMain() {
+    if (!mounted || !_mainFailed) return;
+    setState(() {
+      // 只换主图流，保留当前缩略图、缩放和正在进行的手势。
+      _detachMainStream();
+      _mainFailed = false;
+      _mainFirstFrameNotified = false;
+      _replaceMainInfo(null);
+      _fadeController.value = 0;
+      _resolveStreams();
+    });
+  }
+
   void _syncSlideObserver() {
     final target = widget.enableSlideOutPage ? widget.controller : null;
     if (!identical(_observedSlideController, target)) {
@@ -263,7 +284,10 @@ class _GestureImageViewState extends State<GestureImageView>
   }
 
   void _armProgressRevealIfNeeded() {
-    if (_mainInfo != null || _mainFailed || widget.progressBuilder == null) {
+    if (_mainInfo != null ||
+        _mainFailed ||
+        (_mainError != null && widget.recoveryBuilder != null) ||
+        widget.progressBuilder == null) {
       _cancelProgressReveal();
       return;
     }
@@ -361,6 +385,7 @@ class _GestureImageViewState extends State<GestureImageView>
     _replaceMainInfo(info);
     _mainChunkEvent.value = null;
     _mainFailed = false;
+    _mainError = null;
     if (!_mainFirstFrameNotified) {
       _mainFirstFrameNotified = true;
       widget.onImageLoaded?.call(info);
@@ -420,9 +445,10 @@ class _GestureImageViewState extends State<GestureImageView>
     final needsOuterRebuild =
         wasPlaceholderNull &&
         _mainInfo == null &&
-        !_mainFailed &&
-        widget.progressBuilder == null &&
-        widget.loadingBuilder != null;
+        ((_mainError != null && widget.recoveryBuilder != null) ||
+            (!_mainFailed &&
+                widget.progressBuilder == null &&
+                widget.loadingBuilder != null));
     if (mounted &&
         !synchronousCall &&
         !_inLifecycleResolve &&
@@ -575,9 +601,12 @@ class _GestureImageViewState extends State<GestureImageView>
   @override
   Widget build(BuildContext context) {
     final ImageGestureController controller = widget.controller;
+    final showRecovery = _mainError != null && widget.recoveryBuilder != null;
     final bool showFailed =
-        _mainFailed &&
-        (widget.failedBuilder != null || widget.decodeFallbackBuilder != null);
+        showRecovery ||
+        (_mainFailed &&
+            (widget.failedBuilder != null ||
+                widget.decodeFallbackBuilder != null));
     final bool isLoading =
         widget.contentBuilder == null &&
         !showFailed &&
@@ -627,6 +656,12 @@ class _GestureImageViewState extends State<GestureImageView>
           ),
         if (widget.contentBuilder != null)
           widget.contentBuilder!(context, controller)
+        else if (showRecovery)
+          widget.recoveryBuilder!(context, (
+            error: _mainError!,
+            hasPlaceholder: _placeholderInfo != null,
+            retry: _mainFailed ? _retryMain : null,
+          ))
         else if (showFailed)
           widget.decodeFallbackBuilder?.call(context, controller, _mainError) ??
               widget.failedBuilder!(context, controller),

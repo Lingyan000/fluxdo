@@ -376,6 +376,20 @@
     }
   },
   "imageViewer_saveFailedRetry": "保存失败，请重试",
+  "imageViewer_originalLoadFailed": "原图加载失败",
+  "imageViewer_loadingOriginal": "正在加载原图…",
+  "imageViewer_gallerySaved": "第 {index} 张已保存到相册",
+  "@imageViewer_gallerySaved": {
+    "placeholders": { "index": { "type": "int" } }
+  },
+  "imageViewer_gallerySaveFailed": "第 {index} 张保存失败，请重试",
+  "@imageViewer_gallerySaveFailed": {
+    "placeholders": { "index": { "type": "int" } }
+  },
+  "imageViewer_galleryShareFailed": "第 {index} 张分享失败，请重试",
+  "@imageViewer_galleryShareFailed": {
+    "placeholders": { "index": { "type": "int" } }
+  },
   "image_copied": "图片已复制",
   "image_copyFailed": "复制图片失败",
   "image_copyImage": "复制图片",
