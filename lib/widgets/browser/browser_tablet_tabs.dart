@@ -173,18 +173,24 @@ class _BrowserTabletTabsState extends State<BrowserTabletTabs>
       title: current ? widget.title : tab.title,
       url: current ? widget.url : tab.url,
     );
+    final iconColor = current
+        ? context.emphasis.selected
+        : colors.onSurfaceVariant;
     final title = Row(
       children: [
-        AppIcon(
-          tab.pinned
-              ? AppIcons.pin
-              : start
-              ? AppIcons.compass
-              : AppIcons.network,
-          size: 18,
-          fill: tab.pinned ? 1 : 0,
-          color: current ? context.emphasis.selected : colors.onSurfaceVariant,
-        ),
+        if (tab.pinned || start)
+          AppIcon(
+            tab.pinned ? AppIcons.pin : AppIcons.compass,
+            size: 18,
+            fill: tab.pinned ? 1 : 0,
+            color: iconColor,
+          )
+        else
+          BrowserSiteIcon(
+            url: current ? widget.url : tab.url,
+            size: 18,
+            color: iconColor,
+          ),
         const SizedBox(width: 8),
         Expanded(
           child: Text(

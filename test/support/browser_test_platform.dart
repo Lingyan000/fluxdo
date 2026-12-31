@@ -68,6 +68,14 @@ class BrowserTestController extends TestController {
   final handlers = <String, Function>{};
   final evaluated = <String>[];
   Object? Function(String source)? evaluate;
+  Future<CallAsyncJavaScriptResult?> Function(String, Map<String, dynamic>)?
+  asyncScript;
+
+  @override
+  Future<CallAsyncJavaScriptResult?> callAsyncJavaScript({
+    required String functionBody,
+    Map<String, dynamic> arguments = const {},
+  }) async => asyncScript?.call(functionBody, arguments);
 
   Object get channelId => super.getViewId()!;
   @override

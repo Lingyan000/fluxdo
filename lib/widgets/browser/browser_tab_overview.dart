@@ -78,7 +78,7 @@ class BrowserTabOverview extends StatelessWidget {
       return animation == null ? 28 : MediaQuery.sizeOf(context).height - 100;
     }
     // 有截图时由网页缩入卡片；截图尚未就绪时，面板自己跟手滑入。
-    if (activeTab!.preview != null ||
+    if (activeTab!.transitionPreview != null ||
         MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.reduceMotionOf(context)) {
       return 0;
@@ -331,15 +331,19 @@ class BrowserTabOverview extends StatelessWidget {
                     child: Row(
                       children: [
                         iconBuilder?.call(context, tab, 22) ??
-                            AppIcon(
-                              tab == activeTab
-                                  ? AppIcons.checkCircle
-                                  : start
-                                  ? AppIcons.compass
-                                  : AppIcons.network,
-                              size: 22,
-                              color: context.emphasis.accent,
-                            ),
+                            (tab == activeTab || start
+                                ? AppIcon(
+                                    tab == activeTab
+                                        ? AppIcons.checkCircle
+                                        : AppIcons.compass,
+                                    size: 22,
+                                    color: context.emphasis.accent,
+                                  )
+                                : BrowserSiteIcon(
+                                    url: tab.url,
+                                    size: 22,
+                                    color: context.emphasis.accent,
+                                  )),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -980,15 +984,22 @@ class _BrowserTabsPanelState extends State<_BrowserTabsPanel>
                           padding: const EdgeInsetsDirectional.only(start: 12),
                           child: Row(
                             children: [
-                              AppIcon(
-                                tab.isStartPage
-                                    ? AppIcons.compass
-                                    : AppIcons.network,
-                                size: 16,
-                                color: selected
-                                    ? context.emphasis.selected
-                                    : colors.onSurfaceVariant,
-                              ),
+                              if (tab.isStartPage)
+                                AppIcon(
+                                  AppIcons.compass,
+                                  size: 16,
+                                  color: selected
+                                      ? context.emphasis.selected
+                                      : colors.onSurfaceVariant,
+                                )
+                              else
+                                BrowserSiteIcon(
+                                  url: tab.url,
+                                  size: 16,
+                                  color: selected
+                                      ? context.emphasis.selected
+                                      : colors.onSurfaceVariant,
+                                ),
                               const SizedBox(width: 6),
                               Expanded(child: label),
                               action,

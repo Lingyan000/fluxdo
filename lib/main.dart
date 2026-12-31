@@ -147,6 +147,7 @@ import 'widgets/notification/notification_quick_panel.dart';
 import 'widgets/topic/category_drawer.dart' show CategoryDrawerHost;
 import 'widgets/read_later/read_later_bubble.dart';
 import 'widgets/browser/browser_dock_host.dart';
+import 'widgets/browser/browser_page_preview.dart';
 import 'modules/mini_apps/mini_app_tab_session.dart';
 import 'modules/mini_apps/mini_app_runner_page.dart';
 import 'modules/mini_apps/mini_app_icon.dart';
@@ -1187,7 +1188,10 @@ class _MainAppState extends ConsumerState<MainApp> {
                 iconBuilder: (context, session, size) =>
                     session is MiniAppTabSession
                     ? MiniAppIcon(session.details.app, size: size)
-                    : AppIcon(AppIcons.network),
+                    : BrowserSiteIcon(
+                        url: session.isStartPage ? '' : session.url,
+                        size: size,
+                      ),
                 subtitleBuilder: (context, session) =>
                     session is MiniAppTabSession
                     ? [

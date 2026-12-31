@@ -122,6 +122,7 @@ class BrowserDesktopToolbar extends StatelessWidget
     active: active,
     label: (tab) => _label(context, tab),
     activeIsStart: startPage,
+    activeUrl: url,
     onSelect: onSwitch,
     onClose: onClose,
     onNew: onNew,
@@ -474,6 +475,7 @@ class _DesktopTabs extends StatefulWidget {
     required this.active,
     required this.label,
     required this.activeIsStart,
+    required this.activeUrl,
     required this.onSelect,
     required this.onClose,
     required this.onNew,
@@ -483,6 +485,7 @@ class _DesktopTabs extends StatefulWidget {
   final List<BrowserTabSession> pages;
   final BrowserTabSession active;
   final bool activeIsStart, vertical, collapsed;
+  final String activeUrl;
   final String Function(BrowserTabSession) label;
   final ValueChanged<BrowserTabSession> onSelect, onClose;
   final VoidCallback onNew;
@@ -647,20 +650,22 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                   final rounded = context.shapes.borderRadius(11);
                   final narrow =
                       collapsed || index < pinned || (!vertical && extent < 96);
+                  final url = current ? widget.activeUrl : tab.url;
+                  final color = current
+                      ? context.emphasis.selected
+                      : colors.onSurfaceVariant;
                   final icon = narrow && !start
-                      ? BrowserSiteMark(url: tab.url, small: true)
-                      : AppIcon(
+                      ? BrowserSiteMark(url: url, small: true)
+                      : start || tab.pinned
+                      ? AppIcon(
                           tab.pinned && !narrow
                               ? AppIcons.pin
-                              : start
-                              ? AppIcons.compass
-                              : AppIcons.network,
+                              : AppIcons.compass,
                           size: collapsed ? 20 : 16,
                           fill: tab.pinned ? 1 : 0,
-                          color: current
-                              ? context.emphasis.selected
-                              : colors.onSurfaceVariant,
-                        );
+                          color: color,
+                        )
+                      : BrowserSiteIcon(url: url, size: 16, color: color);
                   final title = widget.label(tab);
                   return Padding(
                     key: ObjectKey(tab),

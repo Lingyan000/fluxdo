@@ -35,9 +35,19 @@ class BrowserTabSession {
   String title;
   bool pinned = false;
   Uint8List? _preview;
-  Uint8List? get preview => _preview;
+  bool _thumbnailOnly = false;
 
-  set preview(Uint8List? value) {
+  /// 卡片可以继续使用同一网页上次成功的截图，覆盖原生画面时则必须匹配当前视口。
+  Uint8List? get preview => _preview;
+  Uint8List? get transitionPreview => _thumbnailOnly ? null : _preview;
+
+  set preview(Uint8List? value) => _storePreview(value, thumbnailOnly: false);
+
+  void retainThumbnail(Uint8List image) =>
+      _storePreview(image, thumbnailOnly: true);
+
+  void _storePreview(Uint8List? value, {required bool thumbnailOnly}) {
+    _thumbnailOnly = thumbnailOnly;
     final previous = _preview;
     _preview = _closed ? null : value;
     releaseUnusedPreview(previous);

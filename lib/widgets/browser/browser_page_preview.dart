@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../services/browser_favicons.dart';
 import '../../services/browser_navigation.dart';
 import '../../services/browser_tabs.dart';
 
@@ -80,7 +83,48 @@ class BrowserPageSlide extends StatelessWidget {
   }
 }
 
-/// 没有站点图标时直接用域名首字，不向第三方服务发送浏览记录。
+/// 图标晚于网页到达时只更新图片，不改变标签宽度或列表行高。
+class BrowserSiteIcon extends StatelessWidget {
+  const BrowserSiteIcon({
+    super.key,
+    required this.url,
+    required this.size,
+    this.color,
+    this.fallback,
+  });
+
+  final String url;
+  final double size;
+  final Color? color;
+  final Widget? fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = BrowserFavicons.instance.lookup(url);
+    final placeholder =
+        fallback ?? AppIcon(AppIcons.network, size: size, color: color);
+    if (icon == null) return placeholder;
+    return ValueListenableBuilder<Uint8List?>(
+      valueListenable: icon,
+      child: placeholder,
+      builder: (context, bytes, child) => bytes == null
+          ? child!
+          : Image.memory(
+              bytes,
+              key: ObjectKey(icon),
+              width: size,
+              height: size,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+              frameBuilder: (_, image, frame, _) =>
+                  frame == null ? child! : image,
+              errorBuilder: (_, _, _) => child!,
+            ),
+    );
+  }
+}
+
+/// 收藏和历史保留原有的域名首字作为无图时的占位。
 class BrowserSiteMark extends StatelessWidget {
   const BrowserSiteMark({
     super.key,
@@ -118,14 +162,18 @@ class BrowserSiteMark extends StatelessWidget {
                 url == null ? AppIcons.bookmarks : AppIcons.network,
                 color: context.emphasis.accent,
               )
-            : Text(
-                host.characters.first.toUpperCase(),
-                textScaler: TextScaler.noScaling,
-                style:
-                    (small
-                            ? theme.textTheme.labelLarge
-                            : theme.textTheme.titleLarge)
-                        ?.copyWith(color: context.emphasis.accent),
+            : BrowserSiteIcon(
+                url: url!,
+                size: size * .7,
+                fallback: Text(
+                  host.characters.first.toUpperCase(),
+                  textScaler: TextScaler.noScaling,
+                  style:
+                      (small
+                              ? theme.textTheme.labelLarge
+                              : theme.textTheme.titleLarge)
+                          ?.copyWith(color: context.emphasis.accent),
+                ),
               ),
       ),
     );
@@ -225,8 +273,8 @@ class BrowserPagePreview extends StatelessWidget {
         ),
       );
     }
-    final icon = AppIcon(
-      AppIcons.network,
+    final icon = BrowserSiteIcon(
+      url: session.url,
       size: 40,
       color: context.emphasis.accent,
     );

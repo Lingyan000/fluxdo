@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import '../utils/frame_jank_monitor.dart';
 import '../utils/link_launcher.dart';
 import '../services/deep_link_service.dart';
+import '../services/browser_favicons.dart';
 import '../services/browser_tabs.dart';
 import '../services/navigation/browser_dock_observer.dart';
 import '../services/browser_navigation.dart';
@@ -682,6 +683,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   Uint8List? _preparedPreview;
   int _previewRevision = 0;
   bool _capturingPreview = false;
+  bool _previewPending = false;
+  bool _previewRouteCurrent = false;
+  bool _pageCommitted = false;
   int _webPointers = 0;
   Size? _previewSize;
   double _dragOpenProgress = 1;
@@ -715,7 +719,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _isLoading = !_session.initialLoadRequested && _currentUrl.isNotEmpty;
     _historyStateSettled = _currentUrl.isEmpty;
     _progress = _isLoading ? 0 : 1;
-    _webViewSnapshot = _session.preview;
+    _webViewSnapshot = _preparedPreview = _session.transitionPreview;
     _pageSafeArea = _session.safeArea;
     _addressController.addListener(_addressChanged);
     _surfaceTheme.addListener(_surfaceChanged);
@@ -757,11 +761,14 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       }
       _overviewSource = null;
       _overviewTarget = null;
+      if (_previewSize != null) _viewportMoved();
       _previewSize = size;
-      _invalidatePreview();
       _schedulePreview();
     }
     final route = ModalRoute.of(context);
+    final current = route?.isCurrent == true;
+    if (current && !_previewRouteCurrent) _schedulePreview();
+    _previewRouteCurrent = current;
     if (route is BrowserPageRoute) route.onReturnToDock = _returnToDock;
     final animation = route is BrowserPageRoute
         ? route.transitionAnimation
@@ -782,10 +789,26 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     }
   }
 
-  void _invalidatePreview() {
+  void _viewportMoved() {
+    _invalidatePreview();
+    // 手指刚滚动或窗口刚变形时，旧图只给卡片用，不能盖回原生画面。
+    final image = _preparedPreview;
+    if (image != null && !_minimized && !_minimizing && !_closing) {
+      _session.retainThumbnail(image);
+      _replacePreparedPreview(null);
+    }
+  }
+
+  // 同一文档只作废在途请求，导航时还需清除旧文档的全部预览。
+  void _invalidatePreview({bool navigation = false}) {
     _previewIdle?.cancel();
+    _previewPending = false;
     _previewRevision++;
-    _replacePreparedPreview(null);
+    if (navigation) {
+      _webViewSnapshot = null;
+      _session.preview = null;
+      _replacePreparedPreview(null);
+    }
   }
 
   void _replacePreparedPreview(Uint8List? next) {
@@ -795,30 +818,65 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _session.releaseUnusedPreview(previous);
   }
 
-  void _schedulePreview() {
+  bool get _canPreparePreview =>
+      mounted &&
+      !_minimizing &&
+      !_minimized &&
+      !_closing &&
+      !_switchingPage &&
+      !_detachWebView &&
+      !_session.isClosed &&
+      !_showStart &&
+      !_addressEditing &&
+      !_tabGesture &&
+      (!_overview || _session.preview == null) &&
+      (!_isLoading || _pageCommitted) &&
+      _loadError == null &&
+      _webPointers == 0 &&
+      _controller != null;
+
+  void _schedulePreview({int retries = 2}) {
     _previewIdle?.cancel();
-    if (!mounted || _minimizing || _closing || _isLoading) return;
-    _previewIdle = Timer(const Duration(milliseconds: 500), _preparePreview);
+    if (!_canPreparePreview) return;
+    // 首图尽早准备，后续滚动等页面停稳再截。原生截图忙或暂时无帧时有限重试。
+    final delay = retries < 2
+        ? 350
+        : _preparedPreview == null && _session.preview == null
+        ? 180
+        : 500;
+    _previewIdle = Timer(
+      Duration(milliseconds: delay),
+      () => _preparePreview(retries),
+    );
   }
 
-  Future<void> _preparePreview() async {
-    if (!mounted ||
-        _capturingPreview ||
-        _surfaceCapturing ||
-        _minimizing ||
-        _closing ||
-        _addressEditing ||
-        _showStart ||
-        _overview ||
-        _tabGesture ||
-        _isLoading ||
-        _webPointers > 0 ||
-        _controller == null ||
+  void _resumePendingPreview() {
+    if (!_previewPending || _surfaceCapturing || _capturingPreview) return;
+    _previewPending = false;
+    _schedulePreview();
+  }
+
+  Future<void> _preparePreview(int retries) async {
+    if (!_canPreparePreview ||
         ModalRoute.of(context)?.isCurrent != true ||
-        _routeAnimation?.status != AnimationStatus.completed) {
+        (_routeAnimation != null && !_routeAnimation!.isCompleted)) {
+      return;
+    }
+    if (_capturingPreview || _surfaceCapturing) {
+      _previewPending = true;
       return;
     }
     final revision = _previewRevision;
+    final controller = _controller!;
+    bool current() =>
+        mounted &&
+        revision == _previewRevision &&
+        identical(controller, _controller) &&
+        !_minimizing &&
+        !_minimized &&
+        !_closing &&
+        !_session.isClosed;
+    var saved = false;
     _capturingPreview = true;
     final watch = Stopwatch()..start();
     Uint8List? decoding;
@@ -826,20 +884,16 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       // Android 会把 snapshotWidth 再乘像素密度；预览限制为约 640 物理像素。
       final size = MediaQuery.sizeOf(context);
       final pixelRatio = MediaQuery.devicePixelRatioOf(context);
-      final preview = await _controller!.takeScreenshot(
-        screenshotConfiguration: ScreenshotConfiguration(
-          snapshotWidth: size.width.clamp(0.0, 640 / pixelRatio),
-          compressFormat: CompressFormat.jpeg,
-          quality: 75,
-        ),
-      );
-      if (preview == null ||
-          !mounted ||
-          revision != _previewRevision ||
-          _minimizing ||
-          _closing) {
-        return;
-      }
+      final preview = await controller
+          .takeScreenshot(
+            screenshotConfiguration: ScreenshotConfiguration(
+              snapshotWidth: size.width.clamp(0.0, 640 / pixelRatio),
+              compressFormat: CompressFormat.jpeg,
+              quality: 75,
+            ),
+          )
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+      if (preview == null || preview.isEmpty || !mounted || !current()) return;
       decoding = preview;
       var decoded = true;
       await precacheImage(
@@ -847,22 +901,31 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         context,
         onError: (_, _) => decoded = false,
       );
-      if (decoded &&
-          mounted &&
-          !_session.isClosed &&
-          revision == _previewRevision &&
-          !_minimizing &&
-          !_closing) {
+      if (decoded && current()) {
+        saved = true;
         _replacePreparedPreview(preview);
+        // 进场途中不更换动画路径，等面板落位才交给卡片。桌面首次有图时切换悬停提示。
+        if (_overview && !_overviewTransition && !_showStart) {
+          setState(() => _session.preview = preview);
+        } else if (_desktop && !_showStart && !_switchingPage) {
+          final first = _session.preview == null;
+          _saveSession();
+          if (first) setState(() {});
+        }
       }
     } catch (_) {
-      // 预览失败不影响交互，也不在点击时重试或等待。
+      // 截图失败保留已有图片，不阻塞切换或收起。
     } finally {
       // 解码期间页面可能已滚动、跳转或退出，过期结果也已进入图片缓存。
       if (!identical(decoding, _preparedPreview)) {
         _session.releaseUnusedPreview(decoding);
       }
       _capturingPreview = false;
+      if (_previewPending) {
+        _resumePendingPreview();
+      } else if (!saved && retries > 0 && current()) {
+        _schedulePreview(retries: retries - 1);
+      }
       FrameJankMonitor.logEvent(
         'BROWSER_MOTION',
         'idle preview ${watch.elapsedMilliseconds}ms',
@@ -912,6 +975,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _tabMotion.dispose();
     _overviewMotion.dispose();
     _invalidatePreview();
+    _replacePreparedPreview(null);
     _searchTimeout?.cancel();
     _findDebounce?.cancel();
     _safeAreaCheck?.cancel();
@@ -945,12 +1009,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (_finding) _endFind();
     FocusManager.instance.primaryFocus?.unfocus();
     _previewIdle?.cancel();
-    final preview = _showStart ? null : _preparedPreview;
-    _session
-      ..url = _currentUrl
-      ..title = _currentTitle
-      ..showingStartPage = _startPage
-      ..preview = preview;
+    _saveSession();
+    final preview = _session.transitionPreview;
     setState(() {
       _minimized = true;
       _webViewSnapshot = preview;
@@ -1050,11 +1110,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (!mounted || _closing || _minimized) return;
     _previewIdle?.cancel();
     _searchTimeout?.cancel();
-    _session
-      ..url = _currentUrl
-      ..title = _currentTitle
-      ..showingStartPage = _startPage
-      ..preview = _showStart ? null : _webViewSnapshot ?? _preparedPreview;
+    _saveSession();
     setState(() {
       _minimizing = true;
       _minimized = true;
@@ -1074,8 +1130,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     ).wait;
     final progress = rawProgress ?? 100;
     if (!mounted || revision != _navigationRevision) return;
+    final restoredUrl = url?.toString() ?? _session.url;
+    if (restoredUrl != _currentUrl) _invalidatePreview(navigation: true);
     setState(() {
-      _currentUrl = url?.toString() ?? _session.url;
+      _currentUrl = restoredUrl;
       _currentTitle = title ?? _session.title;
       _canGoBack = canGoBack;
       _canGoForward = canGoForward;
@@ -1083,7 +1141,36 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _progress = progress / 100;
       _isLoading = progress < 100;
     });
-    if (_isLoading) _watchSearch(_currentUrl);
+    if (_isLoading) {
+      _watchSearch(_currentUrl);
+    } else {
+      _schedulePreview();
+      _captureSiteIcon(controller);
+    }
+  }
+
+  void _captureSiteIcon(WebViewController controller) {
+    if (_loadError != null ||
+        _session.accountGeneration != null ||
+        _minimized) {
+      return;
+    }
+    final revision = _navigationRevision;
+    final url = _currentUrl;
+    unawaited(
+      BrowserFavicons.instance.capture(
+        controller,
+        url,
+        isCurrent: () =>
+            mounted &&
+            !_closing &&
+            !_minimized &&
+            !_session.isClosed &&
+            revision == _navigationRevision &&
+            identical(_controller, controller) &&
+            _currentUrl == url,
+      ),
+    );
   }
 
   void _pagesChanged() {
@@ -1116,8 +1203,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _session
       ..url = _currentUrl
       ..title = _currentTitle
-      ..showingStartPage = _startPage
-      ..preview = _showStart ? null : _preparedPreview ?? _webViewSnapshot;
+      ..showingStartPage = _startPage;
+    if (_showStart || _preparedPreview != null) {
+      _session.preview = _showStart ? null : _preparedPreview;
+    }
   }
 
   Future<void> _switchPage(
@@ -1167,9 +1256,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         tablet &&
         !closeCurrent &&
         !next.isStartPage &&
-        next.preview == null &&
+        next.transitionPreview == null &&
         _session.hasWebView &&
-        (_tabGesture || _showStart || _session.preview != null);
+        (_tabGesture || _showStart || _session.transitionPreview != null);
     // 目标已有内容时整页一起提交，只让原生视图等待旧宿主解绑。
     if ((_desktop || tablet) &&
         !_holdHandoffFrame &&
@@ -1187,7 +1276,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _handoffTarget = next;
       _detachWebView = true;
       if (_holdHandoffFrame && !_tabGesture) {
-        _webViewSnapshot = _session.preview;
+        _webViewSnapshot = _session.transitionPreview;
         _snapshotVisible = true;
       }
     });
@@ -1234,6 +1323,14 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (opening) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _overviewTransition && _overviewSession == _session) {
+          if (_canPreparePreview &&
+              _overview &&
+              _preparedPreview == null &&
+              !_capturingPreview) {
+            // 首屏后异步补缺图，手势和总览首帧不等待平台返回。
+            _previewIdle?.cancel();
+            unawaited(_preparePreview(2));
+          }
           setState(() => _overviewTarget = _rectOf(_previewKeys[_session]));
         }
       });
@@ -1281,7 +1378,11 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _overview = open;
       _overviewClosing = false;
       _overviewTransition = false;
+      if (open && !_showStart && _preparedPreview != null) {
+        _session.preview = _preparedPreview;
+      }
     });
+    if (!open) _schedulePreview();
   }
 
   void _startOverviewDrag(DragStartDetails details) {
@@ -1672,6 +1773,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         _tabDrag = 0;
         _dragTarget = null;
       });
+      _schedulePreview();
     }
   }
 
@@ -1733,7 +1835,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         !_reduceMotion &&
         _overviewTarget != null &&
         _overviewSource != null &&
-        (_overviewSession != _session || _overviewSession?.preview != null);
+        (_overviewSession != _session ||
+            _overviewSession?.transitionPreview != null);
     if (_pageSafeArea != null) _scheduleSafeAreaCheck();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncSurfaceSampling();
@@ -2050,7 +2153,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                 _showStart ||
                                 (_overview &&
                                     (!_overviewTransition || flyPreview)) ||
-                                (_tabGesture && _session.preview != null) ||
+                                (_tabGesture &&
+                                    _session.transitionPreview != null) ||
                                 _loadError != null ||
                                 _currentUrl.isEmpty,
                             child: Listener(
@@ -2099,7 +2203,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                   : _nativeWebView,
                             ),
                           ),
-                          if (_tabGesture && _session.preview != null)
+                          if (_tabGesture && _session.transitionPreview != null)
                             BrowserPagePreview(session: _session),
                           if (_webViewSnapshot != null)
                             Positioned.fill(
@@ -2472,7 +2576,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           _resetSafeAreaCheck();
           _pageSafeArea = null;
           _session.safeArea = null;
-          _invalidatePreview();
+          _pageCommitted = false;
+          _invalidatePreview(navigation: true);
           _watchSearch(url?.toString() ?? '');
           setState(() {
             _navigationRevision += 1;
@@ -2487,12 +2592,17 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             _currentUrl = url?.toString() ?? '';
           });
         },
+        onPageCommitVisible: (_, url) {
+          if (!mounted || url?.toString() != _currentUrl || !_isLoading) return;
+          _pageCommitted = true;
+          _schedulePreview();
+        },
         onProgressChanged: (controller, progress) {
           if (!mounted) return;
           setState(() => _progress = progress / 100);
         },
         onScrollChanged: (_, _, _) {
-          _invalidatePreview();
+          _viewportMoved();
           _schedulePreview();
         },
         onLoadStop: (controller, url) async {
@@ -2508,6 +2618,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             }
           });
           _schedulePreview();
+          _captureSiteIcon(controller);
           // 触发 cookie observer sweep (Android 主要触发点;
           // Apple 平台 native observer 已有覆盖, 此处与 debounce
           // 合并不会重复 sweep)
@@ -2516,7 +2627,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           final title = await controller.getTitle();
           final canGoBack = await controller.canGoBack();
           final canGoForward = await controller.canGoForward();
-          if (!mounted || revision != _navigationRevision) {
+          if (!mounted ||
+              revision != _navigationRevision ||
+              url?.toString() != _currentUrl) {
             return;
           }
           final urlString = url?.toString();
@@ -2544,17 +2657,22 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         },
         onUpdateVisitedHistory: (controller, url, isReload) async {
           if (!mounted || _minimized || _ignoreInitialBlank(url)) return;
-          _invalidatePreview();
+          // 重定向可能在后退/前进状态返回前结束，先同步地址才能接到对应的加载完成事件。
+          final urlString = url?.toString() ?? '';
+          final changed = urlString != _currentUrl;
+          _invalidatePreview(navigation: changed);
+          if (changed) setState(() => _currentUrl = urlString);
           _schedulePreview();
+          if (changed && !_isLoading) _captureSiteIcon(controller);
           final revision = _navigationRevision;
           final canGoBack = await controller.canGoBack();
           final canGoForward = await controller.canGoForward();
-          if (!mounted || revision != _navigationRevision) {
+          if (!mounted ||
+              revision != _navigationRevision ||
+              _currentUrl != urlString) {
             return;
           }
-          final urlString = url?.toString();
           setState(() {
-            _currentUrl = urlString ?? '';
             _canGoBack = canGoBack;
             _canGoForward = canGoForward;
             _historyStateSettled = true;
@@ -2764,6 +2882,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       return frame;
     } finally {
       _surfaceCapturing = false;
+      _resumePendingPreview();
     }
   }
 
@@ -2923,6 +3042,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _addressExpanded = false;
     });
     if (!_desktop) _settleSearchPull();
+    _schedulePreview();
   }
 
   void _toggleAddressExpanded() {
@@ -2995,6 +3115,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       return;
     }
     if (_currentUrl.isEmpty) _session.hasStartEntry = true;
+    _pageCommitted = false;
+    _invalidatePreview(navigation: true);
     setState(() {
       _startPage = false;
       _session.showingStartPage = false;
@@ -3077,6 +3199,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         _suggestAlternative = false;
       });
       unawaited(controller.stopLoading());
+      _schedulePreview();
     } else {
       _stopped = false;
       setState(() {
@@ -3113,6 +3236,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   void _showLoadError(String error) {
     if (!mounted || _closing || _minimized || _stopped) return;
     _searchTimeout?.cancel();
+    _invalidatePreview(navigation: true);
     setState(() {
       _loadError = error;
       _isLoading = false;

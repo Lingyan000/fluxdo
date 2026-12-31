@@ -11,6 +11,7 @@ import '../../utils/platform_utils.dart';
 import '../common/predictive_back_overlay_handler.dart';
 import 'browser_dock_motion.dart';
 import 'browser_dock_content_layout.dart';
+import 'browser_page_preview.dart';
 import 'browser_tab_overview.dart';
 
 /// 普通页面在根导航器外避让底栏；带常驻侧栏的页面只缩短主内容区。
@@ -416,7 +417,10 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                   kind: FluxSurfaceKind.clear,
                   child: FluxActionChip(
                     key: const ValueKey('browser-desktop-resume'),
-                    avatar: AppIcon(AppIcons.network, size: 18),
+                    avatar: BrowserSiteIcon(
+                      url: resume.isStartPage ? '' : resume.url,
+                      size: 18,
+                    ),
                     label: Text(context.l10n.webview_continueBrowsing),
                     onPressed: () => _restore(resume),
                   ),
@@ -581,7 +585,10 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child:
                       widget.iconBuilder?.call(context, tab, 28) ??
-                      AppIcon(AppIcons.network),
+                      BrowserSiteIcon(
+                        url: tab.isStartPage ? '' : tab.url,
+                        size: 24,
+                      ),
                 ),
                 Expanded(
                   child: Text(

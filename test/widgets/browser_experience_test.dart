@@ -22,6 +22,7 @@ import 'package:fluxdo/widgets/browser/browser_page_preview.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/web_history_provider.dart';
 import 'package:fluxdo/services/browser_navigation.dart';
+import 'package:fluxdo/services/browser_favicons.dart';
 import 'package:fluxdo/services/browser_safe_area.dart';
 import 'package:fluxdo/services/browser_tabs.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
@@ -267,7 +268,7 @@ class _Harness {
     });
   }
 
-  Future<void> prepareSnapshot(WidgetTester tester) async {
+  Future<void> seedSnapshot(WidgetTester tester) async {
     await tester.runAsync(() async {
       final render =
           nativeBoundary.currentContext!.findRenderObject()!
@@ -281,6 +282,10 @@ class _Harness {
         nativeBoundary.currentContext!,
       );
     });
+  }
+
+  Future<void> prepareSnapshot(WidgetTester tester) async {
+    await seedSnapshot(tester);
     // 预览在静止后准备，收起入口不能承担截图和解码工作。
     callbacks.onScrollChanged!(platform.controller, 0, 0);
     await tester.pump(const Duration(milliseconds: 500));
@@ -1207,6 +1212,11 @@ void main() {
     await h.mount(tester, desktop: true, size: const Size(1024, 720));
     final first = h.tabs.lastBrowserPage!;
     await h.prepareSnapshot(tester);
+    expect(
+      first.preview,
+      same(h.platform.controller.screenshot),
+      reason: '桌面悬停在当前页也应有可用预览',
+    );
     final other = h.tabs.openInBackground(Uri.parse('https://dart.dev/'))!;
     await tester.pumpAndSettle();
     for (final target in [other, first]) {
@@ -3131,6 +3141,173 @@ void main() {
     expect(h.platform.unmounts, 1);
     expect(h.platform.controller.loads, 0);
     expect(tester.takeException(), isNull);
+    await h.dispose(tester);
+  });
+
+  testWidgets('重定向刚更新地址就完成加载也能准备正确预览，地址编辑期间推迟到收起后', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, desktop: true, size: const Size(1024, 720));
+    final controller = h.platform.controller;
+    h.start('https://news.example/before');
+    controller.currentUrl = 'https://news.example/after';
+    h.callbacks.onUpdateVisitedHistory!(
+      controller,
+      Uri.parse(controller.currentUrl),
+      false,
+    );
+    await h.finish(tester);
+    await h.seedSnapshot(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(_address, findsOneWidget);
+    expect(h.tabs.lastBrowserPage!.preview, isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(_address, findsNothing);
+    expect(h.tabs.lastBrowserPage!.preview, same(controller.screenshot));
+    expect(h.tabs.lastBrowserPage!.url, controller.currentUrl);
+    await h.dispose(tester);
+  });
+
+  testWidgets('视口变动后收起保留卡片缩略图，转场不把旧位置盖回网页', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.prepareSnapshot(tester);
+    final controller = h.platform.controller;
+    h.callbacks.onScrollChanged!(controller, 0, 680);
+    await tester.tap(find.byTooltip('收起到底部'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final tab = h.tabs.tabs.single;
+    expect(tab.preview, same(controller.screenshot));
+    expect(tab.transitionPreview, isNull);
+    expect(find.byKey(const ValueKey('browser-snapshot-cover')), findsNothing);
+    await tester.pumpAndSettle();
+    expect(tab.preview, same(controller.screenshot));
+    await h.dispose(tester);
+  });
+
+  testWidgets('滚动后立刻进入总览仍有上次预览，新页面不能沿用旧图', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final tab = h.tabs.lastBrowserPage!;
+    await h.prepareSnapshot(tester);
+    final image = h.platform.controller.screenshot!;
+    final calls = h.platform.controller.screenshotRequests.length;
+    await tester.tap(find.byKey(h.nativeBoundary));
+    h.callbacks.onScrollChanged!(h.platform.controller, 0, 280);
+    await tester.tap(find.byKey(const ValueKey('browser-tabs-button')));
+    await tester.pumpAndSettle();
+    expect(tab.preview, same(image));
+    expect(h.platform.controller.screenshotRequests, hasLength(calls));
+    await tester.tap(find.byKey(ObjectKey(tab)));
+    await tester.pumpAndSettle();
+    h.start('https://other.example/');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('browser-tabs-button')));
+    await tester.pumpAndSettle();
+    expect(tab.preview, isNull);
+    await h.dispose(tester);
+  });
+
+  testWidgets('首图为空时总览先打开，原生网页可截图后自动补上', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.seedSnapshot(tester);
+    final controller = h.platform.controller;
+    var attempts = 0;
+    controller.screenshotCallback = () async =>
+        ++attempts == 1 ? null : controller.screenshot;
+    await tester.tap(find.byKey(const ValueKey('browser-tabs-button')));
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is BrowserTabOverview &&
+            widget.activeTab == h.tabs.lastBrowserPage,
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(h.tabs.lastBrowserPage!.preview, same(controller.screenshot));
+    expect(
+      find.descendant(
+        of: find.byType(BrowserPagePreview),
+        matching: find.byType(Image),
+      ),
+      findsWidgets,
+    );
+    await h.dispose(tester);
+  });
+
+  testWidgets('上一张截图还未返回时继续滚动，空闲后仍会准备新图', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    await h.seedSnapshot(tester);
+    final controller = h.platform.controller;
+    final previous = Completer<Uint8List?>();
+    var calls = 0;
+    controller.screenshotCallback = () async =>
+        ++calls == 1 ? await previous.future : controller.screenshot;
+    h.callbacks.onScrollChanged!(controller, 0, 80);
+    await tester.pump(const Duration(milliseconds: 500));
+    h.callbacks.onScrollChanged!(controller, 0, 160);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(calls, 1);
+    previous.complete(null);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(calls, 2);
+    await tester.tap(find.byTooltip('收起到底部'));
+    await tester.pumpAndSettle();
+    expect(h.tabs.tabs.single.preview, same(controller.screenshot));
+    await h.dispose(tester);
+  });
+
+  testWidgets('网页返回站点图标后更新当前标签和同源历史，切换来源不串图', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, desktop: true, size: const Size(1024, 720));
+    final bytes = await tester.runAsync(() async {
+      final image = await createTestImage(width: 64, height: 64);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    });
+    const url = 'https://icons.example/article';
+    final icon = BrowserFavicons.instance.lookup(url)!;
+    final sources = <String>[];
+    h.platform.controller.asyncScript = (_, args) async {
+      sources.add(args['expectedOrigin'] as String);
+      return CallAsyncJavaScriptResult(value: base64Encode(bytes!));
+    };
+    h.start(url);
+    await h.finish(tester);
+    expect(sources, ['https://icons.example']);
+    expect(icon.value, orderedEquals(bytes!));
+    expect(
+      BrowserFavicons.instance.lookup('https://icons.example/other'),
+      same(icon),
+    );
+    final tab = find.byKey(ObjectKey(h.tabs.lastBrowserPage!));
+    final image = find.descendant(
+      of: tab,
+      matching: find.byWidgetPredicate(
+        (w) => w is Image && w.image == MemoryImage(icon.value!),
+      ),
+    );
+    expect(image, findsOneWidget);
+    h.start('https://another.example/');
+    await tester.pump();
+    expect(image, findsNothing);
     await h.dispose(tester);
   });
 
