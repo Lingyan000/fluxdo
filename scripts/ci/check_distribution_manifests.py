@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 
+from generate_distribution_manifests import REPOSITORY
 from release import MACOS, installers
 
 
@@ -67,6 +68,10 @@ def check_winget(directory, hashes):
         jsonschema.validate(manifest, schema)
         if manifest["PackageVersion"] != "1.0.0":
             raise ValueError("Unexpected package version")
+        if manifest["ManifestType"] == "defaultLocale":
+            policy = Path(__file__).resolve().parents[2] / "PRIVACY.md"
+            if not policy.is_file() or manifest.get("PrivacyUrl") != f"{REPOSITORY}/blob/main/{policy.name}":
+                raise ValueError("WinGet 默认语言清单必须指向主分支的 FluxDO 隐私政策")
         if manifest["ManifestType"] == "installer":
             installer = manifest["Installers"][0]
             if installer["InstallerSha256"] != hashes["fluxdo-windows-x86_64-setup.exe"].upper():

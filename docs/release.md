@@ -176,6 +176,8 @@ Flutter 主进程使用 GTK 3，独立网页进程使用 GTK 4，二者不能混
 计算 SHA-256，并将配置打包为 `fluxdo-package-managers.zip` 发布到 Release。
 
 - `winget/manifests/` 包含 `Lingyan000.FluxDO` 的版本、英文元数据和 Inno Setup 安装清单，默认范围为当前用户。
+  英文默认清单的 `PrivacyUrl` 指向 [Windows 版隐私政策](../PRIVACY.md)。提交前确认政策覆盖本版的数据处理方式，
+  且清单中的 `main` 分支链接无需登录即可访问，详见 [WinGet 仓库政策 1.5.1](https://learn.microsoft.com/windows/package-manager/package/windows-package-manager-policies#151)。
   使用 WinGet 社区仓库当前推荐的 1.28.0 schema，并包含 schema 文件头。在 Windows 上验证安装、升级后，
   向 `microsoft/winget-pkgs` 提交清单。社区仓库接收后可使用 `winget install --id Lingyan000.FluxDO -e`。
 - `homebrew/Casks/fluxdo.rb` 使用双架构 DMG，声明 `auto_updates true`，可放入维护者自己的 tap。

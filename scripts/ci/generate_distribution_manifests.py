@@ -61,6 +61,7 @@ ManifestVersion: {SCHEMA_VERSION}
 Publisher: FluxDO
 PublisherUrl: {REPOSITORY}
 PublisherSupportUrl: {REPOSITORY}/issues
+PrivacyUrl: {REPOSITORY}/blob/main/PRIVACY.md
 PackageName: FluxDO
 PackageUrl: {REPOSITORY}
 License: GPL-3.0
