@@ -17,6 +17,7 @@ import '../../utils/color_utils.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/url_helper.dart';
 import '../common/emoji_text.dart';
+import '../common/inline_retry_action.dart';
 
 /// 网址和站内话题共用输入框。选择话题时只补全未手动编辑的链接文字。
 /// 为已有富文本选区套链时，使用 [hideTextInput] 保留选区内容和格式。
@@ -184,36 +185,44 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
       _autoTitle = null;
     }
     if (!LinkInsertDialog._isTopicQuery(q) || q.characters.length < 2) return;
+    _searchDebounce = Timer(const Duration(milliseconds: 400), _searchTopics);
+  }
+
+  void _retrySearch() {
+    if (_searchFailed) unawaited(_searchTopics());
+  }
+
+  Future<void> _searchTopics() async {
     final seq = _searchSeq;
-    _searchDebounce = Timer(const Duration(milliseconds: 400), () async {
-      if (!mounted || seq != _searchSeq) return;
-      _searchDebounce = null;
-      setState(() => _searching = true);
-      List<SearchTopic>? topics;
-      try {
-        if (widget.searchTopics != null) {
-          topics = await widget.searchTopics!(q);
-        } else {
-          final result = await DiscourseService().search(
-            query: q,
-            typeFilter: 'topic',
-          );
-          // 话题信息挂在 posts[].topic 上,按话题去重
-          final seen = <int>{};
-          topics = [
-            for (final p in result.posts)
-              if (p.topic != null && seen.add(p.topic!.id)) p.topic!,
-          ];
-        }
-      } on Exception {
-        // 联想失败时仍可手动填入网址。
+    _searchDebounce = null;
+    setState(() {
+      _searching = true;
+      _searchFailed = false;
+    });
+    List<SearchTopic>? topics;
+    try {
+      if (widget.searchTopics != null) {
+        topics = await widget.searchTopics!(_query);
+      } else {
+        final result = await DiscourseService().search(
+          query: _query,
+          typeFilter: 'topic',
+        );
+        // 话题信息挂在 posts[].topic 上，按话题去重。
+        final seen = <int>{};
+        topics = [
+          for (final p in result.posts)
+            if (p.topic != null && seen.add(p.topic!.id)) p.topic!,
+        ];
       }
-      if (!mounted || seq != _searchSeq) return;
-      setState(() {
-        _searching = false;
-        _searchFailed = topics == null;
-        _results = topics?.take(6).toList();
-      });
+    } on Exception {
+      // 失败后允许重试或继续手动输入网址。
+    }
+    if (!mounted || seq != _searchSeq) return;
+    setState(() {
+      _searching = false;
+      _searchFailed = topics == null;
+      _results = topics?.take(6).toList();
     });
   }
 
@@ -348,6 +357,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
   }
 
   Widget _suggestions(BuildContext context) {
+    if (_searchFailed) return InlineRetryAction(onRetry: _retrySearch);
     final theme = FluxTheme.of(context);
     final topics = _results;
     if (topics == null || topics.isEmpty) {
@@ -356,9 +366,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
         child: Semantics(
           liveRegion: true,
           child: Text(
-            _searchFailed
-                ? context.l10n.search_suggestionsFailed
-                : context.l10n.search_noResults,
+            context.l10n.search_noResults,
             style: theme.text.body.copyWith(color: theme.colors.secondary),
           ),
         ),

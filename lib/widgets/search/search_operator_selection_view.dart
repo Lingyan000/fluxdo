@@ -5,6 +5,7 @@ import 'package:flux_ui/flux_ui.dart';
 import '../../l10n/s.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../utils/search_query.dart';
+import '../common/inline_retry_action.dart';
 
 /// 搜索工具栏和筛选面板共用站点能力与条件列表，选择后的去向由入口决定。
 class SearchTipsList extends StatelessWidget {
@@ -41,12 +42,14 @@ class SearchOptions extends StatelessWidget {
     required this.onPick,
     this.shrinkWrap = false,
     this.message,
+    this.onRetry,
   });
 
   final Map<String, String> options;
   final bool shrinkWrap;
   final ValueChanged<String> onPick;
   final String? message;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +67,12 @@ class SearchOptions extends StatelessWidget {
       itemCount: message == null ? entries.length : 1,
       itemBuilder: (context, index) {
         if (message != null) {
+          if (onRetry case final retry?) {
+            return Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: InlineRetryAction(onRetry: retry),
+            );
+          }
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(message!, style: secondary),

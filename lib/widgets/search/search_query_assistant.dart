@@ -511,7 +511,8 @@ class _Suggestions extends ConsumerWidget {
     final options = <String, String>{};
     final authors = <String, SearchUserSuggestion>{};
     var loading = false;
-    var failed = false;
+    // 分类和标签可以同时提供候选。已有结果时优先展示，只重试失败的数据源。
+    final retries = <VoidCallback>[];
 
     bool matches(String query, String label) =>
         query.substring(token.op.prefix.length).startsWith(term) ||
@@ -537,7 +538,7 @@ class _Suggestions extends ConsumerWidget {
         if (term.isNotEmpty) {
           final users = ref.watch(_authors(term));
           loading = users.isLoading;
-          failed = users.hasError;
+          if (users.hasError) retries.add(() => ref.invalidate(_authors(term)));
           final blocked = ref.watch(
             preferencesProvider.select((p) => p.normalizedBlockedUsernames),
           );
@@ -563,7 +564,9 @@ class _Suggestions extends ConsumerWidget {
         if (token.op == SearchOperator.category) {
           final categories = ref.watch(categoryMapProvider);
           loading = categories.isLoading;
-          failed = categories.hasError;
+          if (categories.hasError) {
+          retries.add(() => ref.invalidate(categoriesProvider));
+        }
           final map = categories.value;
           if (map != null) {
             for (final category in map.values) {
@@ -581,7 +584,7 @@ class _Suggestions extends ConsumerWidget {
         if (tagsEnabled) {
           final tags = ref.watch(tagsProvider);
           loading |= tags.isLoading;
-          failed |= tags.hasError;
+          if (tags.hasError) retries.add(() => ref.invalidate(tagsProvider));
           final names = <String>{
             for (final tag in tags.value ?? const <String>[])
               if (tag.toLowerCase().contains(term)) tag,
@@ -589,7 +592,7 @@ class _Suggestions extends ConsumerWidget {
           if (term.isNotEmpty) {
             final results = ref.watch(_tags(term));
             loading |= results.isLoading;
-            failed |= results.hasError;
+            if (results.hasError) retries.add(() => ref.invalidate(_tags(term)));
             names.addAll(results.value ?? const <String>[]);
           }
           for (final tag in names) {
@@ -619,11 +622,17 @@ class _Suggestions extends ConsumerWidget {
 
     final message = options.isNotEmpty || authors.isNotEmpty || loading
         ? null
-        : failed
+        : retries.isNotEmpty
         ? l10n.search_suggestionsFailed
         : term.isNotEmpty
         ? l10n.search_noSuggestions
         : null;
+    void retry() {
+      for (final restart in retries) {
+        restart();
+      }
+    }
+
     final title = token.op == SearchOperator.author && term.isNotEmpty
         ? l10n.search_chooseAuthor
         : token.op.hint(context);
@@ -643,6 +652,7 @@ class _Suggestions extends ConsumerWidget {
               : SearchOptions(
                   options: options,
                   message: message,
+                  onRetry: message != null && retries.isNotEmpty ? retry : null,
                   onPick: onPick,
                 ),
         ),

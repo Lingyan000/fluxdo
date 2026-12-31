@@ -353,6 +353,75 @@ void main() {
       expect(tester.widget<FluxTextField>(url).focusNode!.hasFocus, isTrue);
     });
 
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      testWidgets('站内话题失败可立即重试，保留光标和手填的链接文字 $kind', (tester) async {
+        final queries = <String>[];
+        final response = Completer<List<SearchTopic>>();
+        await openLookup(tester, (q) async {
+          queries.add(q);
+          if (queries.length == 1) throw Exception('offline');
+          return response.future;
+        });
+        final fields = find.byType(FluxTextField);
+        await tester.enterText(fields.last, '这篇教程');
+        await tester.enterText(fields.first, '日落');
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pumpAndSettle();
+
+        final field = tester.widget<FluxTextField>(fields.first);
+        final caption = tester.widget<FluxTextField>(fields.last).controller!;
+        const selection = TextSelection.collapsed(offset: 1);
+        field.controller!.selection = selection;
+        final retry = find.text(S.current.common_loadFailedTapRetry);
+        final gesture = await tester.startGesture(
+          tester.getCenter(retry),
+          kind: kind,
+        );
+        await tester.pump();
+        expect(field.focusNode!.hasFocus, isTrue);
+        await gesture.up();
+        await tester.pump();
+        expect(queries, ['日落', '日落']);
+        expect(retry, findsNothing);
+        expect(field.controller!.selection, selection);
+        expect(caption.text, '这篇教程');
+        response.complete([topic('日落')]);
+        await tester.pumpAndSettle();
+        expect(field.focusNode!.hasFocus, isTrue);
+        expect(field.controller!.selection, selection);
+        await tester.tap(find.text('日落的拍摄技巧', findRichText: true));
+        await tester.pumpAndSettle();
+        expect(field.controller!.text, endsWith('/t/photo/100'));
+        expect(caption.text, '这篇教程');
+      });
+    }
+
+    testWidgets('重试途中改词，旧结果不能盖住新词的空结果', (tester) async {
+      final pending = Completer<List<SearchTopic>>();
+      final queries = <String>[];
+      await openLookup(tester, (q) async {
+        queries.add(q);
+        if (queries.length == 1) throw Exception('offline');
+        if (q == '日落') return pending.future;
+        return [];
+      });
+      final url = find.byType(FluxTextField).first;
+      await tester.enterText(url, '日落');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      final retry = find.text(S.current.common_loadFailedTapRetry);
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.enterText(url, '晚霞');
+      await tester.pump(const Duration(milliseconds: 450));
+      pending.complete([topic('日落')]);
+      await tester.pumpAndSettle();
+      expect(queries, ['日落', '日落', '晚霞']);
+      expect(find.text('日落的拍摄技巧', findRichText: true), findsNothing);
+      expect(find.text(S.current.search_noResults), findsOneWidget);
+      expect(retry, findsNothing);
+    });
+
     testWidgets('联想失败和没有结果时仍可手动插入网址', (tester) async {
       Map<String, String>? result;
       await openLookup(tester, (q) async {
@@ -363,11 +432,12 @@ void main() {
       await tester.enterText(url, 'Flutter 3.0');
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pumpAndSettle();
-      expect(find.text(S.current.search_suggestionsFailed), findsOneWidget);
+      expect(find.text(S.current.common_loadFailedTapRetry), findsOneWidget);
       await tester.enterText(url, '日落');
       await tester.pump(const Duration(milliseconds: 450));
       await tester.pumpAndSettle();
       expect(find.text(S.current.search_noResults), findsOneWidget);
+      expect(find.text(S.current.common_loadFailedTapRetry), findsNothing);
       await tester.enterText(url, 'linux.do/t/test/11');
       await tester.pumpAndSettle();
       expect(find.text(S.current.search_noResults), findsNothing);

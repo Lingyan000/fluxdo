@@ -106,6 +106,7 @@ class _SearchService extends Fake implements DiscourseService {
   final aiQueries = <String>[];
   final authors = <String, Completer<MentionSearchResult>>{};
   final tags = <String>[];
+  bool failTagSuggestions = false;
   final recentPending = <Completer<List<String>>>[];
   int recentFetchCount = 0;
   int clearRecentCount = 0;
@@ -176,6 +177,7 @@ class _SearchService extends Fake implements DiscourseService {
     } else {
       expect(silent, isTrue);
       tags.add(query);
+      if (failTagSuggestions) throw StateError('offline');
     }
     return TagSearchResult(
       results: [TagInfo(name: 'flutter', text: 'Flutter', count: 1)],
@@ -1804,12 +1806,116 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     service.authors['alice']!.completeError(Exception('offline'));
     await tester.pump();
-    expect(find.text(S.current.search_suggestionsFailed), findsOneWidget);
+    expect(find.text(S.current.common_loadFailedTapRetry), findsOneWidget);
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump();
     expect(service.queries, ['in:bookmarks @alice']);
     service.pending.single.complete(_result());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('作者候选重试保留筛选和词中光标，不提交整页搜索', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(
+      tester,
+      service,
+      currentUser: _user('bob'),
+      initialFilter: const SearchFilter(titleOnly: true, bookmarksOnly: true),
+    );
+    await tester.pumpAndSettle();
+    final field = tester.widget<FluxTextField>(find.byType(FluxTextField));
+    const draft = TextEditingValue(
+      text: 'dart @AL #dev',
+      selection: TextSelection.collapsed(offset: 8),
+    );
+    field.controller!.value = draft;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    service.authors['al']!.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    final retry = find.text(S.current.common_loadFailedTapRetry);
+    await tester.tap(retry);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(retry, findsNothing);
+    expect(field.controller!.value, draft);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(find.text(S.current.search_titleOnly), findsOneWidget);
+    expect(find.text(S.current.search_myBookmarks), findsOneWidget);
+    service.authors['al']!.complete(
+      const MentionSearchResult(
+        users: [MentionUser(username: 'alice', name: '小艾')],
+        groups: [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('小艾'));
+    await tester.pump();
+    expect(field.controller!.text, 'dart @alice #dev');
+    expect(service.queries, isEmpty);
+  });
+
+  testWidgets('作者重试期间改词，旧响应不覆盖新词的无结果状态', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(tester, service);
+    final field = find.byType(FluxTextField);
+    await tester.enterText(field, '@al');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    service.authors['al']!.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    final retry = find.text(S.current.common_loadFailedTapRetry);
+    await tester.tap(retry);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final pending = service.authors['al']!;
+    await tester.enterText(field, '@ben');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    service.authors['ben']!.complete(
+      const MentionSearchResult(users: [], groups: []),
+    );
+    await tester.pump();
+    pending.complete(
+      const MentionSearchResult(
+        users: [MentionUser(username: 'alice')],
+        groups: [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_noSuggestions), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(find.text('@alice'), findsNothing);
+    expect(service.queries, isEmpty);
+  });
+
+  testWidgets('标签联想失败优先保留本地匹配，没有候选时可重试当前标签', (tester) async {
+    _seedSite();
+    final service = _SearchService()..failTagSuggestions = true;
+    await _pumpSearch(tester, service);
+    final field = find.byType(FluxTextField);
+    final retry = find.text(S.current.common_loadFailedTapRetry);
+    await tester.enterText(field, 'tags:da');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(find.text('tags:dart'), findsOneWidget);
+    expect(retry, findsNothing);
+    await tester.enterText(field, 'tags:flu');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    service.failTagSuggestions = false;
+    await tester.tap(retry);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(service.tags, ['da', 'flu', 'flu']);
+    expect(find.text('tags:flutter'), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(service.queries, isEmpty);
   });
 
   testWidgets('手写状态与排序可按前缀选取，最新话题不被截成最新帖子', (tester) async {
