@@ -1,30 +1,55 @@
+import 'dart:math' as math;
+
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flux_ui/flux_ui.dart';
 
+import '../l10n/s.dart';
 import '../models/badge.dart';
-import '../services/discourse/discourse_service.dart';
-import '../widgets/common/relative_time_text.dart';
-import '../services/discourse_cache_manager.dart';
-import '../utils/url_helper.dart';
-import '../widgets/common/error_view.dart';
-
-
-import '../widgets/common/smart_avatar.dart';
-import '../widgets/badge/badge_ui_utils.dart';
-import '../utils/fluxdo_render_callbacks.dart';
-import '../services/emoji_handler.dart';
+import '../providers/core_providers.dart';
 import '../providers/selected_topic_provider.dart';
+import '../services/emoji_handler.dart';
+import '../theme/app_colors.dart';
+import '../utils/fluxdo_render_callbacks.dart';
+import '../widgets/badge/badge_medallion.dart';
+import '../widgets/badge/badge_ui_utils.dart';
+import '../widgets/common/emoji_text.dart';
+import '../widgets/common/error_view.dart';
+import '../widgets/common/relative_time_text.dart';
+import '../widgets/common/smart_avatar.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/layout/master_detail_pane_host.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'user_profile_page.dart';
-import '../l10n/s.dart';
 
-import 'package:app_icons/app_icons.dart';
-import '../theme/app_colors.dart';
-import '../widgets/common/emoji_text.dart';
+typedef _BadgeQuery = ({int id, String? username});
+typedef _Grant = ({UserBadge entry, BadgeUser user});
+typedef _BadgeDetail = ({Badge badge, List<_Grant> grants, int total});
+
+final _badgeDetail = FutureProvider.autoDispose
+    .family<_BadgeDetail, _BadgeQuery>((ref, query) async {
+      final service = ref.watch(discourseServiceProvider);
+      final badge = await service.getBadge(badgeId: query.id);
+      final response = await service.getBadgeUsers(
+        badgeId: query.id,
+        username: query.username,
+      );
+      final users = {for (final user in response.grantedBies) user.id: user};
+      final names = {
+        for (final user in response.grantedBies)
+          user.username.toLowerCase(): user,
+      };
+      final grants = <_Grant>[];
+      for (final entry in response.userBadges) {
+        // 用户筛选结果可能只带用户名，缺失资料时避免把记录归给其他人。
+        final username = entry.username ?? query.username;
+        final user = users[entry.userId] ?? names[username?.toLowerCase()];
+        if (user != null) grants.add((entry: entry, user: user));
+      }
+      return (badge: badge, grants: grants, total: response.totalCount);
+    }, retry: (_, _) => null);
 
 /// 徽章详情页面
 class BadgePage extends ConsumerStatefulWidget {
@@ -44,487 +69,349 @@ class BadgePage extends ConsumerStatefulWidget {
 }
 
 class _BadgePageState extends ConsumerState<BadgePage> {
-  final DiscourseService _service = DiscourseService();
-  BadgeDetailResponse? _badgeDetail;
-  bool _isLoading = true;
-  Object? _error;
-  StackTrace? _errorStack;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadBadgeDetail();
-  }
-
-  Future<void> _loadBadgeDetail() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-      _errorStack = null;
-    });
-
-    try {
-      final badge = await _service.getBadge(badgeId: widget.badgeId);
-      final usersResponse = await _service.getBadgeUsers(
-        badgeId: widget.badgeId,
-        username: widget.username,
-      );
-
-      if (mounted) {
-        setState(() {
-          _badgeDetail = BadgeDetailResponse(
-            badge: badge,
-            userBadges: usersResponse.userBadges,
-            grantedBies: usersResponse.grantedBies,
-            totalCount: usersResponse.totalCount,
-          );
-          _isLoading = false;
-        });
-      }
-    } catch (e, s) {
-      debugPrint('Error loading badge detail: $e');
-      if (mounted) {
-        setState(() {
-          _error = e;
-          _errorStack = s;
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _onRefresh() async {
-    await _loadBadgeDetail();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final list = FluxScaffold(
-      body: _isLoading
-          ? const Center(child: FluxSpinner())
-          : _error != null
-          ? ErrorView(
-              error: _error!,
-              stackTrace: _errorStack,
-              onRetry: _onRefresh,
-            )
-          : FluxRefreshIndicator(
-              onRefresh: _onRefresh,
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  // Modern Sliver App Bar
-                  _buildSliverAppBar(context),
-
-                  // Badge Info Card (Floating effect)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-                    sliver: SliverToBoxAdapter(
-                      child: _BadgeInfoCard(badge: _badgeDetail!.badge),
-                    ),
-                  ),
-
-                  // Users Header
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-                    sliver: SliverToBoxAdapter(
-                      child: Row(
-                        children: [
-                          AppIcon(
-                            AppIcons.people,
-                            color: context.emphasis.accent,
-                            size: 22,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            context.l10n.badge_grantees,
-                            style: FluxTheme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 18,
-                                ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: ShapeDecoration(
-                              color: FluxTheme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                              shape: RoundedSuperellipseBorder(
-                                borderRadius: context.shapes.borderRadius(20),
-                              ),
-                            ),
-                            child: Text(
-                              context.l10n.badge_granteeCount(
-                                _badgeDetail!.totalCount,
-                              ),
-                              style: FluxTheme.of(context).textTheme.labelSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
+    final query = (id: widget.badgeId, username: widget.username);
+    final provider = _badgeDetail(query);
+    final state = ref.watch(provider);
+    final data = state.value;
+    return MasterDetailPaneHost(
+      stackProvider: selectedBadgePaneProvider,
+      showSelectionHint:
+          !state.hasError &&
+          data?.grants.any((grant) => grant.entry.topicId != null) == true,
+      master: FluxScaffold(
+        appBar: FluxPageBar(title: Text(context.l10n.badge_defaultName)),
+        body: SafeArea(
+          top: false,
+          child: FluxLoadingSwitcher(
+            identity: query,
+            loading: state.isLoading && data == null,
+            loadingBuilder: (_) => const Center(child: FluxSpinner()),
+            child: state.hasError
+                ? ErrorView(
+                    error: state.error!,
+                    stackTrace: state.stackTrace,
+                    onRetry: () => ref.invalidate(provider),
+                  )
+                : data == null
+                ? const SizedBox.shrink()
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 710),
+                      child: FluxRefreshIndicator(
+                        onRefresh: () async {
+                          await AsyncValue.guard(
+                            () => ref.refresh(provider.future),
+                          );
+                        },
+                        child: _buildContent(context, data),
                       ),
                     ),
                   ),
+          ),
+        ),
+      ),
+    );
+  }
 
-                  // User List
-                  _badgeDetail!.userBadges.isEmpty
-                      ? SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: FluxEmptyState(
-                            icon: AppEmptyIcon(AppIcons.people),
-                            title: context.l10n.badge_noGrantees,
-                          ),
-                        )
-                      : SliverList(
-                          delegate: SliverChildBuilderDelegate((
-                            context,
-                            index,
-                          ) {
-                            final userBadge = _badgeDetail!.userBadges[index];
-
-                            if (_badgeDetail!.grantedBies.isEmpty) {
-                              return const SizedBox.shrink();
-                            }
-
-                            // Safe user lookup
-                            final user = _badgeDetail!.grantedBies.firstWhere(
-                              (u) => u.id == userBadge.userId,
-                              orElse: () => _badgeDetail!.grantedBies.first,
-                            );
-
-                            return _UserBadgeItem(
-                              userBadge: userBadge,
-                              user: user,
-                            );
-                          }, childCount: _badgeDetail!.userBadges.length),
-                        ),
-                  const SliverPadding(padding: EdgeInsets.only(bottom: 48)),
-                ],
+  Widget _buildContent(BuildContext context, _BadgeDetail data) {
+    final theme = FluxTheme.of(context);
+    final l10n = context.l10n;
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(child: _BadgeHeader(badge: data.badge)),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 5, 20, 7),
+            child: Wrap(
+              spacing: 9,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    l10n.badge_grantees,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 17,
+                    ),
+                  ),
+                ),
+                Text(
+                  l10n.badge_granteeCount(data.total),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colors.secondary,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (data.grants.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: FluxEmptyState(
+              icon: AppEmptyIcon(AppIcons.people),
+              title: l10n.badge_noGrantees,
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.only(bottom: 32),
+            sliver: SliverList.separated(
+              itemCount: data.grants.length,
+              itemBuilder: (context, index) {
+                final grant = data.grants[index];
+                return _UserBadgeItem(userBadge: grant.entry, user: grant.user);
+              },
+              separatorBuilder: (context, index) => Padding(
+                padding: const EdgeInsetsDirectional.only(start: 73, end: 20),
+                child: FluxDivider(
+                  height: 1,
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: .46,
+                  ),
+                ),
               ),
             ),
+          ),
+      ],
     );
-
-    return MasterDetailPaneHost(
-      stackProvider: selectedBadgePaneProvider,
-      master: list,
-      showSelectionHint:
-          !_isLoading &&
-          _error == null &&
-          _badgeDetail?.grantedBies.isNotEmpty == true &&
-          _badgeDetail!.userBadges.any((item) => item.topicId != null),
-    );
-  }
-
-  Widget _buildSliverAppBar(BuildContext context) {
-    final badge = _badgeDetail!.badge;
-    final badgeType = badge.badgeType;
-    final gradient = BadgeUIUtils.getHeaderGradient(context, badgeType);
-    final iconColor = BadgeUIUtils.getBadgeColor(context, badgeType);
-
-    return FluxSliverBar(
-      expandedHeight: 220,
-      pinned: true,
-      backgroundColor: FluxTheme.of(context).colorScheme.surface,
-      elevation: 0,
-      iconTheme: IconThemeData(color: FluxTheme.of(context).colorScheme.onSurface),
-      background: Container(
-          decoration: BoxDecoration(gradient: gradient),
-          child: Center(child: _buildLargeBadgeIcon(badge, iconColor)),
-        ),
-    );
-  }
-
-  Widget _buildLargeBadgeIcon(Badge badge, Color color) {
-    Widget fallback() =>
-        BadgeUIUtils.buildBadgeIcon(badge.icon, size: 100, color: color);
-
-    if (badge.imageUrl != null && badge.imageUrl!.isNotEmpty) {
-      return Image(
-        image: discourseImageProvider(
-          UrlHelper.resolveUrlWithCdn(badge.imageUrl!),
-        ),
-        width: 100,
-        height: 100,
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => fallback(),
-      );
-    }
-    return fallback();
   }
 }
 
-/// 徽章详细信息卡片
-class _BadgeInfoCard extends StatelessWidget {
+class _BadgeHeader extends StatelessWidget {
+  const _BadgeHeader({required this.badge});
   final Badge badge;
 
-  const _BadgeInfoCard({required this.badge});
+  Widget _description(String html, String suffix, TextStyle? style) =>
+      FluxdoRenderCallbacks.generic(
+        heroTagNamespace: 'badge_${badge.id}_$suffix',
+      ).render(
+        cookedHtml: EmojiHandler().replaceEmojis(html),
+        baseTextStyle: style,
+        shrinkWrapWidth: true,
+        trimTopMargin: true,
+        trimBottomMargin: true,
+        selectionEnabled: false,
+      );
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-    final badgeType = badge.badgeType;
-    final badgeColor = BadgeUIUtils.getBadgeColor(context, badgeType);
-    final typeName = BadgeUIUtils.getBadgeTypeName(badgeType);
-
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: ShapeDecoration(
-        color: theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
-        shadows: [
-          BoxShadow(
-            color: FluxSwatches.black.withValues(alpha: 0.04),
-            blurRadius: 16,
-            offset: const Offset(0, 8),
-          ),
-        ],
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(24),
-          side: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
-          ),
-        ),
-      ),
+    final metal = badgeMetal(context, badge.badgeType);
+    final dark = theme.brightness == Brightness.dark;
+    final meta = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colors.secondary,
+      fontSize: 13.5,
+    );
+    final longDescription = badge.longDescription?.trim();
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
       child: Column(
         children: [
-          // Name and Type
-          Text(
-            badge.name,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              height: 1.2,
+          CustomPaint(
+            painter: BadgeLaurel(
+              Color.lerp(theme.colors.surface, metal.mid, dark ? .52 : .65)!,
             ),
-            textAlign: TextAlign.center,
+            child: SizedBox(
+              width: 166,
+              height: 96,
+              child: Center(child: BadgeMedallion(badge: badge, size: 84)),
+            ),
           ),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            decoration: ShapeDecoration(
-              color: badgeColor.withValues(alpha: 0.1),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(20),
-                side: BorderSide(color: badgeColor.withValues(alpha: 0.2)),
-              ),
-            ),
-            child: Text(
-              typeName,
-              style: TextStyle(
-                color: badgeColor,
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-              ),
+          Text(
+            badge.name,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              height: 1.35,
             ),
           ),
-          const SizedBox(height: 24),
-
-          // Descriptions
-          // 徽章描述属只读展示：走新引擎 FluxdoRender，关闭划词选区；
-          // 仍保留 EmojiHandler().replaceEmojis 预处理表情。
-          FluxdoRenderCallbacks.generic(
-            heroTagNamespace: 'badge_${badge.id}_desc',
-          ).render(
-            cookedHtml: EmojiHandler().replaceEmojis(badge.description),
-            baseTextStyle: theme.textTheme.bodyMedium?.copyWith(
-              height: 1.6,
-              fontSize: 16,
-            ),
-            selectionEnabled: false,
-          ),
-
-          if (badge.longDescription != null &&
-              badge.longDescription!.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: ShapeDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.3,
-                ),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(16),
-                ),
-              ),
-              child:
-                  FluxdoRenderCallbacks.generic(
-                    heroTagNamespace: 'badge_${badge.id}_longdesc',
-                  ).render(
-                    cookedHtml: EmojiHandler().replaceEmojis(
-                      badge.longDescription!,
-                    ),
-                    baseTextStyle: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      height: 1.5,
-                    ),
-                    selectionEnabled: false,
-                  ),
-            ),
-          ],
-
-          const SizedBox(height: 24),
-          FluxDivider(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
-          ),
-          const SizedBox(height: 16),
-
-          // Grant Count
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          const SizedBox(height: 7),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              AppIcon(
-                AppIcons.trophy,
-                size: 20,
-                color: theme.colorScheme.secondary,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  BadgeTypeDot(metal),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      BadgeUIUtils.getBadgeTypeName(badge.badgeType),
+                      style: meta?.copyWith(
+                        color: dark ? metal.base : metal.shade,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
               Text(
                 context.l10n.badge_grantedCount(badge.grantCount),
-                style: TextStyle(
-                  color: theme.colorScheme.secondary,
-                  fontWeight: FontWeight.w500,
-                  fontSize: 15,
-                ),
+                style: meta,
               ),
             ],
           ),
+          if (badge.description.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _description(
+              badge.description,
+              'desc',
+              theme.textTheme.bodyLarge?.copyWith(fontSize: 15),
+            ),
+          ],
+          if (longDescription != null && longDescription.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            _description(longDescription, 'longdesc', meta),
+          ],
         ],
       ),
+    );
+    return CustomPaint(
+      painter: _BadgeGlow(metal.base.withValues(alpha: dark ? .11 : .28)),
+      child: content,
     );
   }
 }
 
-/// 用户列表项 - 现代化
+/// 光晕跟随奖章，不随说明文字的行数下移，在窄栏边缘前淡出。
+class _BadgeGlow extends CustomPainter {
+  const _BadgeGlow(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radiusX = math.min(size.width / 2, 160.0);
+    final radiusY = math.min(size.height / 2, 80.0);
+    const bounds = Rect.fromLTRB(-1, -1, 1, 1);
+    final gradient = RadialGradient(
+      stops: const [0, .5, .8, .96],
+      colors: [
+        color,
+        color.withValues(alpha: color.a * .6),
+        color.withValues(alpha: color.a * .1),
+        color.withValues(alpha: 0),
+      ],
+    );
+    canvas.save();
+    canvas.translate(size.width / 2, radiusY);
+    canvas.scale(radiusX, radiusY);
+    canvas.drawRect(bounds, Paint()..shader = gradient.createShader(bounds));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BadgeGlow oldDelegate) => oldDelegate.color != color;
+}
+
 class _UserBadgeItem extends StatelessWidget {
+  const _UserBadgeItem({required this.userBadge, required this.user});
+
   final UserBadge userBadge;
   final BadgeUser user;
-
-  const _UserBadgeItem({required this.userBadge, required this.user});
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-
-    return FluxPressable(
-      onTap: userBadge.topicId != null ? () => _navigateToTopic(context) : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Expanded Avatar
-            GestureDetector(
-              onTap: () => _navigateToUser(context),
-              child: Container(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.4,
-                    ),
-                    width: 1,
-                  ),
-                ),
-                child: SmartAvatar(
-                  imageUrl: user.getAvatarUrl(),
-                  radius: 24,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  fallbackText: user.username,
-                ),
-              ),
+    final hasTopic = userBadge.topicId != null;
+    final title = userBadge.topicTitle;
+    void profile() => _navigateToUser(context);
+    final username = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            user.username,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
             ),
-            const SizedBox(width: 16),
-
-            // Info
+          ),
+        ),
+        if (user.admin == true || user.moderator == true) ...[
+          const SizedBox(width: 4),
+          AppIcon(
+            AppIcons.shield,
+            size: 14,
+            color: user.admin == true
+                ? context.appColors.red.shade700
+                : context.appColors.blue.shade700,
+          ),
+        ],
+      ],
+    );
+    final avatar = SmartAvatar(
+      imageUrl: user.getAvatarUrl(),
+      radius: 20,
+      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+      fallbackText: user.username,
+    );
+    return FluxPressable(
+      onTap: hasTopic ? () => _navigateToTopic(context) : profile,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+        child: Row(
+          children: [
+            if (hasTopic)
+              FluxPressable(
+                onTap: profile,
+                semanticLabel: user.username,
+                borderRadius: context.shapes.borderRadius(20),
+                child: avatar,
+              )
+            else
+              avatar,
+            const SizedBox(width: 13),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Name line
-                  Row(
-                    children: [
-                      Flexible(
-                        child: GestureDetector(
-                          onTap: () => _navigateToUser(context),
-                          child: Text(
-                            user.username,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
+              child: FluxRowContent(
+                title: hasTopic
+                    ? FluxPressable(onTap: profile, child: username)
+                    : username,
+                value: RelativeTimeText(
+                  dateTime: userBadge.grantedAt,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colors.secondary,
+                  ),
+                ),
+                subtitle: title == null || title.isEmpty
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Row(
+                          children: [
+                            AppIcon(
+                              AppIcons.article,
+                              size: 15,
+                              color: context.emphasis.accent,
                             ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      if (user.admin == true) ...[
-                        const SizedBox(width: 4),
-                        AppIcon(
-                          AppIcons.shield,
-                          size: 14,
-                          color: context.appColors.red.shade700,
-                        ),
-                      ] else if (user.moderator == true) ...[
-                        const SizedBox(width: 4),
-                        AppIcon(
-                          AppIcons.shield,
-                          size: 14,
-                          color: context.appColors.blue.shade700,
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-
-                  // Date
-                  RelativeTimeText(
-                    dateTime: userBadge.grantedAt,
-                    displayStyle: TimeDisplayStyle.suffixed,
-                    suffix: context.l10n.badge_grantedSuffix,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-
-                  // Topic Link
-                  if (userBadge.topicTitle != null) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: ShapeDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest
-                            .withValues(alpha: 0.4),
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: context.shapes.borderRadius(8),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          AppIcon(
-                            AppIcons.article,
-                            size: 14,
-                            color: context.emphasis.accent,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: EmojiText(
-                              userBadge.topicTitle!,
-                              style: TextStyle(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontSize: 13,
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: EmojiText(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  height: 1.45,
+                                  color: hasTopic
+                                      ? theme.colors.link
+                                      : theme.colors.secondary,
+                                ),
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ],
               ),
             ),
           ],

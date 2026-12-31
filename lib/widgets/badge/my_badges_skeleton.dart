@@ -1,130 +1,88 @@
-import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
 import '../common/skeleton.dart';
-import '../../../../../l10n/s.dart';
 
-/// 我的徽章页骨架屏
+/// 骨架沿用当前视图和可用列数，顶栏由页面保持可用。
 class MyBadgesSkeleton extends StatelessWidget {
-  const MyBadgesSkeleton({super.key});
+  const MyBadgesSkeleton({
+    super.key,
+    required this.list,
+    required this.columns,
+  });
+
+  final bool list;
+  final int columns;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Skeleton(
-      child: CustomScrollView(
-        slivers: [
-          // AppBar 骨架
-          FluxSliverBar.large(
-            title: Text(S.current.badge_myBadges),
-            expandedHeight: 200,
-            expandedContent: Align(
-              alignment: Alignment.bottomLeft,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 20 + MediaQuery.paddingOf(context).left,
-                  right: 20 + MediaQuery.paddingOf(context).right,
-                  bottom: 20,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SkeletonBox(width: 50, height: 14),
-                    const SizedBox(height: 8),
-                    SkeletonBox(width: 40, height: 36),
-                    const SizedBox(height: 6),
-                    SkeletonBox(width: 36, height: 14),
-                  ],
-                ),
-              ),
-            ),
-            background: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    colorScheme.surface,
-                    colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                  ],
-                ),
-              ),
+  Widget build(BuildContext context) => Skeleton(
+    child: ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+      physics: const NeverScrollableScrollPhysics(),
+      children: [
+        const SkeletonBox(height: 85, borderRadius: 20),
+        for (var group = 0; group < 2; group++) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 25, 4, 18),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SkeletonBox(width: 70, height: 16),
             ),
           ),
-          const SliverPadding(padding: EdgeInsets.only(top: 16)),
-          // 徽章分类骨架
-          _buildBadgeSectionSkeleton(context),
-          _buildBadgeSectionSkeleton(context),
-          const SliverPadding(padding: EdgeInsets.only(bottom: 48)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBadgeSectionSkeleton(BuildContext context) {
-    return SliverMainAxisGroup(
-      slivers: [
-        // 分类标题骨架
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-          sliver: SliverToBoxAdapter(
-            child: Row(
+          if (list)
+            const FluxListGroup(
               children: [
-                SkeletonBox(width: 20, height: 20, borderRadius: 4),
-                const SizedBox(width: 12),
-                SkeletonBox(width: 60, height: 18),
-                const Spacer(),
-                SkeletonBox(width: 28, height: 22, borderRadius: 11),
+                _RowPlaceholder(),
+                _RowPlaceholder(),
+                _RowPlaceholder(),
               ],
-            ),
-          ),
-        ),
-        // 徽章网格骨架
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 220,
-              childAspectRatio: 1.35,
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-            ),
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => _buildBadgeItemSkeleton(context),
-              childCount: 4,
-            ),
+            )
+          else
+            for (var row = 0; row <= group; row++)
+              Padding(
+                padding: EdgeInsets.only(top: row == 0 ? 4 : 24),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < columns; i++)
+                      const Expanded(
+                        child: Column(
+                          children: [
+                            SkeletonCircle(size: 61),
+                            SizedBox(height: 16),
+                            SkeletonBox(width: 70, height: 14),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+        ],
+      ],
+    ),
+  );
+}
+
+class _RowPlaceholder extends StatelessWidget {
+  const _RowPlaceholder();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.all(14),
+    child: Row(
+      children: [
+        SkeletonCircle(size: 43),
+        SizedBox(width: 13),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonBox(width: 80, height: 15),
+              SizedBox(height: 8),
+              SkeletonBox(height: 13),
+            ],
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildBadgeItemSkeleton(BuildContext context) {
-    final theme = FluxTheme.of(context);
-
-    return Container(
-      decoration: ShapeDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(20),
-        ),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // 图标骨架
-          SkeletonCircle(size: 48),
-          const SizedBox(height: 8),
-          // 名称骨架
-          SkeletonBox(width: 80, height: 14),
-          const SizedBox(height: 4),
-          SkeletonBox(width: 60, height: 14),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 }

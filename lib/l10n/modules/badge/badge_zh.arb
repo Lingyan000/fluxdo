@@ -29,6 +29,8 @@
   "badge_silverBadge": "银牌徽章",
   "myBadges_badgeUnit": "枚徽章",
   "myBadges_empty": "暂无徽章",
+  "myBadges_showGrid": "切换到徽章墙",
+  "myBadges_showList": "切换到明细列表",
   "myBadges_title": "我的徽章",
   "myBadges_totalEarned": "累计获得"
 }
