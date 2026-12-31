@@ -253,13 +253,23 @@ Flux 保留分组的静态尺寸。自定义分段时，悬停取外角设计值
 
 [线性进度条](../packages/flux_ui/lib/src/flux_linear_progress.dart)适合页面或任务所在区域，[进度环](../packages/flux_ui/lib/src/flux_circular_progress.dart)适合行内或局部预览。两者使用 `progress` 和 `tonal` 表达进度与底轨。传 `null` 表示进度未知，传 0 表示已知尚未推进。绘制和读屏取同一份 0 到 1 的比例。用 `semanticLabel` 区分任务，外层已标明任务名称时避免重复宣读。减少动态时，未知进度仍有可见标识，已知进度仍按实际值更新。
 
-使用 [FluxLoadingSwitcher](../packages/flux_ui/lib/src/flux_content_state.dart) 区分首次加载和同一内容的刷新。刷新时保留已有视图和滚动位置。空态用 `FluxEmptyState`，由宿主提供图标、说明和后续操作。形状加载图案使用 [FluxSpinner](../packages/flux_ui/lib/src/flux_spinner.dart)，通过 `FluxSpinnerTheme` 注入装饰。已知进度由实际数值驱动，等待时只重绘图案。轮廓在[开发期生成并校验](../packages/flux_ui/test/flux_spinner_geometry_test.dart)，首帧直接读取配对后的控制点。下拉刷新由 [FluxRefreshIndicator](../packages/flux_ui/lib/src/flux_refresh_indicator.dart) 协调手势、二段操作和等待。窗口通过 `FluxRefreshTheme` 注入应用图案，位移与阈值共用 [RefreshRevealGeometry](../packages/flux_ui/lib/src/refresh_reveal.dart)。完成图形 `FluxSuccessIndicator` 只提供视觉反馈，宿主提供可读的操作结果。
+使用 [FluxLoadingSwitcher](../packages/flux_ui/lib/src/flux_content_state.dart) 区分首次加载和同一内容的刷新。刷新时保留已有视图和滚动位置。
+
+应用通过 [AppEmptyState](../packages/common_ui/lib/src/ui_decor.dart) 传业务图标、标题、说明和操作，由 `FluxEmptyState` 负责布局和入场。列表或弹层主体确实没有数据时用默认插画。若还有下一页或可展开的置顶分组，保留加载和展开入口。分页结束提示只放在已有内容之后。
+
+内容为空时，插画沿用业务图标和主题强调色。收藏、草稿与会话用同色深浅两层表现内容。整页搜索待输入用 `AppIcons.magnifier`，没有匹配用 `AppIcons.searchEmpty`，均显示中性线框图标。筛选条件可以单独清除时，操作保留当前关键词。选择器和表单内的空列表用 `AppEmptyState.compact`，搜索无匹配时只显示提示文字，其他内容按可用空间缩小插画。
+
+登录、权限等原因用 `AppEmptyState.guide`，小图标与说明并排。分栏待选通过 `MasterDetailEmptyState` 接入，示意从列表中选择一行。左栏没有可选项时应隐藏相应引导，已打开的详情保持可见。场景主题可以替换内容插画和分栏示意图。搜索、权限说明、行内校验、加载错误和重试操作保持各自的反馈方式。
+
+形状加载图案使用 [FluxSpinner](../packages/flux_ui/lib/src/flux_spinner.dart)，通过 `FluxSpinnerTheme` 注入装饰。已知进度由实际数值驱动，等待时只重绘图案。轮廓在[开发期生成并校验](../packages/flux_ui/test/flux_spinner_geometry_test.dart)，首帧直接读取配对后的控制点。下拉刷新由 [FluxRefreshIndicator](../packages/flux_ui/lib/src/flux_refresh_indicator.dart) 协调手势、二段操作和等待。窗口通过 `FluxRefreshTheme` 注入应用图案，位移与阈值共用 [RefreshRevealGeometry](../packages/flux_ui/lib/src/refresh_reveal.dart)。完成图形 `FluxSuccessIndicator` 只提供视觉反馈，宿主提供可读的操作结果。
 
 徽记和装饰用 [FluxShapeView](../packages/flux_ui/lib/src/flux_shape.dart)。`FluxShape` 提供独立轮廓，普通控件的圆角仍由 `FluxShapes` 决定。需要裁切时用 `shape.path(rect)` 取得独立路径。形变参数 `progress` 从 0 到 1 表示圆形到目标轮廓的过渡，计时和减少动态由调用方控制。形变只作用于底图，前景图标保持居中。轮廓在[开发期配对](../packages/flux_ui/test/flux_shape_geometry_test.dart)，预设名称与几何可对照 [MaterialShapes 源码](https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MaterialShapes.kt)。
 
 ## 顶栏
 
 [FluxPageBar](../packages/flux_ui/lib/src/flux_page_bar.dart) 负责整页的状态栏安全区、路由返回和系统图标明暗。默认使用标准布局。竖屏手机的独立阅读页可启用阅读样式，平板分窗、桌面窄窗和嵌入式面板保留各自的导航结构。
+
+在普通 `CustomScrollView` 里，折叠顶栏用 [FluxSliverBar](../packages/flux_ui/lib/src/flux_sliver_bar.dart)，搜索框、分段器等吸顶行用 [FluxPinnedHeader](../packages/flux_ui/lib/src/flux_pinned_header.dart)。两者都保留原列表的滚动和命中区域，Android 回弹只拉伸正文。只为 `ensureVisible` 留出遮挡高度的空白占位继续用 `PinnedHeaderSliver`。外层只折叠大标题、内层滚动正文的页面用 `FluxLargeTitleScaffold`，避免松手时内外两层重复拉伸。根据滚动位置切换顶栏背景时，读取 `ScrollMetrics.extentAboveViewport`，避免短列表越界时误判已有内容滚到栏下。
 
 页面、工具行和弹框的普通标题共用 [FluxBarTheme](../packages/flux_ui/lib/src/flux_bar_theme.dart)，默认字号 17、字重 600。普通页面、工具行和底部弹框标题都以整栏中心为准。先按两端操作组的实际占宽扣除间距，居中会碰到操作区时只向另一侧移动避让所需的距离，用尽净宽后才省略。底栏常驻栏目的名称、分类切换和筛选入口靠起始侧。私信会话的图标和名称作为一组，靠近返回键。展开的大标题、搜索输入框和编辑工具保留各自的布局。触控下操作组的可见高度为 44，单个图标按钮占 48 的点击区。紧凑布局沿用 40。菜单和页面转场按可见轮廓交接，命中区域保持稳定。核对[导航标题的可用宽度](https://developer.apple.com/documentation/uikit/uinavigationitem/titleview)和[按钮点击区域](https://developer.apple.com/design/human-interface-guidelines/buttons)时，分别测量内容、底色和热区。
 

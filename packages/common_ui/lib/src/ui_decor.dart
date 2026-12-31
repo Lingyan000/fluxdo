@@ -1,21 +1,21 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flux_ui/flux_ui.dart';
 
+import 'app_selection_guide.dart';
 import 'app_state_illustration.dart';
 
-typedef UiEmptyIconBuilder = Widget Function(
-  BuildContext context,
-  Object icon, {
-  required bool detail,
-});
+typedef UiEmptyIconBuilder =
+    Widget Function(BuildContext context, Object icon, {required bool detail});
 
 /// 下拉和收起时 `pullProgress` 在 0..1 之间，松手进入刷新后为 null。
-typedef UiRefreshBuilder = Widget Function(
-  BuildContext context,
-  double size, {
-  required double? pullProgress,
-  Color? color,
-});
+typedef UiRefreshBuilder =
+    Widget Function(
+      BuildContext context,
+      double size, {
+      required double? pullProgress,
+      Color? color,
+    });
 
 /// 宿主注入的点缀（例如节日期间）：组件库只预留位置，内容由应用决定。
 ///
@@ -53,9 +53,69 @@ class UiDecor extends InheritedWidget {
       expandedRefreshIndicator != oldWidget.expandedRefreshIndicator;
 }
 
-/// 整页空态使用插画，分栏待选和已指定尺寸或颜色的图标保留调用方样式。
-/// 节日主题优先接管图标，避免两套点缀叠加。
-/// 局部提示、错误、权限和自定义内容直接用原组件，不经过此插槽。
+/// 搜索面板给结果文字留出空间，分栏待选提示操作位置，
+/// 登录和权限说明使用小图标与文字并排呈现。
+class AppEmptyState extends StatelessWidget {
+  const AppEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.action,
+    this.animate = true,
+  }) : layout = FluxEmptyStateLayout.standard,
+       detail = false;
+
+  const AppEmptyState.compact({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.action,
+    this.animate = false,
+  }) : layout = FluxEmptyStateLayout.compact,
+       detail = false;
+
+  const AppEmptyState.guide({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.action,
+    this.animate = false,
+    this.detail = false,
+  }) : layout = detail
+           ? FluxEmptyStateLayout.guide
+           : FluxEmptyStateLayout.notice;
+
+  final Object icon;
+  final String title;
+  final String? message;
+  final Widget? action;
+  final bool animate;
+  final bool detail;
+  final FluxEmptyStateLayout layout;
+
+  @override
+  Widget build(BuildContext context) => FluxEmptyState(
+    layout: layout,
+    icon: switch (layout) {
+      FluxEmptyStateLayout.notice => AppIcon(icon),
+      FluxEmptyStateLayout.compact when _isSearch(icon) => null,
+      _ => AppEmptyIcon(icon, detail: detail),
+    },
+    title: title,
+    message: message,
+    action: action,
+    animate: animate,
+  );
+}
+
+// 由语义图标区分等待输入和没有匹配项，二者均保留搜索控件的线框风格。
+bool _isSearch(Object icon) =>
+    icon == AppIcons.magnifier || icon == AppIcons.searchEmpty;
+
+/// 内容插画和分栏引导可由场景主题替换，搜索反馈不添加主题装饰。
 class AppEmptyIcon extends StatelessWidget {
   const AppEmptyIcon(
     this.icon, {
@@ -81,11 +141,13 @@ class AppEmptyIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final builder = UiDecor.maybeOf(context)?.emptyIcon;
-    if (builder != null) return builder(context, icon, detail: detail);
-    if (detail || size != null || color != null) {
+    if (size != null || color != null) {
       return AppIcon(icon, size: size, color: color);
     }
-    return illustration ?? AppStateIllustration(icon);
+    if (!detail && _isSearch(icon)) return AppStateIllustration.search(icon);
+    final builder = UiDecor.maybeOf(context)?.emptyIcon;
+    if (builder != null) return builder(context, icon, detail: detail);
+    if (detail) return const AppSelectionGuide();
+    return illustration ?? AppStateIllustration.content(icon);
   }
 }

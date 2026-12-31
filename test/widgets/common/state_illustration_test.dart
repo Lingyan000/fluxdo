@@ -12,7 +12,186 @@ import 'package:fluxdo/widgets/common/empty_list_view.dart';
 import 'package:fluxdo/widgets/common/error_view.dart';
 
 void main() {
-  testWidgets('空态沿用主题强调色，窄窗和分栏不会强制撑开', (tester) async {
+  testWidgets('区分内容插图、紧凑搜索、分栏示意和权限说明', (tester) async {
+    await tester.pumpWidget(
+      AppWindow(
+        home: Row(
+          children: [
+            Expanded(
+              child: AppEmptyState(icon: AppIcons.storage, title: '记录'),
+            ),
+            Expanded(
+              child: AppEmptyState.compact(
+                icon: AppIcons.searchEmpty,
+                title: '无匹配',
+              ),
+            ),
+            Expanded(
+              child: AppEmptyState.guide(
+                icon: AppIcons.chat,
+                title: '选择会话',
+                detail: true,
+              ),
+            ),
+            Expanded(
+              child: AppEmptyState.guide(
+                icon: AppIcons.topicClosed,
+                title: '不可见',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final art = find.byType(AppStateIllustration);
+    expect(art, findsOneWidget);
+    expect(tester.getSize(art).height, 82);
+    expect(find.byType(FluxShapeView), findsNothing);
+    final compact = find.widgetWithText(AppEmptyState, '无匹配');
+    expect(
+      find.descendant(of: compact, matching: find.byType(AppIcon)),
+      findsNothing,
+    );
+    expect(tester.getCenter(find.text('无匹配')).dy, tester.getCenter(compact).dy);
+    final guide = find.byType(AppSelectionGuide);
+    expect(guide, findsOneWidget);
+    expect(
+      tester.getBottomLeft(guide).dy,
+      lessThan(tester.getTopLeft(find.text('选择会话')).dy),
+    );
+    final icon = find.descendant(
+      of: find.widgetWithText(AppEmptyState, '不可见'),
+      matching: find.byType(AppIcon),
+    );
+    final context = tester.element(icon);
+    expect(tester.getSize(icon), const Size.square(20));
+    expect(tester.getCenter(icon).dy, tester.getCenter(find.text('不可见')).dy);
+    expect(
+      IconTheme.of(context).color,
+      FluxTheme.of(context).colorScheme.outline,
+    );
+  });
+
+  testWidgets('搜索等待和无匹配使用中性线框，节日主题不改变搜索反馈', (tester) async {
+    await tester.pumpWidget(
+      AppWindow(
+        home: UiDecor(
+          emptyIcon: (_, _, {required detail}) => const Text('场景装饰'),
+          child: Column(
+            children: [
+              AppEmptyIcon(AppIcons.magnifier),
+              AppEmptyIcon(AppIcons.searchEmpty),
+              AppEmptyState.compact(icon: AppIcons.searchEmpty, title: '未找到'),
+            ],
+          ),
+        ),
+      ),
+    );
+    final glyphs = find.byType(AppIcon);
+    final theme = FluxTheme.of(tester.element(glyphs.first));
+    expect(find.text('场景装饰'), findsNothing);
+    expect(find.text('未找到'), findsOneWidget);
+    expect(glyphs, findsNWidgets(2));
+    for (final icon in tester.widgetList<AppIcon>(glyphs)) {
+      expect(icon.fill, 0);
+      expect(icon.color, theme.colorScheme.outline);
+    }
+  });
+
+  testWidgets('小窗放大文字时状态说明可换行，分栏图案按比例缩放', (tester) async {
+    await tester.pumpWidget(
+      AppWindow(
+        home: Center(
+          child: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: SizedBox(
+              width: 126,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AppEmptyState.guide(
+                    icon: AppIcons.topicClosed,
+                    title: '此用户的动态不可见',
+                  ),
+                  AppEmptyState.guide(
+                    icon: AppIcons.chat,
+                    title: '待选',
+                    detail: true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final guide = tester.getSize(find.byType(AppSelectionGuide));
+    expect(guide.width, lessThan(126));
+    expect(guide.aspectRatio, closeTo(152 / 106, .01));
+    expect(tester.getSize(find.text('此用户的动态不可见')).height, greaterThan(40));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('紧凑提示能在窄小选项面板内滚动到操作，不挤掉文字', (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(
+      AppWindow(
+        home: Center(
+          child: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.6)),
+            child: SizedBox(
+              width: 168,
+              height: 106,
+              child: AppEmptyState.compact(
+                icon: AppIcons.searchEmpty,
+                title: '没有找到用户',
+                message: '请尝试其他用户名',
+                action: FluxButton(
+                  onPressed: () => tapped = true,
+                  child: const Text('重试'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('重试'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重试'));
+    expect(tapped, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('主题插画接管紧凑和待选图标，权限提示不加装饰', (tester) async {
+    await tester.pumpWidget(
+      AppWindow(
+        home: UiDecor(
+          emptyIcon: (_, icon, {required detail}) =>
+              Text(detail ? '分栏装饰' : '空态装饰'),
+          child: Column(
+            children: [
+              AppEmptyState.compact(icon: AppIcons.tag, title: '没有标签'),
+              AppEmptyState.guide(
+                icon: AppIcons.chat,
+                title: '请选择',
+                detail: true,
+              ),
+              AppEmptyState.guide(icon: AppIcons.topicClosed, title: '不可见'),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('分栏装饰'), findsOneWidget);
+    expect(find.text('空态装饰'), findsOneWidget);
+    expect(find.byType(AppIcon), findsOneWidget);
+    expect(find.byType(AppStateIllustration), findsNothing);
+  });
+
+  testWidgets('叠放插图沿用主题强调色，窄窗等比缩放且保留自定义尺寸', (tester) async {
     for (final mode in Brightness.values) {
       const accent = Color(0xffcf6730);
       final theme = FluxThemeData.standard(
@@ -30,6 +209,8 @@ void main() {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(width: 72, child: AppEmptyIcon.bookmarks()),
+                AppEmptyIcon(AppIcons.draft),
+                AppEmptyIcon(AppIcons.chat),
                 AppEmptyIcon(AppIcons.notification),
                 AppEmptyIcon(AppIcons.settings, detail: true),
                 AppEmptyIcon(AppIcons.article, size: 28),
@@ -39,31 +220,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(AppStateIllustration), findsNWidgets(2));
+      expect(find.byType(AppStateIllustration), findsNWidgets(4));
       expect(tester.getSize(find.byType(AppStateIllustration).first).width, 72);
-      // 直接测量绘制后的两条边，布局尺寸无法反映单轴缩放。
-      expect(find.byType(FluxShapeView), findsNWidgets(2));
-      for (final box in tester.renderObjectList<RenderBox>(
-        find.byType(FluxShapeView),
-      )) {
-        final origin = box.localToGlobal(Offset.zero);
-        final width =
-            (box.localToGlobal(box.size.topRight(Offset.zero)) - origin)
-                .distance;
-        final height =
-            (box.localToGlobal(box.size.bottomLeft(Offset.zero)) - origin)
-                .distance;
-        expect(width, closeTo(height, 0.01));
-      }
+      expect(
+        tester.getSize(find.byType(AppStateIllustration).first).aspectRatio,
+        closeTo(112 / 82, .01),
+      );
+      expect(find.byType(FluxShapeView), findsNothing);
       final icons = tester.widgetList<AppIcon>(find.byType(AppIcon));
-      expect(
-        icons.singleWhere((i) => i.icon == AppIcons.bookmarkAdd).color,
-        accent,
-      );
-      expect(
-        icons.singleWhere((i) => i.icon == AppIcons.notification).color,
-        accent,
-      );
+      final front = icons.where((i) => i.fill == 1 && i.color == accent);
+      expect(front.map((i) => i.icon), [
+        AppIcons.bookmarkAdd,
+        AppIcons.pen,
+        AppIcons.chat,
+        AppIcons.notification,
+      ]);
+      final rear = icons.where((i) => i.fill == 1 && i.color != accent);
+      expect(rear.map((i) => i.icon), [
+        AppIcons.bookmark,
+        AppIcons.draft,
+        AppIcons.chat,
+      ]);
       expect(icons.last.size, 28);
       expect(tester.takeException(), isNull);
     }

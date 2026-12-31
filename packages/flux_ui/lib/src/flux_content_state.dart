@@ -102,21 +102,28 @@ class _FluxLoadingSwitcherState extends State<FluxLoadingSwitcher> {
   }
 }
 
+/// 完整内容区、局部选择面板、操作引导和行内状态说明。
+enum FluxEmptyStateLayout { standard, compact, guide, notice }
+
 /// 空态的布局由公共组件负责，文字和业务动作由调用方提供。
 class FluxEmptyState extends StatefulWidget {
   const FluxEmptyState({
     super.key,
-    required this.icon,
+    this.icon,
     required this.title,
     this.message,
     this.action,
     this.animate = true,
+    this.layout = FluxEmptyStateLayout.standard,
   });
-  final Widget icon;
+
+  /// 紧凑面板可以只提供标题，省去图标及其前后间距。
+  final Widget? icon;
   final String title;
   final String? message;
   final Widget? action;
   final bool animate;
+  final FluxEmptyStateLayout layout;
 
   @override
   State<FluxEmptyState> createState() => _FluxEmptyStateState();
@@ -198,30 +205,84 @@ class _FluxEmptyStateState extends State<FluxEmptyState>
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
+    final compact = widget.layout == FluxEmptyStateLayout.compact;
+    final guide = widget.layout == FluxEmptyStateLayout.guide;
+    final notice = widget.layout == FluxEmptyStateLayout.notice;
+    final gap = compact ? FluxSpacing.small : FluxSpacing.medium;
+    final titleStyle = switch (widget.layout) {
+      FluxEmptyStateLayout.standard => theme.text.title,
+      FluxEmptyStateLayout.compact || FluxEmptyStateLayout.notice =>
+        theme.text.body.copyWith(color: theme.colors.secondary),
+      FluxEmptyStateLayout.guide =>
+        (theme.textTheme.bodyLarge ?? theme.text.body).copyWith(
+          color: theme.colors.secondary,
+        ),
+    };
+    final icon = widget.icon;
+    final title = Text(
+      widget.title,
+      textAlign: notice ? TextAlign.start : TextAlign.center,
+      style: titleStyle,
+    );
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(FluxSpacing.large),
+        primary: false,
+        padding: switch (widget.layout) {
+          FluxEmptyStateLayout.guide => const EdgeInsets.symmetric(
+            horizontal: FluxSpacing.medium,
+            vertical: FluxSpacing.large,
+          ),
+          FluxEmptyStateLayout.standard => const EdgeInsets.all(
+            FluxSpacing.large,
+          ),
+          _ => const EdgeInsets.all(FluxSpacing.large / 2),
+        },
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _enter(
-                0,
-                IconTheme.merge(
-                  data: IconThemeData(size: 48, color: theme.colors.secondary),
-                  child: widget.icon,
-                ),
-              ),
-              const SizedBox(height: FluxSpacing.medium),
-              _enter(
-                1,
-                Text(
-                  widget.title,
-                  textAlign: TextAlign.center,
-                  style: theme.text.title,
-                ),
-              ),
+              if (notice && icon != null)
+                _enter(
+                  0,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconTheme.merge(
+                        data: IconThemeData(
+                          size: 20,
+                          color: theme.colorScheme.outline,
+                        ),
+                        child: icon,
+                      ),
+                      const SizedBox(width: FluxSpacing.small),
+                      Flexible(child: title),
+                    ],
+                  ),
+                )
+              else ...[
+                if (icon != null) ...[
+                  _enter(
+                    0,
+                    IconTheme.merge(
+                      data: IconThemeData(
+                        size: guide ? 56 : 48,
+                        color: guide
+                            ? theme.colorScheme.outline
+                            : theme.colors.secondary,
+                      ),
+                      child: compact
+                          ? ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 56),
+                              child: icon,
+                            )
+                          : icon,
+                    ),
+                  ),
+                  SizedBox(height: gap),
+                ],
+                _enter(icon == null ? 0 : 1, title),
+              ],
               if (widget.message != null) ...[
                 const SizedBox(height: FluxSpacing.small),
                 _enter(
@@ -236,7 +297,7 @@ class _FluxEmptyStateState extends State<FluxEmptyState>
                 ),
               ],
               if (widget.action != null) ...[
-                const SizedBox(height: FluxSpacing.medium),
+                SizedBox(height: gap),
                 _enter(3, widget.action!),
               ],
             ],
