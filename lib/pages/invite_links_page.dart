@@ -795,17 +795,20 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       shape: RoundedSuperellipseBorder(
         borderRadius: context.shapes.borderRadius(16),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text(
-          _createdWithoutLink
-              ? context.l10n.invite_createdWithoutLink
-              : context.l10n.invite_noLinks,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
+      child: _createdWithoutLink
+          ? Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                context.l10n.invite_createdWithoutLink,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : AppEmptyState.compact(
+              icon: AppIcons.link,
+              title: context.l10n.invite_noLinks,
+            ),
     );
   }
 }

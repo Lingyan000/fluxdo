@@ -33,6 +33,7 @@ class MasterDetailPaneHost extends ConsumerStatefulWidget {
     required this.master,
     this.isActive = true,
     this.emptyDetail,
+    this.showSelectionHint = true,
     this.masterWidth = MasterDetailLayout.defaultMasterWidth,
     this.minDetailWidth = MasterDetailLayout.defaultMinDetailWidth,
     this.clearOnInit = true,
@@ -52,6 +53,9 @@ class MasterDetailPaneHost extends ConsumerStatefulWidget {
 
   /// 右栏空态,不传用 [MasterDetailLayout] 内置的。
   final Widget? emptyDetail;
+
+  /// 当前列表没有可选项时隐藏待选引导，不影响已经打开的详情栈。
+  final bool showSelectionHint;
 
   final double masterWidth;
   final double minDetailWidth;
@@ -223,7 +227,9 @@ class _MasterDetailPaneHostState extends ConsumerState<MasterDetailPaneHost> {
               ),
             ),
         ],
-        emptyDetail: widget.emptyDetail,
+        emptyDetail: widget.showSelectionHint
+            ? widget.emptyDetail
+            : const SizedBox.shrink(),
         masterFloatingActionButton: widget.masterFloatingActionButton,
       ),
     );

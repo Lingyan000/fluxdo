@@ -282,6 +282,39 @@ void main() {
     CookieStoreObserver.instance.resetForTest();
   });
 
+  testWidgets('桌面起始页最近浏览为空时仍可查看全部历史', (tester) async {
+    final h = _Harness();
+    await h.mount(
+      tester,
+      desktop: true,
+      startPage: true,
+      size: const Size(1120, 760),
+      history: const [],
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    final l = h.navigator.currentContext!.l10n;
+    final empty = find.widgetWithText(FluxEmptyState, l.myBrowser_historyEmpty);
+    expect(
+      tester.widget<FluxEmptyState>(empty).layout,
+      FluxEmptyStateLayout.compact,
+    );
+    final recent = find.ancestor(
+      of: find.text(l.webview_recentPages),
+      matching: find.byType(Row),
+    ).first;
+    await tester.tap(
+      find.descendant(of: recent, matching: find.text(l.webview_viewAll)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l.myBrowser_history), findsOneWidget);
+    expect(
+      tester.widget<FluxEmptyState>(empty).layout,
+      FluxEmptyStateLayout.standard,
+    );
+    await h.dispose(tester);
+  });
+
   testWidgets('桌面地址栏和更多菜单同步显示收藏状态，恢复标签页与浏览历史使用不同图标', (tester) async {
     final h = _Harness();
     await h.mount(

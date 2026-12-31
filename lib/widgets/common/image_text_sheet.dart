@@ -579,17 +579,10 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
     final l10n = context.l10n;
     final text = _text?.trim() ?? '';
     if (text.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: FluxEmptyState(
-          animate: false,
-          icon: AppIcon(
-            AppIcons.scanText,
-            size: 40,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-          title: l10n.imageViewer_noText,
-        ),
+      return AppEmptyState(
+        animate: false,
+        icon: AppIcons.scanText,
+        title: l10n.imageViewer_noText,
       );
     }
 

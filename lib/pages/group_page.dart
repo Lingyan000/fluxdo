@@ -807,9 +807,10 @@ class _GroupPageState extends ConsumerState<GroupPage>
   Widget _emptySliver({required String title, AppIconSpec? icon}) =>
       SliverFillRemaining(
         hasScrollBody: false,
-        child: FluxEmptyState(
+        child: AppEmptyState.guide(
           title: title,
-          icon: AppIcon(icon ?? AppIcons.people),
+          icon: icon ?? AppIcons.people,
+          animate: true,
         ),
       );
 

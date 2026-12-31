@@ -1,3 +1,4 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -128,7 +129,11 @@ class _StickerGroupPreviewSheetState
     if (emojis.isEmpty) {
       return SliverFillRemaining(
         hasScrollBody: false,
-        child: Center(child: Text(S.current.sticker_groupEmpty)),
+        child: AppEmptyState.compact(
+          icon: AppIcons.stickerOutline,
+          title: S.current.sticker_groupEmpty,
+          animate: false,
+        ),
       );
     }
     return SliverPadding(

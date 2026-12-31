@@ -43,6 +43,7 @@ import '../widgets/topic/topic_card_prewarmer.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/pinned_topics_header.dart';
 import '../widgets/common/tag_selection_sheet.dart';
+import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/paged_list_footer.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/app_state_refresher.dart';
@@ -2817,8 +2818,63 @@ class _TopicListState extends ConsumerState<_TopicList>
       data: (topics) {
         final newTopicCount = presentation.incomingCount;
         final hasNewTopics = newTopicCount > 0 || presentation.loadingUpdates;
-        final hasFilterHint = showFilterHint && hiddenCount > 0;
+        final filterHint = showFilterHint && hiddenCount > 0
+            ? KeywordFilterHintBar(
+                hiddenCount: hiddenCount,
+                hiddenByBlocked: hiddenByBlocked,
+              )
+            : null;
         _syncVisibleTopics(topics, topicRowOffset);
+
+        double bottomInset(BuildContext context) {
+          final extra = hasFab
+              ? BottomNavClearance.extraInset(
+                  context,
+                  extraHeight: userId != null && showRefresh
+                      ? BottomNavClearance.quickRefreshHeight
+                      : 0,
+                )
+              : 0.0;
+          return 12 + MediaQuery.paddingOf(context).bottom + extra;
+        }
+
+        // 顶带吸附和二段下拉在空列表中也沿用同一套手势。
+        final snapPhysics = _TopSnapScrollPhysics(
+          controller: widget.headerController,
+          parent: const AlwaysScrollableScrollPhysics(),
+        );
+        final physics = miniAppPullEnabled
+            ? RefreshRevealScrollPhysics(
+                holdLeadingEdge: () =>
+                    _refreshIndicatorKey.currentState?.isRevealing ?? false,
+                parent: snapPhysics,
+              )
+            : snapPhysics;
+        // 折叠的置顶分组仍可展开，过滤后还有下一页时也要保留分页入口。
+        final showEmpty =
+            topics.isEmpty &&
+            _pinnedTopics.pinned.isEmpty &&
+            !ref.read(topicListProvider(providerKey).notifier).hasMore;
+        final emptyList = showEmpty
+            ? EmptyListView(
+                controller: _scrollController,
+                physics: physics,
+                padding: EdgeInsets.only(
+                  top: _headerInset + _listTopGap,
+                  bottom: bottomInset(context),
+                ),
+                headers: [
+                  if (hasNewTopics)
+                    _buildNewTopicIndicator(context, newTopicCount, providerKey),
+                  ?filterHint,
+                  if (showReadLater) const ReadLaterFeedEntry(),
+                ],
+                state: AppEmptyState(
+                  icon: AppIcons.article,
+                  title: context.l10n.topics_noTopics,
+                ),
+              )
+            : null;
 
         return TopicCardPrewarmScope(
           topics: topics,
@@ -2863,7 +2919,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                   }
                   return false;
                 },
-                child: PositionedStreamList(
+                child: emptyList ?? PositionedStreamList(
                   scrollController: _scrollController,
                   listController: _listController,
                   positionKey: ('topics', widget.categoryId),
@@ -2880,22 +2936,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                     _footerKeyValue,
                     _bottomInsetKeyValue,
                   ],
-                  // 顶带吸附下沉在弹道层（继承惯性速度的弹簧 + 起手
-                  // 分治迟滞，见 _TopSnapScrollPhysics）
-                  physics: miniAppPullEnabled
-                      ? RefreshRevealScrollPhysics(
-                          holdLeadingEdge: () =>
-                              _refreshIndicatorKey.currentState?.isRevealing ??
-                              false,
-                          parent: _TopSnapScrollPhysics(
-                            controller: widget.headerController,
-                            parent: const AlwaysScrollableScrollPhysics(),
-                          ),
-                        )
-                      : _TopSnapScrollPhysics(
-                          controller: widget.headerController,
-                          parent: const AlwaysScrollableScrollPhysics(),
-                        ),
+                  physics: physics,
                   itemBuilder: (context, index) {
                     if (index == 0) {
                       return SizedBox(height: _headerInset + _listTopGap);
@@ -2910,12 +2951,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                       );
                     }
                     if (index == 2) {
-                      return hasFilterHint
-                          ? KeywordFilterHintBar(
-                              hiddenCount: hiddenCount,
-                              hiddenByBlocked: hiddenByBlocked,
-                            )
-                          : const SizedBox.shrink();
+                      return filterHint ?? const SizedBox.shrink();
                     }
                     if (showReadLater && index == _readLaterIndex) {
                       return const ReadLaterFeedEntry();
@@ -2938,17 +2974,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                       );
                     }
                     if (index == topics.length + topicRowOffset + 1) {
-                      final extra = hasFab
-                          ? BottomNavClearance.extraInset(
-                              context,
-                              extraHeight: userId != null && showRefresh
-                                  ? BottomNavClearance.quickRefreshHeight
-                                  : 0,
-                            )
-                          : 0.0;
-                      return SizedBox(
-                        height: 12 + MediaQuery.paddingOf(context).bottom + extra,
-                      );
+                      return SizedBox(height: bottomInset(context));
                     }
                     final topicIndex = index - topicRowOffset;
                     if (topicIndex >= topics.length) {

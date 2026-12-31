@@ -1,3 +1,4 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -168,35 +169,37 @@ class PickerSearchInlineHeader extends StatelessWidget {
   }
 }
 
-/// 搜索的空态:可选图标 + 提示文字。
+/// 内联搜索在输入前只显示提示文字，弹层另有表情或贴纸图标。
 class PickerSearchMessage extends StatelessWidget {
-  const PickerSearchMessage(this.text, {super.key, this.icon});
+  const PickerSearchMessage({
+    super.key,
+    required this.hasQuery,
+    required this.noMatchTitle,
+    this.promptIcon,
+    this.bottomPadding = 0,
+  });
 
-  final String text;
-  final AppIconSpec? icon;
+  final bool hasQuery;
+  final String noMatchTitle;
+  final AppIconSpec? promptIcon;
+  final double bottomPadding;
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final label = Text(
-      text,
-      style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-    );
-    final icon = this.icon;
-    if (icon == null) return Center(child: label);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AppIcon(
-            icon,
-            size: 48,
-            color: theme.colorScheme.outline.withValues(alpha: 0.5),
-          ),
-          const SizedBox(height: 16),
-          label,
-        ],
-      ),
+    final icon = hasQuery ? AppIcons.searchEmpty : promptIcon;
+    final title = hasQuery ? noMatchTitle : S.current.emoji_searchPrompt;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomPadding),
+      child: icon == null
+          ? Center(
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : AppEmptyState.compact(icon: icon, title: title, animate: false),
     );
   }
 }

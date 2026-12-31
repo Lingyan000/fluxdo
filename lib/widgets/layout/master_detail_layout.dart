@@ -392,43 +392,15 @@ class MasterDetailEmptyState extends StatelessWidget {
     super.key,
     required this.icon,
     required this.message,
-    this.iconSize = 64,
-    this.iconSpacing = 16,
     this.detail = true,
   });
 
   final Object icon;
   final String message;
-  final double iconSize;
-  final double iconSpacing;
   final bool detail;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: AppEmptyIcon(
-              icon,
-              detail: detail,
-              size: iconSize,
-              color: theme.colorScheme.outlineVariant,
-            ),
-          ),
-          SizedBox(height: iconSpacing),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => detail
+      ? AppEmptyState.guide(icon: icon, title: message, detail: true)
+      : AppEmptyState(icon: icon, title: message, animate: false);
 }
-

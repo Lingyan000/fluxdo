@@ -229,6 +229,15 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
       stackProvider: selectedHistoryPaneProvider,
       isActive: widget.isActive,
       master: list,
+      showSelectionHint: searchState.isSearchMode
+          ? searchState.results.isNotEmpty
+          : historyAsync.maybeWhen(
+              data: (items) => items.any(
+                (item) =>
+                    !BlockedUserFilter.isBlockedTopic(item, blockedUsernames),
+              ),
+              orElse: () => false,
+            ),
     );
   }
 

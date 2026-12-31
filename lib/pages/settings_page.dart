@@ -435,8 +435,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       return FluxScaffold(
         body: MasterDetailEmptyState(
           icon: AppIcons.settings,
-          iconSize: 56,
-          iconSpacing: 12,
           message: context.l10n.settings_selectHint,
         ),
       );

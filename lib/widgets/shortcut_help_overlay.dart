@@ -92,9 +92,9 @@ class _ShortcutHelpDialogState extends State<_ShortcutHelpDialog> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     if (groups.isEmpty) {
-                      return _ShortcutEmptyState(
+                      return AppEmptyState.compact(
+                        icon: AppIcons.searchEmpty,
                         title: l10n.settings_searchEmpty,
-                        query: _searchQuery,
                       );
                     }
 
@@ -250,47 +250,6 @@ class _ShortcutDialogHeader extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ShortcutEmptyState extends StatelessWidget {
-  final String title;
-  final String query;
-
-  const _ShortcutEmptyState({required this.title, required this.query});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(
-            AppIcons.searchList,
-            size: 34,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          if (query.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              '“${query.trim()}”',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

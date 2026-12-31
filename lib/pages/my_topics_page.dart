@@ -176,6 +176,9 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
     return MasterDetailPaneHost(
       stackProvider: selectedMyTopicsPaneProvider,
       master: list,
+      showSelectionHint: searchState.isSearchMode
+          ? searchState.results.isNotEmpty
+          : myTopicsAsync.whenOrNull(data: (items) => items.isNotEmpty) == true,
     );
   }
 

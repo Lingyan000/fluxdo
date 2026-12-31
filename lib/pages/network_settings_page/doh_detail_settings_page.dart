@@ -24,14 +24,17 @@ import '../../theme/app_colors.dart';
 
 /// DOH 详细设置页面（服务器列表、服务端 IP、ECH）
 class DohDetailSettingsPage extends StatefulWidget {
-  const DohDetailSettingsPage({super.key});
+  const DohDetailSettingsPage({super.key, this.service});
+
+  final NetworkSettingsService? service;
 
   @override
   State<DohDetailSettingsPage> createState() => _DohDetailSettingsPageState();
 }
 
 class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
-  final NetworkSettingsService _service = NetworkSettingsService.instance;
+  late final NetworkSettingsService _service =
+      widget.service ?? NetworkSettingsService.instance;
   final Map<String, int?> _latencies = {};
   final Set<String> _testingServers = {};
   bool _testingAll = false;
@@ -182,9 +185,9 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
         children: [
           for (final server in servers) _buildServerTile(theme, server),
           if (servers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(S.current.dohDetail_noServers),
+            AppEmptyState.compact(
+              icon: AppIcons.storage,
+              title: context.l10n.dohDetail_noServers,
             ),
         ],
       ),
@@ -468,7 +471,10 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
       contentPadding: EdgeInsets.zero,
       initialSize: 0.75,
       bodyBuilder: (context, scrollController) {
-        return _DnsRecordsSheet(scrollController: scrollController);
+        return _DnsRecordsSheet(
+          scrollController: scrollController,
+          service: _service,
+        );
       },
     );
   }
@@ -779,9 +785,13 @@ String _formatDnsRecordTtl(Duration ttl) {
 }
 
 class _DnsRecordsSheet extends StatefulWidget {
-  const _DnsRecordsSheet({required this.scrollController});
+  const _DnsRecordsSheet({
+    required this.scrollController,
+    required this.service,
+  });
 
   final ScrollController scrollController;
+  final NetworkSettingsService service;
 
   @override
   State<_DnsRecordsSheet> createState() => _DnsRecordsSheetState();
@@ -795,7 +805,7 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
   @override
   void initState() {
     super.initState();
-    _recordsFuture = NetworkSettingsService.instance.dnsCacheRecords();
+    _recordsFuture = widget.service.dnsCacheRecords();
     _searchController.addListener(() {
       final next = _searchController.text.trim().toLowerCase();
       if (next != _query) {
@@ -836,42 +846,30 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
                   .where((g) => g.host.toLowerCase().contains(_query))
                   .toList();
 
-        if (records.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.all(24),
-            child: Center(
-              child: Text(
-                l10n.dohDetail_noDnsRecords,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          );
-        }
-
         return CustomScrollView(
           controller: widget.scrollController,
           slivers: [
-            FluxPinnedHeader(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 84),
-                child: FluxSurface(
-                  color: FluxSwatches.transparent,
-                  child: _buildHeader(theme, l10n, groups.length),
+            if (groups.isNotEmpty)
+              FluxPinnedHeader(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 84),
+                  child: FluxSurface(
+                    color: FluxSwatches.transparent,
+                    child: _buildHeader(theme, l10n, groups.length),
+                  ),
                 ),
               ),
-            ),
             if (visibleGroups.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: Center(
-                  child: Text(
-                    l10n.dohDetail_hostsSearchEmpty,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                child: AppEmptyState(
+                  icon: groups.isEmpty
+                      ? AppIcons.storage
+                      : AppIcons.searchEmpty,
+                  title: groups.isEmpty
+                      ? l10n.dohDetail_noDnsRecords
+                      : l10n.dohDetail_hostsSearchEmpty,
+                  animate: false,
                 ),
               )
             else

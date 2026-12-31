@@ -178,7 +178,7 @@ void main() {
     }
   });
 
-  testWidgets('桌面频道和私信空列表使用各自的插图，右栏仍是选择提示', (tester) async {
+  testWidgets('桌面频道和私信空列表使用各自的插图，右栏不提示选择', (tester) async {
     await _open(tester, desktop: true, channels: const ChatChannelsState());
     final l = S.current;
     void checkList(String title, Object icon) {
@@ -189,13 +189,41 @@ void main() {
       );
       expect(tester.widget<AppEmptyIcon>(image).icon, icon);
       expect(find.byType(AppStateIllustration), findsOneWidget);
-      expect(find.text(l.chat_selectChannelHint), findsOneWidget);
+      expect(find.text(l.chat_selectChannelHint), findsNothing);
     }
 
     checkList(l.chat_emptyChannels, AppIcons.hash);
     await tester.tap(find.text(l.chat_sectionDirect));
     await tester.pumpAndSettle();
     checkList(l.chat_empty, AppIcons.chat);
+  });
+
+  testWidgets('桌面仅在当前分段有可选会话时引导，空分段不影响已打开的会话', (tester) async {
+    await _open(
+      tester,
+      desktop: true,
+      channels: ChatChannelsState(publicChannels: _channels.publicChannels),
+    );
+    final l = S.current;
+    final hint = find.text(l.chat_selectChannelHint);
+    expect(hint, findsOneWidget);
+    await tester.tap(find.text(l.chat_sectionDirect));
+    await tester.pumpAndSettle();
+    expect(find.text(l.chat_empty), findsOneWidget);
+    expect(hint, findsNothing);
+    await tester.tap(find.text(l.chat_sectionChannels));
+    await tester.pumpAndSettle();
+    expect(hint, findsOneWidget);
+
+    await tester.tap(find.byType(ChatChannelAvatar));
+    await tester.pumpAndSettle();
+    final detail = find.byType(ChatChannelPage);
+    final state = tester.state(detail);
+    await tester.tap(find.text(l.chat_sectionDirect));
+    await tester.pumpAndSettle();
+    expect(find.text(l.chat_empty), findsOneWidget);
+    expect(tester.state(detail), same(state));
+    expect(hint, findsNothing);
   });
 
   testWidgets('公共频道菜单先确认，取消不发请求，等待时防连点，失败可原位重试', (tester) async {

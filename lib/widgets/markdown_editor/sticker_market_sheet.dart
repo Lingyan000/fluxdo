@@ -15,7 +15,6 @@ import '../../utils/dialog_utils.dart';
 import '../../utils/load_more_coordinator.dart';
 import '../common/error_view.dart';
 
-
 import '../common/paged_list_footer.dart';
 import 'sticker_group_icon.dart';
 import 'sticker_group_preview_sheet.dart';
@@ -285,21 +284,21 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
     List<StickerGroup> groups,
     Map<String, String> topicLabels,
   ) {
+    final notifier = ref.read(marketGroupsProvider.notifier);
     if (groups.isEmpty) {
-      final notifier = ref.read(marketGroupsProvider.notifier);
-      return Center(
-        child: Text(
-          notifier.isSearchMode
+      final searching = notifier.isSearchMode;
+      return FluxSheetPlaceholder(
+        controller: _scrollController,
+        child: AppEmptyState.compact(
+          icon: searching ? AppIcons.searchEmpty : AppIcons.stickerOutline,
+          title: searching
               ? S.current.sticker_marketSearchEmpty
               : S.current.sticker_marketEmpty,
-          style: TextStyle(
-            color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          animate: false,
         ),
       );
     }
 
-    final notifier = ref.read(marketGroupsProvider.notifier);
     final itemCount = groups.length + 1;
 
     return ListView.builder(

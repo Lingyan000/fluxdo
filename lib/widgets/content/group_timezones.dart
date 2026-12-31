@@ -288,8 +288,8 @@ class _MembersState extends State<_Members> {
           ),
         Flexible(
           child: _matches.isEmpty
-              ? FluxEmptyState(
-                  icon: AppIcon(AppIcons.searchEmpty),
+              ? AppEmptyState.compact(
+                  icon: AppIcons.searchEmpty,
                   title: s.search_noResults,
                 )
               : ListView.builder(

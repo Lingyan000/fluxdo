@@ -307,9 +307,20 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
 
     return MasterDetailLayout(
       master: listScaffold,
-      emptyDetail: MasterDetailEmptyState(
-        icon: AppIcons.chat,
-        message: context.l10n.chat_selectChannelHint,
+      emptyDetail: ListenableBuilder(
+        listenable: _tabController,
+        builder: (_, child) {
+          final hasChoices = channelsAsync.whenOrNull(
+            data: (state) => _tabController.index == 0
+                ? state.publicChannels.isNotEmpty
+                : state.directMessageChannels.isNotEmpty,
+          );
+          return hasChoices == true ? child! : const SizedBox.shrink();
+        },
+        child: MasterDetailEmptyState(
+          icon: AppIcons.chat,
+          message: context.l10n.chat_selectChannelHint,
+        ),
       ),
       detail: selectedId != null
           ? ChatChannelPage(

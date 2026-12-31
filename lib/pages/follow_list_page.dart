@@ -202,6 +202,11 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
     return MasterDetailPaneHost(
       stackProvider: selectedFollowPaneProvider,
       master: list,
+      showSelectionHint: !_isLoading && _error == null && hasUsers,
+      emptyDetail: MasterDetailEmptyState(
+        icon: AppIcons.people,
+        message: context.l10n.userCard_viewProfile,
+      ),
     );
   }
 }

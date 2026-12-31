@@ -75,8 +75,8 @@ class ReaderTocPanel extends StatelessWidget {
         ],
         Expanded(
           child: headings.isEmpty
-              ? FluxEmptyState(
-                  icon: AppIcon(AppIcons.tableOfContents),
+              ? AppEmptyState.compact(
+                  icon: AppIcons.tableOfContents,
                   title: l10n.reader_emptyToc,
                 )
               : _buildHeadingList(context),

@@ -212,6 +212,11 @@ class _BadgePageState extends ConsumerState<BadgePage> {
     return MasterDetailPaneHost(
       stackProvider: selectedBadgePaneProvider,
       master: list,
+      showSelectionHint:
+          !_isLoading &&
+          _error == null &&
+          _badgeDetail?.grantedBies.isNotEmpty == true &&
+          _badgeDetail!.userBadges.any((item) => item.topicId != null),
     );
   }
 

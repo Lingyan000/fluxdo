@@ -115,8 +115,8 @@ class _TopicMostLikedRepliesState extends State<TopicMostLikedReplies> {
         }
         final posts = snapshot.data ?? const <SearchPost>[];
         if (posts.isEmpty) {
-          return FluxEmptyState(
-            icon: AppIcon(AppIcons.heart),
+          return AppEmptyState(
+            icon: AppIcons.heart,
             title: l10n.topicDetail_noLikedReplies,
           );
         }

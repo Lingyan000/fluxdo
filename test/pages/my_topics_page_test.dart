@@ -122,6 +122,12 @@ void main() {
       await tester.tap(findAppIconButton(AppIcons.close));
       await tester.pumpAndSettle();
       checkEmpty(S.current.myTopics_empty, AppIcons.article);
+
+      tester.view.physicalSize = const Size(1200, 820);
+      tester.view.display.size = tester.view.physicalSize;
+      await tester.pumpAndSettle();
+      expect(find.byType(AppStateIllustration), findsOneWidget);
+      expect(find.byType(AppSelectionGuide), findsNothing);
     });
   });
 

@@ -552,29 +552,18 @@ class StickerPickerState extends ConsumerState<StickerPicker>
   }
 
   Widget _buildEmptyState() {
-    final theme = FluxTheme.of(context);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AppIcon(
-            AppIcons.stickerOutline,
-            size: 48,
-            color: theme.colorScheme.outline.withValues(alpha: 0.5),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            S.current.sticker_noStickers,
-            style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 12),
-          FluxButton(
-            variant: FluxButtonVariant.tonal,
-            onPressed: _openMarket,
-            icon: AppIcon(AppIcons.add, size: 18),
-            child: Text(S.current.sticker_addFromMarket),
-          ),
-        ],
+    return Padding(
+      padding: EdgeInsets.only(bottom: widget.bottomPadding),
+      child: AppEmptyState.compact(
+        icon: AppIcons.stickerOutline,
+        title: S.current.sticker_noStickers,
+        animate: false,
+        action: FluxButton(
+          variant: FluxButtonVariant.tonal,
+          onPressed: _openMarket,
+          icon: AppIcon(AppIcons.add, size: 18),
+          child: Text(S.current.sticker_addFromMarket),
+        ),
       ),
     );
   }

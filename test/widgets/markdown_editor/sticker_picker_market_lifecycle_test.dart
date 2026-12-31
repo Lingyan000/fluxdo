@@ -61,6 +61,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final pickerEmpty = tester.widget<AppEmptyState>(
+        find.widgetWithText(AppEmptyState, S.current.sticker_noStickers),
+      );
+      expect(pickerEmpty.layout, FluxEmptyStateLayout.compact);
+      expect(pickerEmpty.action, isNotNull);
       await tester.tap(find.text(S.current.sticker_addFromMarket));
       await tester.pumpAndSettle();
       expect(
@@ -72,6 +77,21 @@ void main() {
         findsNothing,
       );
       expect(find.byType(StickerMarketSheet), findsOneWidget);
+      final marketEmpty = find.widgetWithText(
+        AppEmptyState,
+        S.current.sticker_marketEmpty,
+      );
+      expect(marketEmpty, findsOneWidget);
+      await tester.enterText(find.byType(FluxTextField), '不存在的表情包');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(marketEmpty, findsNothing);
+      expect(
+        find.widgetWithText(AppEmptyState, S.current.sticker_marketSearchEmpty),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip(S.current.common_clear));
+      await tester.pumpAndSettle();
+      expect(marketEmpty, findsOneWidget);
       await tester.tap(find.text(S.current.common_done));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

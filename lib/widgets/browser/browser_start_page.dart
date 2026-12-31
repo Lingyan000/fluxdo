@@ -190,14 +190,9 @@ class BrowserStartPage extends StatelessWidget {
         if (pages.isNotEmpty || !desktop) const SizedBox(height: 20),
         _heading(context, l10n.webview_recentPages, onHistory),
         if (history.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              l10n.myBrowser_historyEmpty,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
+          AppEmptyState.compact(
+            icon: AppIcons.history,
+            title: l10n.myBrowser_historyEmpty,
           ),
         for (final item in history.take(4))
           FluxListRow(

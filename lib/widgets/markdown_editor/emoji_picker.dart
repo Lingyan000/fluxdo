@@ -318,7 +318,14 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
         if (entry.value.isNotEmpty) entry.key,
     ];
     if (groupKeys.isEmpty) {
-      return Center(child: Text(S.current.emoji_notFound));
+      return Padding(
+        padding: EdgeInsets.only(bottom: widget.bottomPadding),
+        child: AppEmptyState.compact(
+          icon: AppIcons.smile,
+          title: S.current.emoji_notFound,
+          animate: false,
+        ),
+      );
     }
 
     // 内联搜索态:整个内容区切换为搜索视图(桌面悬浮弹层场景)
@@ -750,8 +757,6 @@ class _EmojiSearchViewState extends State<_EmojiSearchView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-
     final results = _query.isEmpty
         ? <Emoji>[]
         : widget.allEmojis.where((emoji) {
@@ -771,19 +776,11 @@ class _EmojiSearchViewState extends State<_EmojiSearchView> {
           onClose: widget.onClose,
         ),
         Expanded(
-          child: _query.isEmpty
-              ? Center(
-                  child: Text(
-                    S.current.emoji_searchPrompt,
-                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                )
-              : results.isEmpty
-              ? Center(
-                  child: Text(
-                    S.current.emoji_searchNotFound,
-                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                  ),
+          child: results.isEmpty
+              ? PickerSearchMessage(
+                  hasQuery: _query.isNotEmpty,
+                  noMatchTitle: S.current.emoji_searchNotFound,
+                  bottomPadding: widget.bottomPadding,
                 )
               : GridView.builder(
                   padding: EdgeInsets.fromLTRB(
@@ -849,7 +846,6 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
     final mediaQuery = MediaQuery.of(context);
 
     final results = _query.isEmpty
@@ -876,36 +872,11 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
 
           // 内容区域
           Expanded(
-            child: _query.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AppIcon(
-                          AppIcons.smile,
-                          size: 48,
-                          color: theme.colorScheme.outline.withValues(
-                            alpha: 0.5,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          S.current.emoji_searchPrompt,
-                          style: TextStyle(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : results.isEmpty
-                ? Center(
-                    child: Text(
-                      S.current.emoji_searchNotFound,
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+            child: results.isEmpty
+                ? PickerSearchMessage(
+                    hasQuery: _query.isNotEmpty,
+                    noMatchTitle: S.current.emoji_searchNotFound,
+                    promptIcon: AppIcons.smile,
                   )
                 : GridView.builder(
                     padding: EdgeInsets.fromLTRB(

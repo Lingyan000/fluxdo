@@ -18,6 +18,7 @@ import 'package:fluxdo/pages/network_settings_page/widgets/network_status_banner
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/proxy/proxy_settings_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
@@ -25,6 +26,17 @@ import 'package:fluxdo/widgets/settings/settings_group_page.dart';
 import 'package:fluxdo/widgets/settings/settings_tiles.dart';
 
 import 'ech_settings_card_test.dart' show host;
+
+class _DnsCore extends Fake implements NetCoreService {
+  List<NetCoreDnsRecord> records = [];
+
+  @override
+  Future<NetCoreDnsCache> dnsCache({bool includeRecords = true}) async =>
+      NetCoreDnsCache(
+        entryCount: records.length,
+        records: includeRecords ? records : const [],
+      );
+}
 
 Widget overview({
   ConnectionPhase phase = ConnectionPhase.running,
@@ -413,6 +425,66 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.windows}),
   );
+
+  testWidgets('DNS 缓存无记录时隐藏搜索，筛选无结果时允许清空并恢复记录', (tester) async {
+    final core = _DnsCore();
+    final service = NetworkSettingsService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await _pumpSettings(tester, page: DohDetailSettingsPage(service: service));
+    final l = tester.element(find.byType(DohDetailSettingsPage)).l10n;
+    final open = find.byTooltip(l.dohDetail_viewDnsRecords);
+    await tester.dragUntilVisible(
+      open,
+      find.byType(ListView).first,
+      const Offset(0, -180),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(AppEmptyState, l.dohDetail_noDnsRecords);
+    expect(
+      tester.widget<AppEmptyState>(empty).layout,
+      FluxEmptyStateLayout.standard,
+    );
+    final search = find.byWidgetPredicate(
+      (widget) =>
+          widget is FluxTextField &&
+          widget.decoration?.hintText == l.dohDetail_searchHosts,
+    );
+    expect(search, findsNothing);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+
+    core.records = const [
+      NetCoreDnsRecord(
+        host: 'example.org',
+        kind: 'ip',
+        values: ['192.0.2.1'],
+        ttl: Duration(minutes: 1),
+      ),
+    ];
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('example.org'), findsOneWidget);
+    expect(search, findsOneWidget);
+    await tester.enterText(search, 'missing');
+    await tester.pumpAndSettle();
+    final noMatch = find.widgetWithText(
+      AppEmptyState,
+      l.dohDetail_hostsSearchEmpty,
+    );
+    expect(
+      tester.widget<AppEmptyState>(noMatch).layout,
+      FluxEmptyStateLayout.standard,
+    );
+    expect(find.text('example.org'), findsNothing);
+    await tester.tap(
+      find.descendant(of: search, matching: find.byType(FluxIconButton)),
+    );
+    await tester.pumpAndSettle();
+    expect(noMatch, findsNothing);
+    expect(find.text('example.org'), findsOneWidget);
+  });
 
   testWidgets('移动端服务端 IP 保留单项弹框，自定义 DNS 同时编辑三个字段', (tester) async {
     await _pumpSettings(tester, page: const DohDetailSettingsPage());

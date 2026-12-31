@@ -207,9 +207,10 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
         ),
         body: Padding(
           padding: EdgeInsets.only(bottom: bottomInset),
-          child: FluxEmptyState(
-            icon: AppIcon(AppIcons.feed),
+          child: AppEmptyState.guide(
+            icon: AppIcons.feed,
             title: context.l10n.followingFeed_login,
+            animate: true,
           ),
         ),
       );
@@ -389,6 +390,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
       key: ValueKey(username),
       stackProvider: selectedFollowingFeedProvider,
       isActive: widget.isActive,
+      showSelectionHint: state.error == null && visiblePosts.isNotEmpty,
       master: _wide
           ? EmbeddedStackScope(
               stackProvider: selectedFollowingFeedProvider,

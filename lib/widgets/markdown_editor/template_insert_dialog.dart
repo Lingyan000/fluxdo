@@ -149,8 +149,11 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
       return FluxSheetPlaceholder(
         controller: scrollController,
         child: Text(
-          S.current.template_empty,
-          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+          _searchQuery.isEmpty
+              ? S.current.template_empty
+              : S.current.search_noResults,
+          textAlign: TextAlign.center,
+          style: theme.text.body.copyWith(color: theme.colors.secondary),
         ),
       );
     }

@@ -122,6 +122,24 @@ void main() {
     expect(find.byType(ReorderableDelayedDragStartListener), findsNothing);
   });
 
+  testWidgets('模型搜索无匹配时显示紧凑空态，清空后恢复收藏', (tester) async {
+    await pumpHost(tester);
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final input = find.byType(FluxTextField);
+    await tester.enterText(input, 'no-such-model');
+    await tester.pumpAndSettle();
+    final empty = find.byType(AppEmptyState);
+    expect(
+      tester.widget<AppEmptyState>(empty).layout,
+      FluxEmptyStateLayout.compact,
+    );
+    await tester.enterText(input, '');
+    await tester.pumpAndSettle();
+    expect(empty, findsNothing);
+    expect(find.byKey(const ValueKey('section_favorites')), findsOneWidget);
+  });
+
   testWidgets('favorite reorder persists after reopening sheet', (
     tester,
   ) async {

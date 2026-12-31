@@ -147,6 +147,24 @@ Future<void> _create(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('等待邀请记录时不显示空态，确认没有记录后可直接创建链接', (tester) async {
+    final history = Completer<List<InviteLinkResponse>>();
+    final api = _Invites()..pending.add(history.future);
+    await _open(tester, fake: api);
+    expect(find.byType(AppEmptyState), findsNothing);
+
+    history.complete([]);
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(AppEmptyState, S.current.invite_noLinks);
+    expect(
+      tester.widget<AppEmptyState>(empty).layout,
+      FluxEmptyStateLayout.compact,
+    );
+    await _create(tester);
+    expect(empty, findsNothing);
+    expect(_shownLink(tester), _newInvite.inviteLink);
+  });
+
   testWidgets('离线保留已过期的缓存链接，停用分享和复制但能创建新链接', (tester) async {
     final history = Completer<List<InviteLinkResponse>>();
     final api = _Invites()..pending.add(history.future);
@@ -301,6 +319,7 @@ void main() {
     expect(find.byType(FluxSelectableText), findsNothing);
     expect(find.text('复制链接'), findsNothing);
     expect(find.text('邀请已创建，暂时没有可复制的链接'), findsOneWidget);
+    expect(find.byType(AppEmptyState), findsNothing);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(_cacheKey), isNull);
   });

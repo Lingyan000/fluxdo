@@ -243,6 +243,8 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       stackProvider: selectedDraftPaneProvider,
       isActive: widget.isActive,
       master: list,
+      showSelectionHint:
+          draftsAsync.whenOrNull(data: (items) => items.isNotEmpty) == true,
       emptyDetail: MasterDetailEmptyState(
         icon: AppIcons.draft,
         message: context.l10n.drafts_selectHint,

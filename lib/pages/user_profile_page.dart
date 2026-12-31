@@ -2432,9 +2432,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   Widget _buildActivityTab() {
     if (!_canSeeActivity(_activityFilter)) {
-      return FluxEmptyState(
-        icon: AppIcon(AppIcons.topicClosed),
+      return AppEmptyState.guide(
+        icon: AppIcons.topicClosed,
         title: context.l10n.userProfile_activityPrivate,
+        animate: true,
       );
     }
     return KeyedSubtree(
@@ -2800,7 +2801,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     // 空状态
     if (actions.isEmpty) {
       return FluxEmptyState(
-        icon: AppEmptyIcon(AppIcons.inbox),
+        icon: AppEmptyIcon(_getActionIcon(int.tryParse(filter))),
         title: context.l10n.userProfile_noContent,
       );
     }

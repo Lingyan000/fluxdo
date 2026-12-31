@@ -34,9 +34,12 @@ import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/paged_async_notifier.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/notification_icon_button.dart';
+import 'package:fluxdo/widgets/common/paged_list_footer.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
+import 'package:fluxdo/widgets/read_later/read_later_feed_entry.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
+import 'package:fluxdo/widgets/topic/keyword_filter_hint_bar.dart';
 import 'package:fluxdo/widgets/topic/topic_list_update_banner.dart';
 import 'package:fluxdo/widgets/topic/pinned_topics_header.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
@@ -88,6 +91,9 @@ class _Topics extends TopicListNotifier {
       completePagedRefresh(PagedPage(items: topics, hasMore: hasMore)),
     );
   }
+
+  @override
+  Future<void> refresh() async => publish(initial);
 
   @override
   Future<List<int>?> loadBefore(List<int> ids) async {
@@ -980,6 +986,99 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(currentTabCategoryIdProvider), 2);
     await dispose(tester);
+  });
+
+  testWidgets('首页没有话题时插画在顶栏下方居中，下拉刷新后恢复话题列表', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    await mount(tester, size: const Size(390, 844));
+    final controller = list(tester).scrollController;
+    final firstRowTop = tester.getTopLeft(row(40)).dy;
+    final viewport = tester.getRect(activeList());
+    topics.publish([]);
+    await tester.pumpAndSettle();
+
+    final empty = find.byType(FluxEmptyState);
+    final icon = find.descendant(
+      of: empty,
+      matching: find.byType(AppEmptyIcon),
+    );
+    final title = find.text(S.current.topics_noTopics);
+    expect(tester.widget<AppEmptyIcon>(icon).icon, AppIcons.article);
+    expect(find.byType(PagedListFooter), findsNothing);
+    expect(tester.getTopLeft(empty).dy, closeTo(firstRowTop, .5));
+    final centerY =
+        (tester.getTopLeft(icon).dy + tester.getBottomLeft(title).dy) / 2;
+    expect(centerY, closeTo((firstRowTop + viewport.bottom - 12) / 2, .5));
+
+    await tester.drag(empty, const Offset(0, 280));
+    await tester.pumpAndSettle();
+    expect(empty, findsNothing);
+    expect(row(40), findsOneWidget);
+    expect(list(tester).scrollController, same(controller));
+  });
+
+  testWidgets('首页筛选后全空时提示和续读条仍可用，点击新话题可回到列表', (tester) async {
+    final prefs = container.read(preferencesProvider.notifier);
+    await prefs.setTopicFilterKeywords(['屏蔽关键词']);
+    await prefs.setReadLaterInFeed(true);
+    saveForLater(301);
+    await mount(tester, size: const Size(390, 844));
+    topics.publish([topic(40, title: '屏蔽关键词')]);
+    container
+        .read(topicListEventsProvider.notifier)
+        .publish(
+          const TopicListEvent(topicId: 200, type: 'latest', categoryId: 2),
+        );
+    await tester.pumpAndSettle();
+
+    final banner = find.byType(TopicListUpdateBanner);
+    final hint = find.byType(KeywordFilterHintBar);
+    final entry = find.byType(ReadLaterFeedEntry);
+    final empty = find.byType(FluxEmptyState);
+    expect(banner.hitTestable(), findsOneWidget);
+    expect(hint.hitTestable(), findsOneWidget);
+    expect(resume.hitTestable(), findsOneWidget);
+    expect(
+      tester.getTopLeft(empty).dy,
+      closeTo(tester.getBottomLeft(entry).dy, .5),
+    );
+    await tester.tap(banner);
+    await tester.pumpAndSettle();
+    expect(empty, findsNothing);
+    expect(row(200), findsOneWidget);
+    expect(list(tester).scrollController.offset, closeTo(0, .5));
+  });
+
+  testWidgets('首页仅有折叠置顶或仍有后续页时保留列表，末页为空才显示空态', (tester) async {
+    await mount(tester);
+    topics.publish([topic(40, pinned: true)]);
+    await tester.pumpAndSettle();
+    final empty = find.byType(FluxEmptyState);
+    expect(empty, findsNothing);
+    expect(row(40), findsNothing);
+    expect(find.text(S.current.common_noMore), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('pinned-topics-toggle')));
+    await tester.pumpAndSettle();
+    expect(row(40), findsOneWidget);
+
+    topics.publish([], hasMore: true);
+    await tester.pump();
+    expect(empty, findsNothing);
+    expect(find.byType(PagedListFooter), findsOneWidget);
+    topics.page = Completer();
+    final loading = topics.loadMore();
+    await tester.pump();
+    expect(
+      tester
+          .widget<PagedListFooter>(find.byType(PagedListFooter))
+          .isLoadingMore,
+      isTrue,
+    );
+    topics.page!.complete([]);
+    await loading;
+    await tester.pumpAndSettle();
+    expect(empty, findsOneWidget);
+    expect(find.byType(PagedListFooter), findsNothing);
   });
 
   testWidgets('手机滚到列表末端时页尾加载指示器保持可见', (tester) async {

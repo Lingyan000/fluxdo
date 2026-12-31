@@ -162,9 +162,17 @@ void main() {
     );
 
     await search('不存在的词');
-    expect(find.text(S.current.sticker_searchEmpty), findsOneWidget);
+    final empty = find.widgetWithText(
+      AppEmptyState,
+      S.current.sticker_searchEmpty,
+    );
+    expect(
+      tester.widget<AppEmptyState>(empty).layout,
+      FluxEmptyStateLayout.compact,
+    );
 
     await search('叹气');
+    expect(empty, findsNothing);
     await tester.tap(find.byType(StickerGridCell));
     await tester.pump();
     expect(sent, contains('猫猫叹气.gif|200x100,30%'));

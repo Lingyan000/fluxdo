@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -245,15 +246,14 @@ class _PrivateMessageInviteSheetState extends State<PrivateMessageInviteSheet> {
                           onPressed: () => _search(_term),
                           child: Text(l10n.common_loadFailedTapRetry),
                         )
-                      : Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            _term.isEmpty
-                                ? l10n.pm_inviteParticipantsHint
-                                : l10n.search_noResults,
-                            textAlign: TextAlign.center,
-                            style: FluxTheme.of(context).textTheme.bodyMedium,
-                          ),
+                      : _term.isEmpty
+                      ? AppEmptyState.guide(
+                          icon: AppIcons.people,
+                          title: l10n.pm_inviteParticipantsHint,
+                        )
+                      : AppEmptyState.compact(
+                          icon: AppIcons.searchEmpty,
+                          title: l10n.search_noResults,
                         ),
                 ),
               )

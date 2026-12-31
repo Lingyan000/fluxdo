@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:emoji_extension/emoji_extension.dart' as unicode;
 import 'package:file_picker/file_picker.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -300,7 +301,13 @@ class _PhotoEmojiPickerState extends State<PhotoEmojiPicker> {
   Widget _emojis(BuildContext context, bool desktop) {
     final results = _results;
     if (results.isEmpty) {
-      return Center(child: Text(context.l10n.common_noContent));
+      return AppEmptyState.compact(
+        icon: _query.isEmpty ? AppIcons.smile : AppIcons.searchEmpty,
+        title: _query.isEmpty
+            ? context.l10n.common_noContent
+            : context.l10n.emoji_searchNotFound,
+        animate: false,
+      );
     }
     return GridView.builder(
       key: PageStorageKey((_group, _query)),

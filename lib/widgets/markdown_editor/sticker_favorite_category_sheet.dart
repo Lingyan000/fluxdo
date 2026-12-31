@@ -238,11 +238,10 @@ class _StickerFavoriteCategorySheetState
               ? FluxSheetPlaceholder(
                   controller: widget.scrollController,
                   topInset: widget.topInset,
-                  child: Text(
-                    S.current.sticker_favoriteEmpty,
-                    style: TextStyle(
-                      color: FluxTheme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                  child: AppEmptyState.compact(
+                    icon: AppIcons.star,
+                    title: S.current.sticker_favoriteEmpty,
+                    animate: false,
                   ),
                 )
               : GridView.builder(

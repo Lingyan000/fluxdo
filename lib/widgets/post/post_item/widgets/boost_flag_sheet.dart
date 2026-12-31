@@ -1,4 +1,5 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
@@ -272,16 +273,9 @@ class _BoostFlagSheetState extends State<BoostFlagSheet> {
                 ),
               )
             else if (_flagTypes.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 20),
-                child: Center(
-                  child: Text(
-                    context.l10n.common_noData,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
+              AppEmptyState.compact(
+                icon: AppIcons.report,
+                title: context.l10n.common_noData,
               )
             else
               FlagReasonList(

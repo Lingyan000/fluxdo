@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/models/sticker.dart';
@@ -15,6 +16,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/utils/emoji_shortcodes.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/markdown_editor/emoji_sticker_panel.dart';
+import 'package:fluxdo/widgets/markdown_editor/image_editor/emoji_dialog.dart';
 import 'package:fluxdo/widgets/markdown_editor/picker_search_header.dart';
 import 'package:fluxdo/widgets/markdown_editor/sticker_preview.dart';
 import 'package:fluxdo/widgets/post/inline_emoji_panel.dart';
@@ -26,6 +28,7 @@ Future<void> _pumpPanel(
   WidgetTester tester, {
   Widget? panel,
   bool desktop = false,
+  bool empty = false,
   double safeBottom = 0,
   VoidCallback? onBackspace,
   ValueChanged<Emoji>? onSelected,
@@ -36,7 +39,7 @@ Future<void> _pumpPanel(
   final prefs = await SharedPreferences.getInstance();
   final groups = {
     'faces': [
-      for (var i = 0; i < 120; i++)
+      for (var i = 0; i < (empty ? 0 : 120); i++)
         Emoji(
           name: 'face_$i',
           url: '/images/emoji/face_$i.png',
@@ -84,6 +87,48 @@ Future<void> _pumpPanel(
 }
 
 void main() {
+  testWidgets('表情分组全空时显示紧凑提示，避开底部工具栏', (tester) async {
+    await _pumpPanel(tester, empty: true, safeBottom: 34);
+    final empty = find.widgetWithText(AppEmptyState, S.current.emoji_notFound);
+    final state = tester.widget<AppEmptyState>(empty);
+    expect(state.layout, FluxEmptyStateLayout.compact);
+    expect(state.icon, AppIcons.smile);
+    expect(state.animate, isFalse);
+    expect(
+      tester.getBottomLeft(empty).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text(S.current.emoji_tab)).dy),
+    );
+  });
+
+  testWidgets('图片编辑器搜索无匹配时提示，退出搜索后可继续选表情', (tester) async {
+    String? selected;
+    await _pumpPanel(
+      tester,
+      panel: PhotoEmojiPicker(
+        side: false,
+        initialPacks: false,
+        onSelected: (value, _) => selected = value,
+        onImage: (_, _) {},
+        onCancel: () {},
+      ),
+    );
+    await tester.tap(find.byTooltip(S.current.emoji_searchTooltip));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '不存在的表情');
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(
+      AppEmptyState,
+      S.current.emoji_searchNotFound,
+    );
+    expect(tester.widget<AppEmptyState>(empty).icon, AppIcons.searchEmpty);
+    await tester.tap(findAppIcon(AppIcons.back));
+    await tester.pumpAndSettle();
+    expect(empty, findsNothing);
+    await tester.tap(find.text('😀').hitTestable());
+    await tester.pumpAndSettle();
+    expect(selected, '😀');
+  });
+
   testWidgets('轻点退格一次，按住连续删除完整表情，松手不补删', (tester) async {
     final text = TextEditingController(text: '留住👩‍💻:wave:t3:哈！');
     addTearDown(text.dispose);
@@ -277,8 +322,17 @@ void main() {
     await tester.tap(findAppIcon(AppIcons.magnifier));
     await tester.pumpAndSettle();
     expect(find.byType(PickerSearchSheetHeader), findsOneWidget);
+    expect(find.text(S.current.emoji_searchPrompt), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), '不存在的表情');
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(
+      AppEmptyState,
+      S.current.emoji_searchNotFound,
+    );
+    expect(tester.widget<AppEmptyState>(empty).icon, AppIcons.searchEmpty);
     await tester.enterText(find.byType(EditableText), 'face_119');
     await tester.pumpAndSettle();
+    expect(empty, findsNothing);
     await tester.tap(find.byTooltip(':face_119:').hitTestable());
     await tester.pumpAndSettle();
     expect(selected, ['face_119']);
@@ -296,6 +350,13 @@ void main() {
     expect(
       tester.widget<PickerSearchInlineHeader>(header).hintText,
       S.current.emoji_searchHint,
+    );
+    expect(find.text(S.current.emoji_searchPrompt), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), '不存在的表情');
+    await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(AppEmptyState, S.current.emoji_searchNotFound),
+      findsOneWidget,
     );
     await tester.tap(findAppIcon(AppIcons.back));
     await tester.pumpAndSettle();

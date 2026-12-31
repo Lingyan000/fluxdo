@@ -117,7 +117,7 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
           ),
           Flexible(
             child: sections.isEmpty
-                ? _buildEmpty(theme)
+                ? _buildEmpty()
                 : _buildScrollableContent(
                     sections,
                     favoriteKeys,
@@ -180,28 +180,10 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
     return sections;
   }
 
-  Widget _buildEmpty(FluxThemeData theme) {
-    return Padding(
-      padding: const EdgeInsets.all(48),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(
-            AppIcons.searchEmpty,
-            size: 40,
-            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            context.l10n.ai_modelSearchNoMatch,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildEmpty() => AppEmptyState.compact(
+    icon: AppIcons.searchEmpty,
+    title: context.l10n.ai_modelSearchNoMatch,
+  );
 
   Widget _buildScrollableContent(
     List<_SectionData> sections,

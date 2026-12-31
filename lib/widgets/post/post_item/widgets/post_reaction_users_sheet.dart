@@ -138,14 +138,6 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
           ],
         ),
       );
-    } else if (!hasData) {
-      placeholder = Padding(
-        padding: const EdgeInsets.all(32),
-        child: Text(
-          context.l10n.post_noReactions,
-          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-        ),
-      );
     }
 
     return FluxSheetScaffold(
@@ -283,10 +275,13 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
 
     if (users.isEmpty) {
       return Padding(
-        padding: EdgeInsets.fromLTRB(32, topInset + 32, 32, 32),
-        child: Text(
-          context.l10n.common_noData,
-          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+        padding: EdgeInsets.only(top: topInset),
+        child: AppEmptyState(
+          icon: AppIcons.smile,
+          title: _groups?.isNotEmpty == true
+              ? context.l10n.common_noData
+              : context.l10n.post_noReactions,
+          animate: false,
         ),
       );
     }

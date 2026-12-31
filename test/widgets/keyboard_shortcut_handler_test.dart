@@ -4,6 +4,7 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/shortcut_binding.dart';
 import 'package:fluxdo/providers/shortcut_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -115,13 +116,15 @@ Future<void> _pumpShortcutHost(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: KeyboardShortcutHandler(
         navigatorKey: navigatorKey,
-        child: AppWindow(
-          navigatorKey: navigatorKey,
-          home: _ShortcutTextFieldHost(
-            kind: kind,
-            onClose: onClose,
-            body: body,
-            onNext: onNext,
+        child: TranslationProvider(
+          child: AppWindow(
+            navigatorKey: navigatorKey,
+            home: _ShortcutTextFieldHost(
+              kind: kind,
+              onClose: onClose,
+              body: body,
+              onNext: onNext,
+            ),
           ),
         ),
       ),
@@ -133,6 +136,50 @@ Future<void> _pumpShortcutHost(
 void main() {
   setUp(() => PlatformUtils.debugDesktopOverride = true);
   tearDown(() => PlatformUtils.debugDesktopOverride = null);
+
+  testWidgets('快捷键帮助无匹配时仅在输入框保留搜索词，清空后恢复列表', (tester) async {
+    await _pumpShortcutHost(
+      tester,
+      kind: _RegistrationKind.detailScope,
+      onClose: () {},
+      body: const SizedBox.shrink(),
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+
+    final search = find.byType(EditableText);
+    final l = tester.element(search).l10n;
+    expect(find.text(l.shortcuts_navigation), findsOneWidget);
+    await tester.enterText(search, '  no-such-shortcut  ');
+    await tester.pumpAndSettle();
+    final empty = find.widgetWithText(AppEmptyState, l.settings_searchEmpty);
+    expect(
+      tester.widget<AppEmptyState>(empty).layout,
+      FluxEmptyStateLayout.compact,
+    );
+    expect(find.text('“no-such-shortcut”'), findsNothing);
+    expect(
+      find.descendant(of: empty, matching: find.byType(AppEmptyIcon)),
+      findsNothing,
+    );
+    expect(
+      tester.widget<EditableText>(search).controller.text,
+      '  no-such-shortcut  ',
+    );
+    await tester.tap(
+      find.byTooltip(
+        ControlLocalizations.of(tester.element(search)).deleteButtonTooltip,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(empty, findsNothing);
+    expect(find.text(l.shortcuts_navigation), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+  });
 
   testWidgets('原位编辑时 Esc 只退出编辑，不触发外层快捷键', (tester) async {
     var pageCloses = 0;

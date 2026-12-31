@@ -104,6 +104,10 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
     return MasterDetailPaneHost(
       stackProvider: selectedPendingPaneProvider,
       master: list,
+      showSelectionHint: pendingAsync.maybeWhen(
+        data: (items) => items.any((item) => item.topicId != null),
+        orElse: () => false,
+      ),
       emptyDetail: MasterDetailEmptyState(
         icon: AppIcons.pending,
         message: context.l10n.layout_selectTopicHint,

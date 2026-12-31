@@ -195,25 +195,9 @@ class _CryptoAlgorithmPickerSheetState
   Widget _buildSearchResults(FluxThemeData theme, AppLocalizations s) {
     final results = _filtered;
     if (results.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(48),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(
-              AppIcons.searchEmpty,
-              size: 40,
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              s.crypto_noAlgorithmFound,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+      return AppEmptyState.compact(
+        icon: AppIcons.searchEmpty,
+        title: s.crypto_noAlgorithmFound,
       );
     }
     return ListView.builder(

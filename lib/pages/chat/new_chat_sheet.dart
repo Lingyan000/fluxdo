@@ -408,12 +408,11 @@ class _UserPickerBodyState<T extends Object>
         child: switch (results) {
           null => const SizedBox.shrink(),
           AsyncLoading() => const FluxSpinner(),
-          AsyncData() => FluxEmptyState(
-            icon: compact
-                ? const SizedBox.shrink()
-                : AppEmptyIcon(AppIcons.searchEmpty),
+          AsyncData() => AppEmptyState.compact(
+            icon: AppIcons.searchEmpty,
             title: l10n.mention_noUserFound,
             message: l10n.chat_userSearchNoMatchHint,
+            animate: true,
           ),
           AsyncError(:final error) when compact => Padding(
             padding: const EdgeInsets.symmetric(horizontal: FluxSpacing.medium),

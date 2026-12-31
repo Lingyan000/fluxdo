@@ -125,13 +125,13 @@ class _StickerSearchViewState extends State<StickerSearchView> {
         : 16 + MediaQuery.viewInsetsOf(context).bottom;
 
     final Widget body;
-    if (_query.isEmpty) {
+    if (sections.isEmpty) {
       body = PickerSearchMessage(
-        S.current.emoji_searchPrompt,
-        icon: _inline ? null : AppIcons.stickerOutline,
+        hasQuery: _query.isNotEmpty,
+        noMatchTitle: S.current.sticker_searchEmpty,
+        promptIcon: _inline ? null : AppIcons.stickerOutline,
+        bottomPadding: widget.bottomPadding,
       );
-    } else if (sections.isEmpty) {
-      body = PickerSearchMessage(S.current.sticker_searchEmpty);
     } else {
       body = CustomScrollView(
         slivers: [
