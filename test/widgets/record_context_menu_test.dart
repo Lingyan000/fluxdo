@@ -255,7 +255,7 @@ void main() {
     expect(file.existsSync(), isTrue);
   });
 
-  testWidgets('未完成下载没有长按菜单，轻点仍能取消和重试，失效文件有提示', (tester) async {
+  testWidgets('未完成下载长按不弹菜单或详情，独立按钮取消和重试，失效文件有提示', (tester) async {
     final missing = '${_tempFile().path}.missing';
     final downloads = _Downloads(await SharedPreferences.getInstance(), [
       _download('running', missing, DownloadItemStatus.downloading),
@@ -276,14 +276,17 @@ void main() {
       }
       expect(FluxContextMenu.activeSource.value, isNull);
       expect(find.byType(FluxSheetScaffold), findsNothing);
+      expect(find.byType(FluxAlertDialog), findsNothing);
     }
     expect(downloads.calls, isEmpty);
     expect(find.text(S.current.myBrowser_fileNotFound), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    await tester.tap(find.text('running'));
-    await tester.tap(find.text('failed'));
+    Finder action(String label) =>
+        find.byWidgetPredicate((w) => w is FluxIconButton && w.label == label);
+    await tester.tap(action(S.current.myBrowser_cancelDownload));
+    await tester.tap(action(S.current.common_retry));
     await tester.pump(const Duration(milliseconds: 400));
     expect(downloads.calls, ['cancel running', 'retry failed']);
   });

@@ -21,6 +21,10 @@
     "placeholders": { "name": { "type": "String" } }
   },
   "myBrowser_downloadDeleteFailed": "文件未能删除，已保留对应记录",
+  "myBrowser_cancelDownload": "取消下载",
+  "myBrowser_downloadCancelled": "已取消",
+  "myBrowser_downloadAgain": "重新下载",
+  "myBrowser_fileDetails": "文件信息",
   "myBrowser_clearHistory": "清空历史",
   "myBrowser_clearHistoryConfirm": "确定要清空所有浏览历史吗？",
   "myBrowser_confirmDelete": "确定要删除这条收藏吗？",

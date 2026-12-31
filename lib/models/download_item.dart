@@ -1,5 +1,5 @@
 /// 下载状态
-enum DownloadItemStatus { downloading, completed, failed }
+enum DownloadItemStatus { downloading, completed, failed, cancelled }
 
 /// 下载记录数据模型
 class DownloadItem {

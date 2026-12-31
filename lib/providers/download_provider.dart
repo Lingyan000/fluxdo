@@ -24,6 +24,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
 
   /// 正在进行中的下载 CancelToken，key = item.id
   final Map<String, CancelToken> _cancelTokens = {};
+  final Set<String> _retrying = {};
 
   /// Dio 的下载进度回调可能按网络分片高频触发。若每次都发布 Riverpod 状态，
   /// 下载页会反复重建整份列表，进度 Toast 也会在同一帧收到多次通知。
@@ -60,6 +61,19 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     String? suggestedFilename,
     String? mimeType,
     int? contentLength,
+  }) => _startDownload(
+    url: url,
+    suggestedFilename: suggestedFilename,
+    mimeType: mimeType,
+    contentLength: contentLength,
+  );
+
+  Future<void> _startDownload({
+    required String url,
+    String? suggestedFilename,
+    String? mimeType,
+    int? contentLength,
+    String? replacingId,
   }) async {
     final diagnostics = DownloadDiagnostics(url);
     diagnostics.enter('start');
@@ -76,6 +90,8 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       dir = await DownloadService.resolveDownloadDirectory(
         diagnostics: diagnostics,
       );
+      // 等待目录期间用户可能已移除旧记录，不能重新创建任务。
+      if (replacingId != null && !state.any((e) => e.id == replacingId)) return;
       diagnostics.enter('reserveFile');
       reservation = DownloadService.reserveAvailableDownload(
         directory: dir,
@@ -111,25 +127,31 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       mimeType: mimeType,
     );
 
-    // 插入列表头部
-    state = [item, ...state];
+    // 列表一出现就允许取消，包括还在查文件名时。
+    final cancelToken = CancelToken();
+    _cancelTokens[id] = cancelToken;
+    // 目录或预留文件失败时保留可重试的原记录。
+    state = [
+      item,
+      for (final e in state)
+        if (e.id != replacingId) e,
+    ];
     _save();
 
     // 立即显示下载进度 Toast（不等待 HEAD 请求）
     final toastHandle = ToastService.showDownload(actualFileName);
 
     // 从文件名改进到实际下载均由同一个异常处理覆盖，避免中途失败遗留预留文件。
-    final cancelToken = CancelToken();
-    _cancelTokens[id] = cancelToken;
-
     try {
       // 没有建议文件名时，通过 HEAD 请求获取更准确的文件名（作为下载 loading 的一部分）
       if (suggestedFilename == null || suggestedFilename.isEmpty) {
         diagnostics.enter('fetchHeaders');
         final headerName = await _downloadService.fetchFileNameFromHeader(
           url,
+          cancelToken: cancelToken,
           diagnostics: diagnostics,
         );
+        if (cancelToken.cancelError case final error?) throw error;
         if (headerName != null && headerName.isNotEmpty) {
           final safeHeaderName = DownloadService.sanitizeFileName(headerName);
           if (safeHeaderName != null &&
@@ -146,6 +168,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
               rethrow;
             }
             reservation = betterReservation;
+            if (cancelToken.cancelError case final error?) throw error;
             updateDiagnosticPaths();
             savePath = betterReservation.savePath;
             actualFileName = p.basename(savePath);
@@ -159,8 +182,10 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
         url: url,
         reservation: reservation,
         cancelToken: cancelToken,
+        onCommitting: () => _cancelTokens.remove(id),
         diagnostics: diagnostics,
         onProgress: (received, total) {
+          if (cancelToken.isCancelled) return;
           diagnostics.receivedBytes = received;
           diagnostics.totalBytes = total;
           final progress = total > 0 ? received / total : -1.0;
@@ -189,10 +214,10 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
         actionLabel: S.current.myBrowser_viewDownload,
         onAction: () => DownloadListPage.navigateTo(highlightItemId: id),
       );
-    } on DioException catch (e, stackTrace) {
+    } catch (e, stackTrace) {
       await _releaseQuietly(reservation, diagnostics);
-      if (e.type == DioExceptionType.cancel) {
-        // 用户主动取消：直接收起，不当失败提示
+      if (cancelToken.isCancelled) {
+        // 取消和移除已即时更新列表，不能把已经重试或移除的任务写回。
         toastHandle.dismiss();
         diagnostics.enter('cancelled');
       } else {
@@ -204,14 +229,6 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
           type: ToastType.error,
         );
       }
-    } catch (e, stackTrace) {
-      await _releaseQuietly(reservation, diagnostics);
-      diagnostics.failure(e, stackTrace);
-      _updateItem(id, status: DownloadItemStatus.failed);
-      toastHandle.complete(
-        S.current.myBrowser_downloadFailed,
-        type: ToastType.error,
-      );
     } finally {
       _cancelTokens.remove(id);
       _lastProgressPublishMicros.remove(id);
@@ -232,25 +249,32 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
   /// 重试下载
   Future<void> retry(DownloadItem item) async {
     if (!state.any(
-      (e) => e.id == item.id && e.status == DownloadItemStatus.failed,
+      (e) =>
+          e.id == item.id &&
+          (e.status == DownloadItemStatus.failed ||
+              e.status == DownloadItemStatus.cancelled),
     )) {
       return;
     }
-    // 删除旧记录
-    removeById(item.id);
-    // 重新下载
-    await startDownload(
-      url: item.url,
-      suggestedFilename: item.fileName,
-      mimeType: item.mimeType,
-    );
+    if (!_retrying.add(item.id)) return;
+    try {
+      await _startDownload(
+        url: item.url,
+        suggestedFilename: item.fileName,
+        mimeType: item.mimeType,
+        replacingId: item.id,
+      );
+    } finally {
+      _retrying.remove(item.id);
+    }
   }
 
   /// 取消下载
   void cancel(String id) {
-    _cancelTokens[id]?.cancel();
-    _cancelTokens.remove(id);
-    _updateItem(id, status: DownloadItemStatus.failed);
+    final token = _cancelTokens.remove(id);
+    if (token == null) return;
+    token.cancel();
+    _updateItem(id, status: DownloadItemStatus.cancelled);
   }
 
   /// 删除记录（同时删除本地文件）

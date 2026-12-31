@@ -55,6 +55,7 @@ class DownloadService {
     required DownloadReservation reservation,
     required void Function(int received, int total) onProgress,
     CancelToken? cancelToken,
+    void Function()? onCommitting,
     DownloadDiagnostics? diagnostics,
   }) async {
     try {
@@ -74,6 +75,9 @@ class DownloadService {
           },
         ),
       );
+      if (cancelToken?.cancelError case final error?) throw error;
+      // 进入原子替换后文件已不能安全撤回。
+      onCommitting?.call();
       diagnostics?.enter('commitFile');
       await reservation.commit();
     } catch (error, stackTrace) {
@@ -95,11 +99,13 @@ class DownloadService {
   /// 通过 HEAD 请求从 Content-Disposition 获取原始文件名
   Future<String?> fetchFileNameFromHeader(
     String url, {
+    CancelToken? cancelToken,
     DownloadDiagnostics? diagnostics,
   }) async {
     try {
       final response = await _dio.head<void>(
         url,
+        cancelToken: cancelToken,
         options: Options(
           extra: {
             'skipCsrf': true,
@@ -116,6 +122,7 @@ class DownloadService {
         return parseContentDisposition(disposition);
       }
     } catch (e, stackTrace) {
+      if (cancelToken?.isCancelled == true) rethrow;
       (diagnostics ?? DownloadDiagnostics(url)).failure(
         e,
         stackTrace,

@@ -157,7 +157,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                         ),
                         child: _DownloadCard(
                           item: item,
-                          onTap: () => _handleTap(item),
+                          onAction: () => _handleAction(item),
                           actionsBuilder: () => _itemActions(item),
                         ),
                       ),
@@ -169,12 +169,13 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
     );
   }
 
-  void _handleTap(DownloadItem item) {
+  void _handleAction(DownloadItem item) {
     switch (item.status) {
       case DownloadItemStatus.completed:
         _openFile(item);
         break;
       case DownloadItemStatus.failed:
+      case DownloadItemStatus.cancelled:
         ref.read(downloadProvider.notifier).retry(item);
         break;
       case DownloadItemStatus.downloading:
@@ -329,23 +330,44 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
 /// 下载卡片
 class _DownloadCard extends StatelessWidget {
   final DownloadItem item;
-  final VoidCallback onTap;
+  final VoidCallback onAction;
   final Future<List<FluxContextMenuAction>> Function() actionsBuilder;
 
   const _DownloadCard({
     required this.item,
-    required this.onTap,
+    required this.onAction,
     required this.actionsBuilder,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-
-    final row = FluxPressable(
-      onTap: onTap,
+    final l10n = context.l10n;
+    final (actionIcon, actionLabel) = switch (item.status) {
+      DownloadItemStatus.downloading => (
+        AppIcons.close,
+        l10n.myBrowser_cancelDownload,
+      ),
+      DownloadItemStatus.completed => (
+        AppIcons.openInNew,
+        l10n.exportHistory_openFile,
+      ),
+      DownloadItemStatus.failed => (AppIcons.reload, l10n.common_retry),
+      DownloadItemStatus.cancelled => (
+        AppIcons.reload,
+        l10n.myBrowser_downloadAgain,
+      ),
+    };
+    final secondary = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final body = FluxPressable(
+      onTap: () => showAppDialog<void>(
+        context: context,
+        builder: (_) => _DownloadDetails(item: item),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 8, 16),
         child: Row(
           children: [
             _icon(context),
@@ -363,30 +385,20 @@ class _DownloadCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 4),
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
                     children: [
-                      if (item.fileSize > 0) ...[
-                        Text(
-                          _formatSize(item.fileSize),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
+                      if (item.fileSize > 0)
+                        Text(_formatSize(item.fileSize), style: secondary),
                       Text(
                         TimeUtils.formatRelativeTime(item.createdAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
+                        style: secondary,
                       ),
-                      const SizedBox(width: 8),
                       Text(
-                        _statusText(context),
-                        style: theme.textTheme.bodySmall?.copyWith(
+                        item.statusText(context),
+                        style: secondary?.copyWith(
                           color: _statusColor(context),
-                          fontSize: 11,
                         ),
                       ),
                     ],
@@ -401,37 +413,42 @@ class _DownloadCard extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            AppIcon(
-              _trailingIcon,
-              color: theme.colorScheme.outline.withValues(alpha: 0.4),
-              size: 20,
-            ),
           ],
         ),
       ),
     );
-    if (item.status != DownloadItemStatus.completed) {
-      // 长按只取消当前点击手势，松手时不能误取消下载或重试。
-      return GestureDetector(
-        excludeFromSemantics: true,
-        onLongPress: () {},
-        child: row,
-      );
-    }
-    return AppContextMenuSource(
-      actionsBuilder: actionsBuilder,
-      onPreviewTap: onTap,
-      previewBuilder: (context) => FluxContextMenuCard(
-        leading: _icon(context),
-        title: item.fileName,
-        detail: [
-          if (item.fileSize > 0) _formatSize(item.fileSize),
-          _statusText(context),
-          TimeUtils.formatRelativeTime(item.createdAt),
-        ].join(' · '),
-      ),
-      child: row,
+    return Row(
+      children: [
+        Expanded(
+          child: item.status == DownloadItemStatus.completed
+              ? AppContextMenuSource(
+                  actionsBuilder: actionsBuilder,
+                  onPreviewTap: onAction,
+                  previewBuilder: (context) => FluxContextMenuCard(
+                    leading: _icon(context),
+                    title: item.fileName,
+                    detail: [
+                      if (item.fileSize > 0) _formatSize(item.fileSize),
+                      item.statusText(context),
+                      TimeUtils.formatRelativeTime(item.createdAt),
+                    ].join(' · '),
+                  ),
+                  child: body,
+                )
+              : GestureDetector(
+                  // 未完成的任务没有长按菜单，松手也不应误开文件信息。
+                  excludeFromSemantics: true,
+                  onLongPress: () {},
+                  child: body,
+                ),
+        ),
+        FluxIconButton(
+          icon: AppIcon(actionIcon, size: 20),
+          label: actionLabel,
+          onPressed: onAction,
+        ),
+        const SizedBox(width: 8),
+      ],
     );
   }
 
@@ -446,53 +463,88 @@ class _DownloadCard extends StatelessWidget {
     child: AppIcon(_statusIcon, color: _statusColor(context), size: 24),
   );
 
-  Color _statusColor(BuildContext context) {
-    switch (item.status) {
-      case DownloadItemStatus.downloading:
-        return context.appColors.blue;
-      case DownloadItemStatus.completed:
-        return context.appColors.teal;
-      case DownloadItemStatus.failed:
-        return context.appColors.red;
-    }
-  }
+  Color _statusColor(BuildContext context) => switch (item.status) {
+    DownloadItemStatus.downloading => context.appColors.blue,
+    DownloadItemStatus.completed => context.appColors.teal,
+    DownloadItemStatus.failed => context.appColors.red,
+    DownloadItemStatus.cancelled => FluxTheme.of(
+      context,
+    ).colorScheme.onSurfaceVariant,
+  };
 
-  AppIconSpec get _statusIcon {
-    switch (item.status) {
-      case DownloadItemStatus.downloading:
-        return AppIcons.downloading;
-      case DownloadItemStatus.completed:
-        return AppIcons.downloadDone;
-      case DownloadItemStatus.failed:
-        return AppIcons.error;
-    }
-  }
+  AppIconSpec get _statusIcon => switch (item.status) {
+    DownloadItemStatus.downloading => AppIcons.downloading,
+    DownloadItemStatus.completed => AppIcons.downloadDone,
+    DownloadItemStatus.failed => AppIcons.error,
+    DownloadItemStatus.cancelled => AppIcons.cancelCircle,
+  };
+}
 
-  AppIconSpec get _trailingIcon {
-    switch (item.status) {
-      case DownloadItemStatus.downloading:
-        return AppIcons.close;
-      case DownloadItemStatus.completed:
-        return AppIcons.openInNew;
-      case DownloadItemStatus.failed:
-        return AppIcons.reload;
-    }
-  }
+extension on DownloadItem {
+  String statusText(BuildContext context) => switch (status) {
+    DownloadItemStatus.downloading =>
+      progress > 0
+          ? '${context.l10n.myBrowser_downloading} ${(progress * 100).floor()}%'
+          : context.l10n.myBrowser_downloading,
+    DownloadItemStatus.completed => context.l10n.myBrowser_downloadComplete,
+    DownloadItemStatus.failed => context.l10n.myBrowser_downloadFailed,
+    DownloadItemStatus.cancelled => context.l10n.myBrowser_downloadCancelled,
+  };
+}
 
-  String _statusText(BuildContext context) {
-    switch (item.status) {
-      case DownloadItemStatus.downloading:
-        return context.l10n.myBrowser_downloading;
-      case DownloadItemStatus.completed:
-        return context.l10n.myBrowser_downloadComplete;
-      case DownloadItemStatus.failed:
-        return context.l10n.myBrowser_downloadFailed;
-    }
-  }
+String _formatSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
 
-  String _formatSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+class _DownloadDetails extends ConsumerWidget {
+  const _DownloadDetails({required this.item});
+
+  final DownloadItem item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current =
+        ref.watch(
+          downloadProvider.select(
+            (items) => items.where((e) => e.id == item.id).firstOrNull,
+          ),
+        ) ??
+        item;
+    final theme = FluxTheme.of(context);
+    final type = current.mimeType?.split(';').first.trim();
+    return FluxAlertDialog(
+      title: Text(context.l10n.myBrowser_fileDetails),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(current.fileName, style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Text(
+            [
+              current.statusText(context),
+              if (current.fileSize > 0) _formatSize(current.fileSize),
+              if (type != null && type.isNotEmpty) type,
+            ].join(' · '),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            TimeUtils.formatTooltipTime(current.createdAt),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        FluxButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.common_close),
+        ),
+      ],
+    );
   }
 }

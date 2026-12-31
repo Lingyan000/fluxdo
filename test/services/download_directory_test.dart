@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -311,8 +312,120 @@ void main() {
         'downloading': DownloadItemStatus.failed,
         'completed': DownloadItemStatus.completed,
         'failed': DownloadItemStatus.failed,
+        'cancelled': DownloadItemStatus.cancelled,
       },
     );
+  });
+
+  for (final method in ['HEAD', 'GET']) {
+    testWidgets('取消 $method 不再传输或报错，记录可重试且旧操作不会取消新下载', (tester) async {
+      late final Completer<void> requested;
+      final methods = <String>[];
+      final dio = Dio();
+      addTearDown(() => dio.close(force: true));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            methods.add(options.method);
+            if (!requested.isCompleted) {
+              requested.complete();
+              options.cancelToken!.whenCancel.then(handler.reject);
+            } else {
+              handler.next(options);
+            }
+          },
+        ),
+      );
+      dio.httpClientAdapter = _DownloadAdapter(
+        'success',
+        Directory(p.join(pathProvider.documentsPath, 'Downloads')),
+      );
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = DownloadNotifier(
+        prefs,
+        downloadService: DownloadService.forTesting(dio),
+      );
+      addTearDown(notifier.dispose);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: AppWindow(
+            navigatorKey: navigatorKey,
+            home: const FluxScaffold(body: SizedBox.shrink()),
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        requested = Completer<void>();
+        final attempt = notifier.startDownload(
+          url: 'https://example.com/download.pdf',
+          suggestedFilename: method == 'HEAD' ? null : 'download.pdf',
+        );
+        await requested.future.timeout(const Duration(seconds: 5));
+        final id = notifier.state.single.id;
+        notifier.cancel(id);
+        await attempt;
+        expect(methods, [method]);
+        final stopped = notifier.state.single;
+        expect(stopped.status, DownloadItemStatus.cancelled);
+        expect(File(stopped.savePath).existsSync(), isFalse);
+        final restored = DownloadNotifier(prefs);
+        expect(restored.state.single.status, DownloadItemStatus.cancelled);
+        restored.dispose();
+        await Future.wait([notifier.retry(stopped), notifier.retry(stopped)]);
+        final completed = notifier.state.single;
+        notifier.cancel(id);
+        notifier.cancel(completed.id);
+        await notifier.retry(stopped);
+        expect(notifier.state.single.status, DownloadItemStatus.completed);
+        expect(methods, [method, 'GET']);
+        expect(
+          File(completed.savePath).readAsStringSync(),
+          'attachment content',
+        );
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.text(S.current.myBrowser_downloadFailed), findsNothing);
+    });
+  }
+
+  testWidgets('重新下载无法预留路径时保留原记录', (tester) async {
+    final entry = DownloadItem(
+      id: 'cancelled',
+      url: 'https://example.com/file',
+      fileName: 'file',
+      savePath: p.join(sandbox.path, 'file'),
+      createdAt: DateTime.utc(2026),
+      status: DownloadItemStatus.cancelled,
+    );
+    SharedPreferences.setMockInitialValues({
+      'download_items': jsonEncode([entry.toJson()]),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final notifier = DownloadNotifier(prefs);
+    addTearDown(notifier.dispose);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: AppWindow(
+          navigatorKey: navigatorKey,
+          home: const FluxScaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => IOOverrides.runZoned(
+        () => notifier.retry(entry),
+        createFile: _DeniedFile.new,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(notifier.state.single.id, entry.id);
+    expect(notifier.state.single.status, DownloadItemStatus.cancelled);
+    expect(find.text(S.current.myBrowser_downloadFailed), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
   });
 
   for (final stage in ['创建目录', '预留文件']) {
