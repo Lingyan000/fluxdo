@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../services/discourse_cache_manager.dart';
+import 'animated_image_boundary.dart';
 import 'first_paint_probe.dart';
 
 /// 动图头像播放 overlay:压在静态首帧之上的圆形动图层。
@@ -71,7 +72,7 @@ class _AnimatedAvatarOverlayState extends State<AnimatedAvatarOverlay> {
           widget.url,
         );
       },
-      child: RepaintBoundary(
+      child: AnimatedImageBoundary(
         child: ClipOval(
           child: Image(
             image: discourseImageProvider(

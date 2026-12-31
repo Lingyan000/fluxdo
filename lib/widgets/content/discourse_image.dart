@@ -10,6 +10,7 @@ import '../../services/image_decode_spec_memo.dart';
 import '../../services/media_geometry_memo.dart';
 import '../../pages/image_viewer_page.dart';
 import 'svg_view.dart';
+import '../common/animated_image_boundary.dart';
 import '../common/hero_image.dart';
 
 /// Discourse 图片组件
@@ -142,7 +143,11 @@ class _DiscourseImageState extends State<DiscourseImage> {
       imageWidget = _buildCachedImage(theme);
     }
 
-    final thumbnail = imageWidget is Image ? imageWidget.image : null;
+    ImageProvider? thumbnail;
+    if (imageWidget is Image) {
+      thumbnail = imageWidget.image;
+      imageWidget = AnimatedImageBoundary.wrap(imageWidget);
+    }
     // Hero 动画:走 HeroImage 统一件 —— 源端隐藏/占位/飞行起点/裁切插值
     // 都由它保证,style 同时约束 openViewer 侧参数(见 ViewerSourceStyle)。
     if (widget.heroTag != null) {

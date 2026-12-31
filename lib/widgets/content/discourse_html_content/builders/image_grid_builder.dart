@@ -10,6 +10,7 @@ import '../../../../utils/url_helper.dart';
 import '../image_utils.dart';
 import '../../lazy_load_scope.dart';
 import 'image_carousel_builder.dart';
+import '../../../common/animated_image_boundary.dart';
 import '../../../common/hero_image.dart';
 
 /// 构建 Discourse 图片网格 (d-image-grid)
@@ -321,8 +322,8 @@ class _GridImageTileState extends State<_GridImageTile> {
           onTap: () => _openViewer(context, fullUrl, displayUrl, provider),
           // RepaintBoundary:加载 spinner 动画/首绘隔离在格子内,
           // 不连带整个帖子 segment 每帧重绘
-          child: RepaintBoundary(
-            child: Image(
+          child: AnimatedImageBoundary.wrap(
+            Image(
               image: provider,
               fit: BoxFit.cover,
               width: widget.columnWidth,
@@ -358,6 +359,7 @@ class _GridImageTileState extends State<_GridImageTile> {
                 );
               },
             ),
+            isolateStatic: true,
           ),
         ),
       ),

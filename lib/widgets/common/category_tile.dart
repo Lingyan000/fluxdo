@@ -9,6 +9,7 @@ import '../../services/discourse_cache_manager.dart';
 import '../../utils/color_utils.dart';
 import '../../utils/font_awesome_helper.dart';
 import '../../utils/url_helper.dart';
+import 'animated_image_boundary.dart';
 
 /// 父项和子项共用站点标识、分类色及完整名称，层级由外层布局表达。
 class CategoryTile extends StatelessWidget {
@@ -183,12 +184,23 @@ class CategoryIcon extends StatelessWidget {
               child: FaIcon(glyph, size: size, color: color),
             )
           : logo != null && logo.isNotEmpty
-          ? Image(
-              image: discourseImageProvider(UrlHelper.resolveUrlWithCdn(logo)),
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => marker(),
-            )
+          ? categoryLogoImage(logo, errorBuilder: (_, _, _) => marker())
           : marker(),
     );
   }
 }
+
+/// 分类入口共用上传图的解码和离屏暂停逻辑，加载失败时保留各自的替代图形。
+Widget categoryLogoImage(
+  String url, {
+  double? size,
+  required ImageErrorWidgetBuilder errorBuilder,
+}) => AnimatedImageBoundary.wrap(
+  Image(
+    image: discourseImageProvider(UrlHelper.resolveUrlWithCdn(url)),
+    width: size,
+    height: size,
+    fit: BoxFit.contain,
+    errorBuilder: errorBuilder,
+  ),
+);

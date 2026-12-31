@@ -7,6 +7,7 @@ import 'package:native_animated_image/native_animated_image.dart'
 import '../../services/discourse_cache_manager.dart';
 import '../../services/image_decode_spec_memo.dart';
 import '../../services/sticker_thumbnail_provider.dart';
+import 'animated_image_boundary.dart';
 
 /// 统一的缓存网络图片组件
 ///
@@ -103,7 +104,7 @@ class CachedImage extends StatelessWidget {
       _resolveProvider(hasTargetSize, targetSize),
     );
 
-    return Image(
+    final image = Image(
       image: provider,
       width: width,
       height: height,
@@ -112,6 +113,7 @@ class CachedImage extends StatelessWidget {
       frameBuilder: placeholder != null ? _buildFrame : null,
       errorBuilder: _wrapErrorBuilder(provider),
     );
+    return AnimatedImageBoundary.wrap(image);
   }
 
   /// 兜底 evict:部分 provider(如 NativeAnimatedImageProvider)加载失败后,

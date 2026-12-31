@@ -7,6 +7,7 @@ import '../../services/prepared_svg.dart';
 import '../../services/static_svg_cache.dart';
 import '../../services/svg_image_cache.dart';
 import '../content/svg_view.dart';
+import 'animated_image_boundary.dart';
 import 'image_capture_scope.dart';
 import 'scroll_image_loader.dart';
 
@@ -52,7 +53,7 @@ class StaticSvgImage extends StatefulWidget {
       ),
     );
     if (known != null) return svg();
-    return Image(
+    final image = Image(
       image: provider(),
       width: size,
       height: size,
@@ -71,6 +72,7 @@ class StaticSvgImage extends StatefulWidget {
       errorBuilder: (_, error, _) =>
           error is SvgImageResponse ? svg(error.bytes) : fallback(),
     );
+    return AnimatedImageBoundary.wrap(image);
   }
 
   final Uint8List? bytes;

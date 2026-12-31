@@ -9,9 +9,8 @@ import '../../models/category.dart';
 import '../../providers/discourse_providers.dart';
 import '../../providers/pinned_categories_provider.dart';
 import '../../utils/font_awesome_helper.dart';
-import '../../utils/url_helper.dart';
-import '../../services/discourse_cache_manager.dart';
 import '../../utils/color_utils.dart';
+import '../common/category_tile.dart' show categoryLogoImage;
 
 class CategoryShortcuts extends ConsumerWidget {
   const CategoryShortcuts({
@@ -138,11 +137,9 @@ Widget _buildCategoryIcon(Category category, Color color, double size) {
   }
 
   if (logoUrl != null && logoUrl.isNotEmpty) {
-    return Image(
-      image: discourseImageProvider(UrlHelper.resolveUrlWithCdn(logoUrl)),
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
+    return categoryLogoImage(
+      logoUrl,
+      size: size,
       errorBuilder: (_, __, ___) => _buildColorDot(color, size * 0.5),
     );
   }

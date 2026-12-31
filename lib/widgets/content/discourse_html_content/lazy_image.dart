@@ -13,6 +13,7 @@ import '../../../services/image_decode_spec_memo.dart';
 import '../../../services/media_geometry_memo.dart';
 import '../../../utils/frame_jank_monitor.dart';
 import '../../../utils/image_paint_gate.dart';
+import '../../common/animated_image_boundary.dart';
 import '../../common/first_paint_probe.dart';
 import '../../common/hero_image.dart';
 import '../../common/image_capture_scope.dart';
@@ -480,14 +481,15 @@ class _LazyImageState extends State<LazyImage> {
             },
           );
 
-    // 使用 HeroImage 封装 Hero 动画及可见性控制
+    // 动图边界放在 Hero 内，源图透明隐藏时也能退订。静图保留原有的外层隔离。
+    final animated = !knownSvg && AnimatedImageBoundary.supports(provider);
     Widget imageWidget = HeroImage(
       heroTag: widget.heroTag,
       onTap: widget.onTap == null ? null : () => widget.onTap?.call(provider),
       coverFlight: widget.coverFlight,
       flightImage: widget.coverFlight && !knownSvg ? provider : null,
       flightRadius: widget.flightRadius,
-      child: imageChild,
+      child: animated ? AnimatedImageBoundary(child: imageChild) : imageChild,
     );
 
     final showMenu = widget.onShowMenu;
@@ -516,7 +518,7 @@ class _LazyImageState extends State<LazyImage> {
     }
 
     // 重绘隔离:spinner/动图/首绘只重画图片区域,不连带整个帖子 segment
-    imageWidget = RepaintBoundary(child: imageWidget);
+    if (!animated) imageWidget = RepaintBoundary(child: imageWidget);
 
     if (hasFixedBox) {
       return AspectRatio(aspectRatio: width / height, child: imageWidget);

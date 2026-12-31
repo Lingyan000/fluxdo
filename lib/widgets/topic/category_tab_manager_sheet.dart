@@ -8,8 +8,7 @@ import '../../models/category.dart';
 import '../../providers/discourse_providers.dart';
 import '../../providers/pinned_categories_provider.dart';
 import '../../utils/font_awesome_helper.dart';
-import '../../services/discourse_cache_manager.dart';
-import '../../utils/url_helper.dart';
+import '../common/category_tile.dart' show categoryLogoImage;
 import '../../pages/category_topics_page.dart';
 
 import 'package:common_ui/common_ui.dart';
@@ -35,11 +34,9 @@ Widget _buildCategoryIcon(
   if (preferImage) {
     // 图片优先：logo → FA 图标 → lock → 色点
     if (logoUrl != null && logoUrl.isNotEmpty) {
-      return Image(
-        image: discourseImageProvider(UrlHelper.resolveUrlWithCdn(logoUrl)),
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
+      return categoryLogoImage(
+        logoUrl,
+        size: size,
         errorBuilder: (_, e, s) {
           if (faIcon != null) {
             return FaIcon(faIcon, size: size * 0.7, color: color);
@@ -53,11 +50,9 @@ Widget _buildCategoryIcon(
     // 图标优先：FA 图标 → logo → lock → 色点
     if (faIcon != null) return FaIcon(faIcon, size: size * 0.7, color: color);
     if (logoUrl != null && logoUrl.isNotEmpty) {
-      return Image(
-        image: discourseImageProvider(UrlHelper.resolveUrlWithCdn(logoUrl)),
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
+      return categoryLogoImage(
+        logoUrl,
+        size: size,
         errorBuilder: (_, e, s) => _buildColorDot(color, size * 0.5),
       );
     }

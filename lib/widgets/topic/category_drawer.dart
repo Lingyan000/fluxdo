@@ -16,12 +16,11 @@ import '../../utils/font_awesome_helper.dart';
 import '../../utils/motion_springs.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/tag_icon_list.dart';
-import '../../utils/url_helper.dart';
+import '../common/category_tile.dart' show categoryLogoImage;
 import '../common/fading_edge_scroll_view.dart';
 import '../common/height_reporter.dart';
 import '../common/predictive_back_overlay_handler.dart';
 import '../common/top_fade_scrim.dart';
-import '../../services/discourse_cache_manager.dart';
 import '../../pages/category_topics_page.dart';
 import '../../pages/tag_topics_page.dart';
 import '../../l10n/s.dart';
@@ -1642,11 +1641,9 @@ Widget _buildCategoryIcon(Category category, Color color, double size) {
   }
 
   if (logoUrl != null && logoUrl.isNotEmpty) {
-    return Image(
-      image: discourseImageProvider(UrlHelper.resolveUrlWithCdn(logoUrl)),
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
+    return categoryLogoImage(
+      logoUrl,
+      size: size,
       errorBuilder: (_, _, _) => _colorDot(color, size * 0.5),
     );
   }

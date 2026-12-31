@@ -5,10 +5,9 @@ import 'package:app_icons/app_icons.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../models/category.dart';
-import '../../utils/url_helper.dart';
-import '../../services/discourse_cache_manager.dart';
 import '../../utils/tag_icon_list.dart';
 import '../../utils/color_utils.dart';
+import 'category_tile.dart' show categoryLogoImage;
 
 class BadgeSize {
   final EdgeInsets padding;
@@ -320,13 +319,9 @@ class CategoryBadge extends StatelessWidget {
               child: FaIcon(faIcon, size: size.iconSize, color: categoryColor),
             )
           else if (logoUrl != null && logoUrl!.isNotEmpty)
-            Image(
-              image: discourseImageProvider(
-                UrlHelper.resolveUrlWithCdn(logoUrl!),
-              ),
-              width: size.iconSize,
-              height: size.iconSize,
-              fit: BoxFit.contain,
+            categoryLogoImage(
+              logoUrl!,
+              size: size.iconSize,
               errorBuilder: (context, error, stackTrace) {
                 return _buildCategoryDot(categoryColor);
               },

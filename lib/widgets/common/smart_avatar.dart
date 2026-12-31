@@ -4,6 +4,7 @@ import 'package:app_icons/app_icons.dart';
 
 import '../../services/discourse_cache_manager.dart';
 import '../../services/image_decode_spec_memo.dart';
+import 'animated_image_boundary.dart';
 import 'first_paint_probe.dart';
 import 'image_capture_scope.dart';
 import 'static_svg_image.dart';
@@ -161,7 +162,7 @@ class _SmartAvatarState extends State<SmartAvatar> {
       // 绕开 Flutter Skia multi_frame_codec 的 #85831 bug。
       // RepaintBoundary 将每帧 setImage 触发的重绘限制在头像区域内,
       // 避免列表中多个动图头像同时连累整个 list item 重绘。
-      child = RepaintBoundary(
+      child = AnimatedImageBoundary(
         child: Image(
           image: ImageDecodeSpecMemo.remember(
             widget.imageUrl!,

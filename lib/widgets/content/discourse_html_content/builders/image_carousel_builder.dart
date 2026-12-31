@@ -14,6 +14,7 @@ import '../../../../services/request_cancellation.dart';
 import '../../../../utils/hero_visibility_controller.dart';
 import '../../../../utils/idle_task.dart';
 import '../../../../utils/image_zoom_cursor.dart';
+import '../../../common/animated_image_boundary.dart';
 import '../../../common/first_paint_probe.dart';
 import '../../../common/hero_image.dart';
 import '../../../common/scroll_image_loader.dart';
@@ -512,7 +513,9 @@ class _CarouselSlideState extends State<_CarouselSlide>
       onTap: () => widget.onTap(context, widget.index, url, provider),
       child: MouseRegion(
         cursor: imageZoomCursor,
-        child: _buildImage(provider, fillSlot: aspect == null),
+        child: AnimatedImageBoundary.wrap(
+          _buildImage(provider, fillSlot: aspect == null),
+        ),
       ),
     );
   }
@@ -525,7 +528,7 @@ class _CarouselSlideState extends State<_CarouselSlide>
     return w / h;
   }
 
-  Widget _buildImage(ImageProvider provider, {required bool fillSlot}) {
+  Image _buildImage(ImageProvider provider, {required bool fillSlot}) {
     return Image(
       image: provider,
       frameBuilder: ScrollImageLoader.frame,
