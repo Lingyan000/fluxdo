@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -140,34 +142,13 @@ class _BookmarksWorkspaceTabBarState extends State<BookmarksWorkspaceTabBar> {
           key: const ValueKey('bookmark-workspace-tabs-wheel-region'),
           behavior: HitTestBehavior.opaque,
           onPointerSignal: _handlePointerSignal,
-          child: ListView(
-            controller: _scrollController,
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            children: [
-              KeyedSubtree(
-                key: _keyForTab(BookmarksWorkspaceState.bookmarksTabId),
-                child: _WorkspaceTabButton(
-                  label: widget.bookmarksLabel,
-                  active:
-                      widget.activeTabId ==
-                      BookmarksWorkspaceState.bookmarksTabId,
-                  closable: false,
-                  onTap: widget.onBookmarksTap,
-                ),
-              ),
-              for (final tab in widget.topicTabs)
-                KeyedSubtree(
-                  key: _keyForTab(tab.tabId),
-                  child: _WorkspaceTabButton(
-                    label: tab.title,
-                    active: widget.activeTabId == tab.tabId,
-                    closable: true,
-                    onTap: () => widget.onTopicTap(tab.topicId),
-                    onClose: () => widget.onTopicClose(tab.topicId),
-                  ),
-                ),
-            ],
+          // 工作区最多十个话题。保留全部锚点，回到屏外标签时也能一次定位。
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (notification) {
+              if (notification.depth == 0) _ensureActiveTabVisible();
+              return false;
+            },
+            child: LayoutBuilder(builder: _buildTabs),
           ),
         ),
       ),
@@ -184,9 +165,64 @@ class _BookmarksWorkspaceTabBarState extends State<BookmarksWorkspaceTabBar> {
       bottom: widget.bottom,
     );
   }
+
+  Widget _buildTabs(BuildContext context, BoxConstraints constraints) {
+    const inset = EdgeInsets.symmetric(horizontal: 8);
+    // 书签入口按内容占宽，话题平分余量。空间不足时保留横向滚动，
+    // 单个标签尽量不宽于视口，以便同时看到标题和关闭按钮。
+    final available = math.max(96.0, constraints.maxWidth - inset.horizontal);
+    const tabWidth = 288.0;
+    final stripWidth = math.max(
+      available,
+      (widget.topicTabs.length + 1) * tabWidth,
+    );
+    return SingleChildScrollView(
+      controller: _scrollController,
+      scrollDirection: Axis.horizontal,
+      padding: inset,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: stripWidth),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              key: _keyForTab(BookmarksWorkspaceState.bookmarksTabId),
+              constraints: BoxConstraints(
+                maxWidth: math.min(tabWidth, available),
+              ),
+              child: _WorkspaceTabButton(
+                label: widget.bookmarksLabel,
+                active:
+                    widget.activeTabId ==
+                    BookmarksWorkspaceState.bookmarksTabId,
+                closable: false,
+                onTap: widget.onBookmarksTap,
+              ),
+            ),
+            for (final tab in widget.topicTabs)
+              Flexible(
+                child: ConstrainedBox(
+                  key: _keyForTab(tab.tabId),
+                  constraints: BoxConstraints(maxWidth: available),
+                  child: _WorkspaceTabButton(
+                    label: tab.title,
+                    active: widget.activeTabId == tab.tabId,
+                    closable: true,
+                    onTap: () => widget.onTopicTap(tab.topicId),
+                    onClose: () => widget.onTopicClose(tab.topicId),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _WorkspaceTabButton extends StatelessWidget {
+  static const _height = 36.0;
+
   const _WorkspaceTabButton({
     required this.label,
     required this.active,
@@ -211,8 +247,10 @@ class _WorkspaceTabButton extends StatelessWidget {
         ? colorScheme.onSecondaryContainer
         : colorScheme.onSurfaceVariant;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+    // 保留常规高度，放大字号时允许文字使用标签上下的空隙。
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 4),
+      constraints: const BoxConstraints(minHeight: _height),
       child: FluxSurface(
         color: backgroundColor,
         shape: RoundedSuperellipseBorder(
@@ -224,41 +262,41 @@ class _WorkspaceTabButton extends StatelessWidget {
           ),
           onTap: onTap,
           child: Padding(
-            padding: EdgeInsets.only(
-              left: 12,
-              right: closable ? 4 : 12,
-              top: 8,
-              bottom: 8,
+            padding: EdgeInsetsDirectional.only(
+              start: 12,
+              end: closable ? 4 : 12,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 220),
+                Flexible(
                   child: Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: foregroundColor,
-                      fontWeight: active ? FontWeight.w500 : FontWeight.w500,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
                 if (closable) ...[
                   const SizedBox(width: 4),
-                  FluxIconButton(
-                    label: context.l10n.common_close,
-                    density: FluxDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 28,
-                      height: 28,
+                  SizedBox(
+                    height: _height,
+                    child: FluxIconButton(
+                      label: context.l10n.common_close,
+                      density: FluxDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28,
+                        height: 28,
+                      ),
+                      iconSize: 16,
+                      color: foregroundColor,
+                      onPressed: onClose,
+                      icon: AppIcon(AppIcons.close),
                     ),
-                    iconSize: 16,
-                    color: foregroundColor,
-                    onPressed: onClose,
-                    icon: AppIcon(AppIcons.close),
                   ),
                 ],
               ],
