@@ -389,23 +389,22 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
 }
 
 /// 打开搜索过滤器面板的便捷方法
-void showSearchFilterPanel(
+Future<void> showSearchFilterPanel(
   BuildContext context,
   WidgetRef ref,
   SearchInType inType,
-) {
+) async {
   final searchState = ref.read(userContentSearchProvider(inType));
-  showAppBottomSheet(
+  final result = await showAppBottomSheet<SearchFilterResult>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,
     backgroundColor: FluxSwatches.transparent,
-    builder: (context) => SearchFilterPanel(
-      filter: searchState.filter,
-      onFilterChanged: (filter) => ref
-          .read(userContentSearchProvider(inType).notifier)
-          .applyFilter(filter),
-    ),
+    builder: (context) => SearchFilterPanel(filter: searchState.filter),
   );
+  if (!context.mounted || result == null) return;
+  await ref
+      .read(userContentSearchProvider(inType).notifier)
+      .applyFilter(result.filter);
 }

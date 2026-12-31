@@ -650,14 +650,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
-  void _onFilterChanged(SearchFilter newFilter, {bool? aiSearchEnabled}) {
+  void _onFilterChanged(SearchFilterResult result) {
+    final newFilter = result.filter;
+    final aiSearchEnabled = result.aiSearchChange;
+    final editing = result.tip != null;
+    if (editing && newFilter == _filter && aiSearchEnabled == null) return;
     final draft = _searchController.text.trim();
     if (aiSearchEnabled != null) {
       ref
           .read(searchSettingsProvider.notifier)
           .setAiSearchEnabled(aiSearchEnabled);
       // 单独切换语义搜索时复用当前结果，避免整页重新加载。
-      if (newFilter == _filter && _currentQuery == draft) {
+      if (!editing && newFilter == _filter && _currentQuery == draft) {
         setState(_rebuildDisplayPosts);
         if (_shouldTriggerAiSearch() && _aiPosts.isEmpty && !_isSearchingAi) {
           _triggerAiSearch(_filteredQuery);
@@ -666,9 +670,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       }
     }
     setState(() => _filter = newFilter);
-    if (_filter.titleOnly && !SearchQuery(draft).hasKeyword) {
+    // 选技巧后继续补全。条件已变时，删掉操作符也不能复用旧条件的结果。
+    if (editing || (_filter.titleOnly && !SearchQuery(draft).hasKeyword)) {
       if (_currentQuery != null) _resetResults();
-      _focusNode.requestFocus();
+      if (!editing) _focusNode.requestFocus();
       return;
     }
     // 应用筛选是一次明确的提交，包括只用条件检索。
@@ -682,13 +687,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _reloadForConditionChange();
   }
 
-  Future<SearchOperator?> _openFilterPanel() async {
+  Future<void> _openFilterPanel() async {
     final settings = ref.read(searchSettingsProvider);
+    final draft = _searchController.value;
     final resume = _focusNode.hasFocus;
-    var applied = false;
-    bool? aiChange;
     _focusNode.unfocus();
-    final picked = await showAppBottomSheet<SearchOperator>(
+    final result = await showAppBottomSheet<SearchFilterResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -701,17 +705,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 settings.sortOrder == SearchSortOrder.relevance
             ? settings.aiSearchEnabled
             : null,
-        onAiSearchChanged: (enabled) => aiChange = enabled,
-        onFilterChanged: (filter) {
-          applied = true;
-          _onFilterChanged(filter, aiSearchEnabled: aiChange);
-        },
         hideInType: true,
       ),
     );
-    if (!mounted || applied || !(_route?.isCurrent ?? true)) return null;
-    if (picked == null && resume) _focusNode.requestFocus();
-    return picked;
+    if (!mounted || !widget.parentActive || !(_route?.isCurrent ?? true)) {
+      return;
+    }
+    if (result == null) {
+      if (resume) _focusNode.requestFocus();
+      return;
+    }
+    final tip = result.tip;
+    if (tip != null && _searchController.text != draft.text) return;
+    _onFilterChanged(result);
+    if (tip != null) {
+      _searchController.value = SearchToken.insert(draft, tip);
+      _focusNode.requestFocus();
+    }
   }
 
   String get _filteredQuery =>

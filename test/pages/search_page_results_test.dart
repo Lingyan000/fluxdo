@@ -1590,6 +1590,63 @@ void main() {
     expect(service.tags, isEmpty);
   });
 
+  testWidgets('从筛选里插入作者保留勾选，可移除单项，补全提交前不搜索', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(tester, service, currentUser: _user('alice'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(FluxTextField), 'dart');
+    await tester.tap(find.byTooltip(S.current.search_advancedSearch));
+    await tester.pumpAndSettle();
+    final title = find.text(S.current.search_titleOnly);
+    final bookmarks = find.text(S.current.search_myBookmarks);
+    await tester.tap(title);
+    await tester.tap(bookmarks);
+    await tester.pumpAndSettle();
+    await _chooseTip(tester, S.current.search_byAuthor);
+
+    expect(find.byType(SearchFilterPanel), findsNothing);
+    final field = tester.widget<FluxTextField>(find.byType(FluxTextField));
+    expect(field.controller!.text, 'dart @');
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(title.hitTestable(), findsOneWidget);
+    expect(bookmarks.hitTestable(), findsOneWidget);
+    expect(service.queries, isEmpty);
+    await tester.tap(bookmarks);
+    await tester.pumpAndSettle();
+    expect(bookmarks, findsNothing);
+    expect(title, findsOneWidget);
+    expect(field.controller!.text, 'dart @');
+    await tester.tap(find.text('@me'));
+    await tester.pump();
+    expect(service.queries, isEmpty);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    expect(service.queries, ['dart @me in:title']);
+    service.pending.single.complete(_result());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('结果页改筛选并插入技巧，删回原词提交会使用新条件', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(tester, service);
+    await _submit(tester, 'flutter');
+    service.pending.single.complete(_result(blurbs: ['旧结果']));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(S.current.search_advancedSearch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.current.search_titleOnly));
+    await tester.pumpAndSettle();
+    await _chooseTip(tester, S.current.search_byAuthor);
+    expect(find.text(S.current.search_titleOnly), findsOneWidget);
+    expect(service.queries, ['flutter']);
+    await _submit(tester, 'flutter');
+    expect(service.queries, ['flutter', 'flutter in:title']);
+    service.pending.last.complete(_result());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('有历史记录仍提示作者，选我只补全草稿，提交后收起提示', (tester) async {
     _seedSite();
     final service = _SearchService()..recentSearchesResult = ['flutter'];

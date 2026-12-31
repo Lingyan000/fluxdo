@@ -89,7 +89,7 @@ class SearchQueryAssistant extends StatelessWidget {
   final Widget? leading;
   final Widget child;
   final ValueChanged<String> onSearch;
-  final Future<SearchOperator?> Function() onFilter;
+  final VoidCallback onFilter;
   final int filterCount;
   final bool titleOnly;
   final Widget? filters;
@@ -148,11 +148,6 @@ class SearchQueryAssistant extends StatelessWidget {
           }
         }
 
-        Future<void> openFilter() async {
-          final picked = await onFilter();
-          if (context.mounted && picked != null) insert(picked);
-        }
-
         final keyboard = MediaQuery.viewInsetsOf(context).bottom;
         final bottomTools = FluxAdaptive.isPortraitPhone(context);
         final resultBar = !editing
@@ -162,7 +157,7 @@ class SearchQueryAssistant extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(child: leading!),
-                      _FilterButton(onPressed: openFilter, count: filterCount),
+                      _FilterButton(onPressed: onFilter, count: filterCount),
                     ],
                   ),
                 ),
@@ -177,7 +172,8 @@ class SearchQueryAssistant extends StatelessWidget {
           child: Column(
             children: [
               if (!bottomTools) ?resultBar,
-              if (!bottomTools || editing) ?filters,
+              if ((!bottomTools || editing) && filters != null)
+                TextFieldTapRegion(child: filters!),
               Expanded(
                 // 搜索操作在列表上下切换时保留原有结果的滚动位置。
                 key: const ValueKey('search_content'),
@@ -235,7 +231,7 @@ class SearchQueryAssistant extends StatelessWidget {
                       ? () => insert(SearchOperator.author)
                       : null,
                   onCategory: () => insert(SearchOperator.category),
-                  onFilter: openFilter,
+                  onFilter: onFilter,
                   onTips: showTips,
                   hasFilters: filters != null,
                   canSubmit: !needsKeyword,

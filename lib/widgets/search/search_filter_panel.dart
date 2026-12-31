@@ -12,6 +12,7 @@ import '../../providers/core_providers.dart' show discourseServiceProvider;
 import '../../providers/discourse_providers.dart' show currentUserProvider;
 import '../../services/preloaded_data_service.dart';
 import '../../utils/color_utils.dart';
+import '../../utils/search_query.dart';
 import '../../utils/time_utils.dart';
 import '../common/category_selection_view.dart';
 import '../common/category_tile.dart';
@@ -19,26 +20,27 @@ import '../common/tag_selection_view.dart';
 import '../common/topic_badges.dart';
 import 'search_operator_selection_view.dart';
 
+/// 关闭面板返回 null。选中技巧时带回整份草稿，等输入补全后再提交。
+typedef SearchFilterResult = ({
+  SearchFilter filter,
+  bool? aiSearchChange,
+  SearchOperator? tip,
+});
+
 /// 在同一张面板中编辑筛选草稿。个人内容保留调用方限定的搜索范围。
 class SearchFilterPanel extends ConsumerStatefulWidget {
   /// 当前过滤条件
   final SearchFilter filter;
 
-  /// 过滤条件变化回调
-  final ValueChanged<SearchFilter> onFilterChanged;
-
   /// 是否隐藏搜索范围类型（主搜索页面不需要显示）
   final bool hideInType;
   final bool? aiSearchEnabled;
-  final ValueChanged<bool>? onAiSearchChanged;
 
   const SearchFilterPanel({
     super.key,
     required this.filter,
-    required this.onFilterChanged,
     this.hideInType = false,
     this.aiSearchEnabled,
-    this.onAiSearchChanged,
   });
 
   @override
@@ -182,13 +184,14 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     }
   }
 
-  void _apply() {
-    if (_aiSearchEnabled != null &&
-        _aiSearchEnabled != widget.aiSearchEnabled) {
-      widget.onAiSearchChanged?.call(_aiSearchEnabled!);
-    }
-    widget.onFilterChanged(_localFilter);
-    Navigator.pop(context);
+  void _finish([SearchOperator? tip]) {
+    Navigator.pop<SearchFilterResult>(context, (
+      filter: _localFilter,
+      aiSearchChange: _aiSearchEnabled == widget.aiSearchEnabled
+          ? null
+          : _aiSearchEnabled,
+      tip: tip,
+    ));
   }
 
   void _reveal(bool open) {
@@ -200,10 +203,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
       title: context.l10n.search_tips,
       builder: (_) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 22),
-        child: SearchTipsList(
-          // 选中操作符需要回到原输入框，返回按钮只退出技巧页。
-          onPick: (op) => Navigator.pop(context, op),
-        ),
+        child: SearchTipsList(onPick: _finish),
       ),
     );
   }
@@ -248,7 +248,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
       footer: Padding(
         padding: EdgeInsets.fromLTRB(16, 8, 16, footerInset),
         child: FluxButton(
-          onPressed: _apply,
+          onPressed: _finish,
           style: FluxButtonStyle.fixed(
             minimumSize: const Size(0, 44),
             shape: RoundedSuperellipseBorder(
@@ -323,14 +323,15 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           AppIcons.magnifier,
           l10n.search_titleOnly,
           filter.titleOnly,
-          (value) => _updateFilter(filter.copyWith(titleOnly: value)),
+          (value) => _updateFilter(_localFilter.copyWith(titleOnly: value)),
         ),
         if (loggedIn)
           option(
             AppIcons.bookmark,
             l10n.search_myBookmarks,
             filter.bookmarksOnly,
-            (value) => _updateFilter(filter.copyWith(bookmarksOnly: value)),
+            (value) =>
+                _updateFilter(_localFilter.copyWith(bookmarksOnly: value)),
           ),
         // 收起时回显真实状态，展开后六个互斥选项只出现一次。
         if (!_advanced)
