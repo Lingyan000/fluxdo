@@ -33,6 +33,7 @@ class BrowserTabSession {
   final Future<void> Function(WebViewKeepAlive) _release;
   String url;
   String title;
+  bool pinned = false;
   Uint8List? _preview;
   Uint8List? get preview => _preview;
 
@@ -150,7 +151,7 @@ class BrowserTabsController extends ChangeNotifier {
   final List<BrowserTabSession> _browserPages = [];
   BrowserTabSession? _lastBrowserPage;
   final Map<BrowserTabSession, Timer> _recentlyClosed = {};
-  final List<({BrowserTabSession page, int index})> _desktopClosed = [];
+  final List<({BrowserTabSession page, int index})> _savedClosed = [];
   static const undoDuration = Duration(seconds: 5);
   bool _disposed = false;
   bool _openingBrowser = false;
@@ -170,9 +171,29 @@ class BrowserTabsController extends ChangeNotifier {
   BrowserTabSession? get lastBrowserPage =>
       _lastBrowserPage?.isClosed == false ? _lastBrowserPage : null;
 
+  // 撤销时优先复用保活实例，超时后只按记录重新打开普通网页。
+  List<BrowserTabSession> get closedBrowserPages => [
+    for (final item in _savedClosed.reversed) item.page,
+  ];
+
+  void togglePinned(BrowserTabSession page) {
+    if (!browserPages.contains(page)) return;
+    _browserPages.remove(page);
+    page.pinned = !page.pinned;
+    _browserPages.insert(_pinnedCount, page);
+    notifyListeners();
+  }
+
+  int get _pinnedCount => _browserPages.takeWhile((page) => page.pinned).length;
+
   void _insert(BrowserTabSession tab, BrowserTabSession? after) {
     final index = after == null ? -1 : _browserPages.indexOf(after);
-    _browserPages.insert(index < 0 ? _browserPages.length : index + 1, tab);
+    _browserPages.insert(
+      index < 0
+          ? _browserPages.length
+          : (index + 1).clamp(_pinnedCount, _browserPages.length),
+      tab,
+    );
   }
 
   void registerBrowserPage(BrowserTabSession tab, {BrowserTabSession? after}) {
@@ -201,6 +222,7 @@ class BrowserTabsController extends ChangeNotifier {
 
   void moveBrowserPage(BrowserTabSession page, BrowserTabSession target) {
     if (identical(page, target) ||
+        page.pinned != target.pinned ||
         _recentlyClosed.containsKey(page) ||
         _recentlyClosed.containsKey(target)) {
       return;
@@ -228,6 +250,7 @@ class BrowserTabsController extends ChangeNotifier {
   ) {
     final index = _browserPages.indexOf(previous);
     if (index < 0) return;
+    next.pinned = previous.pinned;
     _browserPages[index] = next;
     _lastBrowserPage = next;
     unawaited(previous.close());
@@ -242,8 +265,9 @@ class BrowserTabsController extends ChangeNotifier {
     _tabs.remove(tab);
     _restoring.remove(tab);
     if (remember && tab.accountGeneration == null && tab.injectCss == null) {
-      _desktopClosed.add((page: tab, index: browserPages.indexOf(tab)));
-      if (_desktopClosed.length > 15) _desktopClosed.removeAt(0);
+      // 连续关闭时，前面的标签在撤销期限内仍占原位，不能只数可见标签。
+      _savedClosed.add((page: tab, index: _browserPages.indexOf(tab)));
+      if (_savedClosed.length > 15) _savedClosed.removeAt(0);
     }
     // 在原位置保留到撤销期限；连续关闭多页后按任意顺序撤销，顺序都不变。
     _recentlyClosed[tab] = Timer(undoDuration, () {
@@ -259,28 +283,52 @@ class BrowserTabsController extends ChangeNotifier {
     if (entry == null) return false;
     entry.cancel();
     if (_disposed || tab.isClosed) return false;
-    _desktopClosed.removeWhere((item) => item.page == tab);
+    _savedClosed.removeWhere((item) => item.page == tab);
     _tabs.add(tab);
     _lastBrowserPage ??= tab;
     notifyListeners();
     return true;
   }
 
+  /// 同时移除尚在保活的关闭页，避免清空后仍能用快捷键恢复。
+  void clearClosedBrowserPages() {
+    if (_disposed || !canReopenBrowserPage) return;
+    _savedClosed.clear();
+    for (final tab in _recentlyClosed.keys.toList()) {
+      forgetBrowserPage(tab);
+      unawaited(tab.close());
+    }
+    notifyListeners();
+  }
+
   bool get canReopenBrowserPage =>
-      _recentlyClosed.isNotEmpty || _desktopClosed.isNotEmpty;
+      _recentlyClosed.isNotEmpty || _savedClosed.isNotEmpty;
 
   BrowserTabSession? reopenLastBrowserPage() {
     final live = _recentlyClosed.keys.lastOrNull;
     if (live != null && undoCloseBrowserPage(live)) return live;
-    if (_disposed || _desktopClosed.isEmpty) return null;
-    final saved = _desktopClosed.removeLast();
+    return _savedClosed.isEmpty
+        ? null
+        : reopenBrowserPage(_savedClosed.last.page);
+  }
+
+  BrowserTabSession? reopenBrowserPage(BrowserTabSession closed) {
+    if (_disposed) return null;
+    if (undoCloseBrowserPage(closed)) return closed;
+    final index = _savedClosed.indexWhere((entry) => entry.page == closed);
+    if (index < 0) return null;
+    final saved = _savedClosed.removeAt(index);
     final page = BrowserTabSession(url: saved.page.url, title: saved.page.title)
-      ..showingStartPage = saved.page.showingStartPage;
-    final visible = browserPages;
-    final at = saved.index < visible.length
-        ? _browserPages.indexOf(visible[saved.index])
-        : _browserPages.length;
-    _browserPages.insert(at, page);
+      ..showingStartPage = saved.page.showingStartPage
+      ..pinned = saved.page.pinned;
+    final at = saved.index;
+    final boundary = _pinnedCount;
+    _browserPages.insert(
+      page.pinned
+          ? at.clamp(0, boundary)
+          : at.clamp(boundary, _browserPages.length),
+      page,
+    );
     _lastBrowserPage ??= page;
     minimize(page);
     return page;
@@ -347,7 +395,7 @@ class BrowserTabsController extends ChangeNotifier {
     _tabs.clear();
     _browserPages.clear();
     _recentlyClosed.clear();
-    _desktopClosed.clear();
+    _savedClosed.clear();
     _restoring.clear();
     super.dispose();
   }

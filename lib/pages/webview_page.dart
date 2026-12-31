@@ -7,7 +7,6 @@ import 'dart:collection' show UnmodifiableListView;
 import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
@@ -18,6 +17,7 @@ import '../utils/frame_jank_monitor.dart';
 import '../utils/link_launcher.dart';
 import '../services/deep_link_service.dart';
 import '../services/browser_tabs.dart';
+import '../services/navigation/browser_dock_observer.dart';
 import '../services/browser_navigation.dart';
 import '../services/browser_safe_area.dart';
 import '../services/browser_native_safe_area.dart';
@@ -25,12 +25,14 @@ import '../services/browser_surface_theme.dart';
 import '../services/webview_surface_capture.dart';
 import '../widgets/browser/browser_page_route.dart';
 import '../widgets/browser/browser_toolbar.dart';
+import '../widgets/browser/browser_tablet_tabs.dart';
 import '../widgets/browser/browser_desktop_toolbar.dart';
 import '../widgets/browser/browser_entry_scope.dart';
 import '../utils/platform_utils.dart';
 import '../utils/adaptive_menu.dart';
 import '../widgets/browser/browser_address_panel.dart';
 import '../widgets/browser/browser_mobile_address_editor.dart';
+import '../widgets/search/inline_search_bar.dart';
 import '../widgets/browser/browser_layout.dart';
 import '../widgets/browser/browser_dock_motion.dart';
 import '../widgets/browser/browser_web_viewport.dart';
@@ -48,6 +50,7 @@ import '../services/webview_settings.dart';
 import '../widgets/browser/app_webview.dart';
 import '../widgets/common/app_link_confirm_dialog.dart';
 import '../providers/web_bookmark_provider.dart';
+import '../providers/theme_provider.dart' show sharedPreferencesProvider;
 import '../providers/web_history_provider.dart';
 import '../providers/download_provider.dart';
 
@@ -203,9 +206,12 @@ class WebViewPage extends StatefulWidget {
 
 /// 切换页面只替换当前路由里的宿主。各页面单独持有原生实例。
 class _WebViewPageState extends State<WebViewPage> {
-  late final _entry = widget.entry;
+  // 网页按会话更换宿主，标签栏的滚动位置和选中动画则属于这整个窗口。
+  final _tabletTabsKey = GlobalKey();
   bool _showOverview = false;
-  GlobalKey<_BrowserPageState> _pageKey = GlobalKey();
+  bool _focusAddressOnOpen = true;
+  Future<void>? _waitForDetach;
+  Key _pageKey = UniqueKey();
   late BrowserTabSession _active =
       widget.session ??
       BrowserTabSession(
@@ -217,66 +223,56 @@ class _WebViewPageState extends State<WebViewPage> {
   @override
   Widget build(BuildContext context) => _BrowserPage(
     key: _pageKey,
+    tabletTabsKey: _tabletTabsKey,
     session: _active,
-    entry: _entry,
+    entry: widget.entry,
     showOverview: _showOverview,
-    onSwitch: (session, overview) => setState(() {
+    focusAddressOnOpen: _focusAddressOnOpen,
+    waitForDetach: _waitForDetach,
+    onSwitch: _showPage,
+  );
+
+  void _showPage(
+    BrowserTabSession session,
+    bool overview, {
+    bool focusAddress = false,
+    Future<void>? waitForDetach,
+  }) {
+    setState(() {
       WebViewPage._origins[session] = WebViewPage._origins[_active];
       _active = session;
       _showOverview = overview;
-      _pageKey = GlobalKey();
-    }),
-    onUndo: _restoreClosedPage,
-  );
-
-  Future<void> _restoreClosedPage(
-    BrowserTabSession tab,
-    BrowserTabsController tabs,
-    NavigatorState navigator,
-    bool foreground,
-  ) async {
-    if (!tabs.undoCloseBrowserPage(tab) || !foreground) return;
-    final page = _pageKey.currentState;
-    if (mounted && page != null && !page._closing) {
-      if (!page._overview && ModalRoute.of(context)?.isCurrent == true) {
-        await page._switchPage(tab);
-      }
-      return;
-    }
-    // 用户已经重新进入浏览器时，页面留在现有总览中，避免叠加两个浏览器路由。
-    final active = tabs.lastBrowserPage;
-    if (active != null && active != tab && !tabs.tabs.contains(active)) return;
-    // 最后一页关闭后提示仍挂在应用内，撤销应回到原网页。
-    final restored = await tabs.take(tab);
-    if (restored == null) return;
-    if (navigator.mounted) {
-      WebViewPage.restore(navigator, restored, entry: _entry);
-    } else {
-      tabs.minimize(restored);
-    }
+      _focusAddressOnOpen = focusAddress;
+      _waitForDetach = waitForDetach;
+      _pageKey = UniqueKey();
+    });
   }
 }
 
 class _BrowserPage extends ConsumerStatefulWidget {
   const _BrowserPage({
     super.key,
+    required this.tabletTabsKey,
     required this.session,
     required this.entry,
     required this.onSwitch,
     required this.showOverview,
-    required this.onUndo,
+    required this.focusAddressOnOpen,
+    required this.waitForDetach,
   });
+  final GlobalKey tabletTabsKey;
   final BrowserTabSession session;
   final BrowserEntry entry;
   final bool showOverview;
+  final bool focusAddressOnOpen;
+  final Future<void>? waitForDetach;
   final void Function(
     BrowserTabSession,
-    BrowserTabsController,
-    NavigatorState,
-    bool,
-  )
-  onUndo;
-  final void Function(BrowserTabSession, bool) onSwitch;
+    bool, {
+    bool focusAddress,
+    Future<void>? waitForDetach,
+  })
+  onSwitch;
 
   @override
   ConsumerState<_BrowserPage> createState() => _BrowserPageState();
@@ -285,6 +281,10 @@ class _BrowserPage extends ConsumerStatefulWidget {
 class _BrowserPageState extends ConsumerState<_BrowserPage>
     with TickerProviderStateMixin {
   late final bool _desktop = PlatformUtils.isDesktop;
+  late final _layout = BrowserTabLayout(ref.read(sharedPreferencesProvider));
+  bool get _verticalTabs =>
+      _layout.vertical &&
+      MediaQuery.sizeOf(context).width >= browserSidebarMinWindowWidth;
   bool _desktopSuggestions = false;
   final _suggestionsKey = GlobalKey<BrowserAddressPanelState>();
   late final BrowserTabSession _session;
@@ -300,6 +300,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     ).chain(CurveTween(curve: const Interval(0, .45, curve: Curves.easeOut))),
   );
   final _previewKeys = <BrowserTabSession, GlobalKey>{};
+  final _overviewController = BrowserOverviewController();
   final _newPageKey = GlobalKey();
   Rect? _overviewSource, _overviewTarget;
   BrowserTabSession? _overviewSession;
@@ -313,7 +314,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   bool _webViewReady = WebViewSettings.isWebViewReady();
   bool _webViewInitFailed = false;
   BrowserTabSession? _handoffTarget;
+  bool _holdHandoffFrame = false;
   final _pageStackKey = GlobalKey();
+  final _startSearchKey = GlobalKey();
+  Rect? _startSearchRect;
   static const _searchPullThreshold = 76.0;
   static const _searchPullLimit = 160.0;
   bool _startPage = false;
@@ -341,6 +345,22 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         ? keyboard.isMetaPressed && !keyboard.isControlPressed
         : keyboard.isControlPressed && !keyboard.isMetaPressed;
     final shift = keyboard.isShiftPressed, alt = keyboard.isAltPressed;
+    if (_finding &&
+        _findFocus.hasFocus &&
+        !alt &&
+        !keyboard.isControlPressed &&
+        !keyboard.isMetaPressed &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      final composing = _findText.value.composing;
+      if (composing.isValid && !composing.isCollapsed) {
+        return KeyEventResult.ignored;
+      }
+      if (_matchCount > 0) {
+        unawaited(_findController.findNext(forward: !shift));
+        return KeyEventResult.handled;
+      }
+    }
     if (_addressEditing &&
         _addressFocus.hasFocus &&
         !keyboard.isMetaPressed &&
@@ -381,10 +401,15 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       action = () => _stepTab(shift ? -1 : 1);
     } else if (command && !alt && shift && key == LogicalKeyboardKey.keyT) {
       action = _reopenTab;
+    } else if (command && !alt && shift && key == LogicalKeyboardKey.keyA) {
+      action = _searchTabs;
     } else if (command && !alt && !shift) {
       action = switch (key) {
         LogicalKeyboardKey.keyL => _selectAddress,
         LogicalKeyboardKey.keyF => _beginFind,
+        LogicalKeyboardKey.keyD
+            when !_showStart && !_addressEditing && !_finding =>
+          event is KeyDownEvent ? _toggleBookmark : null,
         LogicalKeyboardKey.keyR => _reloadDesktop,
         LogicalKeyboardKey.keyT => _newPage,
         LogicalKeyboardKey.keyW => () => _closePage(_session),
@@ -465,6 +490,42 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (restored != null) _switchPage(restored);
   }
 
+  void _restoreTab(BrowserTabSession tab) {
+    final restored = _tabs.reopenBrowserPage(tab);
+    if (restored != null) _switchPage(restored);
+  }
+
+  Future<bool> _clearClosedTabs() async {
+    final confirmed = await showAppConfirmation(
+      context: context,
+      title: context.l10n.webview_clearClosedTabs,
+      message: context.l10n.webview_clearClosedTabsConfirm,
+      confirmText: context.l10n.common_clear,
+      cancelText: context.l10n.common_cancel,
+      destructive: true,
+    );
+    if (!mounted || _closing || !confirmed) return false;
+    _tabs.clearClosedBrowserPages();
+    return true;
+  }
+
+  Future<void> _searchTabs({bool recentlyClosed = false}) async {
+    if (_addressEditing) _endAddressEditing();
+    final selected = await showBrowserTabPicker(
+      context,
+      pages: _availablePages,
+      closed: _tabs.closedBrowserPages,
+      recentlyClosed: recentlyClosed,
+      onClearClosed: _clearClosedTabs,
+    );
+    if (!mounted || _closing || selected == null) return;
+    if (_availablePages.contains(selected)) {
+      _switchPage(selected);
+    } else {
+      _restoreTab(selected);
+    }
+  }
+
   Future<void> _showTabMenu(BrowserTabSession tab, Offset position) async {
     if (_switchingPage || _closing) return;
     final l10n = context.l10n;
@@ -480,17 +541,26 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           icon: AppIcons.copy,
           label: l10n.webview_duplicateTab,
         ),
-        if (index > 0)
+        AdaptiveMenuItem(
+          value: 'pin',
+          icon: tab.pinned ? AppIcons.unpin : AppIcons.pin,
+          label: tab.pinned ? l10n.webview_unpinTab : l10n.webview_pinTab,
+        ),
+        if (index > 0 && pages[index - 1].pinned == tab.pinned)
           AdaptiveMenuItem(
             value: 'left',
-            icon: AppIcons.back,
-            label: l10n.webview_moveTabLeft,
+            icon: _verticalTabs ? AppIcons.up : AppIcons.back,
+            label: _verticalTabs
+                ? l10n.webview_moveTabUp
+                : l10n.webview_moveTabLeft,
           ),
-        if (index + 1 < pages.length)
+        if (index + 1 < pages.length && pages[index + 1].pinned == tab.pinned)
           AdaptiveMenuItem(
             value: 'right',
-            icon: AppIcons.forward,
-            label: l10n.webview_moveTabRight,
+            icon: _verticalTabs ? AppIcons.down : AppIcons.forward,
+            label: _verticalTabs
+                ? l10n.webview_moveTabDown
+                : l10n.webview_moveTabRight,
           ),
         AdaptiveMenuDivider<String>(),
         AdaptiveMenuItem(
@@ -498,6 +568,12 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           icon: AppIcons.close,
           label: l10n.webview_closePage,
         ),
+        if (pages.any((other) => other != tab && !other.pinned))
+          AdaptiveMenuItem(
+            value: 'others',
+            icon: AppIcons.closeAll,
+            label: l10n.webview_closeOthers,
+          ),
         if (_tabs.canReopenBrowserPage)
           AdaptiveMenuItem(
             value: 'reopen',
@@ -508,6 +584,13 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     );
     if (!mounted || _closing || !_availablePages.contains(tab)) return;
     switch (action) {
+      case 'pin':
+        _tabs.togglePinned(tab);
+      case 'others':
+        _closePages(
+          _availablePages.where((page) => page != tab && !page.pinned).toList(),
+          keep: tab,
+        );
       case 'duplicate':
         final url = tab == _session
             ? (_showStart ? '' : _currentUrl)
@@ -638,13 +721,21 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _surfaceTheme.addListener(_surfaceChanged);
     if (_desktop) {
       FocusManager.instance.addEarlyKeyEventHandler(_desktopKey);
-      if (_currentUrl.isEmpty && _showStart && !_overview) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_closing && !_switchingPage) {
-            _activateAddressEditing(suggest: false);
-          }
-        });
+      // 新开空白页首帧就显示输入框，切回已有标签时不再抢焦点。
+      if (widget.focusAddressOnOpen &&
+          _currentUrl.isEmpty &&
+          _showStart &&
+          !_overview) {
+        _addressEditing = true;
+        _addressFocus.requestFocus();
       }
+    }
+    if (widget.waitForDetach case final detached?) {
+      _detachWebView = true;
+      detached.then((_) {
+        if (!mounted || _closing || _minimized) return;
+        setState(() => _detachWebView = false);
+      });
     }
     // 可见 WebView(hybrid composition)在位期间会参与每帧合成,
     // 打点让诊断时间轴能对齐"WebView 页在前台"与掉帧段
@@ -656,6 +747,16 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     super.didChangeDependencies();
     final size = MediaQuery.sizeOf(context);
     if (_previewSize != size) {
+      // 旧窗口的像素位移和缩略图坐标不能沿用到新视口。撤销手势，不切换会话。
+      if (_tabGesture && !_switchingPage) {
+        _tabMotion.stop();
+        _tabGesture = false;
+        _tabSettling = false;
+        _tabDrag = 0;
+        _dragTarget = null;
+      }
+      _overviewSource = null;
+      _overviewTarget = null;
       _previewSize = size;
       _invalidatePreview();
       _schedulePreview();
@@ -786,7 +887,11 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || _minimizing || _closing) return;
     }
-    setState(() => _snapshotVisible = false);
+    setState(() {
+      _snapshotVisible = false;
+      // 零时长退场会在构建期间同步触发 onEnd，此时直接移除已经完成交接的截图。
+      if (_reduceMotion) _webViewSnapshot = null;
+    });
   }
 
   void _addressChanged() {
@@ -983,6 +1088,13 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   void _pagesChanged() {
     if (mounted && !_closing) {
+      if (_tabGesture &&
+          !_switchingPage &&
+          _dragTarget != null &&
+          !_tabs.tabs.contains(_dragTarget)) {
+        _dragTarget = null;
+        unawaited(_settleTabDrag(commit: false));
+      }
       _previewKeys.removeWhere((page, _) => !_tabs.browserPages.contains(page));
       setState(() {});
     }
@@ -991,7 +1103,12 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   List<BrowserTabSession> get _availablePages {
     final parked = _tabs.tabs.toSet();
     return _tabs.browserPages
-        .where((page) => page == _session || parked.contains(page))
+        .where(
+          (page) =>
+              page == _session ||
+              page == _handoffTarget ||
+              parked.contains(page),
+        )
         .toList();
   }
 
@@ -1006,6 +1123,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   Future<void> _switchPage(
     BrowserTabSession target, {
     bool closeCurrent = false,
+    bool focusAddress = false,
   }) async {
     if (_switchingPage || _minimizing || _closing || target.isClosed) return;
     if (_overviewTransition) return;
@@ -1038,15 +1156,40 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     FocusManager.instance.primaryFocus?.unfocus();
     _minimized = true;
     if (closeCurrent) {
-      _tabs.closeBrowserPage(_session, remember: _desktop);
-      _offerUndo(_session);
+      _tabs.closeBrowserPage(_session, remember: true);
     } else {
       _tabs.minimize(_session);
     }
-    // 截图覆盖交接期间的内容，先卸载平台视图再允许下一页接回保活实例。
+    final tablet = !_desktop && useTabletBrowser(context);
+    // 目标页还没有截图时，旧视图解绑的这一帧仍显示原来的完整画面和地址。
+    // 横滑已经显示了目标页，保留手势终帧即可。切换时不临时请求截图。
+    _holdHandoffFrame =
+        tablet &&
+        !closeCurrent &&
+        !next.isStartPage &&
+        next.preview == null &&
+        _session.hasWebView &&
+        (_tabGesture || _showStart || _session.preview != null);
+    // 目标已有内容时整页一起提交，只让原生视图等待旧宿主解绑。
+    if ((_desktop || tablet) &&
+        !_holdHandoffFrame &&
+        (next.windowId == null || next.hasWebView)) {
+      widget.onSwitch(
+        next,
+        keepOverview,
+        focusAddress: focusAddress,
+        waitForDetach: _session.hasWebView ? _session.whenDetached : null,
+      );
+      return;
+    }
+    // 在旧宿主中卸载平台视图，目标仍计入标签列表，避免中途少一项。
     setState(() {
       _handoffTarget = next;
       _detachWebView = true;
+      if (_holdHandoffFrame && !_tabGesture) {
+        _webViewSnapshot = _session.preview;
+        _snapshotVisible = true;
+      }
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) {
@@ -1062,7 +1205,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     widget.onSwitch(next, keepOverview);
   }
 
-  void _newPage() => _switchPage(BrowserTabSession(url: ''));
+  void _newPage() =>
+      _switchPage(BrowserTabSession(url: ''), focusAddress: true);
 
   bool get _canStartOverviewMotion =>
       !_minimizing &&
@@ -1100,6 +1244,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (_overview || !_canStartOverviewMotion) return;
     _prepareOverviewMotion();
     _settleOverview(open: true);
+  }
+
+  void _backFromOverview() {
+    if (!_overviewController.popNested()) _dismissOverview();
   }
 
   Future<void> _dismissOverview({BrowserTabSession? target}) async {
@@ -1199,52 +1347,51 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       ),
     );
     if (!mounted || confirmed != true || _switchingPage) return;
-    for (final tab in _availablePages.where((tab) => tab != _session)) {
-      _tabs.close(tab);
+    _closePages(_availablePages);
+  }
+
+  void _closePage(BrowserTabSession tab) => _closePages([tab]);
+
+  void _closePages(
+    List<BrowserTabSession> selected, {
+    BrowserTabSession? keep,
+  }) {
+    if (_switchingPage || _overviewTransition || _closing) return;
+    final pages = _availablePages;
+    final closing = selected.toSet().intersection(pages.toSet());
+    if (closing.isEmpty) return;
+    for (final page in closing) {
+      if (page == _session) continue;
+      _tabs.closeBrowserPage(page, remember: true);
     }
-    _closeBrowser();
-  }
-
-  void _offerUndo(BrowserTabSession tab) {
-    final tabs = _tabs;
-    final navigator = Navigator.of(context);
-    final undo = widget.onUndo;
-    final foreground = tab == _session;
-    ToastService.show(
-      context.l10n.webview_pageClosed,
-      duration: BrowserTabsController.undoDuration,
-      actionLabel: context.l10n.myBrowser_undo,
-      onAction: () => undo(tab, tabs, navigator, foreground),
-    );
-  }
-
-  void _closePage(BrowserTabSession tab) {
-    if (_switchingPage || _overviewTransition) return;
-    if (tab == _session) {
-      final pages = _availablePages;
-      final index = pages.indexOf(tab);
-      final others = pages.where((page) => page != tab).toList();
-      if (others.isEmpty) {
-        _saveSession();
-        _minimized = true;
-        _tabs.closeBrowserPage(tab, remember: _desktop);
-        _offerUndo(tab);
-        _closeBrowser();
-      } else {
-        _switchPage(
-          others[index.clamp(0, others.length - 1)],
-          closeCurrent: true,
-        );
-      }
+    if (!closing.contains(_session)) return;
+    final remaining = pages.where((tab) => !closing.contains(tab)).toList();
+    if (remaining.isEmpty) {
+      _saveSession();
+      _minimized = true;
+      _tabs.closeBrowserPage(_session, remember: true);
+      _closeBrowser();
     } else {
-      _tabs.closeBrowserPage(tab, remember: _desktop);
-      _offerUndo(tab);
+      final index = pages
+          .takeWhile((tab) => tab != _session)
+          .where(remaining.contains)
+          .length;
+      _switchPage(
+        keep ?? remaining[index.clamp(0, remaining.length - 1)],
+        closeCurrent: true,
+      );
     }
   }
 
   Future<void> _showMenu() async {
+    _saveSession();
     final action = await showBrowserMenu(
       context,
+      page: _session,
+      tabCount: _availablePages.length,
+      canGoBack: _backAvailable,
+      canGoForward: _forwardAvailable,
+      bookmarkCount: ref.read(webBookmarkProvider).length,
       hasPage: !_showStart,
       bookmarked: ref
           .read(webBookmarkProvider)
@@ -1254,17 +1401,45 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   }
 
   Future<void> _showLibrary({required bool history}) async {
-    final url = await Navigator.of(context).push<String>(
-      InteractionPageRoute(
-        builder: (_) =>
-            history ? const WebHistoryPage() : const WebBookmarkListPage(),
-      ),
-    );
-    if (mounted && url != null) _navigateToUrl(url);
+    final library = history
+        ? const WebHistoryPage()
+        : const WebBookmarkListPage();
+    // 收藏和历史仍在浏览器内，不能因为导航到列表而让社区停靠栏挤压底下的网页。
+    final target = _desktop || useTabletBrowser(context)
+        ? await showAppDialog<BrowserLibraryTarget>(
+            context: context,
+            builder: (_) => FluxDialog(
+              constraints: const BoxConstraints(maxWidth: 564, maxHeight: 680),
+              clipBehavior: Clip.antiAlias,
+              child: library,
+            ),
+          )
+        : await Navigator.of(context).push<BrowserLibraryTarget>(
+            InteractionPageRoute(
+              settings: const RouteSettings(name: browserPageRouteName),
+              builder: (_) => library,
+            ),
+          );
+    if (!mounted || _closing || target == null) return;
+    if (target.newTab) {
+      final address = BrowserNavigationTarget.parse(
+        target.url,
+        ref.read(browserSearchEngineProvider),
+      );
+      if (address != null) {
+        _switchPage(BrowserTabSession(url: address.uri.toString()));
+      }
+    } else {
+      _navigateToUrl(target.url);
+    }
   }
 
   void _goHome() {
-    if (_showStart || _closing || _switchingPage) return;
+    if (_closing || _switchingPage) return;
+    if (_showStart) {
+      _beginAddressEditing();
+      return;
+    }
     if (_finding) _endFind();
     _dismissAddressImmediately();
     _saveSession();
@@ -1279,6 +1454,41 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       : _canGoBack || _session.hasStartEntry;
   bool get _forwardAvailable =>
       _showStart ? _session.backedToStart : _canGoForward;
+
+  Future<void> _showNavigationHistory(
+    BuildContext anchor, {
+    required bool forward,
+  }) async {
+    final controller = _controller;
+    final revision = _navigationRevision;
+    bool isCurrent() =>
+        mounted &&
+        anchor.mounted &&
+        !_closing &&
+        !_minimizing &&
+        !_switchingPage &&
+        !_tabGesture &&
+        !_overview &&
+        !_showStart &&
+        !_addressEditing &&
+        !_fullscreen &&
+        _controller == controller &&
+        revision == _navigationRevision &&
+        ModalRoute.of(context)?.isCurrent == true;
+    if (controller == null || !isCurrent()) return;
+    try {
+      final entries = await controller.navigationHistory(forward: forward);
+      if (!anchor.mounted || !isCurrent() || entries.isEmpty) return;
+      final entry = await showBrowserNavigationHistory(anchor, entries);
+      if (entry != null && isCurrent()) {
+        await controller.goToHistoryEntry(entry);
+      }
+    } on PlatformException catch (error) {
+      debugPrint('[WebView] 无法读取或切换页面历史 ${error.code}');
+    } on MissingPluginException {
+      // 原生宿主已随标签切换卸载。
+    }
+  }
 
   void _forward() {
     if (!_forwardAvailable) return;
@@ -1323,7 +1533,12 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (!_searchPulling && (distance <= 0 || _searchMotion.isAnimating)) {
       return 0;
     }
-    if (!_searchPulling) setState(() => _searchPulling = true);
+    if (!_searchPulling) {
+      setState(() {
+        _startSearchRect = null;
+        _searchPulling = true;
+      });
+    }
     final current = _searchPullLimit * _startPageDrag.value;
     final consumed = distance.clamp(-current, double.infinity);
     final pulled = (current + consumed).clamp(0.0, _searchPullLimit);
@@ -1386,14 +1601,23 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   void _updateTabDrag(DragUpdateDetails details) {
     if (!_tabGesture || !_canDragTabs) return;
-    final pages = _availablePages;
-    final index = pages.indexOf(_session);
-    final direction = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
-    _tabDrag += details.delta.dx;
-    final next = index + (_tabDrag * direction < 0 ? 1 : -1);
-    final target = next >= 0 && next < pages.length ? pages[next] : null;
-    if (target != _dragTarget) setState(() => _dragTarget = target);
     final width = MediaQuery.sizeOf(context).width;
+    final previousSign = _tabDrag.sign;
+    _tabDrag = (_tabDrag + details.delta.dx).clamp(-width, width);
+    // 同一方向上只更新位移，避免每帧重新筛选标签和构建预览。
+    if (_tabDrag.sign != previousSign) {
+      final pages = _availablePages;
+      final index = pages.indexOf(_session);
+      final direction = Directionality.of(context) == TextDirection.rtl
+          ? -1
+          : 1;
+      final next = index + (_tabDrag * direction < 0 ? 1 : -1);
+      final target =
+          _tabDrag != 0 && index >= 0 && next >= 0 && next < pages.length
+          ? pages[next]
+          : null;
+      if (target != _dragTarget) setState(() => _dragTarget = target);
+    }
     _tabMotion.value = (_tabDrag * (_dragTarget == null ? .18 : 1)).clamp(
       -width,
       width,
@@ -1404,26 +1628,34 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (!_tabGesture || _tabSettling || _switchingPage) return;
     final velocity = details.primaryVelocity ?? 0;
     final commit =
+        _dragTarget != null &&
         _availablePages.contains(_dragTarget) &&
-        velocity * _tabDrag >= -5000 &&
-        (_tabDrag.abs() > MediaQuery.sizeOf(context).width * .22 ||
-            velocity.abs() > 650 && _tabDrag.abs() > 20);
-    await _settleTabDrag(commit: commit);
+        (velocity.abs() >= BrowserSwipeRegion.flingSpeed
+            ? velocity.sign == _tabDrag.sign && _tabDrag.abs() > 20
+            : _tabDrag.abs() > MediaQuery.sizeOf(context).width * .22);
+    await _settleTabDrag(commit: commit, velocity: velocity);
   }
 
-  Future<void> _settleTabDrag({required bool commit}) async {
+  Future<void> _settleTabDrag({
+    required bool commit,
+    double velocity = 0,
+  }) async {
     if (!_tabGesture) return;
     _tabSettling = true;
     final target = _dragTarget;
+    final width = MediaQuery.sizeOf(context).width;
+    final end = commit ? _tabDrag.sign * width : 0.0;
+    final distance = end - _tabMotion.value;
+    final speed = velocity.sign == distance.sign ? velocity.abs() : 0.0;
+    final ms = distance.abs() / width.clamp(1.0, double.infinity) * 180 + 60;
+    final duration = _reduceMotion || distance.abs() < .5
+        ? Duration.zero
+        : Duration(
+            milliseconds: (ms / (1 + speed / 2400)).clamp(65, 220).round(),
+          );
     try {
       await _tabMotion
-          .animateTo(
-            commit ? _tabDrag.sign * MediaQuery.sizeOf(context).width : 0,
-            duration: _reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-          )
+          .animateTo(end, duration: duration, curve: Curves.easeOutCubic)
           .orCancel;
     } on TickerCanceled {
       return;
@@ -1443,20 +1675,46 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     }
   }
 
-  Widget _buildStartPage() => BrowserStartPage(
+  // 保活列表按离开页面的顺序追加。重复网址优先回到最后看的那一页。
+  Map<String, BrowserTabSession> get _resumePages {
+    final browserPages = _tabs.browserPages.toSet();
+    final pages = <String, BrowserTabSession>{};
+    for (final page in _tabs.tabs.reversed) {
+      if (!browserPages.contains(page) ||
+          page == _session ||
+          page.showingStartPage ||
+          page.url.isEmpty ||
+          page.isClosed) {
+        continue;
+      }
+      pages.putIfAbsent(page.url, () => page);
+    }
+    return pages;
+  }
+
+  void _visitShortcut(String url) {
+    final open = _resumePages[url];
+    if (open != null) {
+      _switchPage(open);
+    } else {
+      _navigateToUrl(url);
+    }
+  }
+
+  Widget _buildStartPage({required bool tablet}) => BrowserStartPage(
+    tablet: tablet,
     desktop: _desktop,
-    searchProgress: _desktop ? null : _searchMotion,
+    searchProgress: _startSearchRect == null ? null : _searchMotion,
     pullProgress: _desktop || _reduceMotion ? null : _startPageDrag,
     bookmarks: ref.watch(webBookmarkProvider),
     history: ref.watch(webHistoryProvider),
-    pages: _availablePages
-        .where(
-          (page) =>
-              page != _session && !page.showingStartPage && page.url.isNotEmpty,
-        )
-        .toList(),
-    onSearch: _beginAddressEditing,
-    onNavigate: _navigateToUrl,
+    pages: _resumePages.values.toList(),
+    searchKey: _startSearchKey,
+    onSearch: () => _beginAddressEditing(fromStartField: true),
+    engine: ref.watch(browserSearchEngineProvider),
+    onEngineChanged: ref.read(browserSearchEngineProvider.notifier).select,
+    onTabs: _desktop ? _searchTabs : _showOverview,
+    onNavigate: _desktop ? _navigateToUrl : _visitShortcut,
     onResume: _switchPage,
     onBookmarks: () => _showLibrary(history: false),
     onHistory: () => _showLibrary(history: true),
@@ -1497,6 +1755,406 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           fallback: fallback,
         );
 
+    final colors = FluxTheme.of(context).colorScheme;
+    final startBackground = PageBackgroundScope.contentColor(
+      context,
+      colors.surfaceContainerLow,
+    );
+    final startTint = PageBackgroundScope.contentColor(
+      context,
+      Color.alphaBlend(
+        context.emphasis.accent.withValues(alpha: .095),
+        colors.surfaceContainerLow,
+      ),
+    );
+    final tablet = !_desktop && useTabletBrowser(context);
+    final window = Offset.zero & MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    // 几何回调在绘制后才到达。分屏首帧不能带入上一个窗口的刘海或底栏边距。
+    final unsafe =
+        !_desktop &&
+            (_viewportGeometry?.window != window ||
+                _viewportGeometry?.padding != padding)
+        ? padding.copyWith(
+            top: 0,
+            bottom: tablet && !_finding ? padding.bottom : 0,
+          )
+        : _viewportUnsafe;
+    final topBackground = _showStart && !tablet ? startTint : colors.surface;
+    final pages = _availablePages;
+    final showTabs = tablet && pages.length > 1;
+    final incoming = _holdHandoffFrame ? null : _handoffTarget;
+    final barHeight = tablet
+        ? browserTabletToolbarHeight
+        : browserMobileToolbarHeight;
+    final toolbarHeight = barHeight + (showTabs ? browserTabletTabHeight : 0);
+    final bookmarked =
+        (_desktop || tablet) &&
+        ref.watch(webBookmarkProvider).any((item) => item.url == _currentUrl);
+    final navigation = BrowserNavigationActions(
+      startPage: _showStart,
+      canGoBack: _backAvailable,
+      canGoForward: _forwardAvailable,
+      tabCount: pages.length,
+      onBack: _handleBackNavigation,
+      onForward: _forward,
+      onBackHistory: !_showStart && _canGoBack
+          ? (anchor) => _showNavigationHistory(anchor, forward: false)
+          : null,
+      onForwardHistory: !_showStart && _canGoForward
+          ? (anchor) => _showNavigationHistory(anchor, forward: true)
+          : null,
+      onHome: _goHome,
+      onTabs: _showOverview,
+    );
+    Widget swipeRegion(Widget child, {required bool bottom}) =>
+        BrowserSwipeRegion(
+          key: const ValueKey('browser-tab-swipe-area'),
+          onHorizontalDragStart: _startTabDrag,
+          onHorizontalDragUpdate: _updateTabDrag,
+          onHorizontalDragEnd: _endTabDrag,
+          onHorizontalDragCancel: () => _settleTabDrag(commit: false),
+          onVerticalDragStart: bottom ? _startOverviewDrag : null,
+          onVerticalDragUpdate: bottom ? _updateOverviewDrag : null,
+          onVerticalDragEnd: bottom ? _endOverviewDrag : null,
+          onVerticalDragCancel: bottom ? _cancelOverviewDrag : null,
+          child: child,
+        );
+    Widget mobileToolbar([BrowserTabSession? preview]) {
+      final start = preview?.isStartPage ?? _showStart;
+      final background = start && !tablet ? startTint : colors.surface;
+      final bar = BrowserToolbar(
+        tabletActions: tablet
+            ? (
+                navigation: navigation,
+                bookmarked: bookmarked,
+                onBookmark: _toggleBookmark,
+                menu: SizedBox.square(
+                  dimension: browserTabletButton,
+                  child: FluxMenuButton<String>(
+                    key: const ValueKey('browser-menu'),
+                    tooltip: context.l10n.common_more,
+                    icon: AppIcon(AppIcons.menu),
+                    padding: EdgeInsets.zero,
+                    position: FluxMenuPosition.under,
+                    itemBuilder: (context) => browserToolMenuEntries(
+                      context,
+                      hasPage: !start,
+                      bookmarked: bookmarked,
+                      canReopen: _tabs.canReopenBrowserPage,
+                      returnLabel: widget.entry.returnLabel(context.l10n),
+                    ),
+                    onSelected: _handleMenuAction,
+                  ),
+                ),
+              )
+            : null,
+        background: Color.alphaBlend(background, colors.surface),
+        onNew: _newPage,
+        searchReveal: _searchMotion,
+        editing: _addressEditing,
+        title: preview?.title ?? _currentTitle,
+        url: preview?.url ?? _currentUrl,
+        startPage: start,
+        onAddressTap: _beginAddressEditing,
+        onMinimize: _minimizing ? null : _minimize,
+        onReload: _reloadOrStop,
+        onHistory: () => _showLibrary(history: true),
+        loading: preview == null && _isLoading,
+        progress: _progress,
+      );
+      return preview == null ? bar : ColoredBox(color: background, child: bar);
+    }
+
+    Widget mobileChrome() {
+      final row = BrowserPageSlide(
+        offset: _tabMotion,
+        dragging: _tabGesture,
+        neighbor: _dragTarget,
+        incoming: incoming,
+        previewBuilder: mobileToolbar,
+        child: mobileToolbar(),
+      );
+      return Column(
+        children: [
+          Expanded(child: tablet ? swipeRegion(row, bottom: false) : row),
+          if (showTabs)
+            SizedBox(
+              height: browserTabletTabHeight,
+              child: BrowserTabletTabs(
+                key: widget.tabletTabsKey,
+                swipeOffset: _tabGesture && _dragTarget != null
+                    ? _tabMotion
+                    : null,
+                pages: pages,
+                active: _session,
+                startPage: _showStart,
+                title: _currentTitle,
+                url: _currentUrl,
+                onSelect: _switchPage,
+                onClose: _closePage,
+                onReorder: _tabs.moveBrowserPage,
+              ),
+            ),
+        ],
+      );
+    }
+
+    final desktopBar = _desktop
+        ? BrowserDesktopToolbar(
+            layout: _layout,
+            onLayoutChanged: () => setState(() {}),
+            vertical: _verticalTabs,
+            onRecentlyClosed: () => _searchTabs(recentlyClosed: true),
+            closedPages: _tabs.closedBrowserPages,
+            onReopen: _restoreTab,
+            returnLabel: widget.entry.returnLabel(context.l10n),
+            onReorder: _tabs.moveBrowserPage,
+            onTabMenu: _showTabMenu,
+            pages: pages,
+            active: _session,
+            title: _currentTitle,
+            url: _currentUrl,
+            startPage: _showStart,
+            loading: _isLoading,
+            progress: _progress,
+            bookmarked: bookmarked,
+            editing: _addressEditing,
+            addressController: _addressController,
+            addressFocus: _addressFocus,
+            suggestions: _addressEditing && _desktopSuggestions
+                ? _buildAddressPanel()
+                : null,
+            onEdit: _beginAddressEditing,
+            onDismiss: _endAddressEditing,
+            onSubmit: _navigateToUrl,
+            onReturn: _minimize,
+            onNew: _newPage,
+            onSwitch: _switchPage,
+            onClose: _closePage,
+            onBack: _backAvailable ? _goBackInPage : null,
+            onForward: _forwardAvailable ? _forward : null,
+            onReload: _reloadOrStop,
+            onHome: _goHome,
+            onBookmark: _toggleBookmark,
+            canReopen: _tabs.canReopenBrowserPage,
+            onMenuSelected: _handleMenuAction,
+          )
+        : null;
+    final scaffold = FluxScaffold(
+      // 编辑器独立避让键盘，取消时等退场结束再交回网页，避免键盘收起前先挤压网页。
+      resizeToAvoidBottomInset:
+          _desktop ||
+          (!_showStart && !_addressEditing && _searchMotion.value == 0),
+      backgroundColor: _showStart ? startBackground : colors.surface,
+      appBar:
+          desktopBar ??
+          PreferredSize(
+            preferredSize: Size.fromHeight(toolbarHeight),
+            child: FluxBarSurface(
+              mode: FluxBarBackground.solid,
+              color: topBackground,
+              child: GestureDetector(
+                key: const ValueKey('browser-minimize-drag-area'),
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragStart: _startMinimizeDrag,
+                onVerticalDragUpdate: _updateMinimizeDrag,
+                onVerticalDragEnd: _endMinimizeDrag,
+                onVerticalDragCancel: _cancelMinimizeDrag,
+                child: FadeTransition(
+                  opacity: _overviewChromeOpacity,
+                  child: SizedBox(
+                    height: toolbarHeight + MediaQuery.paddingOf(context).top,
+                    child: IgnorePointer(
+                      ignoring: _addressEditing || _tabGesture,
+                      child: ExcludeFocus(
+                        excluding: _addressEditing || _tabGesture,
+                        child: ExcludeSemantics(
+                          excluding: _addressEditing,
+                          child: mobileChrome(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      bottomNavigationBar: _desktop || tablet
+          ? null
+          : AnimatedBuilder(
+              animation: _searchMotion,
+              // 底栏随编辑背景自然淡出，背景完全盖住后再用等高占位保持网页稳定。
+              builder: (_, bar) => _addressEditing && _searchMotion.isCompleted
+                  ? const SafeArea(
+                      top: false,
+                      maintainBottomViewPadding: true,
+                      child: SizedBox(height: browserMobileBarHeight),
+                    )
+                  : bar!,
+              child: swipeRegion(
+                FadeTransition(
+                  opacity: _overviewChromeOpacity,
+                  child: BrowserBottomToolbar(
+                    actions: navigation,
+                    onMenu: _showMenu,
+                  ),
+                ),
+                bottom: true,
+              ),
+            ),
+      body: Listener(
+        // 纹理和加载中的空白区域都可命中。只观察按下，不争抢网页的点击。
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _desktop && _addressEditing
+            ? (_) => _endAddressEditing()
+            : null,
+        child: Column(
+          children: [
+            if (_desktop && _finding) _buildFindBar(),
+            if (_suggestAlternative && !_addressEditing && _loadError == null)
+              _buildSearchFallback(),
+            Expanded(
+              child: BrowserPageSlide(
+                offset: _tabMotion,
+                dragging: _tabGesture,
+                neighbor: _dragTarget,
+                incoming: incoming,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    BrowserWebViewport(
+                      window: window,
+                      systemPadding: padding,
+                      observeGeometry:
+                          !_fullscreen &&
+                          !_showStart &&
+                          !_overview &&
+                          !_tabGesture &&
+                          !_minimizing &&
+                          !_addressEditing &&
+                          !_closing &&
+                          _routeAnimation?.status == AnimationStatus.completed,
+                      onGeometryChanged: _viewportGeometryChanged,
+                      unsafe: unsafe,
+                      edgeToEdge: edgeToEdge,
+                      top: _showStart ? startTint : letterboxTop,
+                      bottom: _showStart ? startBackground : letterboxBottom,
+                      child: Stack(
+                        key: _viewportKey,
+                        fit: StackFit.expand,
+                        children: [
+                          Offstage(
+                            offstage:
+                                (_minimizing && _webViewSnapshot != null) ||
+                                _showStart ||
+                                (_overview &&
+                                    (!_overviewTransition || flyPreview)) ||
+                                (_tabGesture && _session.preview != null) ||
+                                _loadError != null ||
+                                _currentUrl.isEmpty,
+                            child: Listener(
+                              onPointerDown: (_) {
+                                _webPointers++;
+                                _invalidatePreview();
+                              },
+                              onPointerUp: (_) {
+                                _webPointers--;
+                                _schedulePreview();
+                              },
+                              onPointerCancel: (_) {
+                                _webPointers--;
+                                _schedulePreview();
+                              },
+                              child:
+                                  !_webViewReady ||
+                                      _webViewInitFailed ||
+                                      _detachWebView ||
+                                      (_currentUrl.isEmpty &&
+                                          !_session.hasWebView &&
+                                          _session.windowId == null)
+                                  ? (_webViewInitFailed &&
+                                            !_showStart &&
+                                            _currentUrl.isNotEmpty
+                                        ? Center(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  context
+                                                      .l10n
+                                                      .common_loadFailed,
+                                                ),
+                                                const SizedBox(height: 12),
+                                                FluxButton(
+                                                  onPressed: _retryWebViewInit,
+                                                  child: Text(
+                                                    context.l10n.common_retry,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          )
+                                        : const SizedBox.expand())
+                                  : _nativeWebView,
+                            ),
+                          ),
+                          if (_tabGesture && _session.preview != null)
+                            BrowserPagePreview(session: _session),
+                          if (_webViewSnapshot != null)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: AnimatedOpacity(
+                                  key: const ValueKey('browser-snapshot-cover'),
+                                  opacity: _snapshotVisible ? 1 : 0,
+                                  duration: const Duration(milliseconds: 120),
+                                  onEnd: () {
+                                    if (mounted &&
+                                        !_snapshotVisible &&
+                                        !_minimized) {
+                                      setState(() => _webViewSnapshot = null);
+                                    }
+                                  },
+                                  child: ColoredBox(
+                                    color: FluxTheme.of(context)
+                                        .colorScheme
+                                        .surface,
+                                    child: Image.memory(
+                                      _webViewSnapshot!,
+                                      fit: BoxFit.fitWidth,
+                                      alignment: Alignment.topCenter,
+                                      gaplessPlayback: true,
+                                      errorBuilder: (_, _, _) =>
+                                          const SizedBox.expand(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (_loadError != null &&
+                        (!_addressEditing || _desktop) &&
+                        !_showStart)
+                      _buildLoadError(),
+                    Positioned.fill(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (_showStart) _buildStartPage(tablet: tablet),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (!_desktop && _finding) _buildFindBar(),
+          ],
+        ),
+      ),
+    );
     final browser = CallbackShortcuts(
       bindings: _desktop
           ? const {}
@@ -1522,7 +2180,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                   _closePage(_session),
               const SingleActivator(LogicalKeyboardKey.escape): () {
                 if (_overview) {
-                  _dismissOverview();
+                  _backFromOverview();
                 } else if (_addressEditing || _searchPulling) {
                   _backFromAddressEditing();
                 } else if (_finding) {
@@ -1554,7 +2212,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           onPopInvokedWithResult: (didPop, result) async {
             if (didPop) return;
             if (_overview) {
-              _dismissOverview();
+              _backFromOverview();
               return;
             }
             if (_addressEditing || _searchPulling) {
@@ -1571,299 +2229,15 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             key: _pageStackKey,
             fit: StackFit.expand,
             children: [
-              FluxScaffold(
-                // 地址编辑器独立避让键盘，后方的起始页和原生网页保持原有尺寸。
-                resizeToAvoidBottomInset: _desktop || !_addressEditing,
-                appBar: _desktop
-                    ? BrowserDesktopToolbar(
-                        returnLabel: widget.entry.returnLabel(context.l10n),
-                        onReorder: _tabs.moveBrowserPage,
-                        onTabMenu: _showTabMenu,
-                        pages: _availablePages,
-                        active: _session,
-                        title: _currentTitle,
-                        url: _currentUrl,
-                        startPage: _showStart,
-                        loading: _isLoading,
-                        progress: _progress,
-                        bookmarked: ref
-                            .watch(webBookmarkProvider)
-                            .any((item) => item.url == _currentUrl),
-                        editing: _addressEditing,
-                        addressController: _addressController,
-                        addressFocus: _addressFocus,
-                        suggestions: _addressEditing && _desktopSuggestions
-                            ? _buildAddressPanel()
-                            : null,
-                        onEdit: _beginAddressEditing,
-                        onDismiss: _endAddressEditing,
-                        onSubmit: _navigateToUrl,
-                        onReturn: _minimize,
-                        onNew: _newPage,
-                        onSwitch: _switchPage,
-                        onClose: _closePage,
-                        onBack: _backAvailable ? _goBackInPage : null,
-                        onForward: _forwardAvailable ? _forward : null,
-                        onReload: _reloadOrStop,
-                        onHome: _goHome,
-                        onBookmark: _toggleBookmark,
-                        canReopen: _tabs.canReopenBrowserPage,
-                        onMenuSelected: _handleMenuAction,
-                      )
-                    : PreferredSize(
-                        preferredSize: const Size.fromHeight(
-                          browserMobileToolbarHeight,
-                        ),
-                        child: GestureDetector(
-                          key: const ValueKey('browser-minimize-drag-area'),
-                          behavior: HitTestBehavior.opaque,
-                          onVerticalDragStart: _startMinimizeDrag,
-                          onVerticalDragUpdate: _updateMinimizeDrag,
-                          onVerticalDragEnd: _endMinimizeDrag,
-                          onVerticalDragCancel: _cancelMinimizeDrag,
-                          child: FadeTransition(
-                            opacity: _overviewChromeOpacity,
-                            child: SizedBox(
-                              height:
-                                  browserMobileToolbarHeight +
-                                  MediaQuery.paddingOf(context).top,
-                              child: IgnorePointer(
-                                ignoring: _addressEditing,
-                                child: ExcludeFocus(
-                                  excluding: _addressEditing,
-                                  child: ExcludeSemantics(
-                                    excluding: _addressEditing,
-                                    child: BrowserToolbar(
-                                      searchReveal: _searchMotion,
-                                      title: _currentTitle,
-                                      url: _currentUrl,
-                                      startPage: _showStart,
-                                      onAddressTap: _beginAddressEditing,
-                                      onMinimize: _minimizing
-                                          ? null
-                                          : _minimize,
-                                      onReload: _reloadOrStop,
-                                      onHistory: () =>
-                                          _showLibrary(history: true),
-                                      loading: _isLoading,
-                                      progress: _progress,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                bottomNavigationBar: _desktop
-                    ? null
-                    : _addressEditing
-                    ? const SafeArea(
-                        top: false,
-                        maintainBottomViewPadding: true,
-                        child: SizedBox(height: BrowserBottomToolbar.height),
-                      )
-                    : GestureDetector(
-                        key: const ValueKey('browser-tab-swipe-area'),
-                        behavior: HitTestBehavior.opaque,
-                        dragStartBehavior: DragStartBehavior.down,
-                        onHorizontalDragStart: _startTabDrag,
-                        onHorizontalDragUpdate: _updateTabDrag,
-                        onHorizontalDragEnd: _endTabDrag,
-                        onHorizontalDragCancel: () =>
-                            _settleTabDrag(commit: false),
-                        onVerticalDragStart: _startOverviewDrag,
-                        onVerticalDragUpdate: _updateOverviewDrag,
-                        onVerticalDragEnd: _endOverviewDrag,
-                        onVerticalDragCancel: _cancelOverviewDrag,
-                        child: FadeTransition(
-                          opacity: _overviewChromeOpacity,
-                          child: BrowserBottomToolbar(
-                            startPage: _showStart,
-                            canGoBack: _backAvailable,
-                            canGoForward: _forwardAvailable,
-                            tabCount: _availablePages.length,
-                            onBack: _handleBackNavigation,
-                            onForward: _forward,
-                            onHome: _goHome,
-                            onTabs: _showOverview,
-                            onMenu: _showMenu,
-                          ),
-                        ),
-                      ),
-                body: Column(
-                  children: [
-                    if (_finding) _buildFindBar(),
-                    if (_suggestAlternative &&
-                        !_addressEditing &&
-                        _loadError == null)
-                      _buildSearchFallback(),
-                    Expanded(
-                      child: BrowserPageSlide(
-                        offset: _tabMotion,
-                        dragging: _tabGesture,
-                        neighbor: _dragTarget,
-                        incoming: _handoffTarget,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            BrowserWebViewport(
-                              window: Offset.zero & MediaQuery.sizeOf(context),
-                              systemPadding: MediaQuery.paddingOf(context),
-                              observeGeometry:
-                                  !_fullscreen &&
-                                  !_showStart &&
-                                  !_overview &&
-                                  !_tabGesture &&
-                                  !_minimizing &&
-                                  !_addressEditing &&
-                                  !_closing &&
-                                  _routeAnimation?.status ==
-                                      AnimationStatus.completed,
-                              onGeometryChanged: _viewportGeometryChanged,
-                              unsafe: _viewportUnsafe,
-                              edgeToEdge: edgeToEdge,
-                              top: letterboxTop,
-                              bottom: letterboxBottom,
-                              child: Stack(
-                                key: _viewportKey,
-                                fit: StackFit.expand,
-                                children: [
-                                  Offstage(
-                                    offstage:
-                                        (_minimizing &&
-                                            _webViewSnapshot != null) ||
-                                        _showStart ||
-                                        (_overview &&
-                                            (!_overviewTransition ||
-                                                flyPreview)) ||
-                                        (_tabGesture &&
-                                            _session.preview != null) ||
-                                        _loadError != null ||
-                                        _currentUrl.isEmpty,
-                                    child: Listener(
-                                      onPointerDown: (_) {
-                                        _webPointers++;
-                                        _invalidatePreview();
-                                      },
-                                      onPointerUp: (_) {
-                                        _webPointers--;
-                                        _schedulePreview();
-                                      },
-                                      onPointerCancel: (_) {
-                                        _webPointers--;
-                                        _schedulePreview();
-                                      },
-                                      child:
-                                          !_webViewReady ||
-                                              _webViewInitFailed ||
-                                              _detachWebView ||
-                                              (_currentUrl.isEmpty &&
-                                                  !_session.hasWebView &&
-                                                  _session.windowId == null)
-                                          ? (_webViewInitFailed &&
-                                                    !_showStart &&
-                                                    _currentUrl.isNotEmpty
-                                                ? Center(
-                                                    child: Column(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Text(
-                                                          context
-                                                              .l10n
-                                                              .common_loadFailed,
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 12,
-                                                        ),
-                                                        FluxButton(
-                                                          onPressed:
-                                                              _retryWebViewInit,
-                                                          child: Text(
-                                                            context
-                                                                .l10n
-                                                                .common_retry,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  )
-                                                : const SizedBox.expand())
-                                          : _nativeWebView,
-                                    ),
-                                  ),
-                                  if (_tabGesture && _session.preview != null)
-                                    BrowserPagePreview(session: _session),
-                                  if (_webViewSnapshot != null)
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: AnimatedOpacity(
-                                          key: const ValueKey(
-                                            'browser-snapshot-cover',
-                                          ),
-                                          opacity: _snapshotVisible ? 1 : 0,
-                                          duration:
-                                              (MediaQuery.disableAnimationsOf(
-                                                    context,
-                                                  ) ||
-                                                  MediaQuery.reduceMotionOf(
-                                                    context,
-                                                  ))
-                                              ? Duration.zero
-                                              : const Duration(
-                                                  milliseconds: 120,
-                                                ),
-                                          onEnd: () {
-                                            if (mounted &&
-                                                !_snapshotVisible &&
-                                                !_minimized) {
-                                              setState(
-                                                () => _webViewSnapshot = null,
-                                              );
-                                            }
-                                          },
-                                          child: ColoredBox(
-                                            color: FluxTheme.of(context)
-                                                .colorScheme
-                                                .surface,
-                                            child: Image.memory(
-                                              _webViewSnapshot!,
-                                              fit: BoxFit.fitWidth,
-                                              alignment: Alignment.topCenter,
-                                              gaplessPlayback: true,
-                                              errorBuilder: (_, _, _) =>
-                                                  const SizedBox.expand(),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            if (_loadError != null &&
-                                (!_addressEditing || _desktop) &&
-                                !_showStart)
-                              _buildLoadError(),
-                            Positioned.fill(
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [if (_showStart) _buildStartPage()],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              desktopBar?.frame(context, scaffold) ?? scaffold,
               if (_overview || _switchingPage)
                 const Positioned.fill(child: ModalBarrier(dismissible: false)),
               if (!_desktop)
                 Positioned.fill(
                   child: BrowserMobileAddressEditor(
+                    tablet: tablet,
+                    startPage: _showStart,
+                    startSearchRect: _showStart ? _startSearchRect : null,
                     reveal: _searchMotion,
                     active: _addressEditing,
                     expanded: _addressExpanded,
@@ -1879,9 +2253,15 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                 IgnorePointer(
                   ignoring: _overviewTransition,
                   child: BrowserTabOverview(
+                    controller: _overviewController,
                     visible: true,
-                    tabs: _availablePages,
+                    tabs: pages,
                     activeTab: _session,
+                    layout: _layout,
+                    onCloseSelected: _closePages,
+                    recentlyClosed: _tabs.closedBrowserPages,
+                    onReopen: _restoreTab,
+                    onClearClosed: _clearClosedTabs,
                     animation: _overviewMotion,
                     newPageKey: _newPageKey,
                     previewKeyBuilder: (tab) =>
@@ -1930,6 +2310,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     return Listener(
       // 已获胜的拖动在系统中断时也会收到 DragEnd，先撤销这次操作。
       onPointerCancel: (_) {
+        if (_dragRoute != null) _cancelMinimizeDrag();
         _cancelOverviewDrag();
         if (_tabGesture && !_tabSettling) _settleTabDrag(commit: false);
       },
@@ -1948,7 +2329,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         tab: _session,
         windowId: newWindow ? _session.windowId : null,
         findInteractionController: _findController,
-        initialSettings: WebViewSettings.visible..supportMultipleWindows = true,
+        initialSettings: WebViewSettings.visible
+          ..supportMultipleWindows = true
+          ..allowsBackForwardNavigationGestures = !_desktop,
         initialUserScripts: UnmodifiableListView([
           ...WebViewSettings.initialScripts(),
           BrowserSafeAreaProbe.userScript,
@@ -1991,6 +2374,23 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           if (!mounted || _detachWebView) return;
           _controller = controller;
           if (_desktop) {
+            if (!WebView.usesTexture) {
+              // 原生窗口可直接收到按下事件，此时 Flutter 的 TapRegion 不一定命中。
+              controller.addJavaScriptHandler(
+                handlerName: _session.desktopLinks.pointerHandler,
+                callback: (_) {
+                  if (mounted &&
+                      !_showStart &&
+                      !_minimized &&
+                      !_closing &&
+                      !_detachWebView &&
+                      ModalRoute.of(context)?.isCurrent == true) {
+                    _endAddressEditing();
+                  }
+                  return null;
+                },
+              );
+            }
             controller.addJavaScriptHandler(
               handlerName: _session.desktopLinks.handlerName,
               callback: (args) {
@@ -2452,20 +2852,25 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   }
 
   /// 就地展开地址栏，选中完整网址并显示本地建议。
-  void _beginAddressEditing() {
-    if (_desktop && _addressEditing) {
-      setState(() => _desktopSuggestions = true);
+  void _beginAddressEditing({bool fromStartField = false}) {
+    if (_addressEditing) {
+      if (_desktop) setState(() => _desktopSuggestions = true);
       _addressFocus.requestFocus();
       return;
     }
-    if (_closing ||
-        _minimizing ||
-        _addressEditing ||
-        _switchingPage ||
-        _overview ||
-        _tabGesture) {
+    if (_closing || _minimizing || _switchingPage || _overview || _tabGesture) {
       return;
     }
+    // 起始页从实际按下的搜索框过渡到顶栏。滚出视口或由主页按钮触发时直接使用顶栏。
+    final source = !_desktop && fromStartField
+        ? _rectOf(_startSearchKey)
+        : null;
+    _startSearchRect =
+        source != null &&
+            source.top >= MediaQuery.paddingOf(context).top &&
+            source.bottom <= MediaQuery.sizeOf(context).height
+        ? source
+        : null;
     _activateAddressEditing();
   }
 
@@ -2476,7 +2881,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final text = _showStart ? '' : _currentUrl;
     _addressController.value = TextEditingValue(
       text: text,
-      selection: TextSelection(baseOffset: 0, extentOffset: text.length),
+      // 移动端让选区活动端留在开头，长网址全选时先露出协议和域名。
+      selection: _desktop
+          ? TextSelection(baseOffset: 0, extentOffset: text.length)
+          : TextSelection(baseOffset: text.length, extentOffset: 0),
     );
     setState(() {
       _addressEditing = true;
@@ -2505,9 +2913,12 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   }
 
   void _endAddressEditing() {
+    if (!mounted || !_addressEditing) return;
     _addressFocus.unfocus();
-    if (!mounted) return;
     setState(() {
+      // 全屏输入期间可能发生旋转，退场需回到当前布局下的搜索框。
+      if (_startSearchRect != null) _startSearchRect = _rectOf(_startSearchKey);
+      _desktopSuggestions = false;
       _addressEditing = false;
       _addressExpanded = false;
     });
@@ -2552,8 +2963,11 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     compact: _desktop,
     key: _desktop ? _suggestionsKey : const ValueKey('browser-address-panel'),
     query: _addressEditing ? _addressController.text : '',
-    currentUrl: _currentUrl,
+    currentUrl: _showStart && !_desktop ? '' : _currentUrl,
     currentTitle: _currentTitle,
+    openPages: _addressEditing ? _resumePages : const {},
+    onSwitch: _switchPage,
+    onExpand: _toggleAddressExpanded,
     engine: ref.watch(browserSearchEngineProvider),
     bookmarks: ref.watch(webBookmarkProvider),
     history: ref.watch(webHistoryProvider),
@@ -2880,62 +3294,87 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _matchCount = 0;
       _matchIndex = 0;
     });
+    if (query.isEmpty) {
+      unawaited(_findController.clearMatches());
+      return;
+    }
     _findDebounce = Timer(const Duration(milliseconds: 220), () {
       if (!mounted || !_finding) return;
-      if (query.isEmpty) {
-        unawaited(_findController.clearMatches());
-      } else {
-        unawaited(_findController.findAll(find: query));
-      }
+      unawaited(_findController.findAll(find: query));
     });
   }
 
-  Widget _buildFindBar() => FluxSurface(
-    color: FluxTheme.of(context).colorScheme.surfaceContainerLow,
-    child: Padding(
-      padding: const EdgeInsets.only(left: 16),
-      child: Row(
-        children: [
-          Expanded(
-            child: FluxTextField(
-              key: const ValueKey('browser-find-input'),
-              controller: _findText,
-              focusNode: _findFocus,
-              decoration: FluxInputDecoration(
-                hintText: context.l10n.webview_findInPage,
-              ).withoutBorder(),
-              onChanged: _findChanged,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (text) {
-                _findDebounce?.cancel();
-                unawaited(_findController.findAll(find: text));
-              },
+  Widget _buildFindBar() => FluxBarSurface(
+    mode: FluxBarBackground.solid,
+    color: FluxTheme.of(context).colorScheme.surface,
+    child: SafeArea(
+      top: false,
+      bottom: !_desktop && useTabletBrowser(context),
+      child: Align(
+        alignment: Alignment.center,
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 690),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, bounds) => InlineSearchBar.field(
+                      context,
+                      key: const ValueKey('browser-find-input'),
+                      height: FluxTheme.of(context).density.minTarget,
+                      showIcon: bounds.maxWidth >= 160,
+                      controller: _findText,
+                      focusNode: _findFocus,
+                      hintText: context.l10n.webview_findInPage,
+                      onChanged: _findChanged,
+                      onSubmitted: (text) {
+                        _findDebounce?.cancel();
+                        if (text.isNotEmpty) {
+                          unawaited(_findController.findAll(find: text));
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 76),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${_matchCount == 0 ? 0 : _matchIndex + 1}/$_matchCount',
+                      semanticsLabel: context.l10n.webview_findMatches(
+                        _matchCount,
+                      ),
+                    ),
+                  ),
+                ),
+                FluxIconButton(
+                  label: context.l10n.webview_previousMatch,
+                  onPressed: _matchCount == 0
+                      ? null
+                      : () => _findController.findNext(forward: false),
+                  icon: AppIcon(AppIcons.chevronUp),
+                ),
+                FluxIconButton(
+                  label: context.l10n.webview_nextMatch,
+                  onPressed: _matchCount == 0
+                      ? null
+                      : () => _findController.findNext(),
+                  icon: AppIcon(AppIcons.chevronDown),
+                ),
+                FluxIconButton(
+                  label: context.l10n.common_close,
+                  onPressed: _endFind,
+                  icon: AppIcon(AppIcons.close),
+                ),
+              ],
             ),
           ),
-          Text(
-            '${_matchCount == 0 ? 0 : _matchIndex + 1}/$_matchCount',
-            semanticsLabel: context.l10n.webview_findMatches(_matchCount),
-          ),
-          FluxIconButton(
-            label: context.l10n.webview_previousMatch,
-            onPressed: _matchCount == 0
-                ? null
-                : () => _findController.findNext(forward: false),
-            icon: AppIcon(AppIcons.chevronUp),
-          ),
-          FluxIconButton(
-            label: context.l10n.webview_nextMatch,
-            onPressed: _matchCount == 0
-                ? null
-                : () => _findController.findNext(),
-            icon: AppIcon(AppIcons.chevronDown),
-          ),
-          FluxIconButton(
-            label: context.l10n.common_close,
-            onPressed: _endFind,
-            icon: AppIcon(AppIcons.close),
-          ),
-        ],
+        ),
       ),
     ),
   );
@@ -3017,6 +3456,18 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   void _handleMenuAction(String action) {
     switch (action) {
+      case 'search_tabs':
+        _searchTabs();
+      case 'recent':
+        _searchTabs(recentlyClosed: true);
+      case 'return':
+        _minimize();
+      case 'back':
+        _handleBackNavigation();
+      case 'forward':
+        _forward();
+      case 'tabs':
+        _showOverview();
       case 'home':
         _goHome();
         break;
@@ -3075,7 +3526,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       return;
     }
     if (_overview) {
-      _dismissOverview();
+      _backFromOverview();
       return;
     }
     if (_addressEditing || _searchPulling) {

@@ -8,15 +8,19 @@ import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeActionCell, SwipeAction, SwipeActionScope;
 
 import '../models/web_bookmark.dart';
-import '../models/web_history_item.dart';
+import '../utils/adaptive_menu.dart';
 import '../providers/web_bookmark_provider.dart';
 import '../providers/web_history_provider.dart';
 import '../utils/time_utils.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
+import '../widgets/browser/browser_site_row.dart';
 import '../widgets/common/adaptive_text_edit.dart';
 
 import '../theme/app_colors.dart';
+
+/// 由浏览器接收导航意图，等列表路由弹出后再切换网页。
+typedef BrowserLibraryTarget = ({String url, bool newTab});
 
 class WebBookmarkListPage extends ConsumerWidget {
   const WebBookmarkListPage({super.key});
@@ -24,106 +28,39 @@ class WebBookmarkListPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bookmarks = ref.watch(webBookmarkProvider);
-    final desktop = FluxAdaptive.of(context).platform.isDesktopPlatform;
-
-    return FluxScaffold(
-      appBar: FluxPageBar(
-        title: Text(context.l10n.myBrowser_bookmarks),
-        actions: [
-          FluxIconButton(
-            icon: AppIcon(AppIcons.add),
-            label: context.l10n.myBrowser_addManually,
-            onPressed: () => _showAddDialog(context, ref),
-          ),
-        ],
+    return _LibraryList(
+      title: context.l10n.myBrowser_bookmarks,
+      action: FluxIconButton(
+        icon: AppIcon(AppIcons.add),
+        label: context.l10n.myBrowser_addManually,
+        onPressed: () => _showAddDialog(context, ref),
       ),
-      scrollBody: (topInset) => bookmarks.isEmpty
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: FluxEmptyState(
-                icon: AppEmptyIcon(AppIcons.star),
-                title: context.l10n.myBrowser_empty,
+      empty: FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.star),
+        title: context.l10n.myBrowser_empty,
+      ),
+      urls: [for (final item in bookmarks) item.url],
+      buildItem: (context, index, editing) {
+        final item = bookmarks[index];
+        return AdaptiveTextEdit(
+          label: context.l10n.myBrowser_inputTitle,
+          dialogTitle: context.l10n.myBrowser_editTitle,
+          initialValue: item.title,
+          padding: const EdgeInsets.all(16),
+          onSave: (title) =>
+              ref.read(webBookmarkProvider.notifier).rename(item.url, title),
+          builder: (edit, editor) =>
+              editor ??
+              _LibraryRow(
+                url: item.url,
+                title: item.title,
+                time: item.createdAt,
+                editing: editing,
+                onEdit: edit,
+                onDelete: () => _confirmDelete(context, ref, item),
               ),
-            )
-          : SwipeActionScope(
-              child: ListView.builder(
-                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
-                itemCount: bookmarks.length,
-                findChildIndexCallback: (key) {
-                  final index = bookmarks.indexWhere(
-                    (b) => ValueKey(b.url) == key,
-                  );
-                  return index < 0 ? null : index;
-                },
-                itemBuilder: (context, index) {
-                  final item = bookmarks[index];
-                  final card = _BookmarkCard(
-                    item: item,
-                    showArrow: !desktop,
-                    onTap: () => Navigator.of(context).pop(item.url),
-                  );
-                  void delete() => _confirmDelete(context, ref, item);
-                  return Padding(
-                    key: ValueKey(item.url),
-                    padding: EdgeInsets.only(
-                      bottom: index < bookmarks.length - 1 ? 12 : 0,
-                    ),
-                    child: AdaptiveTextEdit(
-                      label: context.l10n.myBrowser_inputTitle,
-                      dialogTitle: context.l10n.myBrowser_editTitle,
-                      initialValue: item.title,
-                      padding: const EdgeInsets.all(16),
-                      onSave: (title) => ref
-                          .read(webBookmarkProvider.notifier)
-                          .rename(item.url, title),
-                      builder: (edit, editor) {
-                        if (desktop) {
-                          return FluxCard(
-                            margin: EdgeInsets.zero,
-                            child:
-                                editor ??
-                                Row(
-                                  children: [
-                                    Expanded(child: card),
-                                    FluxIconButton(
-                                      icon: AppIcon(AppIcons.compose, size: 18),
-                                      label: context.l10n.myBrowser_editTitle,
-                                      onPressed: edit,
-                                    ),
-                                    FluxIconButton(
-                                      icon: AppIcon(AppIcons.trash, size: 18),
-                                      label: context.l10n.myBrowser_delete,
-                                      onPressed: delete,
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                ),
-                          );
-                        }
-                        return SwipeActionCell(
-                          key: ValueKey(item.url),
-                          trailingActions: [
-                            SwipeAction(
-                              icon: AppIcons.compose,
-                              color: context.appColors.blue,
-                              label: S.current.myBrowser_edit,
-                              onPressed: edit,
-                            ),
-                            SwipeAction(
-                              icon: AppIcons.trash,
-                              color: context.appColors.red,
-                              label: S.current.myBrowser_delete,
-                              onPressed: delete,
-                            ),
-                          ],
-                          child: card,
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-            ),
+        );
+      },
     );
   }
 
@@ -234,59 +171,31 @@ class WebHistoryPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final history = ref.watch(webHistoryProvider);
 
-    return FluxScaffold(
-      appBar: FluxPageBar(
-        title: Text(context.l10n.myBrowser_history),
-        actions: [
-          if (history.isNotEmpty)
-            FluxIconButton(
+    return _LibraryList(
+      title: context.l10n.myBrowser_history,
+      action: history.isEmpty
+          ? null
+          : FluxIconButton(
               icon: AppIcon(AppIcons.clearList),
               label: context.l10n.myBrowser_clearHistory,
               onPressed: () => _confirmClear(context, ref),
             ),
-        ],
+      empty: FluxEmptyState(
+        icon: AppEmptyIcon(AppIcons.history),
+        title: context.l10n.myBrowser_historyEmpty,
       ),
-      scrollBody: (topInset) => history.isEmpty
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: FluxEmptyState(
-                icon: AppEmptyIcon(AppIcons.history),
-                title: context.l10n.myBrowser_historyEmpty,
-              ),
-            )
-          : SwipeActionScope(
-              child: ListView.builder(
-                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
-                itemCount: history.length,
-                itemBuilder: (context, index) {
-                  final item = history[index];
-                  return Padding(
-                    padding: EdgeInsets.only(
-                      bottom: index < history.length - 1 ? 12 : 0,
-                    ),
-                    child: SwipeActionCell(
-                      key: ValueKey(
-                        '${item.url}_${item.visitedAt.millisecondsSinceEpoch}',
-                      ),
-                      trailingActions: [
-                        SwipeAction(
-                          icon: AppIcons.trash,
-                          color: context.appColors.red,
-                          label: S.current.myBrowser_delete,
-                          onPressed: () => ref
-                              .read(webHistoryProvider.notifier)
-                              .removeByUrl(item.url),
-                        ),
-                      ],
-                      child: _HistoryCard(
-                        item: item,
-                        onTap: () => Navigator.of(context).pop(item.url),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
+      urls: [for (final item in history) item.url],
+      buildItem: (context, index, editing) {
+        final item = history[index];
+        return _LibraryRow(
+          url: item.url,
+          title: item.title,
+          time: item.visitedAt,
+          editing: editing,
+          onDelete: () =>
+              ref.read(webHistoryProvider.notifier).removeByUrl(item.url),
+        );
+      },
     );
   }
 
@@ -318,176 +227,195 @@ class WebHistoryPage extends ConsumerWidget {
   }
 }
 
-/// 历史卡片
-class _HistoryCard extends StatelessWidget {
-  final WebHistoryItem item;
-  final VoidCallback onTap;
+/// 对较长的浏览记录按需构建，编辑和侧滑状态跟随网址移动。
+class _LibraryList extends StatefulWidget {
+  const _LibraryList({
+    required this.title,
+    required this.action,
+    required this.empty,
+    required this.urls,
+    required this.buildItem,
+  });
+  final String title;
+  final Widget? action;
+  final Widget empty;
+  final List<String> urls;
+  final Widget Function(BuildContext, int, bool) buildItem;
 
-  const _HistoryCard({required this.item, required this.onTap});
+  @override
+  State<_LibraryList> createState() => _LibraryListState();
+}
+
+class _LibraryListState extends State<_LibraryList> {
+  bool _editing = false;
+
+  @override
+  void didUpdateWidget(_LibraryList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.urls.isEmpty) _editing = false;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final uri = Uri.tryParse(item.url);
-    final host = uri?.host ?? '';
-
-    return FluxPressable(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: ShapeDecoration(
-                color: context.appColors.purple.withValues(alpha: 0.1),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(12),
+    final desktop = FluxAdaptive.of(context).platform.isDesktopPlatform;
+    final urls = widget.urls;
+    return FluxScaffold(
+      appBar: FluxPageBar(
+        title: Text(widget.title),
+        actions: [
+          ?widget.action,
+          if (!desktop && urls.isNotEmpty)
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: () => setState(() => _editing = !_editing),
+              child: Text(
+                _editing ? context.l10n.common_done : context.l10n.common_edit,
+              ),
+            ),
+        ],
+      ),
+      scrollBody: (topInset) => urls.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: widget.empty,
+            )
+          : SwipeActionScope(
+              child: ListView.builder(
+                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
+                itemCount: urls.length,
+                findChildIndexCallback: (key) {
+                  if (key is! ValueKey<String>) return null;
+                  final index = urls.indexOf(key.value);
+                  return index < 0 ? null : index;
+                },
+                itemBuilder: (context, index) => FluxListItem(
+                  key: ValueKey(urls[index]),
+                  index: index,
+                  count: urls.length,
+                  gap: FluxListGroup.defaultGap,
+                  child: widget.buildItem(context, index, _editing && !desktop),
                 ),
               ),
-              child: AppIcon(
-                AppIcons.history,
-                color: context.appColors.purple,
-                size: 24,
-              ),
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title.isNotEmpty ? item.title : item.url,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          host.isNotEmpty ? host : item.url,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        TimeUtils.formatRelativeTime(item.visitedAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            AppIcon(
-              AppIcons.chevronRight,
-              color: theme.colorScheme.outline.withValues(alpha: 0.4),
-              size: 20,
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
 
-/// 收藏内容。桌面的编辑、删除和打开网页各有独立点击区域。
-class _BookmarkCard extends StatelessWidget {
-  final WebBookmark item;
-  final VoidCallback onTap;
-  final bool showArrow;
-
-  const _BookmarkCard({
-    required this.item,
-    required this.onTap,
-    required this.showArrow,
+class _LibraryRow extends ConsumerWidget {
+  const _LibraryRow({
+    required this.url,
+    required this.title,
+    required this.time,
+    required this.editing,
+    required this.onDelete,
+    this.onEdit,
   });
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final uri = Uri.tryParse(item.url);
-    final host = uri?.host ?? '';
+  final String url, title;
+  final DateTime time;
+  final bool editing;
+  final VoidCallback? onEdit;
+  final VoidCallback onDelete;
 
-    return FluxPressable(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: ShapeDecoration(
-                color: context.emphasis.accent.withValues(alpha: 0.1),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(12),
-                ),
-              ),
-              child: AppIcon(
-                AppIcons.network,
-                color: context.emphasis.accent,
-                size: 24,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title.isNotEmpty ? item.title : item.url,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          host.isNotEmpty ? host : item.url,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        TimeUtils.formatRelativeTime(item.createdAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            if (showArrow)
-              AppIcon(
-                AppIcons.chevronRight,
-                color: theme.colorScheme.outline.withValues(alpha: 0.4),
-                size: 20,
-              ),
-          ],
-        ),
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final desktop = FluxAdaptive.of(context).platform.isDesktopPlatform;
+    final saved =
+        onEdit != null ||
+        ref.watch(
+          webBookmarkProvider.select(
+            (items) => items.any((item) => item.url == url),
+          ),
+        );
+    void open({bool newTab = false}) =>
+        Navigator.of(context)
+            .pop<BrowserLibraryTarget>((url: url, newTab: newTab));
+    final delete = FluxIconButton(
+      label: l10n.myBrowser_delete,
+      icon: AppIcon(
+        AppIcons.trash,
+        size: 18,
+        color: FluxTheme.of(context).colorScheme.error,
       ),
+      onPressed: onDelete,
+    );
+    final more = FluxMenuButton<VoidCallback>(
+      tooltip: l10n.common_more,
+      icon: AppIcon(AppIcons.moreHoriz, size: 20),
+      onSelected: (action) => action(),
+      itemBuilder: (context) =>
+          adaptivePopupMenuEntries<VoidCallback>(context, [
+            AdaptiveMenuItem(
+              value: () => open(newTab: true),
+              icon: AppIcons.add,
+              label: l10n.webview_openNewTab,
+            ),
+            if (onEdit case final edit?)
+              AdaptiveMenuItem(
+                value: edit,
+                icon: AppIcons.compose,
+                label: l10n.myBrowser_editTitle,
+              )
+            else
+              AdaptiveMenuItem(
+                value: () =>
+                    ref.read(webBookmarkProvider.notifier).toggle(url, title),
+                icon: AppIcons.star,
+                iconFill: saved ? 1 : 0,
+                label: saved
+                    ? l10n.webview_removeBookmark
+                    : l10n.webview_addBookmark,
+              ),
+            AdaptiveMenuItem(
+              value: onDelete,
+              icon: AppIcons.trash,
+              label: l10n.myBrowser_delete,
+              destructive: true,
+            ),
+          ]),
+    );
+    final row = BrowserSiteRow(
+      url: url,
+      title: title,
+      annotation: TimeUtils.formatRelativeTime(time),
+      onTap: editing ? onEdit : open,
+      trailing: editing
+          ? delete
+          : desktop && onEdit != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FluxIconButton(
+                  icon: AppIcon(AppIcons.compose, size: 18),
+                  label: l10n.myBrowser_editTitle,
+                  onPressed: onEdit,
+                ),
+                delete,
+                more,
+              ],
+            )
+          : more,
+    );
+    if (editing || desktop && onEdit != null) return row;
+    return SwipeActionCell(
+      embedded: true,
+      trailingActions: [
+        if (onEdit case final edit?)
+          SwipeAction(
+            icon: AppIcons.compose,
+            color: context.appColors.blue,
+            label: l10n.myBrowser_edit,
+            onPressed: edit,
+          ),
+        SwipeAction(
+          icon: AppIcons.trash,
+          color: context.appColors.red,
+          label: l10n.myBrowser_delete,
+          onPressed: onDelete,
+        ),
+      ],
+      child: row,
     );
   }
 }

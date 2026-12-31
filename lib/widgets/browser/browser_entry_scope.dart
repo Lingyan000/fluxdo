@@ -16,7 +16,7 @@ enum BrowserEntry {
   String returnLabel(AppLocalizations l10n) => switch (this) {
     app => l10n.webview_returnToApp,
     topic => l10n.webview_returnToTopic,
-    profile => l10n.webview_returnToProfile,
+    profile => l10n.webview_returnToCommunity,
   };
 }
 

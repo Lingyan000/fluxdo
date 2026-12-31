@@ -5,12 +5,23 @@ import 'package:uuid/uuid.dart';
 class BrowserDesktopLinks {
   final handlerName = 'fluxdoOpenLink${const Uuid().v4().replaceAll('-', '')}';
 
+  String get pointerHandler => '${handlerName}Pointer';
+
   late final script = UserScript(
     injectionTime: UserScriptInjectionTime.start,
     forMainFrameOnly: false,
     source:
         '''
 (function () {
+${WebView.usesTexture ? '' : """
+  window.addEventListener('pointerdown', function (event) {
+    if (!event.isTrusted) return;
+    var bridge = window.flutter_inappwebview;
+    if (bridge && typeof bridge.callHandler === 'function') {
+      bridge.callHandler('$pointerHandler');
+    }
+  }, {capture:true, passive:true});
+"""}
   function openLink(event) {
     if (!event.isTrusted || event.defaultPrevented || event.shiftKey || event.altKey) return;
     var modified = event.type === 'click' && event.button === 0 && (event.ctrlKey || event.metaKey);

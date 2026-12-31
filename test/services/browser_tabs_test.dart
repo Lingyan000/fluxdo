@@ -2,6 +2,58 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/browser_tabs.dart';
 
 void main() {
+  testWidgets('清空最近关闭同时移除待释放和已释放页面，保留正在浏览的页面', (tester) async {
+    final tabs = BrowserTabsController();
+    addTearDown(tabs.dispose);
+    final active = BrowserTabSession(url: 'https://active.example.org');
+    tabs.registerBrowserPage(active);
+    final old = tabs.openInBackground(Uri.parse('https://old.example.org'))!;
+    final recent = tabs.openInBackground(
+      Uri.parse('https://recent.example.org'),
+    )!;
+    tabs.closeBrowserPage(old, remember: true);
+    await tester.pump(BrowserTabsController.undoDuration);
+    tabs.closeBrowserPage(recent, remember: true);
+    tabs.clearClosedBrowserPages();
+    expect(tabs.closedBrowserPages, isEmpty);
+    expect(tabs.canReopenBrowserPage, isFalse);
+    expect(tabs.reopenLastBrowserPage(), isNull);
+    expect(tabs.reopenBrowserPage(old), isNull);
+    expect(tabs.reopenBrowserPage(recent), isNull);
+    expect(tabs.browserPages, [active]);
+    expect(tabs.lastBrowserPage, same(active));
+    expect(recent.isClosed, isTrue);
+    expect(active.isClosed, isFalse);
+  });
+
+  testWidgets('固定页在前，最近关闭支持按项重开和恢复原位置', (tester) async {
+    final tabs = BrowserTabsController();
+    addTearDown(tabs.dispose);
+    final a = BrowserTabSession(url: 'https://a.example.org');
+    tabs.registerBrowserPage(a);
+    final b = tabs.openInBackground(Uri.parse('https://b.example.org'))!;
+    final c = tabs.openInBackground(
+      Uri.parse('https://c.example.org'),
+      after: b,
+    )!;
+    tabs.togglePinned(b);
+    tabs.moveBrowserPage(a, b);
+    expect(tabs.browserPages, [b, a, c]);
+    tabs.closeBrowserPage(b, remember: true);
+    tabs.closeBrowserPage(c, remember: true);
+    expect(tabs.closedBrowserPages, [c, b]);
+    expect(tabs.reopenBrowserPage(b), same(b));
+    expect(tabs.browserPages, [b, a]);
+    expect(tabs.closedBrowserPages, [c]);
+    await tester.pump(BrowserTabsController.undoDuration);
+    final restored = tabs.reopenBrowserPage(c)!;
+    expect(restored.url, c.url);
+    expect(restored, isNot(same(c)));
+    expect(tabs.reopenBrowserPage(c), isNull);
+    expect(tabs.browserPages, [b, a, restored]);
+    expect(tabs.closedBrowserPages, isEmpty);
+  });
+
   testWidgets('桌面后台标签保留当前实例，移位后可在撤销超时后按原位置重开', (tester) async {
     final tabs = BrowserTabsController();
     addTearDown(tabs.dispose);

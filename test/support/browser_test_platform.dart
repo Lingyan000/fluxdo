@@ -59,6 +59,7 @@ class BrowserTestController extends TestController {
   int backs = 0;
   int forwards = 0;
   bool historyBack = true;
+  bool historyForward = false;
   Uint8List? screenshot;
   Future<Uint8List?> Function()? screenshotCallback;
   Future<String?> Function()? titleCallback;
@@ -68,6 +69,7 @@ class BrowserTestController extends TestController {
   final evaluated = <String>[];
   Object? Function(String source)? evaluate;
 
+  Object get channelId => super.getViewId()!;
   @override
   Object getViewId() => 'browser-test';
   @override
@@ -116,7 +118,7 @@ class BrowserTestController extends TestController {
   @override
   Future<bool> canGoBack() async => historyBack;
   @override
-  Future<bool> canGoForward() async => false;
+  Future<bool> canGoForward() async => historyForward;
   @override
   Future<int?> getProgress() async => 100;
   @override

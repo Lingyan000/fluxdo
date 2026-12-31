@@ -7,7 +7,9 @@ import '../../l10n/s.dart';
 import '../../models/web_bookmark.dart';
 import '../../models/web_history_item.dart';
 import '../../services/browser_navigation.dart';
+import '../../services/browser_tabs.dart';
 import 'browser_layout.dart';
+import 'browser_site_row.dart';
 
 /// 地址编辑时只匹配本地收藏和历史，不在输入期间发送网络请求。
 class BrowserAddressPanel extends StatefulWidget {
@@ -26,6 +28,9 @@ class BrowserAddressPanel extends StatefulWidget {
     required this.onEngineChanged,
     required this.onCopyCurrent,
     required this.onReturnToPage,
+    required this.openPages,
+    required this.onSwitch,
+    required this.onExpand,
   });
 
   final String query;
@@ -39,7 +44,9 @@ class BrowserAddressPanel extends StatefulWidget {
   final ValueChanged<String> onEdit;
   final ValueChanged<BrowserSearchEngine> onEngineChanged;
   final VoidCallback onCopyCurrent;
-  final VoidCallback onReturnToPage;
+  final VoidCallback onReturnToPage, onExpand;
+  final Map<String, BrowserTabSession> openPages;
+  final ValueChanged<BrowserTabSession> onSwitch;
 
   @override
   BrowserAddressPanelState createState() => BrowserAddressPanelState();
@@ -120,6 +127,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
               shownUrls.add(item.url),
         )
         .take(5)
+        .map((item) => (item.title, item.url, l10n.myBrowser_bookmarks))
         .toList();
     final recent = history
         .where(
@@ -129,28 +137,42 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
               shownUrls.add(item.url),
         )
         .take(8)
+        .map((item) => (item.title, item.url, l10n.myBrowser_history))
+        .toList();
+    final otherTabs = widget.openPages.values
+        .where(
+          (page) =>
+              page.url != currentUrl &&
+              !shownUrls.contains(page.url) &&
+              matches(page.title, page.url),
+        )
+        .take(5)
+        .map((page) => (page.title, page.url, l10n.webview_openPages))
         .toList();
     final target = BrowserNavigationTarget.parse(text, engine);
+    // 键盘选中和指针点选必须落到同一个标签，包括命中收藏或历史的已打开页面。
+    final groups = [
+      favorites,
+      recent,
+      otherTabs,
+    ].where((rows) => rows.isNotEmpty);
+    final suggestions = groups.expand((rows) => rows).toList();
     if (compact) {
       _options = {
         if (hasQuery && target != null) 'input': () => onNavigate(text),
         if (showCurrent) 'current': onReturnToPage,
-        for (final item in favorites) item.url: () => onNavigate(item.url),
-        for (final item in recent) item.url: () => onNavigate(item.url),
+        for (final (_, url, _) in suggestions) url: () => _visit(url),
       };
     }
     final firstHeading = showCurrent
         ? l10n.webview_currentPage
         : hasQuery
         ? l10n.common_search
-        : favorites.isNotEmpty
-        ? l10n.myBrowser_bookmarks
-        : recent.isNotEmpty
-        ? l10n.myBrowser_history
-        : l10n.webview_browser;
+        : suggestions.firstOrNull?.$3 ?? l10n.webview_browser;
 
+    final background = theme.colorScheme.surfaceContainerLow;
     return FluxSurface(
-      color: theme.colorScheme.surface,
+      color: background,
       child: Align(
         alignment: Alignment.topCenter,
         heightFactor: compact || widget.shrinkWrap ? 1 : null,
@@ -160,167 +182,189 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
           ),
           child: FluxListStyle(
             dense: compact ? true : null,
-            child: ListView(
+            child: CustomScrollView(
               key: const ValueKey('browser-address-suggestions'),
               primary: compact || widget.shrinkWrap ? false : null,
               shrinkWrap: compact || widget.shrinkWrap,
-              padding: compact
-                  ? const EdgeInsets.all(6)
-                  : const EdgeInsets.fromLTRB(
-                      browserAddressGutter,
-                      4,
-                      browserAddressGutter,
-                      24,
-                    ),
               keyboardDismissBehavior: compact
                   ? ScrollViewKeyboardDismissBehavior.manual
                   : ScrollViewKeyboardDismissBehavior.onDrag,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 12, bottom: 8),
-                  child: Row(
+              slivers: [
+                // 滚动历史记录时仍可直接切换搜索引擎或进入全屏输入。
+                if (!compact)
+                  FluxPinnedHeader(
+                    child: ColoredBox(
+                      color: background,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          browserAddressGutter,
+                          4,
+                          browserAddressGutter,
+                          6,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: BrowserEngineMenu(
+                                engine: engine,
+                                onChanged: widget.onEngineChanged,
+                              ),
+                            ),
+                            Flexible(
+                              child: FluxButton(
+                                key: const ValueKey('browser-expand-address'),
+                                variant: FluxButtonVariant.plain,
+                                icon: AppIcon(AppIcons.expand, size: 18),
+                                onPressed: widget.onExpand,
+                                child: Text(
+                                  l10n.webview_expandEditor,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: compact
+                      ? const EdgeInsets.all(6)
+                      : const EdgeInsets.fromLTRB(
+                          browserAddressGutter,
+                          0,
+                          browserAddressGutter,
+                          24,
+                        ),
+                  sliver: SliverList.list(
                     children: [
-                      Expanded(
-                        child: Text(
-                          firstHeading,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                      if (compact)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 12, bottom: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  firstHeading,
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              Flexible(
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: BrowserEngineMenu(
+                                    engine: engine,
+                                    onChanged: widget.onEngineChanged,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                      Flexible(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: _engineMenu(context),
+                      if (hasQuery)
+                        FluxListItem(
+                          color: browserGroupColor(context),
+                          index: 0,
+                          count: 1,
+                          key: const ValueKey('browser-navigation-suggestion'),
+                          child: FluxListRow(
+                            key: _selected == 'input' ? _selectedKey : null,
+                            selected: _selected == 'input',
+                            selectedFill: _highlight(context),
+                            leading: AppIcon(
+                              target?.isSearch == true
+                                  ? AppIcons.magnifier
+                                  : AppIcons.network,
+                              fill: _selected == 'input' ? 1 : 0,
+                            ),
+                            title: Text(
+                              text,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              target == null
+                                  ? l10n.webview_invalidAddress
+                                  : target.isSearch
+                                  ? l10n.webview_searchWith(engine.label)
+                                  : l10n.webview_go,
+                            ),
+                            trailing: AppIcon(AppIcons.forward),
+                            onTap: target == null
+                                ? null
+                                : () => onNavigate(text),
+                          ),
                         ),
-                      ),
+                      if (showCurrent)
+                        FluxListItem(
+                          color: browserGroupColor(context),
+                          index: 0,
+                          count: 1,
+                          key: const ValueKey('browser-current-page'),
+                          child: BrowserSiteRow(
+                            key: _selected == 'current' ? _selectedKey : null,
+                            selected: _selected == 'current',
+                            url: currentUrl,
+                            title: currentTitle,
+                            onTap: onReturnToPage,
+                            trailing: FluxIconButton(
+                              label: l10n.common_copyLink,
+                              onPressed: onCopyCurrent,
+                              icon: AppIcon(AppIcons.copy),
+                            ),
+                          ),
+                        ),
+                      if (compact) ...[
+                        for (final rows in groups) ...[
+                          if (rows.first.$3 != firstHeading)
+                            _heading(rows.first.$3),
+                          ..._suggestions(context, rows),
+                        ],
+                      ] else if (suggestions.isNotEmpty) ...[
+                        _heading(
+                          hasQuery
+                              ? l10n.webview_searchSuggestions
+                              : l10n.webview_bookmarksAndHistory,
+                        ),
+                        ..._suggestions(context, suggestions),
+                      ],
+                      if (!compact && suggestions.isEmpty && text.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 28,
+                            vertical: 40,
+                          ),
+                          child: Column(
+                            children: [
+                              AppIcon(
+                                AppIcons.compass,
+                                size: 48,
+                                color: context.emphasis.accent,
+                              ),
+                              const SizedBox(height: 20),
+                              Text(
+                                l10n.webview_addressHint,
+                                style: theme.textTheme.titleMedium,
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                l10n.webview_searchWith(engine.label),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
-                if (hasQuery)
-                  FluxCard(
-                    color: FluxTheme.of(context).colors.panelHighest,
-                    key: const ValueKey('browser-navigation-suggestion'),
-                    margin: EdgeInsets.zero,
-                    child: FluxListRow(
-                      key: _selected == 'input' ? _selectedKey : null,
-                      selected: _selected == 'input',
-                      selectedFill: _highlight(context),
-                      leading: AppIcon(
-                        target?.isSearch == true
-                            ? AppIcons.magnifier
-                            : AppIcons.network,
-                        fill: _selected == 'input' ? 1 : 0,
-                      ),
-                      title: Text(
-                        text,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        target == null
-                            ? l10n.webview_invalidAddress
-                            : target.isSearch
-                            ? l10n.webview_searchWith(engine.label)
-                            : l10n.webview_go,
-                      ),
-                      trailing: AppIcon(AppIcons.forward),
-                      onTap: target == null ? null : () => onNavigate(text),
-                    ),
-                  ),
-                if (showCurrent)
-                  FluxCard(
-                    color: FluxTheme.of(context).colors.panelHighest,
-                    key: const ValueKey('browser-current-page'),
-                    margin: EdgeInsets.zero,
-                    child: FluxListRow(
-                      key: _selected == 'current' ? _selectedKey : null,
-                      selected: _selected == 'current',
-                      selectedFill: _highlight(context),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                      ),
-                      minLeadingWidth: 24,
-                      gap: 12,
-                      leading: AppIcon(
-                        AppIcons.link,
-                        fill: _selected == 'current' ? 1 : 0,
-                      ),
-                      onTap: onReturnToPage,
-                      title: Text(
-                        currentTitle.isEmpty
-                            ? browserDisplayHost(currentUrl)
-                            : currentTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        browserDisplayHost(currentUrl),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: FluxIconButton(
-                        label: l10n.common_copyLink,
-                        onPressed: onCopyCurrent,
-                        icon: AppIcon(AppIcons.copy),
-                      ),
-                    ),
-                  ),
-                if (favorites.isNotEmpty) ...[
-                  if (showCurrent || hasQuery)
-                    _heading(context, l10n.myBrowser_bookmarks),
-                  for (final item in favorites)
-                    _suggestion(
-                      context,
-                      item.title,
-                      item.url,
-                      AppIcons.star,
-                    ),
-                ],
-                if (recent.isNotEmpty) ...[
-                  if (showCurrent || hasQuery || favorites.isNotEmpty)
-                    _heading(context, l10n.myBrowser_history),
-                  for (final item in recent)
-                    _suggestion(
-                      context,
-                      item.title,
-                      item.url,
-                      AppIcons.history,
-                    ),
-                ],
-                if (!compact &&
-                    favorites.isEmpty &&
-                    recent.isEmpty &&
-                    text.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 28,
-                      vertical: 40,
-                    ),
-                    child: Column(
-                      children: [
-                        AppIcon(
-                          AppIcons.compass,
-                          size: 48,
-                          color: context.emphasis.accent,
-                        ),
-                        const SizedBox(height: 20),
-                        Text(
-                          l10n.webview_addressHint,
-                          style: theme.textTheme.titleMedium,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          l10n.webview_searchWith(engine.label),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
@@ -329,17 +373,80 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     );
   }
 
-  Widget _engineMenu(BuildContext context) {
+  Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.only(top: 16, bottom: 8),
+    child: FluxSectionHeader(title: title),
+  );
+
+  void _visit(String url) {
+    final page = widget.openPages[url];
+    if (page == null) {
+      widget.onNavigate(url);
+    } else {
+      widget.onSwitch(page);
+    }
+  }
+
+  // 建议列表由外层 SliverList 按需构建。快速输入时直接替换候选，不保留退场行。
+  Iterable<Widget> _suggestions(
+    BuildContext context,
+    List<(String, String, String)> rows,
+  ) sync* {
+    final fill = browserGroupColor(context);
+    for (final (index, (title, url, source)) in rows.indexed) {
+      yield FluxListItem(
+        key: ValueKey(url),
+        index: index,
+        count: rows.length,
+        gap: FluxListGroup.defaultGap,
+        color: fill,
+        child: BrowserSiteRow(
+          key: _selected == url ? _selectedKey : null,
+          selected: _selected == url,
+          title: title,
+          url: url,
+          detail: url.replaceFirst(RegExp(r'^https?://'), ''),
+          annotation: widget.openPages.containsKey(url)
+              ? context.l10n.webview_tabOpen
+              : widget.compact
+              ? null
+              : source,
+          trailing: FluxIconButton(
+            label: context.l10n.webview_editAddress,
+            icon: AppIcon(AppIcons.useSearchTerm, size: 20),
+            onPressed: () => widget.onEdit(url),
+          ),
+          onTap: () => _visit(url),
+        ),
+      );
+    }
+  }
+}
+
+class BrowserEngineMenu extends StatelessWidget {
+  const BrowserEngineMenu({
+    super.key,
+    required this.engine,
+    required this.onChanged,
+    this.compact = false,
+  });
+  final BrowserSearchEngine engine;
+  final ValueChanged<BrowserSearchEngine> onChanged;
+  final bool compact;
+  @override
+  Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     return FluxMenuButton<BrowserSearchEngine>(
-      key: const ValueKey('browser-search-engine'),
+      key: ValueKey(compact ? 'browser-start-engine' : 'browser-search-engine'),
       tooltip: context.l10n.webview_defaultSearchEngine,
-      onSelected: widget.onEngineChanged,
+      onSelected: onChanged,
       position: FluxMenuPosition.under,
       padding: EdgeInsets.zero,
       // 按钮在胶囊内绘制状态反馈，外层保留完整的触控热区。
       style: FluxButtonStyle.fixed(
-        backgroundColor: theme.colorScheme.surfaceContainerLow,
+        backgroundColor: compact
+            ? FluxSwatches.transparent
+            : theme.colorScheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
           borderRadius: context.shapes.borderRadius(20),
         ),
@@ -360,70 +467,46 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
         for (final item in BrowserSearchEngine.values)
           FluxCheckedMenuItem(
             value: item,
-            checked: item == widget.engine,
+            checked: item == engine,
             child: Text(item.label),
           ),
       ],
-      icon: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(AppIcons.magnifier, size: 16),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              widget.engine.label,
-              style: theme.textTheme.labelLarge,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      icon: compact
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  engine.label.characters.first,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: context.emphasis.selected,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                AppIcon(AppIcons.chevronDown, size: 14),
+              ],
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  engine.label.characters.first,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: context.emphasis.selected,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    engine.label,
+                    style: theme.textTheme.labelLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AppIcon(AppIcons.chevronDown, size: 16),
+              ],
             ),
-          ),
-          const SizedBox(width: 4),
-          AppIcon(AppIcons.unfold, size: 16),
-        ],
-      ),
     );
   }
-
-  Widget _heading(BuildContext context, String title) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-    child: Text(
-      title,
-      style: FluxTheme.of(context).textTheme.labelLarge
-          ?.copyWith(color: FluxTheme.of(context).colorScheme.primary),
-    ),
-  );
-
-  Widget _suggestion(
-    BuildContext context,
-    String title,
-    String url,
-    AppIconSpec icon,
-  ) => FluxListRow(
-    key: _selected == url ? _selectedKey : null,
-    selected: _selected == url,
-    selectedFill: _highlight(context),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-    minLeadingWidth: 24,
-    gap: 12,
-    shape: RoundedRectangleBorder(
-      borderRadius: context.shapes.borderRadius(16),
-    ),
-    leading: AppIcon(icon, size: 22, fill: _selected == url ? 1 : 0),
-    title: Text(
-      title.isEmpty ? browserDisplayHost(url) : title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    ),
-    subtitle: Text(
-      url.replaceFirst(RegExp(r'^https?://'), ''),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    ),
-    trailing: FluxIconButton(
-      label: context.l10n.webview_editAddress,
-      icon: AppIcon(AppIcons.useSearchTerm, size: 20),
-      onPressed: () => widget.onEdit(url),
-    ),
-    onTap: () => widget.onNavigate(url),
-  );
 }

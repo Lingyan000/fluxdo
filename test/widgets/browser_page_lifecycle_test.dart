@@ -131,7 +131,8 @@ void main() {
     secondParams.onWebViewCreated!(platform.controller);
     await tester.pumpAndSettle();
     expect(platform.controller.loads, 0);
-    expect(find.text('恢复后的标题'), findsOneWidget);
+    // 阅读时地址栏显示域名，长按可查看恢复后的完整标题。
+    expect(find.byTooltip('恢复后的标题'), findsOneWidget);
     // 后台页面可在收起期间改变标题和历史；恢复后应重新读取这些状态。
     expect(
       tester
