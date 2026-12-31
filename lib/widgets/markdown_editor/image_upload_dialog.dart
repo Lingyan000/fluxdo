@@ -938,6 +938,7 @@ class _MultiImageItem {
   final Set<String> ownedTempPaths = {};
   int? size;
   bool masked = false;
+  ImageUploadResult? prepared;
 
   _MultiImageItem({
     required this.sourceIndex,
@@ -952,7 +953,18 @@ class _MultiImageItem {
   bool get canUploadLive => motionPath != null && path == originalPath;
   bool get hasMotion => canUploadLive && uploadAsLive;
 
+  // 重试时复用已经处理好的图片和短片。编辑、切换实况或调整质量时，
+  // 只释放压缩产物，当前预览可能是用户刚刚打码的唯一副本。
+  void discardPrepared() {
+    final result = prepared;
+    if (result == null) return;
+    prepared = null;
+    final stale = result.ownedTempPaths.where((file) => file != path).toList();
+    unawaited(_deleteTempPathsQuietly(stale));
+  }
+
   void replaceDerivedPath(String newPath) {
+    discardPrepared();
     final previous = path;
     ownedTempPaths.add(newPath);
     if (previous != newPath &&
@@ -963,6 +975,7 @@ class _MultiImageItem {
   }
 
   void releaseAllDerived() {
+    discardPrepared();
     if (ownedTempPaths.isEmpty) return;
     final stale = ownedTempPaths.toList();
     ownedTempPaths.clear();
@@ -1019,6 +1032,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
   MediaCompressionCancellation? _motionCancellation;
   bool _editing = false;
   int _processingIndex = 0;
+  _MultiImageItem? _failedItem;
+  bool _revealFailure = false;
   final GlobalKey _footerKey = GlobalKey();
   double? _measuredFooterHeight;
   bool _footerMeasureScheduled = false;
@@ -1122,11 +1137,19 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     final savedQuality = prefs.getInt(_qualityPreferenceKey);
     if (!mounted) return;
     if (savedQuality != null) {
-      setState(() {
-        _quality = savedQuality.clamp(10, 100).toInt();
-      });
+      _setQuality(savedQuality.clamp(10, 100));
     }
     await _loadSizes(List.of(_items));
+  }
+
+  void _setQuality(int quality) {
+    if (_quality == quality || _isProcessing || _submitted) return;
+    setState(() {
+      _quality = quality;
+      for (final item in _items) {
+        if (item.strategy.supportsCompression) item.discardPrepared();
+      }
+    });
   }
 
   Future<void> _loadSizes(List<_MultiImageItem> items) async {
@@ -1173,14 +1196,15 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     return total;
   }
 
-  void _removeItem(int index) {
-    if (_editing || _isProcessing) return;
+  void _removeItem(_MultiImageItem item) {
+    if (_busy || _submitted) return;
     if (_items.length <= 1) {
       ToastService.showInfo(S.current.imageUpload_keepAtLeastOne);
       return;
     }
-    final removed = _items.removeAt(index);
-    removed.releaseAllDerived();
+    if (!_items.remove(item)) return;
+    if (item == _failedItem) _failedItem = null;
+    item.releaseAllDerived();
     setState(() {});
   }
 
@@ -1201,7 +1225,10 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
             title: Text(ctx.l10n.livePhoto_uploadAsLive),
             onChanged: (value) {
               if (!mounted || _busy) return;
-              setState(() => item.uploadAsLive = value);
+              setState(() {
+                item.discardPrepared();
+                item.uploadAsLive = value;
+              });
               updatePanel(() {});
             },
           ),
@@ -1325,17 +1352,19 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
   }
 
   Future<void> _submit() async {
-    if (_editing || _isProcessing || _submitted) return;
+    if (_busy || _submitted) return;
     final hasLive = widget.allowMotion && _items.any((item) => item.hasMotion);
     final cancellation = hasLive ? MediaCompressionCancellation() : null;
     setState(() {
       _isProcessing = true;
       _processingIndex = 0;
+      _failedItem = null;
       _motionCancellation = cancellation;
     });
 
-    final newlyCompressed = <String>[];
-    final results = <ImageUploadResult>[];
+    // 当前项未完成时由本次操作清理，完整结果随图片保留到提交或移除。
+    final pendingPaths = <String>[];
+    _MultiImageItem? processing;
     bool stopped() =>
         !mounted ||
         _disposed ||
@@ -1347,37 +1376,42 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
       for (final item in List.of(_items)) {
         if (stopped()) return;
         setState(() => _processingIndex++);
+        if (item.prepared != null) continue;
+        processing = item;
         final compressedPath = widget.debugCompress != null
             ? await widget.debugCompress!(item.path, _quality)
             : await item.strategy.compress(item.path, _quality);
         if (compressedPath != item.path &&
             compressedPath != item.originalPath) {
-          newlyCompressed.add(compressedPath);
+          pendingPaths.add(compressedPath);
         }
         if (stopped()) return;
         String? motion;
         if (widget.allowMotion && item.hasMotion) {
           motion = await _compressMotion(item.motionPath!);
           if (motion == null) return;
-          if (motion != item.motionPath) newlyCompressed.add(motion);
+          if (motion != item.motionPath) pendingPaths.add(motion);
         }
-        results.add(
-          ImageUploadResult(
-            path: compressedPath,
-            originalName: item.name,
-            motionPath: motion,
-            sourceIndex: item.sourceIndex,
-            ownedTempPaths: [
-              if (compressedPath != item.originalPath) compressedPath,
-              if (motion != null && motion != item.motionPath) motion,
-            ],
-          ),
+        if (stopped()) return;
+        item.prepared = ImageUploadResult(
+          path: compressedPath,
+          originalName: item.name,
+          motionPath: motion,
+          sourceIndex: item.sourceIndex,
+          ownedTempPaths: [
+            if (compressedPath != item.originalPath) compressedPath,
+            if (motion != null && motion != item.motionPath) motion,
+          ],
         );
+        pendingPaths.clear();
+        processing = null;
       }
 
       if (!mounted || stopped()) return;
       // 整批准备成功才移交文件。失败或中止时保留本次编辑和打码结果以便重试。
+      final results = [for (final item in _items) item.prepared!];
       for (final (index, item) in _items.indexed) {
+        item.prepared = null;
         item.ownedTempPaths.remove(results[index].path);
         item.releaseAllDerived();
       }
@@ -1385,20 +1419,63 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
       Navigator.of(context).pop(results);
     } catch (e) {
       if (!stopped()) {
-        ToastService.showError(
-          S.current.imageUpload_processFailed(e.toString()),
-        );
+        if (processing == null) {
+          ToastService.showError(S.current.imageUpload_processFailed('$e'));
+        } else {
+          _failedItem = processing;
+          _revealFailure = true;
+        }
       }
     } finally {
       _motionCancellation = null;
       if (!_submitted) {
-        unawaited(_deleteTempPathsQuietly(newlyCompressed));
+        unawaited(_deleteTempPathsQuietly(pendingPaths));
+        if (_failedItem == null) {
+          for (final item in _items) {
+            item.discardPrepared();
+          }
+        }
         if (mounted) setState(() => _isProcessing = false);
       }
     }
   }
 
   bool get _busy => _editing || _isProcessing || _dragScroller != null;
+
+  // 网格按需构建，失败的缩略图可能尚未挂载。用本轮的实际行高定位，
+  // 只在失败时滚动一次，之后允许用户自由浏览和调整顺序。
+  void _revealFailedRow(int columns, double tileHeight, double spacing) {
+    final failed = _failedItem;
+    if (!_revealFailure || failed == null) return;
+    _revealFailure = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _failedItem != failed || !_gridController.hasClients) {
+        return;
+      }
+      final position = _gridController.position;
+      final top = (_items.indexOf(failed) ~/ columns) * (tileHeight + spacing);
+      final bottom = top + tileHeight;
+      if (top >= position.pixels &&
+          bottom <= position.pixels + position.viewportDimension) {
+        return;
+      }
+      final target = ((top + bottom - position.viewportDimension) / 2).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (isReducedMotionEnabled(context)) {
+        _gridController.jumpTo(target);
+      } else {
+        unawaited(
+          _gridController.animateTo(
+            target,
+            duration: FluxMotion.controlDuration,
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    });
+  }
 
   void _startDrag(BuildContext tileContext) {
     final scrollable = Scrollable.of(tileContext);
@@ -1458,6 +1535,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     );
     final targetHeight = (height * dpr).round().clamp(64, 1024);
     final item = _items[index];
+    final failed = item == _failedItem;
     final tile = Stack(
       fit: StackFit.expand,
       children: [
@@ -1553,7 +1631,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
             right: 0,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: _busy ? null : () => _removeItem(index),
+              onTap: _busy ? null : () => _removeItem(item),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(13, 5, 5, 13),
                 child: Container(
@@ -1574,8 +1652,43 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
               ),
             ),
           ),
-        // 只有一张时，底栏的总大小就是当前图片的大小。
-        if (!fullPreview && item.size != null)
+        if (failed) ...[
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(
+                    widget.editorLayout ? 12 : 8,
+                  ),
+                  side: BorderSide(color: theme.colorScheme.error, width: 2),
+                ),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            start: 6,
+            bottom: 6,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  shape: context.shapes.circle(),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: AppIcon(
+                    AppIcons.error,
+                    size: 16,
+                    color: theme.colorScheme.onErrorContainer,
+                    semanticLabel: context.l10n.imageUpload_itemFailed(
+                      index + 1,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ] else if (!fullPreview && item.size != null)
           Positioned(
             bottom: 5,
             left: 5,
@@ -1698,6 +1811,14 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
         _items.length >= widget.gridHintThreshold! &&
         !(_items.any((item) => item.hasMotion) && widget.allowMotion);
 
+    final failed = _failedItem;
+    final removeFailed = failed != null && _items.length > 1
+        ? FluxButton(
+            variant: FluxButtonVariant.tonal,
+            onPressed: _busy ? null : () => _removeItem(failed),
+            child: Text(context.l10n.imageUpload_removeFailed),
+          )
+        : null;
     final submit = FluxButton(
       onPressed: _busy ? null : _submit,
       child: _isProcessing
@@ -1709,7 +1830,11 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                 Text('$_processingIndex/${_items.length}'),
               ],
             )
-          : Text(S.current.imageUpload_uploadCount(_items.length)),
+          : Text(
+              failed == null
+                  ? context.l10n.imageUpload_uploadCount(_items.length)
+                  : context.l10n.imageUpload_retry,
+            ),
     );
     final originalSize = _totalOriginalSize;
     final canCompress = _items.any((item) => item.strategy.supportsCompression);
@@ -1781,11 +1906,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                         : (value) => _saveQualityPreference(value.round()),
                     onChanged: _busy
                         ? null
-                        : (value) {
-                            setState(() {
-                              _quality = value.round();
-                            });
-                          },
+                        : (value) => _setQuality(value.round()),
                   ),
                 ),
                 ConstrainedBox(
@@ -1848,8 +1969,21 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                     },
               settings: settings,
               submit: submit,
+              removeFailed: removeFailed,
             )
-          : _standardDialog(settings, submit, showGridHint),
+          : _standardDialog(settings, submit, showGridHint, removeFailed),
+    );
+  }
+
+  Widget _panelTitle(String normal) {
+    final failed = _failedItem;
+    if (failed == null) return Text(normal);
+    return Semantics(
+      liveRegion: true,
+      child: Text(
+        context.l10n.imageUpload_itemFailed(_items.indexOf(failed) + 1),
+        style: TextStyle(color: FluxTheme.of(context).colorScheme.error),
+      ),
     );
   }
 
@@ -1920,6 +2054,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     required String hint,
     required Widget settings,
     required Widget submit,
+    required Widget? removeFailed,
   }) {
     final desktop = PlatformUtils.isDesktop;
     final title = context.l10n.imageUpload_selectedCount(_items.length);
@@ -1940,6 +2075,15 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
       }
     }
 
+    final submitActions = removeFailed == null
+        ? submit
+        : Row(
+            spacing: 8,
+            children: [
+              Expanded(child: removeFailed),
+              Expanded(child: submit),
+            ],
+          );
     final body = LayoutBuilder(
       builder: (context, constraints) {
         final theme = FluxTheme.of(context);
@@ -1993,14 +2137,17 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                         children: [
                           Expanded(child: settings),
                           const SizedBox(width: 32),
-                          SizedBox(width: 160, child: submit),
+                          if (removeFailed != null)
+                            Expanded(child: submitActions)
+                          else
+                            SizedBox(width: 160, child: submit),
                         ],
                       ),
                     )
                   else ...[
                     if (!compact) settings,
                     const SizedBox(height: 10),
-                    submit,
+                    submitActions,
                   ],
                 ],
               ),
@@ -2018,7 +2165,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
             horizontal: desktop ? 16 : FluxBarActionGroup.inset,
           ),
           child: FluxSheetHeader(
-            title: Text(title),
+            title: _panelTitle(title),
             actions: actions,
             showCloseButton: canClose,
             onClose: close,
@@ -2076,6 +2223,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
         final height = scrollFooter != null
             ? available
             : math.min(available, rows * (tileHeight + spacing) - spacing);
+        _revealFailedRow(columns, tileHeight, spacing);
         return SizedBox(
           height: height,
           child: FluxScrollbar(
@@ -2114,13 +2262,18 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     );
   }
 
-  Widget _standardDialog(Widget settings, Widget submit, bool showGridHint) {
+  Widget _standardDialog(
+    Widget settings,
+    Widget submit,
+    bool showGridHint,
+    Widget? removeFailed,
+  ) {
     final screenHeight = MediaQuery.sizeOf(context).height;
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     _scheduleFooterMeasure();
 
     return FluxAlertDialog(
-      title: Text(S.current.imageUpload_multiTitle(_items.length)),
+      title: _panelTitle(context.l10n.imageUpload_multiTitle(_items.length)),
       content: SizedBox(
         width: double.maxFinite,
         child: LayoutBuilder(
@@ -2159,6 +2312,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
               0.0,
               math.min(naturalTotalHeight, maxViewportHeight),
             );
+            _revealFailedRow(crossAxisCount, tileExtent, spacing);
             // 缩略图网格与下方质量/提示控件共享同一有界 CustomScrollView 视口：
             // 少图时按自然高度紧凑贴合，多图时 SliverGrid 按需虚拟化，
             // 低高度横屏与大字体下整体可平滑滚动且零溢出。
@@ -2166,6 +2320,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
               height: viewportHeight,
               child: CustomScrollView(
                 primary: false,
+                controller: _gridController,
                 scrollCacheExtent: ScrollCacheExtent.pixels(tileExtent),
                 slivers: [
                   SliverGrid.builder(
@@ -2190,16 +2345,19 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
         ),
       ),
       actions: [
-        FluxButton(
-          variant: FluxButtonVariant.plain,
-          onPressed: !_isProcessing
-              ? () => Navigator.of(context).pop()
-              : _motionCancellation == null
-              ? null
-              : _cancelMotion,
-          child: Text(S.current.common_cancel),
+        FluxDialogAction.cancel(
+          child: FluxButton(
+            variant: FluxButtonVariant.plain,
+            onPressed: !_isProcessing
+                ? () => Navigator.of(context).pop()
+                : _motionCancellation == null
+                ? null
+                : _cancelMotion,
+            child: Text(S.current.common_cancel),
+          ),
         ),
         submit,
+        ?removeFailed,
       ],
     );
   }

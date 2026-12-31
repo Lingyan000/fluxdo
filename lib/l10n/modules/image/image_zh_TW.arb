@@ -167,6 +167,9 @@
     }
   },
   "imageUpload_addImages": "新增圖片",
+  "imageUpload_itemFailed": "第 {index} 張處理失敗",
+  "imageUpload_removeFailed": "移除這張",
+  "imageUpload_retry": "重試上傳",
   "imageUpload_sortTouch": "點選編輯，長按拖曳排序",
   "imageUpload_sortPointer": "點選編輯，拖曳排序",
   "imageUpload_liveSortTouch": "點選編輯，長按拖曳排序，點選原況圖示設定",

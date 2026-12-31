@@ -167,6 +167,12 @@
     }
   },
   "imageUpload_addImages": "添加图片",
+  "imageUpload_itemFailed": "第 {index} 张处理失败",
+  "@imageUpload_itemFailed": {
+    "placeholders": { "index": { "type": "int" } }
+  },
+  "imageUpload_removeFailed": "移除这张",
+  "imageUpload_retry": "重试上传",
   "imageUpload_sortTouch": "点按编辑，长按拖动排序",
   "imageUpload_sortPointer": "点击编辑，拖动排序",
   "imageUpload_liveSortTouch": "点按编辑，长按拖动排序，点按实况图标设置",
