@@ -8,7 +8,6 @@ import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/platform_utils.dart';
 import '../common/app_bottom_sheet.dart';
-import '../common/compact_title_transition.dart';
 import '../search/inline_search_bar.dart';
 import 'settings_detail_guard.dart';
 

@@ -11,6 +11,7 @@ import '../../utils/idle_task.dart';
 import '../../widgets/browser/browser_entry_scope.dart';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
@@ -1335,29 +1336,40 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     });
   }
 
-  // Scaffold 已从正文的 MediaQuery 扣除顶部安全区。标题遮挡和栏后补画都要
-  // 用页面外层的完整栏高，避免正文底色在状态栏下沿截断。
+  // Scaffold 已从正文的 MediaQuery 扣除顶部安全区，栏后补画仍需完整栏高。
   double get _appBarExtent =>
       FluxPageBar.standardHeight + MediaQuery.paddingOf(context).top;
 
+  // 正文视口从顶栏下沿开始。栏后补画不改变布局，窗口装饰和分栏也不参与滚动。
+  double? _topInReadingViewport(RenderBox box) {
+    if (!box.attached || !box.hasSize) return null;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return null;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    return top.isFinite ? top : null;
+  }
+
   void _checkTitleVisibility() {
-    final edge = _appBarExtent;
+    final scroll = _controller.scrollController;
+    if (!scroll.hasClients || !scroll.position.hasContentDimensions) return;
+    final position = scroll.position;
+    // 短话题触底后，标题仍会随回弹越过栏底。只扣除底部越界量，保留负锚点和顶部下拉。
+    final pixels = math.min(position.pixels, position.maxScrollExtent);
     final box = _headerKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) {
       // 列表以进入楼层为锚，顶部偏移可能为负。首楼缺失时由顶栏直接显示标题。
-      final scroll = _controller.scrollController;
-      if (!scroll.hasClients || !scroll.position.hasContentDimensions) return;
       _titlePosition.value =
-          scroll.offset <= scroll.position.minScrollExtent + edge
+          pixels <= position.minScrollExtent + _appBarExtent
           ? _TopicTitlePosition.visible
           : _TopicTitlePosition.hidden;
       return;
     }
-    if (!box.hasSize) return;
-    final top = box.localToGlobal(Offset.zero).dy;
-    _titlePosition.value = top >= edge
+    final rawTop = _topInReadingViewport(box);
+    if (rawTop == null) return;
+    final top = rawTop + (position.pixels - pixels);
+    _titlePosition.value = top >= 0
         ? _TopicTitlePosition.visible
-        : top + box.size.height > edge
+        : top + box.size.height > 0
         ? _TopicTitlePosition.partial
         : _TopicTitlePosition.hidden;
   }

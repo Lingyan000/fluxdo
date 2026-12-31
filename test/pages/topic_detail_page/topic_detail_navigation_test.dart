@@ -497,6 +497,48 @@ void main() {
     });
   }
 
+  testWidgets('短话题触底越界和回弹期间保持浮动顶栏', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.display.reset);
+    addTearDown(() => disposePage(tester));
+    initialDetail = _detail(1, 1, total: 1);
+    await tester.pumpWidget(
+      app(initialFloor: 1, embedded: false, withFullscreenBack: true),
+    );
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(FluxPageBar);
+    FluxPageBarMode mode() => tester.widget<FluxPageBar>(bar).mode;
+    final list = find.byType(TopicPostList);
+    final scroll = tester.widget<TopicPostList>(list).scrollController;
+    final position = scroll.position;
+    expect(position.maxScrollExtent, position.minScrollExtent);
+    expect(mode(), FluxPageBarMode.floating);
+
+    final drag = await tester.startGesture(tester.getCenter(list));
+    await drag.moveBy(const Offset(0, -32));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, -180));
+    await tester.pump();
+    await tester.pump();
+    expect(position.pixels, greaterThan(position.maxScrollExtent));
+    expect(mode(), FluxPageBarMode.floating);
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(position.pixels, greaterThan(position.maxScrollExtent));
+    expect(mode(), FluxPageBarMode.floating);
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.maxScrollExtent);
+    expect(mode(), FluxPageBarMode.floating);
+  });
+
   testWidgets('手机阅读顶栏等待大标题末行离开再显示，搜索和展开均保留阅读位置', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);

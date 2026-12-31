@@ -9,38 +9,9 @@ import 'paced_scroll_drag.dart';
 /// 复用应用已有的手势和滚轮处理。业务列表保留自己的控制器与滚动物理。
 /// 接入边界与升级验证见 docs/development.md「Flutter SDK、工具链与 UI 包」。
 const appScrollBehavior = DesktopScrollInteractionBehavior(
-  delegate: _AppScrollBehavior(),
+  delegate: FluxScrollBehavior(),
   scrollViewDragFactory: _startListDrag,
 );
-
-class _AppScrollBehavior extends FluxScrollBehavior {
-  const _AppScrollBehavior();
-
-  @override
-  Widget buildOverscrollIndicator(
-    BuildContext context,
-    Widget child,
-    ScrollableDetails details,
-  ) {
-    final indicator = super.buildOverscrollIndicator(context, child, details);
-    final owner = context is StatefulElement ? context.state : null;
-    if (indicator is! StretchingOverscrollIndicator ||
-        owner is! ScrollableState) {
-      return indicator;
-    }
-
-    // 收缩视口可能让内层通知以 depth == 0 冒泡。只让发出通知的列表
-    // 播放拉伸，通知仍可交给刷新、滚动监测等上层监听器。
-    return StretchingOverscrollIndicator(
-      axisDirection: indicator.axisDirection,
-      clipBehavior: indicator.clipBehavior,
-      notificationPredicate: (event) =>
-          indicator.notificationPredicate(event) &&
-          identical(event.context, owner.notificationContext),
-      child: indicator.child,
-    );
-  }
-}
 
 // Android 慢拖平滑和中速衔接默认开启，快甩衔接不依赖此开关。
 const _enableDragPacing = bool.fromEnvironment(

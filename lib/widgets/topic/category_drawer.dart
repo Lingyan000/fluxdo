@@ -442,7 +442,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
 
   void _updateScrolledUnder(ScrollMetrics metrics) {
     if (metrics.axis != Axis.vertical) return;
-    final under = metrics.extentBefore > _kScrolledUnderThreshold;
+    final under = metrics.extentAboveViewport > _kScrolledUnderThreshold;
     if (_scrolledUnder.value != under) {
       _scrolledUnder.value = under;
     }

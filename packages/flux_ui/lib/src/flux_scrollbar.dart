@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'flux_adaptive.dart';
+import 'flux_pinned_header.dart';
 import 'flux_theme.dart';
 
 /// 采用主题配置的平台语义，桌面滚动条与内容内显式滚动条共享外观和输入能力。
@@ -31,11 +32,21 @@ class FluxScrollBehavior extends ScrollBehavior {
     ScrollableDetails details,
   ) {
     if (getPlatform(context) != TargetPlatform.android) return child;
-    return StretchingOverscrollIndicator(
+    final owner = context is StatefulElement ? context.state : null;
+    final indicator = StretchingOverscrollIndicator(
       axisDirection: details.direction,
       clipBehavior: details.decorationClipBehavior ?? Clip.hardEdge,
+      // 收缩视口里的通知也可能以 depth == 0 冒泡，只拉伸真正滚动的列表。
+      notificationPredicate: (event) =>
+          defaultScrollNotificationPredicate(event) &&
+          (owner is! ScrollableState ||
+              identical(event.context, owner.notificationContext)),
       child: child,
     );
+    if (details.direction != AxisDirection.down || owner is! ScrollableState) {
+      return indicator;
+    }
+    return PinnedHeaderHost(position: owner.position, child: indicator);
   }
 }
 

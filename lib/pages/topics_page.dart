@@ -244,7 +244,7 @@ class _HeaderCollapseController extends ChangeNotifier {
     }
     // 搜索吸附时首项可能短暂擦过栏底。进入时跨过一段列表留白才点亮，
     // 返回时等首项完全退出再熄灭。模糊和整组高光共用这对边界。
-    final overlap = positions.first.pixels - _extent - _listTopGap;
+    final overlap = positions.first.extentAboveViewport - _extent - _listTopGap;
     return overlap > (_locked || _underBar ? 0 : _listTopGap);
   }
 
@@ -1614,22 +1614,21 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta;
       final metrics = notification.metrics;
-      // 底部越界回弹免疫：滚过 maxScrollExtent（iOS 弹性 + 触底加载
-      // 的 overscroll）后弹簧回弹是一串负向 delta，会被误读成"用户
-      // 向上滚"→ 工具段无故展开。回弹段不喂 enterAlways 累计器;
-      // 胶囊段是位置纯函数，天然免疫（深处恒为图标态）。
+      // 短列表底部也可能处在搜索栏的收放区间。胶囊、工具栏和底栏
+      // 都只读取实际行程，弹簧返回的反向位移不算主动向上滚动。
+      final offset = metrics.extentAboveViewport;
       final beyondBottom =
           metrics.pixels > metrics.maxScrollExtent ||
           (delta != null && metrics.pixels - delta > metrics.maxScrollExtent);
       if (delta != null && delta != 0) {
         _headerController.handleScroll(
           delta,
-          metrics.pixels,
+          offset,
           accumulateBar: !beyondBottom,
         );
       }
       // 发布"距顶进度"到 NavActionBus，底栏据此做动态图标切换
-      _publishHomeScrollProgress(metrics.pixels);
+      _publishHomeScrollProgress(offset);
     }
 
     // 拖拽滚动开始时，清理 pointer scroll 的状态，避免影响松手吸附;
@@ -1639,7 +1638,9 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
         notification.dragDetails != null) {
       _pointerScrollIdleTimer?.cancel();
       _pointerScrolling = false;
-      _headerController.noteGestureStart(notification.metrics.pixels);
+      _headerController.noteGestureStart(
+        notification.metrics.extentAboveViewport,
+      );
     }
 
     if (notification is ScrollEndNotification) {
@@ -1651,7 +1652,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       if (_pointerScrolling) return false;
       _headerController.snapBarToNearest(
         velocity: -(notification.dragDetails?.velocity.pixelsPerSecond.dy ?? 0),
-        listPixels: notification.metrics.pixels,
+        listPixels: notification.metrics.extentAboveViewport,
       );
     }
 

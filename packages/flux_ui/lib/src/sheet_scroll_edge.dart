@@ -7,6 +7,7 @@ import 'bar_region.dart';
 import 'bar_variable_blur.dart';
 import 'flux_bar_surface.dart';
 import 'flux_blur_surface.dart';
+import 'flux_scroll_metrics.dart';
 
 /// 自带滚动区的面板保留标题占位，渐隐跟随列表上沿，不遮住固定工具行。
 class SheetScrollEdge extends StatefulWidget {
@@ -49,7 +50,10 @@ class _SheetScrollEdgeState extends State<SheetScrollEdge> {
         parent = parent.parent;
       }
     }
-    final strength = (metrics.extentBefore / _fadeHeight).clamp(0.0, 1.0);
+    final strength = (metrics.extentAboveViewport / _fadeHeight).clamp(
+      0.0,
+      1.0,
+    );
     if (strength > 0) {
       _fade.value = (viewport: viewport, strength: strength);
     } else if (_fade.value?.viewport == viewport) {

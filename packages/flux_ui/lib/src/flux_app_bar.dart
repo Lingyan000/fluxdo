@@ -4,6 +4,7 @@ import 'bar_toolbar.dart';
 import 'flux_bar_surface.dart';
 import 'flux_bar_theme.dart';
 import 'flux_bar_transition.dart';
+import 'flux_scroll_metrics.dart';
 import 'flux_tab_controller.dart';
 import 'flux_theme.dart';
 
@@ -240,13 +241,11 @@ class _FluxScrollDividerState extends State<FluxScrollDivider> {
       _updateFromPages(page);
       return;
     }
-    if (notification is! ScrollUpdateNotification) return;
-    final scrolled = switch (metrics.axisDirection) {
-      AxisDirection.down => metrics.extentBefore > 0,
-      AxisDirection.up => metrics.extentAfter > 0,
-      _ => null,
-    };
-    if (scrolled == null) return;
+    if (notification is! ScrollUpdateNotification ||
+        metrics.axis != Axis.vertical) {
+      return;
+    }
+    final scrolled = metrics.extentAboveViewport > 0;
     if (notification.depth == 1) {
       final index =
           DirectionalTabBarView.maybePageIndexOf(notification.context) ??

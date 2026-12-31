@@ -484,7 +484,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         !_scrollController.hasClients) {
       return;
     }
-    _resultsUnderBar.value = _scrollController.position.extentBefore > 0;
+    _resultsUnderBar.value =
+        _scrollController.position.extentAboveViewport > 0;
     final distance =
         _scrollController.position.maxScrollExtent -
         _scrollController.position.pixels;
@@ -500,7 +501,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _resultsUnderBar.value =
         value.text.trim() == _currentQuery &&
         _scrollController.hasClients &&
-        _scrollController.position.extentBefore > 0;
+        _scrollController.position.extentAboveViewport > 0;
     if (_currentQuery?.isNotEmpty == true &&
         value.text.trim().isEmpty &&
         value.composing.isCollapsed) {

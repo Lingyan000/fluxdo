@@ -194,18 +194,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     if (!_scrollController.hasClients) return;
 
     // 发布"距顶进度"给底栏图标（NavActionBus 的 progress provider）
-    _publishProfileScrollProgress();
+    final progress = _scrollController.position.extentAboveViewport;
+    _publishProfileScrollProgress(progress);
 
     // 大头像离开时让栏内头像随滚动淡入，反向滚动按原进度淡出。
-    _titleOpacity.value = ((_scrollController.offset - 64) / 32).clamp(
-      0.0,
-      1.0,
-    );
+    _titleOpacity.value = ((progress - 64) / 32).clamp(0.0, 1.0);
   }
 
-  void _publishProfileScrollProgress() {
-    final raw = _scrollController.offset;
-    final progress = raw < 0 ? 0.0 : raw;
+  void _publishProfileScrollProgress(double progress) {
     final current = ref.read(navScrollProgressProvider(NavEntryIds.profile));
     final atZero = progress == 0 && current != 0;
     final crossed =

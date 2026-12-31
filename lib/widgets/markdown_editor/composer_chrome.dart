@@ -153,7 +153,8 @@ class _ComposerChromeScopeState extends State<ComposerChromeScope> {
   bool _onScroll(ScrollNotification event) {
     if (event.depth != 0 || event.metrics.axis != Axis.vertical) return false;
     widget.controller.scrolledUnder.value =
-        event.metrics.extentBefore > ComposerChromeScope.scrolledUnderExtent;
+        event.metrics.extentAboveViewport >
+        ComposerChromeScope.scrolledUnderExtent;
     if (_keyboardVisible) {
       widget.controller.reveal();
       return false;

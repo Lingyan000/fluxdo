@@ -5,6 +5,34 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 
 void main() {
+  testWidgets('中途吸顶的工具栏和折叠顶栏共同遮挡图片时按实际下沿裁剪', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final heroKey = GlobalKey();
+    await tester.pumpWidget(
+      AppWindow(
+        home: FluxScaffold(
+          body: CustomScrollView(
+            controller: controller,
+            slivers: [
+              const FluxSliverBar.large(expandedHeight: 140, toolbarHeight: 56),
+              const SliverToBoxAdapter(child: SizedBox(height: 80)),
+              const FluxPinnedHeader(child: SizedBox(height: 44)),
+              SliverToBoxAdapter(child: SizedBox(key: heroKey, height: 200)),
+              const SliverToBoxAdapter(child: SizedBox(height: 1200)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(resolveHeroSourceClipRect(heroKey.currentContext!), isNull);
+    controller.jumpTo(200);
+    await tester.pump();
+    final clip = resolveHeroSourceClipRect(heroKey.currentContext!);
+    expect(clip?.top, closeTo(100, 0.5));
+  });
+
   testWidgets('标准 Scaffold.appBar 遮挡图片顶部时自动推导顶栏下沿及局部内缩比例', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 800);

@@ -110,7 +110,7 @@ class _TopicSelectionListState extends State<TopicSelectionList> {
         primary: false,
         controller: widget.scrollController,
         slivers: [
-          PinnedHeaderSliver(child: Builder(builder: _search)),
+          FluxPinnedHeader(child: Builder(builder: _search)),
           if (widget.notice case final message?)
             SliverToBoxAdapter(
               child: Padding(

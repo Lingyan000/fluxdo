@@ -688,7 +688,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
 
   void _updateScrollEdges(ScrollMetrics metrics) {
     // 倒序列表首次贴底时没有滚动事件，首帧和内容增减也要从布局指标同步。
-    _scrolledUnder.value = metrics.extentAfter > 0;
+    _scrolledUnder.value = metrics.extentAboveViewport > 0;
     final away = metrics.extentBefore > 600;
     if (away != _awayFromBottom) {
       setState(() => _awayFromBottom = away);

@@ -608,9 +608,8 @@ class _GroupPageState extends ConsumerState<GroupPage>
                           SliverToBoxAdapter(
                             child: _buildHeader(group, currentUser),
                           ),
-                          SliverPersistentHeader(
-                            pinned: true,
-                            delegate: _GroupTabsHeader(
+                          FluxPinnedHeader(
+                            child: SizedBox(
                               height:
                                   32 +
                                   MediaQuery.textScalerOf(context).scale(16),
@@ -1147,23 +1146,4 @@ class _GroupPageState extends ConsumerState<GroupPage>
       ),
     ],
   ];
-}
-
-class _GroupTabsHeader extends SliverPersistentHeaderDelegate {
-  _GroupTabsHeader({required this.child, required this.height});
-  final Widget child;
-  final double height;
-  @override
-  double get minExtent => height;
-  @override
-  double get maxExtent => height;
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => SizedBox.expand(child: child);
-  @override
-  bool shouldRebuild(_GroupTabsHeader oldDelegate) =>
-      oldDelegate.child != child || oldDelegate.height != height;
 }

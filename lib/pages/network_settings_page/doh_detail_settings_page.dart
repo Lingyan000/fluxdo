@@ -853,10 +853,13 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
         return CustomScrollView(
           controller: widget.scrollController,
           slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _DnsRecordsHeaderDelegate(
-                child: _buildHeader(theme, l10n, groups.length),
+            FluxPinnedHeader(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 84),
+                child: FluxSurface(
+                  color: FluxSwatches.transparent,
+                  child: _buildHeader(theme, l10n, groups.length),
+                ),
               ),
             ),
             if (visibleGroups.isEmpty)
@@ -944,30 +947,6 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
       ),
     );
   }
-}
-
-class _DnsRecordsHeaderDelegate extends SliverPersistentHeaderDelegate {
-  _DnsRecordsHeaderDelegate({required this.child});
-
-  final Widget child;
-
-  @override
-  double get minExtent => 84;
-  @override
-  double get maxExtent => 84;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
-    return FluxSurface(color: FluxSwatches.transparent, child: child);
-  }
-
-  @override
-  bool shouldRebuild(covariant _DnsRecordsHeaderDelegate oldDelegate) =>
-      oldDelegate.child != child;
 }
 
 class _DnsRecordGroupCard extends StatefulWidget {

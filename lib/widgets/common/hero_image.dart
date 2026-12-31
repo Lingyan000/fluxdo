@@ -37,7 +37,7 @@ class HeroClipInsetsScope extends InheritedWidget {
 /// 仅依赖渲染树确定性几何，不靠启发式猜测：
 /// 1. 祖先滚动视口（[RenderAbstractViewport]）：自动扣掉标准 AppBar、
 ///    bottomNavigationBar 及嵌套滚动容器（轮播、双栏等）边界；
-/// 2. 吸顶 Sliver（[RenderSliverPersistentHeader]）：自动扣掉 SliverAppBar 等
+/// 2. 吸顶 Sliver（[SliverGeometry.maxScrollObstructionExtent]）：自动扣掉顶栏等
 ///    在视口顶部遮挡的区域；
 /// 3. 可选的 [HeroClipInsetsScope] 显式补充（如自定义 Stack 悬浮底栏/顶栏）。
 ///
@@ -175,14 +175,15 @@ double _pinnedHeaderBottomInViewport(
       // 到达包含源图的 sliver：其后的 sliver 绘制在它之下或下方，不再检查。
       break;
     }
-    if (sliver is RenderSliverPersistentHeader) {
-      final geom = sliver.geometry;
-      if (geom != null && geom.visible && geom.paintExtent > 0) {
-        final top = vpRect.top + sliver.constraints.overlap + geom.paintOrigin;
-        final bottom = top + geom.paintExtent;
-        if (top <= vpRect.top + 2.0 && bottom > topBottom) {
-          topBottom = bottom;
-        }
+    final geom = sliver.geometry;
+    if (geom != null && geom.visible && geom.maxScrollObstructionExtent > 0) {
+      // 列表中途的搜索栏可能还没吸顶，也可能紧接在已折叠的顶栏下方。
+      final bounds = MatrixUtils.transformRect(
+        sliver.getTransformTo(viewport),
+        sliver.paintBounds,
+      ).shift(vpRect.topLeft);
+      if (bounds.top <= topBottom + 2.0 && bounds.bottom > topBottom) {
+        topBottom = bounds.bottom;
       }
     }
     sliver = viewport.childAfter(sliver);

@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'flux_bar_surface.dart';
 import 'flux_page_bar.dart';
+import 'flux_pinned_header.dart';
 import 'flux_swatch.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
@@ -56,14 +57,17 @@ class FluxSliverBar extends StatelessWidget {
   final bool? centerTitle;
 
   @override
-  Widget build(BuildContext context) => SliverPersistentHeader(
-    pinned: pinned,
-    delegate: _BarDelegate(
-      this,
-      MediaQuery.paddingOf(context).top,
-      isReducedMotionEnabled(context),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final header = SliverPersistentHeader(
+      pinned: pinned,
+      delegate: _BarDelegate(
+        this,
+        MediaQuery.paddingOf(context).top,
+        isReducedMotionEnabled(context),
+      ),
+    );
+    return pinned ? PinnedHeaderContent(sliver: header) : header;
+  }
 }
 
 class _BarDelegate extends SliverPersistentHeaderDelegate {

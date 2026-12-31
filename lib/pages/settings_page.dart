@@ -974,9 +974,10 @@ class _TouchDirectoryState extends State<_TouchDirectory>
     if (!_scroll.hasClients || _searching) return;
     final field = _field.currentContext?.size?.height;
     if (field == null) return;
-    _scroll.scrolledUnder.value = _scroll.offset > _scroll.headingExtent;
+    final offset = _scroll.position.extentAboveViewport;
+    _scroll.scrolledUnder.value = offset > _scroll.headingExtent;
     // 搜索入口只跟随输入框离场，不跟随标题交接。
-    final distance = _scroll.offset - _scroll.headingExtent - field;
+    final distance = offset - _scroll.headingExtent - field;
     final action = ((distance + 32) / 20).clamp(0.0, 1.0);
     final next = isReducedMotionEnabled(context)
         ? action.roundToDouble()
