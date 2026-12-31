@@ -1,10 +1,37 @@
 # package: native_animated_image
 # base-version: 0.3.4
-# description: 允许已确认静态的图片按目标尺寸等比缩小，保留动图解码和安全上限，支持单独指定诊断标签
+# description: 静图按目标尺寸缩小，同批动图共享原生解码，支持诊断标签与离屏、后台暂停
 diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animated_image_provider.dart
 --- a/lib/src/native_animated_image_provider.dart
 +++ b/lib/src/native_animated_image_provider.dart
-@@ -128,7 +128,21 @@
+@@ -31,6 +31,7 @@
+
+ import 'package:flutter/foundation.dart';
+ import 'package:flutter/painting.dart';
++import 'package:flutter/scheduler.dart';
+
+ import 'ffi/native_animated_image_bindings.dart' show kErrUnsupported;
+ import 'ffi/native_animated_image_ffi.dart';
+@@ -39,6 +40,18 @@
+ /// 限制全局并发解码数,避免多个大动图同时解导致 RAM 峰值
+ final _decodeSemaphore = AsyncSemaphore(3);
+
++// 不同静图尺寸会产生不同的 ImageCache 键。仅合并同一份字节正在进行的
++// 原生解码，成功和失败都立即出队，不按 URL 复用可能过期的内容。
++final _nativeDecodes = Map<Uint8List, Future<_NativeDecode>>.identity();
++
++class _NativeDecode {
++  _NativeDecode(this.image);
++
++  final DecodedAnimatedImage image;
++  // 在确认体量没有超限后才分配帧表。播放器只保留帧表，允许逐帧释放源像素。
++  late final frames = _RgbaFrames(image);
++}
++
+ /// 单帧超过这个像素数(1024×1024,一帧 RGBA 4MB)就不走 Rust 全帧解码,
+ /// 降级到 Flutter 内置 codec 流式路径:
+ /// - UI 线程的单次同步像素拷贝(`ImmutableBuffer.fromUint8List`)与帧
+@@ -128,7 +141,21 @@
 
  /// Flutter [ImageProvider] implementation backed by the native Rust decoder.
  class NativeAnimatedImageProvider extends ImageProvider<NativeAnimatedImageProvider> {
@@ -27,7 +54,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
 
    /// 从已有的字节数据创建 provider。
    ///
-@@ -147,9 +161,14 @@
+@@ -147,9 +174,14 @@
    factory NativeAnimatedImageProvider.fromBytesProvider({
      required Future<Uint8List> Function() loader,
      required String tag,
@@ -43,7 +70,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
 
    /// (实验)从 URL 创建 provider。当前要求用户自己提供 byte loader,
    /// 见 [fromBytesProvider]。未来版本会内置 HttpClient 实现。
-@@ -192,7 +211,7 @@
+@@ -192,7 +224,7 @@
      return _NativeAnimatedImageStreamCompleter(
        framesLoader: framesLoader,
        scale: scale,
@@ -52,7 +79,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
      );
    }
 
-@@ -220,10 +239,11 @@
+@@ -220,10 +252,11 @@
        // 无 ANIM 位 / 无 acTL 的 PNG),直接走内置 codec —— Rust 端本就
        // 不支持静态格式,省一趟 isolate 启动 + Rust 试解 + kErrUnsupported
        // 回程。拿不准的一律不分流,保持原路径。
@@ -64,7 +91,52 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
          );
        }
 
-@@ -300,7 +320,8 @@
+@@ -246,11 +279,14 @@
+       // [kErrUnsupported] —— 这种情况 fallback 走 Flutter 内置 codec
+       // (见 [_decodeViaFlutterCodec]),保证调用方拿到的 provider
+       // 对任何主流图片格式都能出图,不需要在外层再 router。
+-      DecodedAnimatedImage decoded;
+-      try {
+-        decoded = await Isolate.run(() {
++      final task = _nativeDecodes.putIfAbsent(bytes, () {
++        return Isolate.run(() {
+           return NativeAnimatedImageFfi.instance.decode(bytes);
+-        }, debugName: 'NativeAnimatedImage.decode');
++        }, debugName: 'NativeAnimatedImage.decode').then(_NativeDecode.new);
++      });
++      final _NativeDecode result;
++      try {
++        result = await task;
+       } on NativeAnimatedImageException catch (e) {
+         if (e.code == kErrUnsupported) {
+           // Rust 不识别的多为静态格式
+@@ -260,11 +296,16 @@
+           );
+         }
+         rethrow;
++      } finally {
++        if (identical(_nativeDecodes[bytes], task)) {
++          _nativeDecodes.remove(bytes);
++        }
+       }
+
+       // 双保险:嗅探失手(罕见容器变体)但实际解出了超标内容,同样降级,
+       // 宁可浪费这次后台解码也不能把几十 MB/帧的拷贝压到 UI 线程、或把
+       // GB 级的全帧 ui.Image 常驻进内存。
++      final decoded = result.image;
+       final decodedPixels = decoded.width * decoded.height;
+       final decodedTotal = decodedPixels * 4 * decoded.frames.length;
+       if (decodedPixels > _kMaxNativeDecodePixels ||
+@@ -275,7 +316,7 @@
+         );
+       }
+
+-      return _LazyRgbaFrameSequence(decoded);
++      return _LazyRgbaFrameSequence(result.frames);
+     } finally {
+       _decodeSemaphore.release();
+     }
+@@ -300,7 +341,8 @@
    /// 只发生在多帧 disposal 路径);超大动图为了不卡 UI 接受这个权衡。
    static Future<_FrameSequence> _decodeViaFlutterCodec(
      Uint8List bytes, {
@@ -73,7 +145,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
    }) async {
      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
      // 经由 PaintingBinding 而非裸 ui.instantiateImageCodecWithSize:
-@@ -310,7 +331,17 @@
+@@ -310,7 +352,17 @@
      final codec = await PaintingBinding.instance.instantiateImageCodecWithSize(
        buffer,
        getTargetSize: (int intrinsicWidth, int intrinsicHeight) {
@@ -91,7 +163,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
          if (longest <= clampDimension) {
            return ui.TargetImageSize(
              width: intrinsicWidth,
-@@ -350,14 +381,15 @@
+@@ -350,14 +402,15 @@
      if (identical(this, other)) return true;
      return other is NativeAnimatedImageProvider &&
          other._source.cacheKey == _source.cacheKey &&
@@ -110,3 +182,143 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
  }
 
  /// 单帧封装:ui.Image + 该帧 delay
+@@ -392,6 +445,32 @@
+   void prefetchNext() {}
+ }
+
++/// 各尺寸独立推进播放位置，仅共享像素、纹理和在途转换。
++class _LazyRgbaFrameSequence implements _FrameSequence {
++  _LazyRgbaFrameSequence(this._frames);
++
++  final _RgbaFrames _frames;
++
++  /// 下一次 [nextFrame] 要交付的帧号
++  int _cursor = 0;
++
++  @override
++  int get frameCount => _frames.frameCount;
++
++  @override
++  Future<_RenderableFrame> nextFrame() {
++    final index = _cursor;
++    _cursor = (_cursor + 1) % frameCount;
++    return _frames._frameAt(index);
++  }
++
++  @override
++  void prefetchNext() {
++    unawaited(_frames._frameAt(_cursor)
++        .then<void>((_) {}, onError: (Object _, StackTrace _s) {}));
++  }
++}
++
+ /// Rust 解码路径的惰性帧序列:持有 RGBA 源数据,播放到哪帧转哪帧
+ ///
+ /// 收益(相对一次性全帧转换):
+@@ -400,8 +479,8 @@
+ /// - engine 侧图像内存从"全帧常驻"降为"已播放过的帧";单帧 RGBA 源
+ ///   数据转换完立即释放
+ /// - 每帧只转换一次(永久缓存),循环播放第二轮起零成本,与旧行为一致
+-class _LazyRgbaFrameSequence implements _FrameSequence {
+-  _LazyRgbaFrameSequence(DecodedAnimatedImage decoded)
++class _RgbaFrames {
++  _RgbaFrames(DecodedAnimatedImage decoded)
+       : _width = decoded.width,
+         _height = decoded.height,
+         _rgba = [for (final f in decoded.frames) f.rgba],
+@@ -422,25 +501,8 @@
+   /// 转换中的帧,避免 [nextFrame] 与 [prefetchNext] 对同一帧重复转换
+   final Map<int, Future<_RenderableFrame>> _pending = {};
+
+-  /// 下一次 [nextFrame] 要交付的帧号
+-  int _cursor = 0;
+-
+-  @override
+   int get frameCount => _converted.length;
+
+-  @override
+-  Future<_RenderableFrame> nextFrame() {
+-    final index = _cursor;
+-    _cursor = (_cursor + 1) % frameCount;
+-    return _frameAt(index);
+-  }
+-
+-  @override
+-  void prefetchNext() {
+-    unawaited(_frameAt(_cursor)
+-        .then<void>((_) {}, onError: (Object _, StackTrace _s) {}));
+-  }
+-
+   Future<_RenderableFrame> _frameAt(int index) {
+     final cached = _converted[index];
+     if (cached != null) {
+@@ -750,6 +812,7 @@
+   final String? debugLabel;
+   _FrameSequence? _sequence;
+   Timer? _timer;
++  int? _resumeCallback;
+
+   /// [_emit] 里取帧可能真异步:挡住 await 期间 addListener 恢复动画
+   /// 造成的重入(双 Timer / 跳帧)
+@@ -768,6 +831,19 @@
+     unawaited(_emit());
+   }
+
++  // 应用隐藏时 Timer 仍会触发。保留首帧加载，后续帧等待框架恢复出帧。
++  void _advance() {
++    final scheduler = SchedulerBinding.instance;
++    if (!scheduler.framesEnabled) {
++      _resumeCallback ??= scheduler.scheduleFrameCallback((_) {
++        _resumeCallback = null;
++        _advance();
++      });
++      return;
++    }
++    unawaited(_emit());
++  }
++
+   /// 输出下一帧;多帧时预转并调度后续帧
+   Future<void> _emit() async {
+     final sequence = _sequence;
+@@ -808,13 +884,14 @@
+       setImage(ImageInfo(image: frame.image.clone(), scale: scale));
+
+-      if (sequence.frameCount > 1) {
++      // 暂停的 Image 收到首帧后会在 setImage 内同步移除监听。
++      if (sequence.frameCount > 1 && hasListeners) {
+         final delay = frame.delay.inMilliseconds > 0
+             ? frame.delay
+             : const Duration(milliseconds: 100);
+         // 预备下一帧,在 delay 窗口里后台完成,到点即取即显
+-        sequence.prefetchNext();
++        if (SchedulerBinding.instance.framesEnabled) sequence.prefetchNext();
+         _timer?.cancel();
+-        _timer = Timer(delay, () => unawaited(_emit()));
++        _timer = Timer(delay, _advance);
+       }
+     } finally {
+       _emitting = false;
+@@ -827,10 +904,11 @@
+     super.addListener(listener);
+     // 重新被 attach(可能是滚回视野),恢复动画
+     if (!hadListeners &&
++        hasListeners &&
+         _sequence != null &&
+         _sequence!.frameCount > 1 &&
+         _timer == null) {
+-      unawaited(_emit());
++      _advance();
+     }
+   }
+
+@@ -840,6 +918,10 @@
+     if (!hasListeners) {
+       _timer?.cancel();
+       _timer = null;
++      if (_resumeCallback case final id?) {
++        SchedulerBinding.instance.cancelFrameCallbackWithId(id);
++        _resumeCallback = null;
++      }
+     }
+   }
+ }

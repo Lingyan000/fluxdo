@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_avif/flutter_avif.dart' as fa;
 import '../l10n/s.dart';
 import '../utils/image_format.dart';
@@ -758,6 +759,7 @@ class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
   /// 按代际追踪正在启动的 codec 工厂，避免快速暂停再恢复时被旧代际挂起中的工厂阻塞启动。
   int? _startingGeneration;
   Timer? _timer;
+  int? _resumeCallback;
 
   /// 是否已交付过至少一帧。滚动冻结只拦**后续帧**:首帧要放行,否则
   /// 滚动中进入视口的图整个 busy 窗口(1s)只有占位,"加载很慢"的
@@ -783,9 +785,11 @@ class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
   void addListener(ImageStreamListener listener) {
     final hadListeners = hasListeners;
     super.addListener(listener);
-    if (!hadListeners) {
-      _start();
-    }
+    // 保活流会同步回放上一帧。此时离屏的 Image 可能已经退订，
+    // 只有一帧的图片也无需为了同一张位图再开一次解码器。
+    if (hadListeners || !hasListeners) return;
+    if (_hasEmittedFrame && (singleFrame || _frameCount == 1)) return;
+    _start();
   }
 
   @override
@@ -839,8 +843,19 @@ class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
   }
 
   Future<void> _decodeAndEmitNext() async {
+    _timer = null;
     final codec = _codec;
     if (codec == null || !hasListeners) return;
+    // Timer 不随应用隐藏而暂停。保留当前解码位置，等框架重新出帧，
+    // 在此期间也无需轮询滚动状态。
+    final scheduler = SchedulerBinding.instance;
+    if (_hasEmittedFrame && !scheduler.framesEnabled) {
+      _resumeCallback ??= scheduler.scheduleFrameCallback((_) {
+        _resumeCallback = null;
+        _decodeAndEmitNext();
+      });
+      return;
+    }
     // 滚动繁忙时冻结动图:逐帧解码(native worker 线程)与每帧纹理
     // 上传(raster)在滚动中是持续负载 —— 生产 CPU 采样:动图楼滚动
     // 时匿名解码线程合计吃 40%+ 单核,raster 反复 50~200ms 大帧且
@@ -930,6 +945,10 @@ class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
   void _pause() {
     _timer?.cancel();
     _timer = null;
+    if (_resumeCallback case final id?) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
+      _resumeCallback = null;
+    }
     _generation++;
     _startingGeneration = null;
     final codec = _codec;

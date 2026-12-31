@@ -708,6 +708,88 @@ void main() {
       );
     });
 
+    test('AVIF 回放保活帧时，静图或已同步退订的动图不重建解码器', () async {
+      final image = await _createSolidUiImage();
+      addTearDown(image.dispose);
+      for (final count in [1, 3]) {
+        var starts = 0;
+        final stream = AvifImageProvider.debugCreateAnimatedCompleter(
+          codecFactory: () async {
+            starts++;
+            return _SpyAvifCodec(
+              frameCount: count,
+              nextFrameLoader: () async => fa.AvifFrameInfo(
+                image: image.clone(),
+                duration: const Duration(milliseconds: 40),
+              ),
+            );
+          },
+        );
+        final handle = stream.keepAlive();
+        final first = ImageStreamListener((info, _) => info.dispose());
+        stream.addListener(first);
+        await Future<void>.delayed(Duration.zero);
+        stream.removeListener(first);
+
+        var received = 0;
+        late final ImageStreamListener replay;
+        replay = ImageStreamListener((info, sync) {
+          received++;
+          info.dispose();
+          if (count > 1) stream.removeListener(replay);
+        });
+        stream.addListener(replay);
+        await Future<void>.delayed(Duration.zero);
+        if (count == 1) stream.removeListener(replay);
+        handle.dispose();
+        expect(starts, 1);
+        expect(received, 1);
+      }
+    });
+
+    testWidgets('AVIF 动图在应用隐藏时停止解码，回前台接续，退订时撤销等待', (tester) async {
+      const delay = Duration(milliseconds: 40);
+      final binding = tester.binding;
+      final image = (await tester.runAsync(_createSolidUiImage))!;
+      final codec = _SpyAvifCodec(
+        frameCount: 3,
+        nextFrameLoader: () async =>
+            fa.AvifFrameInfo(image: image.clone(), duration: delay),
+      );
+      final stream = AvifImageProvider.debugCreateAnimatedCompleter(
+        codecFactory: () async => codec,
+      );
+      final listener = ImageStreamListener((info, _) => info.dispose());
+      stream.addListener(listener);
+      try {
+        await tester.pump();
+        expect(codec.getNextFrameCalls, 1);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump(delay);
+        expect(codec.getNextFrameCalls, 2);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump(delay * 5);
+        expect(codec.getNextFrameCalls, 2);
+        expect(AvifImageProvider.debugHasActiveAnimationTimer(stream), isFalse);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        await tester.pump(delay);
+        expect(codec.getNextFrameCalls, 4);
+        expect(codec.disposeCount, 0);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump(delay);
+        expect(binding.transientCallbackCount, 1);
+      } finally {
+        stream.removeListener(listener);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        image.dispose();
+      }
+      expect(binding.transientCallbackCount, 0);
+      await tester.pump(delay * 5);
+      expect(codec.getNextFrameCalls, 4);
+      expect(codec.disposeCount, 1);
+    });
+
     test('保活 completer 快速暂停再恢复时，旧挂起工厂不阻塞新一代启动，旧 codec 释放一次且新监听收到后续帧', () async {
       final img0 = await _createSolidUiImage(width: 8, height: 8);
       final imgB1 = await _createSolidUiImage(width: 12, height: 12);
