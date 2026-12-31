@@ -83,6 +83,7 @@ class WebViewOptions {
     this.disableVerticalScroll = false,
     this.disableHorizontalScroll = false,
     this.supportMultipleWindows = false,
+    this.allowsBackForwardNavigationGestures = false,
     this.useShouldInterceptRequest = false,
     this.useOnDownloadStart = true,
     this.allowMixedContent = false,
@@ -115,6 +116,9 @@ class WebViewOptions {
   bool disableVerticalScroll;
   bool disableHorizontalScroll;
   bool supportMultipleWindows;
+
+  /// 仅浏览器页面启用系统网页的边缘前进和后退手势。
+  bool allowsBackForwardNavigationGestures;
   bool useShouldInterceptRequest;
   bool useOnDownloadStart;
   bool allowMixedContent;
@@ -144,6 +148,7 @@ class WebViewOptions {
     'lockY': disableVerticalScroll,
     'lockX': disableHorizontalScroll,
     'windows': supportMultipleWindows,
+    'navigationGestures': allowsBackForwardNavigationGestures,
     'mixedContent': allowMixedContent,
     'noOverscroll': disallowOverScroll,
     'automaticInsets': automaticInsets,

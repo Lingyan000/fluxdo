@@ -21,6 +21,9 @@ typedef JavaScriptFrameHandler = FutureOr<dynamic> Function(
   JavaScriptHandlerFunctionData,
 );
 
+/// 相对当前网页的位置。负数向后，正数向前，越靠近当前页越先返回。
+typedef WebViewHistoryEntry = ({int offset, String url, String title});
+
 /// 一个控制器只指向一个原生网页，保活重挂不替换通道。
 class WebViewController {
   /// 页面桥安装完成后在 window 上派发，名称与已有注入脚本兼容。
@@ -180,6 +183,41 @@ class WebViewController {
   Future<bool> canGoForward() async => await _call<bool>('canForward') ?? false;
   Future<void> goBack() => _call<void>('back');
   Future<void> goForward() => _call<void>('forward');
+
+  bool get _supportsHistoryList => switch (defaultTargetPlatform) {
+    TargetPlatform.android ||
+    TargetPlatform.iOS ||
+    TargetPlatform.macOS => true,
+    _ => false,
+  };
+
+  /// 读取当前原生实例的单向历史，不把其他标签或全局浏览记录混进来。
+  Future<List<WebViewHistoryEntry>> navigationHistory({
+    required bool forward,
+  }) async {
+    if (!_supportsHistoryList) return const [];
+    final entries = await _call<List<Object?>>('navigationHistory', forward);
+    return [
+      for (final entry in entries ?? const [])
+        if (entry case {
+          'offset': int offset,
+          'url': String url,
+          'title': String title,
+        })
+          (offset: offset, url: url, title: title),
+    ];
+  }
+
+  /// 选择期间网页可能已经跳转，由原生端复核目标再移动历史游标。
+  Future<bool> goToHistoryEntry(WebViewHistoryEntry entry) async {
+    if (!_supportsHistoryList || entry.offset == 0) return false;
+    return await _call<bool>('goToHistoryEntry', {
+          'offset': entry.offset,
+          'url': entry.url,
+        }) ??
+        false;
+  }
+
   Future<void> reload() => _call<void>('reload');
   Future<void> stopLoading() => _call<void>('stop');
   Future<void> pause() => _call<void>('pause', true);

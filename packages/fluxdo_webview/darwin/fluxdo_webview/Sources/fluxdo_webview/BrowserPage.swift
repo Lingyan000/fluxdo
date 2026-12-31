@@ -59,6 +59,7 @@ final class BrowserPage: NSObject {
     view.uiDelegate = self
     if options.flag("transparent") { view.underPageBackgroundColor = .clear }
     #if os(iOS)
+      view.allowsBackForwardNavigationGestures = options.flag("navigationGestures")
       let scroll = view.scrollView
       if options.flag("transparent") {
         view.isOpaque = false
@@ -176,6 +177,22 @@ final class BrowserPage: NSObject {
     case "canForward": return result(view.canGoForward)
     case "back": view.goBack()
     case "forward": view.goForward()
+    case "navigationHistory":
+      let history = view.backForwardList
+      let forward = arg as? Bool == true
+      let count = forward ? history.forwardList.count : history.backList.count
+      let entries = (0..<count).compactMap { index -> [String: Any]? in
+        let offset = (index + 1) * (forward ? 1 : -1)
+        guard let item = history.item(at: offset) else { return nil }
+        return ["offset": offset, "url": item.url.absoluteString, "title": item.title ?? ""]
+      }
+      return result(entries)
+    case "goToHistoryEntry":
+      guard let offset = args["offset"] as? Int, offset != 0,
+        let item = view.backForwardList.item(at: offset),
+        item.url.absoluteString == args.string("url")
+      else { return result(false) }
+      return result(view.go(to: item) != nil)
     case "stop": view.stopLoading()
     case "reload": view.reload()
     case "suspendMedia":

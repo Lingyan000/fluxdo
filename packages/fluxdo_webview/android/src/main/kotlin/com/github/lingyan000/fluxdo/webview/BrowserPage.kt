@@ -235,6 +235,25 @@ internal class BrowserPage(
                 "canForward" -> return reply.success(view.canGoForward())
                 "back" -> view.goBack()
                 "forward" -> view.goForward()
+                "navigationHistory" -> {
+                    val history = view.copyBackForwardList()
+                    val current = history.currentIndex
+                    val indices = if (arg == true) (current + 1) until history.size else (current - 1) downTo 0
+                    return reply.success(indices.mapNotNull { index ->
+                        val item = history.getItemAtIndex(index) ?: return@mapNotNull null
+                        mapOf("offset" to index - current, "url" to item.url, "title" to item.title.orEmpty())
+                    })
+                }
+                "goToHistoryEntry" -> {
+                    val args = arg as Map<*, *>
+                    val offset = args["offset"] as Int
+                    val history = view.copyBackForwardList()
+                    val index = history.currentIndex + offset
+                    if (offset == 0 || index !in 0 until history.size ||
+                        history.getItemAtIndex(index)?.url != args["url"]) return reply.success(false)
+                    view.goBackOrForward(offset)
+                    return reply.success(true)
+                }
                 "reload" -> view.reload()
                 "stop" -> view.stopLoading()
                 "eval" -> return view.evaluateJavascript(arg as String) { reply.success(it) }
