@@ -552,8 +552,12 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
 
   void _select(int index) {
     final clamped = index.clamp(1, _total < 1 ? 1 : _total);
-    if (clamped == _selectedIndex) return;
-    setState(() => _selectedIndex = clamped);
+    if (clamped == _selectedIndex && !_isEditing) return;
+    if (_isEditing) _focusNode.unfocus();
+    setState(() {
+      _isEditing = false;
+      _selectedIndex = clamped;
+    });
   }
 
   void _step(int delta) {
@@ -575,18 +579,21 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
     });
   }
 
-  void _commitEdit() {
+  int? get _targetIndex {
+    if (!_isEditing) return _total > 0 ? _selectedIndex : null;
     final value = int.tryParse(_textController.text);
-    if (value != null && value >= 1 && value <= _total) {
-      _select(value);
-    }
-    setState(() => _isEditing = false);
-    _focusNode.unfocus();
+    return value != null && value >= 1 && value <= _total ? value : null;
+  }
+
+  void _commitEdit() {
+    final index = _targetIndex;
+    if (index != null) _select(index);
   }
 
   void _commitJump() {
-    if (_isEditing) _commitEdit();
-    widget.onJumpToIndex(_selectedIndex);
+    final index = _targetIndex;
+    if (index == null) return;
+    widget.onJumpToIndex(index);
     Navigator.of(context).pop();
   }
 
@@ -601,7 +608,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
       title: l10n.shortcuts_jumpToPost,
       actions: [
         FluxButton(
-          onPressed: _total > 0 ? _commitJump : null,
+          onPressed: _targetIndex == null ? null : _commitJump,
           child: Text(l10n.topic_jump),
         ),
       ],
@@ -885,10 +892,16 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               style: numberStyle,
-              decoration: const FluxInputDecoration(
+              decoration: FluxInputDecoration(
                 isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 4),
+                contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                errorText: _targetIndex == null
+                    ? context.l10n.topic_timelineRangeError(_total)
+                    : null,
               ),
+              onChanged: (_) => setState(() {
+                _selectedIndex = _targetIndex ?? _selectedIndex;
+              }),
               onSubmitted: (_) => _commitEdit(),
               onTapOutside: (_) => _commitEdit(),
             ),

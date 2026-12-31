@@ -325,6 +325,56 @@ void main() {
     expect(jumps, [28]);
   });
 
+  for (final compact in [true, false]) {
+    testWidgets('无效楼层保留输入，改正或重选后才允许跳转（窄屏 $compact）', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(compact ? 390 : 800, 844);
+      addTearDown(tester.view.reset);
+      await show(tester, const SizedBox(key: ValueKey('host')));
+      final context = tester.element(find.byKey(const ValueKey('host')));
+      final l10n = context.l10n;
+      showTopicTimelineSheet(
+        context: context,
+        infoSource: info,
+        currentIndex: current.value,
+        onJumpToIndex: jump,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('51 / 101', findRichText: true));
+      await tester.pumpAndSettle();
+      final input = find.byType(FluxTextField);
+      final error = find.text(l10n.topic_timelineRangeError(101));
+      final confirm = find.widgetWithText(FluxButton, l10n.topic_jump);
+      for (final value in ['', '0', '999']) {
+        await tester.enterText(input, value);
+        await tester.pumpAndSettle();
+        expect(error, findsOneWidget);
+        expect(tester.widget<FluxButton>(confirm).onPressed, isNull);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        await tester.tapAt(tester.getCenter(confirm));
+        await tester.pumpAndSettle();
+        expect(jumps, isEmpty);
+        expect(tester.widget<FluxTextField>(input).controller!.text, value);
+        expect(error, findsOneWidget);
+      }
+      if (compact) {
+        await tester.enterText(input, '83');
+        await tester.pumpAndSettle();
+        expect(tester.widget<FluxSlider>(find.byType(FluxSlider)).value, 83);
+      } else {
+        await tester.tap(find.text(l10n.topic_timelineLatest));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TopicTimelineTrack>(timeline).selectedIndex, 101);
+      }
+      expect(error, findsNothing);
+      expect(jumps, isEmpty);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(jumps, [compact ? 83 : 101]);
+    });
+  }
+
   testWidgets('弹框点选和拖动只改预览，确认才跳转，仍可精确输入楼层', (tester) async {
     await show(
       tester,

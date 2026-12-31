@@ -284,6 +284,8 @@
   "topic_generateAiSummary": "生成 AI 摘要",
   "topic_generatingSummary": "正在生成摘要...",
   "topic_jump": "跳转",
+  "topic_timelineRangeError": "请输入 1 到 {total} 之间的楼层",
+  "@topic_timelineRangeError": {"placeholders": {"total": {"type": "int"}}},
   "topic_timelineTop": "顶部",
   "topic_timelineLastRead": "上次读到",
   "topic_timelineLatest": "最新",

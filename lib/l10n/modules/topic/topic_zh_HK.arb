@@ -253,6 +253,7 @@
   "topic_generateAiSummary": "生成 AI 摘要",
   "topic_generatingSummary": "正在生成摘要...",
   "topic_jump": "跳轉",
+  "topic_timelineRangeError": "請輸入 1 至 {total} 之間的樓層",
   "topic_timelineTop": "頂部",
   "topic_timelineLastRead": "上次讀到",
   "topic_timelineLatest": "最新",

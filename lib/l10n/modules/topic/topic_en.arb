@@ -224,6 +224,7 @@
   "topic_generateAiSummary": "Generate AI summary",
   "topic_generatingSummary": "Generating summary...",
   "topic_jump": "Jump",
+  "topic_timelineRangeError": "Enter a post number from 1 to {total}",
   "topic_timelineTop": "Top",
   "topic_timelineLastRead": "Last read",
   "topic_timelineLatest": "Latest",
