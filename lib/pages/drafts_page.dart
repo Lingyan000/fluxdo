@@ -13,6 +13,7 @@ import '../services/discourse/discourse_service.dart';
 import '../widgets/common/skeleton.dart';
 import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
+import '../widgets/common/paged_list_footer.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/layout/master_detail_pane_host.dart';
 import '../widgets/post/reply_sheet.dart';
@@ -20,6 +21,7 @@ import '../services/toast_service.dart';
 import '../widgets/common/relative_time_text.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/paged_async_notifier.dart';
 import '../services/drafts_signal.dart';
 import '../services/local_draft_store.dart';
 import '../services/connectivity_service.dart';
@@ -30,37 +32,107 @@ import 'create_topic_page.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import '../widgets/common/emoji_text.dart';
 
-/// 草稿列表 Provider
-final draftsProvider = FutureProvider.autoDispose<List<Draft>>((ref) async {
-  final service = ref.watch(discourseServiceProvider);
-  final store = ref.watch(localDraftStoreProvider);
-  final online =
-      ref.watch(isConnectedProvider).value ?? ConnectivityService().isConnected;
-  var local = <String, LocalDraftEntry>{};
-  String? account;
-  try {
-    account = await service.getUsername();
-    if (account != null) local = await store.list(account);
-  } catch (e) {
-    debugPrint('[DraftsPage] local drafts unavailable: $e');
-  }
-  if (!online) return mergeLocalDrafts([], local, serverAvailable: false);
-  try {
-    final response = await service.getDrafts();
-    if (account != null) {
+final draftsProvider =
+    AsyncNotifierProvider.autoDispose<DraftsNotifier, List<Draft>>(
+      DraftsNotifier.new,
+    );
+
+class DraftsNotifier extends AsyncNotifier<List<Draft>>
+    with PagedAsyncNotifierMixin<Draft> {
+  final _remote = <String, Draft>{};
+  int _offset = 0;
+  String? _account;
+  Map<String, LocalDraftEntry> _local = {};
+
+  @override
+  Future<List<Draft>> build() async {
+    final request = ref;
+    final service = ref.watch(discourseServiceProvider);
+    final store = ref.watch(localDraftStoreProvider);
+    final online = ref.watch(
+      isConnectedProvider.select(
+        (value) => value.value ?? ConnectivityService().isConnected,
+      ),
+    );
+    final (known, username) = ref.watch(
+      currentUserProvider.select(
+        (value) => (value.hasValue, value.value?.username),
+      ),
+    );
+    resetPagingState(hasMore: false);
+    _offset = 0;
+    _remote.clear();
+    _local = {};
+    _account = null;
+    if (known && username == null) return const [];
+    try {
+      // 离线启动时用户资料可能还未就绪，仍可按登录名读缓存。
+      final account = username ?? await service.getUsername();
+      if (!request.mounted) return const [];
+      _account = account;
+      if (account != null) {
+        final local = await store.list(account);
+        if (!request.mounted) return const [];
+        _local = local;
+      }
+    } catch (e) {
+      debugPrint('[DraftsPage] local drafts unavailable: $e');
+    }
+    if (!request.mounted) return const [];
+    if (online) {
       try {
-        await store.cacheRemoteDrafts(account, response.drafts);
-        local = await store.list(account);
+        final page = await _loadPage();
+        if (!request.mounted) return const [];
+        return completePagedRefresh(page);
+      } catch (_) {
+        if (!request.mounted) return const [];
+        if (_local.isEmpty) rethrow;
+      }
+    }
+    return mergeLocalDrafts([], _local, serverAvailable: false);
+  }
+
+  Future<PagedPage<Draft>> _loadPage() async {
+    final request = ref;
+    final page = await ref
+        .read(discourseServiceProvider)
+        .getDrafts(offset: _offset);
+    const end = PagedPage<Draft>(items: [], hasMore: false);
+    if (!request.mounted) return end;
+    final fresh = {
+      for (final draft in page.drafts)
+        if (!_remote.containsKey(draft.draftKey)) draft.draftKey: draft,
+    };
+    final account = _account;
+    if (account != null && fresh.isNotEmpty) {
+      final store = ref.read(localDraftStoreProvider);
+      try {
+        await store.cacheRemoteDrafts(account, fresh.values.toList());
+        final local = await store.list(account);
+        if (!request.mounted) return end;
+        _local = local;
       } catch (e) {
         debugPrint('[DraftsPage] caching server drafts failed: $e');
       }
     }
-    return mergeLocalDrafts(response.drafts, local, serverAvailable: true);
-  } catch (_) {
-    if (local.isEmpty) rethrow;
-    return mergeLocalDrafts([], local, serverAvailable: false);
+    if (!request.mounted) return end;
+    // 偏移只计服务端原始条数，不受本地新稿、删除标记和跨页重复影响。
+    _offset += page.drafts.length;
+    _remote.addAll(fresh);
+    return PagedPage(
+      items: mergeLocalDrafts(
+        _remote.values.toList(),
+        _local,
+        serverAvailable: true,
+      ),
+      hasMore: page.hasMore && fresh.isNotEmpty,
+    );
   }
-});
+
+  Future<void> loadMore() => runPagedLoadMore((_, _) => _loadPage());
+
+  Future<void> retryLoadMore() => retryPagedLoadMore(loadMore);
+}
 
 /// 草稿页:邮件式独立双栏。
 ///
@@ -96,6 +168,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_publishScrollProgress);
+    _scrollController.addListener(_loadMoreIfNeeded);
     // 发送/舍弃都会删草稿 → 服务层 bump 信号 → 这里刷新，那一条自动
     // 消失。页面自己看不到回复框里发生了什么，只能靠这个信号。
     DraftsSignal.revision.addListener(_onDraftsChanged);
@@ -127,6 +200,13 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
   void _onDraftsChanged() {
     if (!mounted) return;
     ref.invalidate(draftsProvider);
+  }
+
+  void _loadMoreIfNeeded() {
+    if (!mounted || !widget.isActive || !_scrollController.hasClients) return;
+    if (_scrollController.position.extentAfter < 200) {
+      ref.read(draftsProvider.notifier).loadMore();
+    }
   }
 
   /// 发布"距顶进度"给底栏图标（NavActionBus 的 progress provider）
@@ -195,7 +275,9 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
         onRefresh: _onRefresh,
         child: draftsAsync.when(
           data: (drafts) {
-            if (drafts.isEmpty) {
+            final notifier = ref.read(draftsProvider.notifier);
+            final hasMore = notifier.hasMore;
+            if (drafts.isEmpty && !hasMore) {
               return EmptyListView(
                 padding: EdgeInsets.only(top: topInset),
                 state: FluxEmptyState(
@@ -205,6 +287,14 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
               );
             }
 
+            // 短列表、或整页都被本地删除标记遮掉时，等布局完成再检查余量。
+            if (hasMore &&
+                !notifier.isLoadingMore &&
+                !notifier.isLoadMoreFailed) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _loadMoreIfNeeded(),
+              );
+            }
             return ListView.builder(
               controller: _scrollController,
               // 底部让出 extendBody 注入的底栏高度
@@ -214,8 +304,16 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                 12,
                 12 + MediaQuery.paddingOf(context).bottom,
               ),
-              itemCount: drafts.length,
+              itemCount: drafts.length + (hasMore ? 1 : 0),
               itemBuilder: (context, index) {
+                if (index == drafts.length) {
+                  return PagedListFooter(
+                    hasMore: hasMore,
+                    isLoadingMore: notifier.isLoadingMore,
+                    isLoadMoreFailed: notifier.isLoadMoreFailed,
+                    onRetry: notifier.retryLoadMore,
+                  );
+                }
                 final draft = drafts[index];
                 return _DraftCard(
                   draft: draft,

@@ -343,18 +343,26 @@ class Draft {
 
 /// 草稿列表响应
 class DraftListResponse {
+  static const defaultLimit = 20;
+
   final List<Draft> drafts;
   final bool hasMore;
 
   const DraftListResponse({required this.drafts, this.hasMore = false});
 
-  factory DraftListResponse.fromJson(Map<String, dynamic> json) {
+  factory DraftListResponse.fromJson(
+    Map<String, dynamic> json, {
+    int limit = defaultLimit,
+  }) {
     final draftsJson = json['drafts'] as List<dynamic>? ?? [];
     return DraftListResponse(
       drafts: draftsJson
           .map((e) => Draft.fromJson(e as Map<String, dynamic>))
           .toList(),
-      hasMore: json['has_more'] as bool? ?? false,
+      // 标准草稿接口只返回 drafts，满页时再探测下一页。
+      hasMore:
+          json['has_more'] as bool? ??
+          (limit > 0 && draftsJson.length >= limit),
     );
   }
 }

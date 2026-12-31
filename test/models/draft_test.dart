@@ -4,6 +4,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/models/draft.dart';
 
 void main() {
+  test('草稿接口未返回 has_more 时按请求条数判断，显式标记优先', () {
+    final page = {
+      'drafts': [
+        {'draft_key': 'topic_1'},
+        {'draft_key': 'topic_2'},
+      ],
+    };
+    expect(DraftListResponse.fromJson(page, limit: 2).hasMore, isTrue);
+    expect(DraftListResponse.fromJson(page, limit: 3).hasMore, isFalse);
+    expect(
+      DraftListResponse.fromJson({
+        ...page,
+        'has_more': false,
+      }, limit: 2).hasMore,
+      isFalse,
+    );
+    expect(
+      DraftListResponse.fromJson({...page, 'has_more': true}, limit: 3).hasMore,
+      isTrue,
+    );
+  });
+
   group('DraftData 标签兼容', () {
     test('兼容旧版字符串、新版对象及混合标签，不把对象转成显示文本', () {
       final data = DraftData.fromJson({

@@ -10,7 +10,10 @@ class DraftSequenceConflictException implements Exception {
 /// 草稿相关 API
 mixin _DraftsMixin on _DiscourseServiceBase {
   /// 获取草稿列表
-  Future<DraftListResponse> getDrafts({int offset = 0, int limit = 20}) async {
+  Future<DraftListResponse> getDrafts({
+    int offset = 0,
+    int limit = DraftListResponse.defaultLimit,
+  }) async {
     try {
       final response = await _dio.get(
         '/drafts.json',
@@ -19,7 +22,10 @@ mixin _DraftsMixin on _DiscourseServiceBase {
           'limit': limit,
         },
       );
-      return DraftListResponse.fromJson(response.data as Map<String, dynamic>);
+      return DraftListResponse.fromJson(
+        response.data as Map<String, dynamic>,
+        limit: limit,
+      );
     } on DioException catch (e) {
       _throwApiError(e);
     }
