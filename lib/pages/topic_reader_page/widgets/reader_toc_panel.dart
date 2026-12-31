@@ -2,6 +2,7 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
+import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../../../l10n/s.dart';
 import '../reader_document.dart';
@@ -92,50 +93,61 @@ class ReaderTocPanel extends StatelessWidget {
       (min, h) => h.level < min ? h.level : min,
     );
 
-    return ListView.builder(
-      controller: scrollController,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      itemCount: headings.length,
-      itemBuilder: (context, index) {
-        final heading = headings[index];
-        final isActive = heading.id == activeHeadingId;
-        final depth = (heading.level - minLevel).clamp(0, 3);
+    Widget buildHeading(BuildContext context, int index) {
+      final heading = headings[index];
+      final isActive = heading.id == activeHeadingId;
+      final depth = (heading.level - minLevel).clamp(0, 3);
 
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 1),
-          child: FluxSurface(
-            color: isActive
-                ? context.emphasis.selected.withValues(alpha: 0.12)
-                : FluxSwatches.transparent,
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1),
+        child: FluxSurface(
+          color: isActive
+              ? context.emphasis.selected.withValues(alpha: 0.12)
+              : FluxSwatches.transparent,
+          borderRadius: context.shapes.borderRadius(10),
+          child: FluxPressable(
+            key: ValueKey('reader_toc_heading_${heading.id}'),
             borderRadius: context.shapes.borderRadius(10),
-            child: FluxPressable(
-              key: ValueKey('reader_toc_heading_${heading.id}'),
-              borderRadius: context.shapes.borderRadius(10),
-              onTap: () => onSelectHeading(heading),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  12.0 + depth * 14.0,
-                  9,
-                  12,
-                  9,
-                ),
-                child: Text(
-                  heading.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: isActive ? context.emphasis.selected : palette.ink,
-                    fontWeight: isActive || depth == 0
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                    fontSize: depth == 0 ? 14 : 13,
-                  ),
+            onTap: () => onSelectHeading(heading),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(12.0 + depth * 14.0, 9, 12, 9),
+              child: Text(
+                heading.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: isActive ? context.emphasis.selected : palette.ink,
+                  fontWeight: isActive || depth == 0
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                  fontSize: depth == 0 ? 14 : 13,
                 ),
               ),
             ),
           ),
-        );
-      },
+        ),
+      );
+    }
+
+    const padding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
+    if (isSidebar) {
+      return ListView.builder(
+        controller: scrollController,
+        padding: padding,
+        itemCount: headings.length,
+        itemBuilder: buildHeading,
+      );
+    }
+
+    // 只在弹层首次布局时按章节定位，标题换行和拖动面板都不需要估算行高。
+    final activeIndex = headings.indexWhere((h) => h.id == activeHeadingId);
+    return SuperListView.builder(
+      controller: scrollController,
+      padding: padding,
+      initialIndex: activeIndex < 0 ? null : activeIndex,
+      initialAlignment: .35,
+      itemCount: headings.length,
+      itemBuilder: buildHeading,
     );
   }
 }

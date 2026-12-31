@@ -5,11 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/pages/topic_reader_page/reader_document.dart';
 import 'package:fluxdo/pages/topic_reader_page/reader_preferences.dart';
 import 'package:fluxdo/pages/topic_reader_page/topic_reader_page.dart';
+import 'package:fluxdo/pages/topic_reader_page/widgets/reader_toc_panel.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/widgets/common/app_bottom_sheet.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
 import 'package:fluxdo/widgets/post/small_action_item.dart' show PostTypes;
 import 'package:fluxdo_render/fluxdo_render.dart';
@@ -277,6 +280,77 @@ void main() {
     expect(updatedPrefs.lineSpacing, ReaderLineSpacing.relaxed);
     expect(updatedPrefs.fontWeight, ReaderFontWeight.semiBold);
     expect(find.byType(PaperBackground), findsWidgets);
+  });
+
+  testWidgets('窄屏长目录每次打开定位当前节，支持多行标题和手动翻回开头', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: AppWindow(
+          navigatorKey: navigatorKey,
+          home: const FluxScaffold(),
+        ),
+      ),
+    );
+    final headings = [
+      for (var i = 1; i <= 60; i++)
+        ReaderHeading(
+          id: 'h$i',
+          title: i.isEven ? '第 $i 节\n多行标题' : '第 $i 节',
+          level: i.isEven ? 3 : 2,
+          itemKey: 'i$i',
+          anchorKey: 'a$i',
+        ),
+    ];
+    final page = tester.element(find.byType(FluxScaffold));
+    final panel = find.byType(ReaderTocPanel);
+    Finder row(int i) => find.byKey(ValueKey('reader_toc_heading_h$i'));
+    Future<void> open(String? activeId) async {
+      AppBottomSheet.showDraggable<void>(
+        context: page,
+        title: '目录',
+        initialSize: .65,
+        bodyBuilder: (context, scroll) => ReaderTocPanel(
+          headings: headings,
+          palette: ReaderPalette.resolve(
+            FluxTheme.of(context),
+            ReaderPaperTheme.followTheme,
+          ),
+          activeHeadingId: activeId,
+          scrollController: scroll,
+          onSelectHeading: (_) => Navigator.of(context).pop(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open('h40');
+    final bounds = tester.getRect(panel);
+    expect(row(39).hitTestable(), findsOneWidget);
+    expect(row(41).hitTestable(), findsOneWidget);
+    final top = tester.getTopLeft(row(40)).dy;
+    expect((top - bounds.top) / bounds.height, closeTo(.35, .06));
+    final scroll = tester.widget<ReaderTocPanel>(panel).scrollController!;
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(row(1).hitTestable(), findsOneWidget);
+    await tester.tap(row(1));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+
+    await open('h60');
+    expect(row(60).hitTestable(), findsOneWidget);
+    final gap = tester.getRect(panel).bottom - tester.getRect(row(60)).bottom;
+    expect(gap, inInclusiveRange(0, 12));
+    await tester.tap(row(60));
+    await tester.pumpAndSettle();
+
+    await open(null);
+    expect(row(1).hitTestable(), findsOneWidget);
+    await tester.tap(row(1));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('无标题首贴：窄屏胶囊隐藏目录，宽屏不展开空侧栏', (tester) async {
