@@ -306,6 +306,8 @@ void Page::handle(const Call& call, const Reply& reply) {
     hr = owner_.adopt(integer(value), web_.get());
   else if (op == "frameRevision")
     return reply->Success(surface_ ? V(surface_->revision()) : V());
+  else if (op == "screenshot")
+    return captureScreenshot(web_.get(), scale_, args, reply);
   else if (op == "url")
     return reply->Success(V(source()));
   else if (op == "userAgent")

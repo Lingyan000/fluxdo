@@ -1,11 +1,12 @@
 // flutter run -d windows -t test/native/windows_webview_interaction_probe.dart
-// 真实 WebView2 输入和文档生命周期检查。只加载本地回环页，使用独立配置。
+// 真实 WebView2 输入、预览和文档生命周期检查。只加载本地回环页，使用独立配置。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show ViewFocusEvent, ViewFocusState;
+import 'dart:ui' show ViewFocusEvent, ViewFocusState, instantiateImageCodec;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
 
@@ -26,7 +27,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await _verify().timeout(const Duration(seconds: 45));
-    debugPrint('WebView2 输入、导航和关闭测试通过');
+    debugPrint('WebView2 输入、预览、导航和关闭测试通过');
     exit(0);
   } catch (error, stack) {
     debugPrint('$error\n$stack');
@@ -68,7 +69,7 @@ Future<void> _verify() async {
         }
       }
       response.write('''<!doctype html>
-        <style>body{width:3000px;height:3000px}button{position:fixed;inset:0;width:200px;height:160px}</style>
+        <style>html{background:#248}body{width:3000px;height:3000px}button{position:fixed;inset:0;width:200px;height:160px}</style>
         <button id="b">test</button><script>
           window.clicks = 0;
           window.doubles = 0;
@@ -97,40 +98,44 @@ Future<void> _verify() async {
     final errors = <Object>[];
     final httpErrors = <int?>[];
     final results = <Uri, Completer<bool>>{};
+    final surface = GlobalKey();
     runApp(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: WebView(
-          config: WebViewConfig(
-            webViewEnvironment: environment,
-            keepAlive: token,
-            initialUrlRequest: URLRequest(url: entry),
-            shouldOverrideUrlLoading: (_, action) {
-              if (action.request.url?.path != '/cancel') {
-                return NavigationActionPolicy.allow;
-              }
-              cancelled.complete();
-              return NavigationActionPolicy.cancel;
-            },
-            onReceivedHttpError: (_, request, response) {
-              if (request.isForMainFrame == true) {
-                httpErrors.add(response.statusCode);
-              }
-            },
-            onReceivedError: (_, request, error) {
-              errors.add(error.description);
-              if (request.isForMainFrame == true) {
-                results[request.url]?.complete(false);
-              }
-            },
-            onLoadStart: (_, url) => starts.add(url!.path),
-            onLoadStop: (controller, url) {
-              if (url == entry && !ready.isCompleted) {
-                ready.complete(controller);
-              }
-              if (url?.path == '/done') done.complete();
-              results[url]?.complete(true);
-            },
+      RepaintBoundary(
+        key: surface,
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: WebView(
+            config: WebViewConfig(
+              webViewEnvironment: environment,
+              keepAlive: token,
+              initialUrlRequest: URLRequest(url: entry),
+              shouldOverrideUrlLoading: (_, action) {
+                if (action.request.url?.path != '/cancel') {
+                  return NavigationActionPolicy.allow;
+                }
+                cancelled.complete();
+                return NavigationActionPolicy.cancel;
+              },
+              onReceivedHttpError: (_, request, response) {
+                if (request.isForMainFrame == true) {
+                  httpErrors.add(response.statusCode);
+                }
+              },
+              onReceivedError: (_, request, error) {
+                errors.add(error.description);
+                if (request.isForMainFrame == true) {
+                  results[request.url]?.complete(false);
+                }
+              },
+              onLoadStart: (_, url) => starts.add(url!.path),
+              onLoadStop: (controller, url) {
+                if (url == entry && !ready.isCompleted) {
+                  ready.complete(controller);
+                }
+                if (url?.path == '/done') done.complete();
+                results[url]?.complete(true);
+              },
+            ),
           ),
         ),
       ),
@@ -138,6 +143,7 @@ Future<void> _verify() async {
     final controller = await ready.future;
     await WidgetsBinding.instance.endOfFrame;
     await _input(controller);
+    await _preview(controller, surface);
     _check(observer.losses == 0, '网页内部交接焦点导致 Flutter 失焦');
 
     // 网页已经开始等待的调用，不能因应用取消跳转而收到空结果。
@@ -223,6 +229,64 @@ Future<void> _verify() async {
       }
     }
   }
+}
+
+// 截图文件本身可能完全正常。同步抽查 Flutter 显示的纹理右下方，
+// 防止缩略图生成期间，网页短暂缩到左上角后又恢复。
+Future<void> _preview(WebViewController controller, GlobalKey surface) async {
+  final context = surface.currentContext!;
+  final boundary = context.findRenderObject()! as RenderRepaintBoundary;
+  final dpi = View.of(context).devicePixelRatio;
+  final width = (boundary.size.width * dpi / 4).round();
+  var capturing = true;
+  Future<void> capture() async {
+    try {
+      for (var i = 0; i < 3; i++) {
+        final bytes = await controller.takeScreenshot(
+          screenshotConfiguration: ScreenshotConfiguration(
+            snapshotWidth: width / dpi,
+            compressFormat: CompressFormat.jpeg,
+            quality: 75,
+          ),
+        );
+        _check(
+          bytes != null && bytes.isNotEmpty && bytes.first == 0xff,
+          '没有收到 JPEG 预览',
+        );
+        final codec = await instantiateImageCodec(bytes!);
+        try {
+          final frame = await codec.getNextFrame();
+          final actual = frame.image.width;
+          frame.image.dispose();
+          _check(actual == width, '预览宽度异常 $actual / $width');
+        } finally {
+          codec.dispose();
+        }
+      }
+    } finally {
+      capturing = false;
+    }
+  }
+
+  Future<void> observe() async {
+    do {
+      final image = await boundary.toImage(
+        pixelRatio: 64 / boundary.size.width,
+      );
+      try {
+        final pixels = (await image.toByteData())!;
+        final offset =
+            (image.height * 3 ~/ 4 * image.width + image.width * 3 ~/ 4) * 4;
+        final color = pixels.getUint32(offset);
+        _check(color == 0x224488ff, '生成预览时网页纹理闪烁 ${color.toRadixString(16)}');
+      } finally {
+        image.dispose();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    } while (capturing);
+  }
+
+  await Future.wait([observe(), capture()]);
 }
 
 Future<void> _input(WebViewController controller) async {

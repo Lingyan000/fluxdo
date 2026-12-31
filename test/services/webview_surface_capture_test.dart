@@ -349,6 +349,46 @@ void main() {
     });
   });
 
+  testWidgets('Windows 预览与裁剪只调用原生截图，不用 CDP 缩放正在显示的网页', (tester) async {
+    final calls = <MethodCall>[];
+    final controller = page(tester, (call) async {
+      calls.add(call);
+      return call.method == 'screenshot' ? Uint8List.fromList([1, 2]) : null;
+    });
+    final preview = await controller.takeScreenshot(
+      screenshotConfiguration: const ScreenshotConfiguration(
+        snapshotWidth: 320,
+        compressFormat: CompressFormat.jpeg,
+        quality: 75,
+      ),
+    );
+    expect(preview, [1, 2]);
+    await controller.takeScreenshot(
+      screenshotConfiguration: const ScreenshotConfiguration(
+        rect: Rect.fromLTWH(4, 32, 120, 48),
+        snapshotWidth: 60,
+      ),
+    );
+    await controller.takeScreenshot();
+    expect(calls.map((call) => call.method), List.filled(3, 'screenshot'));
+    expect(calls.first.arguments, {
+      'snapshotWidth': 320,
+      'jpeg': true,
+      'quality': 75,
+    });
+    expect(calls[1].arguments, {
+      'x': 4,
+      'y': 32,
+      'width': 120,
+      'height': 48,
+      'snapshotWidth': 60,
+      'jpeg': false,
+      'quality': 90,
+    });
+    expect(calls.last.arguments['snapshotWidth'], isNull);
+    expect(calls.last.arguments['jpeg'], isFalse);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
   testWidgets(
     'WKWebView 保留局部截图并与 Android 共享取色接口',
     (tester) async {

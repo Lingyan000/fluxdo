@@ -266,45 +266,10 @@ class WebViewController {
 
   Future<Uint8List?> takeScreenshot({
     ScreenshotConfiguration? screenshotConfiguration,
-  }) async {
-    final config = screenshotConfiguration ?? const ScreenshotConfiguration();
-    if (defaultTargetPlatform != TargetPlatform.windows) {
-      return _call<Uint8List>('screenshot', config._encode());
-    }
-    // 截取可见区域，先让浏览器裁剪、缩放，避免传输整张原始页面。
-    final args = <String, Object>{
-      'format': config.compressFormat.name,
-      if (config.compressFormat == CompressFormat.jpeg)
-        'quality': config.quality.clamp(0, 100),
-    };
-    if (config.rect != null || config.snapshotWidth != null) {
-      final metrics = await callDevToolsProtocolMethod(
-        methodName: 'Page.getLayoutMetrics',
-      );
-      if (metrics == null) return null;
-      final viewport = metrics['cssVisualViewport'] as Map;
-      final bounds = Rect.fromLTWH(
-        0,
-        0,
-        (viewport['clientWidth'] as num).toDouble(),
-        (viewport['clientHeight'] as num).toDouble(),
-      );
-      final rect = config.rect?.intersect(bounds) ?? bounds;
-      if (rect.isEmpty) return null;
-      args['clip'] = {
-        'x': rect.left + (viewport['pageX'] as num),
-        'y': rect.top + (viewport['pageY'] as num),
-        'width': rect.width,
-        'height': rect.height,
-        'scale': (config.snapshotWidth ?? rect.width) / rect.width,
-      };
-    }
-    final result = await callDevToolsProtocolMethod(
-      methodName: 'Page.captureScreenshot',
-      parameters: args,
-    );
-    return result == null ? null : base64Decode(result['data'] as String);
-  }
+  }) => _call<Uint8List>(
+    'screenshot',
+    (screenshotConfiguration ?? const ScreenshotConfiguration())._encode(),
+  );
 
   Future<void> loadUrl({required URLRequest urlRequest}) =>
       _call<void>('loadUrl', urlRequest.toMap());
