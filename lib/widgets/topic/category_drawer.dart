@@ -326,6 +326,9 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
   final TextEditingController _tagQueryController = TextEditingController();
   String _tagQuery = '';
 
+  final _tagStorage = PageStorageBucket();
+  int _groupBeforeSearch = 0;
+
   /// 标签列表滚动控制（组导航跳转用）
   final ScrollController _tagListController = ScrollController();
 
@@ -365,6 +368,18 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
   void initState() {
     super.initState();
     _tagListController.addListener(_onTagListScroll);
+  }
+
+  void _changeTagQuery(String text) {
+    final previous = _tagQuery.trim().toLowerCase();
+    final query = text.trim().toLowerCase();
+    if (query != previous) {
+      if (previous.isEmpty) _groupBeforeSearch = _activeTagGroup.value;
+      _activeTagGroup.value = query.isEmpty ? _groupBeforeSearch : 0;
+      _tagChipKeys.clear();
+      _scrolledUnder.value = false;
+    }
+    setState(() => _tagQuery = text);
   }
 
   /// 滚动反算当前组：视口顶所在组 → 组导航高亮跟随
@@ -653,25 +668,28 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
         top: false,
         bottom: false,
         right: false,
-        child: _showTags
-            ? _buildTagsTab(
-                topBarRow: topBarRow,
-                topPadding: topPadding,
-                bottomPadding: bottomPadding,
-              )
-            : _buildFloatingFrame(
-                topPadding: topPadding,
-                cacheKey: 'cat|${topPadding.toStringAsFixed(1)}',
-                estimatedHeaderHeight: topPadding + _kTopBarHeight,
-                topBarRow: topBarRow,
-                bodyBuilder: (headerHeight) => _buildCategoriesList(
-                  categoriesAsync,
-                  pinnedIds,
-                  levelFor,
-                  topInset: headerHeight,
+        child: PageStorage(
+          bucket: _tagStorage,
+          child: _showTags
+              ? _buildTagsTab(
+                  topBarRow: topBarRow,
+                  topPadding: topPadding,
                   bottomPadding: bottomPadding,
+                )
+              : _buildFloatingFrame(
+                  topPadding: topPadding,
+                  cacheKey: 'cat|${topPadding.toStringAsFixed(1)}',
+                  estimatedHeaderHeight: topPadding + _kTopBarHeight,
+                  topBarRow: topBarRow,
+                  bodyBuilder: (headerHeight) => _buildCategoriesList(
+                    categoriesAsync,
+                    pinnedIds,
+                    levelFor,
+                    topInset: headerHeight,
+                    bottomPadding: bottomPadding,
+                  ),
                 ),
-              ),
+        ),
       ),
     );
   }
@@ -932,6 +950,9 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
 
         // 本地过滤（name/text 都匹配；标签量级几百，逐帧过滤无压力）
         final query = _tagQuery.trim().toLowerCase();
+        // 只保存完整列表和组导航的位置，换词时重建视口，不缓存每个搜索词。
+        Key viewportKey(String id) =>
+            query.isEmpty ? PageStorageKey(id) : ValueKey(query);
         final filtered = <SiteTagGroup>[];
         for (final group in groups) {
           final tags = query.isEmpty
@@ -1026,7 +1047,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
               ),
               child: FluxTextField(
                 controller: _tagQueryController,
-                onChanged: (v) => setState(() => _tagQuery = v),
+                onChanged: _changeTagQuery,
                 style: const TextStyle(fontSize: 14),
                 textAlignVertical: TextAlignVertical.center,
                 decoration: FluxInputDecoration(
@@ -1048,7 +1069,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                           density: FluxDensity.compact,
                           onPressed: () {
                             _tagQueryController.clear();
-                            setState(() => _tagQuery = '');
+                            _changeTagQuery('');
                           },
                         )
                       : null,
@@ -1069,6 +1090,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                 child: ValueListenableBuilder<int>(
                   valueListenable: _activeTagGroup,
                   builder: (context, active, _) => ListView.separated(
+                    key: viewportKey('tagGroups'),
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -1104,6 +1126,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                   child: Center(child: Text(S.current.tag_noTagsFound)),
                 )
               : ListView.builder(
+                  key: viewportKey('tags'),
                   controller: _tagListController,
                   padding: EdgeInsets.fromLTRB(
                     12,

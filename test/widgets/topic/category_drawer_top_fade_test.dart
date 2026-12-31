@@ -288,4 +288,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<FluxSurface>(searchCapsule).elevation, greaterThan(0));
   });
+
+  testWidgets('标签换词从首项开始，清空后恢复浏览位置和原分组', (tester) async {
+    await pumpDrawer(tester);
+    await tester.tap(find.text(S.current.tag_tabTags));
+    await tester.pumpAndSettle();
+    final input = find.byType(FluxTextField);
+    final rows = find.byWidgetPredicate(
+      (w) => w is ListView && w.scrollDirection == Axis.vertical,
+    );
+    final groups = find.byWidgetPredicate(
+      (w) => w is ListView && w.scrollDirection == Axis.horizontal,
+    );
+    ScrollController scroll() => tester.widget<ListView>(rows).controller!;
+    Finder chip(String label) =>
+        find.descendant(of: groups, matching: find.text(label));
+    void checkGroup(String label) {
+      expect(
+        tester.widget<Text>(chip(label)).style!.fontWeight,
+        FontWeight.w600,
+      );
+    }
+
+    await tester.tap(chip('分组二'));
+    await tester.pumpAndSettle();
+    final original = scroll().offset;
+    expect(original, greaterThan(0));
+    checkGroup('分组二');
+    for (final query in ['a', '-']) {
+      await tester.enterText(input, query);
+      await tester.pumpAndSettle();
+      expect(scroll().offset, 0);
+      checkGroup('分组一');
+      expect(find.text('alpha-1').hitTestable(), findsOneWidget);
+      expect(findScrimOpacity(tester).opacity, 0);
+      scroll().jumpTo(660);
+      await tester.pumpAndSettle();
+    }
+    await tester.enterText(input, '找不到的标签');
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.tag_noTagsFound), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: input, matching: find.byType(FluxIconButton)),
+    );
+    await tester.pumpAndSettle();
+    expect(scroll().offset, original);
+    checkGroup('分组二');
+    expect(findScrimOpacity(tester).opacity, 1);
+    await tester.enterText(input, 'alpha');
+    await tester.pumpAndSettle();
+    expect(groups, findsNothing);
+    await tester.enterText(input, '');
+    await tester.pumpAndSettle();
+    expect(scroll().offset, original);
+    checkGroup('分组二');
+  });
 }
