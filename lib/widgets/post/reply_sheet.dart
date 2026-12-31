@@ -1958,6 +1958,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                       mentionDataSource: (term) =>
                                           DiscourseService().searchUsers(
                                             term: term,
+                                            throwOnError: true,
                                             topicId: widget.topicId,
                                             categoryId: widget.categoryId,
                                             includeGroups:
@@ -2028,6 +2029,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                 mentionDataSource:
                                     (term) => DiscourseService().searchUsers(
                                       term: term,
+                                      throwOnError: true,
                                       topicId: widget.topicId,
                                       categoryId: widget.categoryId,
                                       includeGroups: !_isInPrivateMessageContext, // 私信不允许提及群组

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -10,9 +8,9 @@ import '../../constants.dart';
 import '../common/smart_avatar.dart';
 import '../../../../../l10n/s.dart';
 import 'mention_candidate_list.dart';
+import 'mention_lookup.dart';
 
-/// 搜索用户的数据源类型
-typedef MentionDataSource = Future<MentionSearchResult> Function(String term);
+export 'mention_lookup.dart' show MentionDataSource;
 
 /// `@` 提及触发匹配结果
 class MentionTriggerMatch {
@@ -134,15 +132,13 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
   OverlayEntry? _overlayEntry;
   final LayerLink _layerLink = LayerLink();
 
-  List<MentionItem> _results = [];
-  bool _isLoading = false;
+  MentionLookup? _lookup;
+  List<MentionItem> get _results => _lookup?.items ?? const [];
   int _selectedIndex = 0;
-  String _currentSearchTerm = '';
-
-  Timer? _debounceTimer;
 
   // @ 触发的起始位置
   int? _mentionStartIndex;
+  int? _mentionEnd;
 
   // 已触发 @ 会话并刚敲下单个空格时保留的 @ 位置（用于继续输入含空格的昵称）
   int? _pendingSpaceStart;
@@ -153,15 +149,31 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
   @override
   void initState() {
     super.initState();
+    _lastText = widget.controller.text;
     widget.controller.addListener(_onTextChanged);
     widget.focusNode?.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(MentionAutocomplete oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChanged);
+      _lastText = widget.controller.text;
+      widget.controller.addListener(_onTextChanged);
+      _removeOverlay(rebuild: false);
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode?.removeListener(_onFocusChanged);
+      widget.focusNode?.addListener(_onFocusChanged);
+      _removeOverlay(rebuild: false);
+    }
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onTextChanged);
     widget.focusNode?.removeListener(_onFocusChanged);
-    _debounceTimer?.cancel();
     _removeOverlay(rebuild: false);
     super.dispose();
   }
@@ -176,29 +188,21 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     final text = widget.controller.text;
     final selection = widget.controller.selection;
 
-    // 1. 检查光标位置 (即使文本没变，光标移出范围也应关闭)
-    final activeStart = _mentionStartIndex ?? _pendingSpaceStart;
-    if (activeStart != null) {
-      if (!selection.isValid || selection.baseOffset <= activeStart) {
-        _removeOverlay();
-        return;
-      }
-    }
-
-    // 2. 避免重复搜索
-    if (text == _lastText) {
-      return;
-    }
+    final textChanged = text != _lastText;
     _lastText = text;
-
-    if (!selection.isValid || !selection.isCollapsed) {
+    final activeStart = _mentionStartIndex ?? _pendingSpaceStart;
+    if (!selection.isValid ||
+        !selection.isCollapsed ||
+        selection.end > text.length ||
+        selection.end <= (activeStart ?? 0)) {
       _removeOverlay();
       return;
     }
 
+    // 移动光标不能让旧候选覆盖另一段文本，也不为单独的光标移动发起新搜索。
     final cursorPos = selection.baseOffset;
-    if (cursorPos == 0) {
-      _removeOverlay();
+    if (!textChanged) {
+      if (activeStart != null && cursorPos != _mentionEnd) _removeOverlay();
       return;
     }
 
@@ -218,10 +222,12 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
 
     final sameSession =
         match.start == _mentionStartIndex || match.start == _pendingSpaceStart;
+    _mentionEnd = cursorPos;
     if (match.trailingSpace) {
       if (sameSession) {
         // 敲下单个空格时先收起弹窗，保留 @ 起点以待继续输入含空格昵称
-        _hideOverlayKeepingPendingSpace(match.start);
+        _removeOverlay();
+        _pendingSpaceStart = match.start;
       } else {
         _removeOverlay();
       }
@@ -235,45 +241,23 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
 
     _mentionStartIndex = match.start;
     _pendingSpaceStart = null;
-    final searchTerm = match.query;
-    _currentSearchTerm = searchTerm;
-
-    // 防抖搜索（空字符串也会触发请求，与官方行为一致）
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(Duration(milliseconds: widget.debounceMs), () {
-      if (mounted) _performSearch(searchTerm);
-    });
+    _lookup?.cancel();
+    _selectedIndex = 0;
+    _lookup = MentionLookup(
+      term: match.query,
+      debounce: Duration(milliseconds: widget.debounceMs),
+      dataSource: widget.dataSource,
+      onChanged: _refreshLookup,
+    );
+    if (_overlayEntry != null) _refreshLookup();
   }
 
-  Future<void> _performSearch(String term) async {
-    if (!mounted) return;
-
-    setState(() => _isLoading = true);
+  void _refreshLookup() {
+    if (!mounted || _lookup == null) return;
+    // 候选和快捷键在防抖开始时同步失效，首次输入则等防抖结束才出现浮层。
+    setState(() {});
     _showOverlay();
-
-    try {
-      final result = await widget.dataSource(term);
-      if (!mounted || _mentionStartIndex == null || _currentSearchTerm != term) {
-        return;
-      }
-
-      setState(() {
-        _results = result.items;
-        _isLoading = false;
-        _selectedIndex = 0;
-      });
-
-      _updateOverlay();
-    } catch (e) {
-      if (!mounted || _mentionStartIndex == null || _currentSearchTerm != term) {
-        return;
-      }
-      setState(() {
-        _results = [];
-        _isLoading = false;
-      });
-      _updateOverlay();
-    }
+    _updateOverlay();
   }
 
   void _showOverlay() {
@@ -287,34 +271,20 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     _overlayEntry?.markNeedsBuild();
   }
 
-  void _hideOverlayKeepingPendingSpace(int atIndex) {
-    _debounceTimer?.cancel();
-    final hadOverlay = _overlayEntry != null;
-    _overlayEntry?.remove();
-    _overlayEntry?.dispose();
-    _overlayEntry = null;
-    _results = [];
-    _mentionStartIndex = null;
-    _pendingSpaceStart = atIndex;
-    _currentSearchTerm = '';
-    if (hadOverlay) setState(() {});
-  }
-
   void _removeOverlay({bool rebuild = true}) {
-    _debounceTimer?.cancel();
+    _lookup?.cancel();
+    _lookup = null;
     final hadOverlay = _overlayEntry != null;
     _overlayEntry?.remove();
     _overlayEntry?.dispose();
     _overlayEntry = null;
-    _results = [];
     _mentionStartIndex = null;
     _pendingSpaceStart = null;
-    _currentSearchTerm = '';
     if (hadOverlay && rebuild) setState(() {});
   }
 
   void _selectItem(MentionItem item) {
-    if (_mentionStartIndex == null) return;
+    if (_mentionStartIndex == null || !_results.contains(item)) return;
 
     final text = widget.controller.text;
     final selection = widget.controller.selection;
@@ -481,7 +451,7 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
                 color: FluxSwatches.transparent,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: effectiveMaxHeight),
-                  child: _buildContent(theme),
+                  child: _buildContent(),
                 ),
               ),
             ),
@@ -493,46 +463,24 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     return const SizedBox.shrink(); // Fallback if renderBox is null
   }
 
-  Widget _buildContent(FluxThemeData theme) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 顶部 Loading 条 (保留旧数据时显示)
-        if (_isLoading)
-          FluxLinearProgress(
-            trackColor: FluxSwatches.transparent,
-            color: theme.colorScheme.primary,
-          ),
-
-        if (_results.isEmpty && !_isLoading)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              _currentSearchTerm.isEmpty
-                  ? S.current.mention_searchHint
-                  : S.current.mention_noUserFound,
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+  Widget _buildContent() {
+    final lookup = _lookup;
+    if (lookup == null) return const SizedBox.shrink();
+    if (lookup.items.isEmpty) return MentionLookupStatus(lookup: lookup);
+    return ClipRSuperellipse(
+      borderRadius: context.shapes.borderRadius(8),
+      child: MentionCandidateList(
+        key: ObjectKey(lookup),
+        selectedIndex: _selectedIndex,
+        children: [
+          for (final (index, item) in lookup.items.indexed)
+            _MentionItemTile(
+              item: item,
+              isSelected: index == _selectedIndex,
+              onTap: () => _selectItem(item),
             ),
-          )
-        else if (_results.isNotEmpty)
-          Flexible(
-            child: ClipRSuperellipse(
-              borderRadius: context.shapes.borderRadius(8),
-              child: MentionCandidateList(
-                selectedIndex: _selectedIndex,
-                children: [
-                  for (final (index, item) in _results.indexed)
-                    _MentionItemTile(
-                      item: item,
-                      isSelected: index == _selectedIndex,
-                      onTap: () => _selectItem(item),
-                    ),
-                ],
-              ),
-            ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -540,12 +488,13 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
+        if (_lookup != null)
+          const SingleActivator(LogicalKeyboardKey.escape): _removeOverlay,
         if (_overlayEntry != null && _results.isNotEmpty) ...{
           const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
               _moveSelection(1),
           const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
               _moveSelection(-1),
-          const SingleActivator(LogicalKeyboardKey.escape): _removeOverlay,
           for (final key in [
             LogicalKeyboardKey.enter,
             LogicalKeyboardKey.numpadEnter,

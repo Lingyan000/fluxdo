@@ -335,6 +335,61 @@ void main() {
     );
   }
 
+  for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+    testWidgets('富文本提及重试保持编辑焦点并可继续选中候选 $kind', (tester) async {
+      final controller = TextEditingController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      final calls = <String>[];
+      await _pump(
+        tester,
+        RichComposerEditor(
+          controller: controller,
+          focusNode: focus,
+          mentionDataSource: (term) async {
+            calls.add(term);
+            if (calls.length == 1) throw StateError('断网');
+            return const MentionSearchResult(
+              users: [MentionUser(username: 'alice')],
+              groups: [],
+            );
+          },
+        ),
+        desktop: kind == PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 800));
+      final editor = tester
+          .widget<FluxdoEditor>(find.byType(FluxdoEditor))
+          .state;
+      focus.requestFocus();
+      editor.insertText('@al');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      final retry = find.text(S.current.common_loadFailedTapRetry);
+      final gesture = await tester.startGesture(
+        tester.getCenter(retry),
+        kind: kind,
+      );
+      await tester.pump();
+      expect(focus.hasFocus, isTrue);
+      expect(retry, findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(calls, ['al', 'al']);
+      expect(focus.hasFocus, isTrue);
+      await tester.tap(find.text('@alice'), kind: kind);
+      await tester.pump();
+      expect(find.byType(MentionCandidateList), findsNothing);
+      final block = editor.blocks.whereType<TextBlock>().single;
+      expect(
+        block.content.atoms.values.whereType<MentionRun>().single.username,
+        'alice',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('富文本导入中允许沿用原文关闭，提交仍等待导入完成', (tester) async {
     final controller = TextEditingController(text: '尚在导入的原始正文');
     final codec = _DelayedDraftCodec();

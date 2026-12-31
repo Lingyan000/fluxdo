@@ -1011,6 +1011,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                                       .read(discourseServiceProvider)
                                       .searchUsers(
                                         term: term,
+                                        throwOnError: true,
                                         categoryId: _selectedCategory?.id,
                                         includeGroups: !_isPrivateMessage,
                                       ),
@@ -1084,6 +1085,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                                 .read(discourseServiceProvider)
                                 .searchUsers(
                                   term: term,
+                                  throwOnError: true,
                                   categoryId: _selectedCategory?.id,
                                   includeGroups: !_isPrivateMessage,
                                 ),

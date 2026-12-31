@@ -31,6 +31,8 @@ import '../../common/smart_avatar.dart';
 import '../../common/scroll_image_loader.dart';
 import '../../mention/mention_autocomplete.dart';
 import '../../mention/mention_candidate_list.dart';
+import '../../mention/mention_lookup.dart'
+    show MentionLookup, MentionLookupStatus;
 import '../composer_block_picker.dart';
 import 'composer_hashtag_autocomplete.dart';
 
@@ -422,13 +424,12 @@ class ComposerAutocompleteCoordinator {
 
   // ---- @mention 补全状态 ----
   final _mentionSlot = ComposerOverlaySlot();
-  List<MentionItem> _mentionCandidates = const [];
+  MentionLookup? _mentionLookup;
+  List<MentionItem> get _mentionCandidates => _mentionLookup?.items ?? const [];
   int _mentionSelected = 0;
-  String _mentionQuery = '';
   String? _mentionActiveBlockId;
   int? _mentionActiveStart;
   int? _mentionPendingSpaceStart;
-  Timer? _mentionDebounce;
 
   // ---- :emoji 补全状态 ----
   final _emojiSlot = ComposerOverlaySlot();
@@ -534,6 +535,11 @@ class ComposerAutocompleteCoordinator {
     if (_disposed || currentEditor?.hasComposing == true) return false;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
 
+    if (_mentionLookup != null &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      dismissMention();
+      return true;
+    }
     if (_mentionSlot.isShowing && _mentionCandidates.isNotEmpty) {
       final count = _mentionCandidates.length;
       switch (event.logicalKey) {
@@ -551,9 +557,6 @@ class ComposerAutocompleteCoordinator {
           _insertMention(
             _mentionCandidates[_mentionSelected.clamp(0, count - 1)],
           );
-          return true;
-        case LogicalKeyboardKey.escape:
-          dismissMention();
           return true;
       }
     }
@@ -652,8 +655,6 @@ class ComposerAutocompleteCoordinator {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _mentionDebounce?.cancel();
-    _mentionDebounce = null;
     dismissAll();
     _hashtagController.dispose();
     _emojiSource.invalidate();
@@ -962,7 +963,10 @@ class ComposerAutocompleteCoordinator {
 
   void _updateMentionQuery(BuildContext context, EditorState? currentEditor) {
     final dataSource = mentionDataSource();
-    if (dataSource == null || currentEditor == null) return;
+    if (dataSource == null || currentEditor == null) {
+      dismissMention();
+      return;
+    }
     final sel = currentEditor.selection;
     if (sel == null || !sel.isCollapsed) {
       dismissMention();
@@ -991,13 +995,9 @@ class ComposerAutocompleteCoordinator {
     if (match.trailingSpace) {
       if (sameSession) {
         // 敲下单个空格时先收起弹窗，保留 @ 起点以待继续输入含空格昵称。
-        _mentionActiveStart = null;
+        dismissMention();
+        _mentionActiveBlockId = block.id;
         _mentionPendingSpaceStart = match.start;
-        _mentionQuery = '';
-        _mentionSelected = 0;
-        _mentionCandidates = const [];
-        _mentionDebounce?.cancel();
-        _mentionSlot.dismiss();
       } else {
         dismissMention();
       }
@@ -1008,41 +1008,32 @@ class ComposerAutocompleteCoordinator {
       return;
     }
 
-    final query = match.query;
+    if (sameSession && _mentionLookup?.term == match.query) return;
     _mentionActiveBlockId = block.id;
     _mentionActiveStart = match.start;
     _mentionPendingSpaceStart = null;
-    if (query == _mentionQuery && _mentionSlot.isShowing) return;
-    _mentionQuery = query;
-    _mentionDebounce?.cancel();
-    _mentionDebounce = Timer(_mentionDebounceDuration, () async {
-      if (_disposed || !isMounted() || !context.mounted) return;
-      try {
-        final result = await dataSource(query);
-        if (_disposed ||
-            !isMounted() ||
-            !context.mounted ||
-            _mentionQuery != query ||
-            _mentionActiveBlockId != block.id ||
-            _mentionActiveStart != match.start) {
-          return;
-        }
-        _mentionCandidates = result.items;
-        _mentionSelected = 0;
-        if (_mentionCandidates.isEmpty) {
-          // 保留活跃会话起点，避免用户继续补全空格昵称或退格时断链。
-          _mentionSlot.dismiss();
+    _mentionLookup?.cancel();
+    _mentionSelected = 0;
+    _mentionLookup = MentionLookup(
+      term: match.query,
+      debounce: _mentionDebounceDuration,
+      dataSource: dataSource,
+      onChanged: () {
+        if (_disposed || !isMounted() || !context.mounted) return;
+        if (_mentionSlot.isShowing) {
+          _mentionSlot.markNeedsBuild();
         } else {
           _showMentionOverlay(context);
         }
-      } catch (_) {
-        _mentionSlot.dismiss();
-      }
-    });
+      },
+    );
+    _mentionSlot.markNeedsBuild();
   }
 
   void _showMentionOverlay(BuildContext context) {
     _mentionSlot.show(context, (overlayContext) {
+      final lookup = _mentionLookup;
+      if (lookup == null) return const SizedBox.shrink();
       final layout = overlayAnchor(
         overlayContext,
         menuWidth: 260,
@@ -1055,18 +1046,21 @@ class ComposerAutocompleteCoordinator {
         width: layout.width,
         child: ComposerFloatingPanel(
           maxHeight: layout.maxHeight,
-          child: MentionCandidateList(
-            selectedIndex: _mentionSelected,
-            padding: const EdgeInsets.all(4),
-            children: [
-              for (final (index, item) in _mentionCandidates.indexed)
-                _MentionRow(
-                  item: item,
-                  selected: index == _mentionSelected,
-                  onTap: () => _insertMention(item),
+          child: lookup.items.isEmpty
+              ? MentionLookupStatus(lookup: lookup)
+              : MentionCandidateList(
+                  key: ObjectKey(lookup),
+                  selectedIndex: _mentionSelected,
+                  padding: const EdgeInsets.all(4),
+                  children: [
+                    for (final (index, item) in lookup.items.indexed)
+                      _MentionRow(
+                        item: item,
+                        selected: index == _mentionSelected,
+                        onTap: () => _insertMention(item),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         ),
       );
     });
@@ -1074,15 +1068,19 @@ class ComposerAutocompleteCoordinator {
 
   void _insertMention(MentionItem item) {
     final currentEditor = editor();
-    if (currentEditor == null) return;
+    if (currentEditor == null || !_mentionCandidates.contains(item)) return;
     final sel = currentEditor.selection;
-    if (sel == null) return;
+    if (sel == null || !sel.isCollapsed) return;
     final block = _displayTextBlock(currentEditor, sel.extent.blockId);
-    if (block == null) return;
+    if (block == null || block.id != _mentionActiveBlockId) return;
     final caret = sel.extent.offset.clamp(0, block.content.length);
     final before = block.content.text.substring(0, caret);
     final match = matchMentionTrigger(before, allowSingleSpace: true);
-    if (match == null) return;
+    if (match == null ||
+        match.start != _mentionActiveStart ||
+        match.query != _mentionLookup?.term) {
+      return;
+    }
     // 删掉 @query 前缀，插入 mention 原子 + 空格（合并为一次原子撤销，撤销后保持原折叠光标）。
     currentEditor.sealHistory();
     currentEditor.runAtomicEdit(() {
@@ -1107,13 +1105,12 @@ class ComposerAutocompleteCoordinator {
   }
 
   void dismissMention() {
-    _mentionQuery = '';
+    _mentionLookup?.cancel();
+    _mentionLookup = null;
     _mentionSelected = 0;
-    _mentionCandidates = const [];
     _mentionActiveBlockId = null;
     _mentionActiveStart = null;
     _mentionPendingSpaceStart = null;
-    _mentionDebounce?.cancel();
     _mentionSlot.dismiss();
   }
 

@@ -1824,6 +1824,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                           .read(discourseServiceProvider)
                                           .searchUsers(
                                             term: term,
+                                            throwOnError: true,
                                             categoryId: _selectedCategory?.id,
                                             includeGroups: true,
                                           ),
@@ -1917,6 +1918,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                           .read(discourseServiceProvider)
                                           .searchUsers(
                                             term: term,
+                                            throwOnError: true,
                                             categoryId: _selectedCategory?.id,
                                             includeGroups: true,
                                           ),
