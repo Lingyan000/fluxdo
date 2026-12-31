@@ -2,18 +2,22 @@ import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/pages/app_logs_page.dart';
 import 'package:fluxdo/pages/appearance_page.dart';
 import 'package:fluxdo/pages/reading_settings_page.dart';
 import 'package:fluxdo/pages/settings_page.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/selected_topic_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
 import 'package:fluxdo/settings/definitions/appearance_defs.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
@@ -77,6 +81,7 @@ void main() {
     bool desktop = true,
     FluxDensity? density,
     FluxBarBackground? barBackground,
+    GlobalKey<NavigatorState>? rootKey,
   }) async {
     PlatformUtils.debugDesktopOverride = desktop;
     tester.view.devicePixelRatio = 1;
@@ -88,7 +93,7 @@ void main() {
     LocaleSettings.setLocale(AppLocale.zh);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final nav = GlobalKey<NavigatorState>();
+    final nav = rootKey ?? GlobalKey<NavigatorState>();
     final container = ProviderContainer(
       overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
     );
@@ -805,6 +810,61 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
   });
+
+  for (final direct in [true, false]) {
+    testWidgets('桌面${direct ? '直达' : '逐级打开'}日志，Esc 退出搜索，右上角始终关闭整窗', (
+      tester,
+    ) async {
+      await pump(tester, entry: true, rootKey: navigatorKey);
+      final origin = tester.element(find.text('打开设置'));
+      final l10n = origin.l10n;
+      final logs = AppLogsPage(
+        readEntries: ({pluginId}) async => [
+          {'message': '保留的日志', 'level': 'info', 'type': 'lifecycle'},
+        ],
+      );
+      await openShortcut(tester);
+      final detail = Navigator.of(tester.element(find.byType(AppearancePage)));
+      final route = InteractionPageRoute<void>(builder: (_) => logs);
+      if (direct) {
+        // 直达时日志本身就是内栏首路由，返回由窗口层分发。
+        detail.pushReplacement(route);
+      } else {
+        detail.push(route);
+      }
+      await tester.pumpAndSettle();
+      final sidebar = find.descendant(
+        of: master,
+        matching: find.byType(FluxTextField),
+      );
+      await tester.enterText(sidebar, '网络');
+      await tester.pumpAndSettle();
+      final search = find.byTooltip(l10n.appLogs_search);
+      final close = find.byType(SettingsPanelCloseButton);
+      final input = find.descendant(
+        of: find.byType(AppLogsPage),
+        matching: find.byType(FluxTextField),
+      );
+      await tester.tap(search, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await tester.enterText(input, '没有匹配的内容');
+      await tester.pumpAndSettle();
+      expect(find.text('保留的日志'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(input, findsNothing);
+      expect(search, findsOneWidget);
+      expect(find.text('保留的日志'), findsOneWidget);
+      expect(tester.widget<FluxTextField>(sidebar).controller!.text, '网络');
+
+      await tester.tap(search, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(input, findsOneWidget);
+      await tester.tap(close, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsNothing);
+    });
+  }
 
   testWidgets('关闭按钮和遮罩均保护编辑草稿，Esc 优先退出右侧子页', (tester) async {
     await pump(tester, entry: true);

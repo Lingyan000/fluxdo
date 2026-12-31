@@ -162,7 +162,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _registerSearchShortcut();
     _shortcutSurfaceBinding.registerDeferred(
       context,
-      onClose: () => Navigator.of(context).maybePop(),
+      onClose: () {
+        // 直达的详情是内栏首路由，Esc 会直接交给设置窗口。
+        if (widget._inDialog && _guards.cancelSearch()) return;
+        Navigator.of(context).maybePop();
+      },
       onFocus: _revealSelf,
     );
   }

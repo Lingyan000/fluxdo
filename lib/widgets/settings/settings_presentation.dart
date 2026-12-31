@@ -173,16 +173,19 @@ abstract final class SettingsPresentation {
               onChanged();
             },
           );
-    final field = FluxTextField(
-      controller: controller,
-      autofocus: true,
-      decoration: FluxInputDecoration(
-        hintText: hint,
-        isDense: inDialog ? true : null,
-        suffixIcon: inDialog ? clear : null,
-      ).withoutBorder(),
-      textInputAction: TextInputAction.search,
-      onChanged: (_) => onChanged(),
+    final field = SettingsDetailGuard.search(
+      onCancelSearch: onBack,
+      child: FluxTextField(
+        controller: controller,
+        autofocus: true,
+        decoration: FluxInputDecoration(
+          hintText: hint,
+          isDense: inDialog ? true : null,
+          suffixIcon: inDialog ? clear : null,
+        ).withoutBorder(),
+        textInputAction: TextInputAction.search,
+        onChanged: (_) => onChanged(),
+      ),
     );
     if (!inDialog) {
       return FluxPageBar(

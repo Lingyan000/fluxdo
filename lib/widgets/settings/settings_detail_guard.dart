@@ -5,9 +5,23 @@ import 'package:flutter/widgets.dart';
 class SettingsDetailGuards {
   final _entries = <_SettingsDetailGuardState>{};
 
+  /// 仅在快捷键返回时使用。关闭整窗和切换分类仍只检查未保存的草稿。
+  bool cancelSearch() {
+    for (final entry in _entries) {
+      final cancel = entry.widget.onCancelSearch;
+      if (cancel != null && entry._route?.isCurrent == true) {
+        cancel();
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<bool> canLeave() async {
     for (final entry in _entries.toList().reversed) {
-      if (entry.mounted && !await entry.widget.onWillLeave()) return false;
+      if (!entry.mounted) continue;
+      final check = entry.widget.onWillLeave;
+      if (check != null && !await check()) return false;
     }
     return true;
   }
@@ -32,18 +46,24 @@ class SettingsDetailScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(SettingsDetailScope oldWidget) =>
-      guards != oldWidget.guards ||
-      dialogCategory != oldWidget.dialogCategory;
+      guards != oldWidget.guards || dialogCategory != oldWidget.dialogCategory;
 }
 
 class SettingsDetailGuard extends StatefulWidget {
   const SettingsDetailGuard({
     super.key,
-    required this.onWillLeave,
+    required Future<bool> Function() this.onWillLeave,
     required this.child,
-  });
+  }) : onCancelSearch = null;
 
-  final Future<bool> Function() onWillLeave;
+  const SettingsDetailGuard.search({
+    super.key,
+    required VoidCallback this.onCancelSearch,
+    required this.child,
+  }) : onWillLeave = null;
+
+  final Future<bool> Function()? onWillLeave;
+  final VoidCallback? onCancelSearch;
   final Widget child;
 
   @override
@@ -52,10 +72,12 @@ class SettingsDetailGuard extends StatefulWidget {
 
 class _SettingsDetailGuardState extends State<SettingsDetailGuard> {
   SettingsDetailGuards? _guards;
+  ModalRoute<dynamic>? _route;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _route = ModalRoute.of(context);
     final guards = SettingsDetailScope.maybeOf(context)?.guards;
     if (_guards == guards) return;
     _guards?._entries.remove(this);
@@ -70,5 +92,16 @@ class _SettingsDetailGuardState extends State<SettingsDetailGuard> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    final cancel = widget.onCancelSearch;
+    if (cancel == null) return widget.child;
+    // 逐级进入的子页会先收到内栏路由的返回。
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) cancel();
+      },
+      child: widget.child,
+    );
+  }
 }
