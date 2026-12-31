@@ -70,6 +70,7 @@ mise dev / build         # flutter run / build（支持 mise dev macos 等简写
 ## 测试与验证
 
 - 选择能覆盖改动的最小检查：相关测试文件加 `flutter analyze`。不要默认跑全量测试或完整构建，构建太慢，运行效果由维护者自己验证。
+- 验证**持续任务**是否按实际需求启停。仍有使用者需要时不中断，需求消失后底层工作确实停止，需求恢复时能正常继续且不重复启动。
 - 全量测试中存在与改动无关的存量失败。判断失败是否由自己引起，要在干净的 HEAD 上对比同一个用例。
 - 改动 `packages/fluxdo_render` 时，验证流程（全量 golden、fixture 索引）见 [fluxdo-render](.agents/skills/fluxdo-render/SKILL.md)。
 - 能机械检查的规则放进 `test/architecture/` 守卫测试。合理的存量用法通过基线计数豁免，只降不升。
@@ -87,6 +88,6 @@ mise dev / build         # flutter run / build（支持 mise dev macos 等简写
 
 ## 编辑这些说明
 
-- 规则只写在本文件。`CLAUDE.md`、`GEMINI.md` 只用 `@AGENTS.md` 导入，不要往里面加内容。
+- 规则只写在本文件，优先合并同类条目。具体缺陷用回归测试覆盖，只把能指导其他场景的长期原则写进来。`CLAUDE.md`、`GEMINI.md` 只用 `@AGENTS.md` 导入，不要往里面加内容。
 - skill 放在 `.agents/skills/<名称>/SKILL.md`，frontmatter 只用标准字段（`name`、`description`、`license`、`compatibility`、`metadata`、`allowed-tools`）。`.claude/skills` 是指向该目录的软链。
 - Windows 检出软链需要开启开发者模式，并设置 `core.symlinks=true`（新克隆：`git clone -c core.symlinks=true`；已有克隆：`git config core.symlinks true` 后执行 `git checkout -- .claude`）。否则 `.claude/skills` 会检出成纯文本文件，[守卫](test/architecture/agent_config_test.dart) 会失败。
