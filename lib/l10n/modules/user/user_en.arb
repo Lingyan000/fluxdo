@@ -99,6 +99,7 @@
   "forumPrefs_name": "Display name",
   "forumPrefs_username": "Username",
   "forumPrefs_title": "Title",
+  "forumPrefs_selectedCount": "Selected ({count})",
   "forumPrefs_primaryGroup": "Primary group",
   "forumPrefs_flairGroup": "Avatar flair group",
   "forumPrefs_flairHelp": "The flair appears beside your avatar.",

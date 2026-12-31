@@ -103,6 +103,12 @@
   "forumPrefs_name": "显示名称",
   "forumPrefs_username": "用户名",
   "forumPrefs_title": "头衔",
+  "forumPrefs_selectedCount": "已选 {count} 项",
+  "@forumPrefs_selectedCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "forumPrefs_primaryGroup": "主要群组",
   "forumPrefs_flairGroup": "头像标识群组",
   "forumPrefs_flairHelp": "标识会显示在你的头像旁边。",

@@ -3,6 +3,7 @@ import 'package:common_ui/common_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
+import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../l10n/s.dart';
@@ -14,6 +15,7 @@ import '../../widgets/common/smart_avatar.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/error_utils.dart';
+import '../../utils/scroll_jump.dart';
 import '../../utils/url_helper.dart';
 import '../../utils/time_utils.dart';
 import '../../widgets/common/category_selection_sheet.dart';
@@ -181,63 +183,183 @@ class _PreferenceSelection extends StatefulWidget {
 
 class _PreferenceSelectionState extends State<_PreferenceSelection> {
   late final _selected = widget.selected.toSet();
+  final _search = TextEditingController();
+  final _scroll = AutoScrollController(suggestedRowHeight: 56);
+  bool _onlySelected = false;
   String _query = '';
+
+  bool get _searchable => widget.choices.length > 8;
+
+  @override
+  void initState() {
+    super.initState();
+    final index = widget.choices.keys.toList().indexWhere(_selected.contains);
+    if (index <= 0) return;
+    // 选项可换行，头像等前缀也会改变行高，按实际布局定位。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          _query.isNotEmpty ||
+          _onlySelected) {
+        return;
+      }
+      _scroll.jumpToRenderedScrollIndex(index, alignment: 0.5);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _filter(String input) {
+    setState(() => _query = input.trim().toLowerCase());
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _switchScope(bool selected) {
+    _onlySelected = selected;
+    _search.clear();
+    _filter('');
+  }
+
+  Widget _option(MapEntry<Object, String> item) {
+    final selected = _selected.contains(item.key);
+    final leading = widget.leadingBuilder?.call(item.key);
+    if (!widget.multiple) {
+      return FluxListRow(
+        leading: leading,
+        title: Text(item.value),
+        selected: selected,
+        trailing: selected ? AppIcon(AppIcons.check) : null,
+        onTap: () => Navigator.of(context).pop([item.key]),
+      );
+    }
+    return FluxCheckboxRow(
+      contentPadding: EdgeInsets.zero,
+      secondary: leading,
+      title: Text(item.value),
+      value: selected,
+      onChanged: (checked) {
+        setState(() {
+          if (checked) {
+            _selected.add(item.key);
+          } else {
+            _selected.remove(item.key);
+          }
+        });
+        if (_onlySelected && _selected.isEmpty) _switchScope(false);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final entries = widget.choices.entries
         .where(
-          (item) => item.value.toLowerCase().contains(_query.toLowerCase()),
+          (entry) =>
+              (!_onlySelected || _selected.contains(entry.key)) &&
+              (_query.isEmpty || entry.value.toLowerCase().contains(_query)),
         )
         .toList();
+    // 键盘抬起后给结果至少留出一行，搜索框同时说明正在选择的内容。
+    final height =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).vertical -
+        MediaQuery.paddingOf(context).vertical;
+    final compact = _searchable && height < 400;
+    final inlineScope = compact && widget.multiple && height < 320;
+    final selectedLabel = l10n.forumPrefs_selectedCount(_selected.length);
+
+    Widget scopeButton(BuildContext context) => FluxButton(
+      variant: FluxButtonVariant.plain,
+      onPressed: _selected.isEmpty ? null : () => _switchScope(!_onlySelected),
+      child: Text(
+        _onlySelected ? l10n.common_all : selectedLabel,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+
     return FluxAlertDialog(
-      title: Text(widget.title),
+      title: compact ? null : Text(widget.title),
+      insetPadding: compact
+          ? const EdgeInsets.symmetric(horizontal: 24, vertical: 12)
+          : null,
+      contentPadding: compact ? const EdgeInsets.fromLTRB(24, 12, 24, 0) : null,
       content: SizedBox(
         width: 440,
         height:
             (widget.choices.length * 58.0 +
-                    (widget.choices.length > 8 ? 64 : 0))
+                    (_searchable ? 64 : 0) +
+                    (widget.multiple ? 52 : 0))
                 .clamp(120, 400),
         child: Column(
           children: [
-            if (widget.choices.length > 8)
-              FluxTextField(
-                decoration: FluxInputDecoration(
-                  prefixIcon: AppIcon(AppIcons.magnifier),
-                  hintText: context.l10n.common_search,
-                ),
-                onChanged: (value) => setState(() => _query = value),
+            if (_searchable) ...[
+              FluxSearchBar(
+                controller: _search,
+                leading: inlineScope ? null : AppIcon(AppIcons.magnifier),
+                hintText: compact ? widget.title : l10n.common_search,
+                onChanged: _filter,
+                trailing: [
+                  if (_search.text.isNotEmpty)
+                    FluxIconButton(
+                      icon: AppIcon(AppIcons.cancelCircle, size: 18),
+                      label: l10n.common_clear,
+                      onPressed: () {
+                        _search.clear();
+                        _filter('');
+                      },
+                    ),
+                  if (inlineScope)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 120),
+                      child: scopeButton(context),
+                    ),
+                ],
               ),
-            if (widget.choices.length > 8) const SizedBox(height: 8),
+              const SizedBox(height: 8),
+            ],
+            if (widget.multiple && !inlineScope) ...[
+              FluxSegmentedControl<bool>(
+                items: [
+                  FluxSegment(value: false, label: l10n.common_all),
+                  FluxSegment(
+                    value: true,
+                    label: selectedLabel,
+                    enabled: _selected.isNotEmpty,
+                  ),
+                ],
+                selected: _onlySelected,
+                onSelected: _switchScope,
+                // 大字号放不下两段时也要看得到数量，点一次即可切换。
+                fallbackBuilder: scopeButton,
+              ),
+              const SizedBox(height: 8),
+            ],
             Expanded(
-              child: ListView.builder(
-                itemCount: entries.length,
-                itemBuilder: (context, index) {
-                  final item = entries[index];
-                  if (!widget.multiple) {
-                    return FluxListRow(
-                      leading: widget.leadingBuilder?.call(item.key),
-                      title: Text(item.value),
-                      selected: _selected.contains(item.key),
-                      trailing: _selected.contains(item.key)
-                          ? AppIcon(AppIcons.check)
-                          : null,
-                      onTap: () => Navigator.of(context).pop([item.key]),
-                    );
-                  }
-                  return FluxCheckboxRow(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(item.value),
-                    value: _selected.contains(item.key),
-                    onChanged: (value) => setState(() {
-                      if (value == true) {
-                        _selected.add(item.key);
-                      } else {
-                        _selected.remove(item.key);
-                      }
-                    }),
-                  );
-                },
-              ),
+              child: entries.isEmpty
+                  ? AppEmptyState.compact(
+                      icon: AppIcons.searchEmpty,
+                      title: l10n.search_noResults,
+                    )
+                  : ListView.builder(
+                      controller: _scroll,
+                      itemCount: entries.length,
+                      itemBuilder: (context, index) {
+                        final item = entries[index];
+                        return AutoScrollTag(
+                          key: ValueKey(item.key),
+                          controller: _scroll,
+                          index: index,
+                          child: _option(item),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
@@ -246,12 +368,12 @@ class _PreferenceSelectionState extends State<_PreferenceSelection> {
         FluxButton(
           variant: FluxButtonVariant.plain,
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(context.l10n.common_cancel),
+          child: Text(l10n.common_cancel),
         ),
         if (widget.multiple)
           FluxButton(
             onPressed: () => Navigator.of(context).pop(_selected.toList()),
-            child: Text(context.l10n.common_confirm),
+            child: Text(l10n.common_confirm),
           ),
       ],
     );

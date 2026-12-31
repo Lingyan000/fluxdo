@@ -618,9 +618,10 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               },
             );
           } else if (!_data!.canEdit) {
-            body = FluxEmptyState(
-              icon: AppIcon(AppIcons.topicClosed),
+            body = AppEmptyState.guide(
+              icon: AppIcons.topicClosed,
               title: context.l10n.forumPrefs_readOnly,
+              animate: true,
             );
           } else {
             return PaneFilmstrip(
@@ -644,8 +645,9 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                 ),
               ),
               emptyPane: PageBackdrop(
-                child: FluxEmptyState(
-                  icon: AppEmptyIcon(AppIcons.settings, detail: true),
+                child: AppEmptyState.guide(
+                  icon: AppIcons.settings,
+                  detail: true,
                   title: context.l10n.settings_selectHint,
                 ),
               ),
