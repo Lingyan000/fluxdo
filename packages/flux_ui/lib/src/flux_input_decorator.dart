@@ -153,6 +153,7 @@ class FluxInputDecorator extends StatelessWidget {
           ),
       ],
     );
+    final fitLine = !multiline && !expands && !inside && pad.vertical > 0;
     final row = ConstrainedBox(
       constraints: BoxConstraints(
         minHeight: dense ? 0 : theme.density.minTarget,
@@ -168,9 +169,9 @@ class FluxInputDecorator extends StatelessWidget {
             child: Padding(
               padding: EdgeInsetsDirectional.fromSTEB(
                 padStart,
-                pad.top,
+                fitLine ? 0 : pad.top,
                 d.suffixText == null ? padEnd : FluxSpacing.small,
-                pad.bottom,
+                fitLine ? 0 : pad.bottom,
               ),
               child: inside
                   ? _InsideLabel(
@@ -187,6 +188,8 @@ class FluxInputDecorator extends StatelessWidget {
                           .merge(labelStyle),
                       child: input,
                     )
+                  : fitLine
+                  ? _LinePadding(padding: pad, child: input)
                   : input,
             ),
           ),
@@ -278,6 +281,78 @@ class FluxInputDecorator extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 紧凑工具栏可能装不下主题的默认留白。先排版整行，再按原比例分配上下余量。
+class _LinePadding extends SingleChildRenderObjectWidget {
+  const _LinePadding({required this.padding, required super.child});
+
+  final EdgeInsets padding;
+
+  @override
+  _RenderLinePadding createRenderObject(BuildContext context) =>
+      _RenderLinePadding(padding);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderLinePadding renderObject,
+  ) {
+    renderObject.padding = padding;
+  }
+}
+
+class _RenderLinePadding extends RenderShiftedBox {
+  _RenderLinePadding(this._padding) : super(null);
+
+  EdgeInsets _padding;
+  set padding(EdgeInsets value) {
+    if (_padding == value) return;
+    _padding = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      super.computeMinIntrinsicHeight(width) + _padding.vertical;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      super.computeMaxIntrinsicHeight(width) + _padding.vertical;
+
+  Size _layout(BoxConstraints c, ChildLayouter measure) {
+    final line = measure(child!, c.copyWith(minHeight: 0));
+    return c.constrain(Size(line.width, line.height + _padding.vertical));
+  }
+
+  double _top(double space) => space * _padding.top / _padding.vertical;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _layout(constraints, ChildLayoutHelper.dryLayoutChild);
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final inner = constraints.copyWith(minHeight: 0);
+    final y = child!.getDryBaseline(inner, baseline);
+    if (y == null) return null;
+    return y +
+        _top(
+          getDryLayout(constraints).height - child!.getDryLayout(inner).height,
+        );
+  }
+
+  @override
+  void performLayout() {
+    size = _layout(constraints, ChildLayoutHelper.layoutChild);
+    (child!.parentData! as BoxParentData).offset = Offset(
+      0,
+      _top(size.height - child!.size.height),
     );
   }
 }
