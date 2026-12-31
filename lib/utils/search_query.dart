@@ -141,6 +141,22 @@ class SearchQuery {
     return _orders.containsKey(word[0]!.toLowerCase()) ? '' : word[0]!;
   }).trim();
 
+  /// 用户查询不接受帖子筛选条件。仅输入作者条件时，按用户名继续查找。
+  String get userTerm {
+    final names = <String>[];
+    String? author;
+    for (final match in _words.allMatches(text)) {
+      final word = match[0]!;
+      final op = SearchOperator.of(word);
+      if (op == null) {
+        names.add(word.replaceAll('"', ''));
+      } else if (op == SearchOperator.author) {
+        author = word.substring(op.prefix.length);
+      }
+    }
+    return names.isEmpty ? author ?? '' : names.join(' ').trim();
+  }
+
   bool get titleOnly => _terms.contains('in:title');
   bool get repliesOnly => _terms.contains('in:replies');
   bool get hasKeyword => _terms.any((term) => SearchOperator.of(term) == null);

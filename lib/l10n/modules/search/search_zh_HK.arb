@@ -133,6 +133,10 @@
     }
   },
   "search_topicSearchHint": "輸入關鍵詞搜索本話題",
+  "search_backToResults": "返回搜索結果",
+  "search_previousResult": "上一個結果",
+  "search_nextResult": "下一個結果",
+  "search_moreUsers": "查看更多用戶",
   "search_tryOtherKeywords": "請嘗試其他關鍵詞",
   "search_users": "用户",
   "search_viewCount": "{count} 瀏覽",

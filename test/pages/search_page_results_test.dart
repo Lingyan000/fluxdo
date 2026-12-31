@@ -127,6 +127,16 @@ class _SearchService extends Fake implements DiscourseService {
   }
 
   @override
+  Future<SearchResult> search({
+    required String query,
+    int page = 1,
+    String? typeFilter,
+  }) async {
+    queries.add(query);
+    return _result();
+  }
+
+  @override
   Future<SearchResult> semanticSearch({required String query}) {
     aiQueries.add(query);
     final completer = Completer<SearchResult>();
@@ -209,6 +219,7 @@ SearchResult _result({
   List<String> usernames = const [],
   List<String> blurbs = const [],
   bool hasMorePosts = false,
+  bool hasMoreUsers = false,
 }) => SearchResult.fromJson({
   'posts': [
     for (var i = 0; i < blurbs.length; i++)
@@ -218,13 +229,18 @@ SearchResult _result({
     for (var i = 0; i < usernames.length; i++)
       {'id': i + 1, 'username': usernames[i]},
   ],
-  'grouped_search_result': {'more_full_page_results': hasMorePosts},
+  'grouped_search_result': {
+    'more_full_page_results': hasMorePosts,
+    'more_users': hasMoreUsers,
+  },
 });
 
 Future<ProviderContainer> _pumpSearch(
   WidgetTester tester,
   _SearchService service, {
   String? initialQuery,
+  SearchFilter? initialFilter,
+  Size size = const Size(390, 844),
   VoidCallback? onClose,
   User? currentUser,
   List<TopicDetail> viewed = const [],
@@ -233,7 +249,7 @@ Future<ProviderContainer> _pumpSearch(
 }) async {
   SharedPreferences.setMockInitialValues(mockPrefs);
   final prefs = await SharedPreferences.getInstance();
-  await tester.binding.setSurfaceSize(const Size(390, 844));
+  await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
   final container = ProviderContainer(
@@ -288,6 +304,7 @@ Future<ProviderContainer> _pumpSearch(
             scene: scene,
             child: SearchPage(
               initialQuery: initialQuery,
+              initialFilter: initialFilter,
               embeddedMaster: onClose != null,
               onClose: onClose,
             ),
@@ -384,6 +401,181 @@ void main() {
     expect(find.byType(SearchListSkeleton), findsNothing);
     expect(find.text('没有找到相关结果'), findsOneWidget);
     expect(find.text('请尝试其他关键词'), findsOneWidget);
+    expect(find.text(S.current.search_clearKeyword), findsNothing);
+    expect(find.text(S.current.search_clearFiltersKeepQuery), findsNothing);
+  });
+
+  testWidgets('无结果可直接移除筛选，保留关键词重搜一次', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(
+      tester,
+      service,
+      initialQuery: '星际旅行',
+      initialFilter: const SearchFilter(titleOnly: true),
+    );
+    expect(service.queries, ['星际旅行 in:title']);
+    service.pending.single.complete(_result());
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_tryOtherKeywords), findsNothing);
+    await tester.tap(find.text(S.current.search_clearFiltersKeepQuery));
+    await tester.pump();
+    expect(service.queries, ['星际旅行 in:title', '星际旅行']);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      '星际旅行',
+    );
+    service.pending.last.complete(_result());
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_titleOnly), findsNothing);
+    expect(find.text(S.current.search_clearFiltersKeepQuery), findsNothing);
+    expect(find.text(S.current.search_tryOtherKeywords), findsOneWidget);
+  });
+
+  testWidgets('分栏选择引导只在左侧显示可打开的结果时出现', (tester) async {
+    _seedSite();
+    PlatformUtils.debugDesktopOverride = true;
+    const size = Size(1380, 840);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    final service = _SearchService();
+    await _pumpSearch(tester, service, initialQuery: '查询', size: size);
+    final context = tester.element(find.byType(SearchPage));
+    expect(SearchPage.canShowParallelFor(context), isTrue);
+    final guide = find.text(S.current.search_selectResultHint);
+    expect(guide, findsNothing);
+    service.pending.single.complete(_result());
+    await tester.pumpAndSettle();
+    expect(guide, findsNothing);
+    await _submit(tester, '用户');
+    service.pending.last.complete(_result(usernames: ['reader']));
+    await tester.pumpAndSettle();
+    expect(find.text('reader'), findsOneWidget);
+    expect(guide, findsOneWidget);
+    await tester.enterText(find.byType(FluxTextField), '新查询');
+    await tester.pump();
+    expect(guide, findsNothing);
+    await tester.enterText(find.byType(FluxTextField), '用户');
+    await tester.pumpAndSettle();
+    expect(guide, findsOneWidget);
+  });
+
+  testWidgets('书签搜索无结果时一键移除筛选，保留输入和书签范围', (tester) async {
+    final service = _SearchService();
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(
+          await SharedPreferences.getInstance(),
+        ),
+        discourseServiceProvider.overrideWithValue(service),
+      ],
+    );
+    addTearDown(container.dispose);
+    const type = SearchInType.bookmarks;
+    final search = container.read(userContentSearchProvider(type).notifier)
+      ..enterSearchMode()
+      ..updateQuery('Dart');
+    await search.applyFilter(const SearchFilter(status: SearchStatus.open));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: TranslationProvider(
+          child: AppWindow(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            home: const FluxScaffold(
+              body: UserContentSearchView(
+                inType: type,
+                topInset: 0,
+                emptySearchHint: '搜索书签',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_tryOtherKeywords), findsNothing);
+    await tester.tap(find.text(S.current.search_clearFiltersKeepQuery));
+    await tester.pumpAndSettle();
+    expect(service.queries, [
+      'Dart in:bookmarks status:open',
+      'Dart in:bookmarks',
+    ]);
+    expect(find.text(S.current.search_clearFiltersKeepQuery), findsNothing);
+    expect(find.text(S.current.search_tryOtherKeywords), findsOneWidget);
+  });
+
+  testWidgets('话题翻页后仍能补查用户，失败可重试，去重并沿用屏蔽名单', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(
+      tester,
+      service,
+      initialQuery: 'dev in:title',
+      mockPrefs: {'pref_blocked_usernames': ['muted']},
+    );
+    service.pending.single.complete(
+      _result(
+        usernames: ['Dev'],
+        blurbs: ['结果'],
+        hasMorePosts: true,
+        hasMoreUsers: true,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(service.pages, [1, 2]);
+    service.pending.last.complete(_result());
+    await tester.pumpAndSettle();
+
+    final more = find.text(S.current.search_moreUsers);
+    await tester.tap(more);
+    await tester.pump();
+    service.authors['dev']!.completeError(StateError('暂时离线'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dev'), findsOneWidget);
+    await tester.tap(find.text(S.current.common_retry));
+    await tester.pump();
+    service.authors['dev']!.complete(
+      const MentionSearchResult(
+        users: [
+          MentionUser(username: 'DEV'),
+          MentionUser(username: 'developer'),
+          MentionUser(username: 'muted'),
+        ],
+        groups: [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dev'), findsOneWidget);
+    expect(find.text('DEV'), findsNothing);
+    expect(find.text('developer'), findsOneWidget);
+    expect(find.text('muted'), findsNothing);
+    expect(more, findsNothing);
+    expect(service.pages, [1, 2]);
+  });
+
+  testWidgets('切换关键词后忽略上一轮的更多用户', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(tester, service, initialQuery: 'old');
+    service.pending.single.complete(_result(usernames: ['old'], hasMoreUsers: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.current.search_moreUsers));
+    await tester.pump();
+    await _submit(tester, 'new');
+    service.pending.last.complete(_result(usernames: ['new_user']));
+    service.authors['old']!.complete(
+      const MentionSearchResult(users: [MentionUser(username: 'stale')], groups: []),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('stale'), findsNothing);
+    expect(find.text('new_user'), findsOneWidget);
+    expect(find.text(S.current.search_moreUsers), findsNothing);
   });
 
   testWidgets('慢的旧请求回来不盖掉新关键词的结果', (tester) async {
@@ -542,7 +734,7 @@ void main() {
     expect(container.read(selectedSearchProvider).hasSelection, isFalse);
   });
 
-  testWidgets('主题搜索等待历史加载，区分空输入和无结果，保留清除操作', (tester) async {
+  testWidgets('主题搜索等待历史加载，用线性图标区分空输入和无结果，清空留在输入框', (tester) async {
     _seedSite();
     final service = _SearchService()..holdRecentSearches = true;
     await _pumpSearch(
@@ -555,19 +747,22 @@ void main() {
     service.recentPending.single.complete([]);
     await tester.pumpAndSettle();
     expect(find.text(S.current.search_emptyHint), findsOneWidget);
+    expect(find.byType(ThemeEmptyIcon), findsNothing);
     expect(
-      tester.widget<ThemeEmptyIcon>(find.byType(ThemeEmptyIcon)).icon,
-      AppIcons.magnifier,
+      find.descendant(
+        of: find.byType(FluxEmptyState),
+        matching: findAppIcon(AppIcons.magnifier),
+      ),
+      findsOneWidget,
     );
     await _submit(tester, '查询');
     service.pending.single.complete(_result());
     await tester.pumpAndSettle();
     expect(find.text(S.current.search_noResults), findsOneWidget);
-    expect(
-      tester.widget<ThemeEmptyIcon>(find.byType(ThemeEmptyIcon)).icon,
-      AppIcons.searchEmpty,
-    );
-    await tester.tap(find.text(S.current.search_clearKeyword));
+    expect(find.byType(ThemeEmptyIcon), findsNothing);
+    expect(findAppIcon(AppIcons.searchEmpty), findsOneWidget);
+    expect(find.text(S.current.search_clearKeyword), findsNothing);
+    await tester.tap(find.byTooltip(S.current.common_clear));
     await tester.pumpAndSettle();
     expect(find.text(S.current.search_noResults), findsNothing);
     expect(find.text(S.current.search_emptyHint), findsNothing);
@@ -2924,6 +3119,8 @@ void main() {
     service.pending.single.complete(_result());
     await tester.pumpAndSettle();
     expect(find.text(S.current.search_statusSolved), findsOneWidget);
+    expect(find.text(S.current.search_clearFiltersKeepQuery), findsNothing);
+    expect(find.text(S.current.search_clearAll), findsOneWidget);
     await _submit(tester, 'dart');
     expect(service.queries.last, contains('status:solved'));
     service.pending.last.complete(_result(blurbs: ['回答']));

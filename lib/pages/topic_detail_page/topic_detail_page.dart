@@ -955,6 +955,22 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     ref.read(topicSearchProvider(widget.topicId).notifier).exitSearchMode();
   }
 
+  void _handleSearchBack() {
+    if (ref.read(topicSearchProvider(widget.topicId)).readingIndex == null) {
+      _exitSearchMode();
+      return;
+    }
+    if (_jumpHistory.hasPending) _cancelReadingJump();
+    _topicSearchNotifier.enterSearchMode();
+  }
+
+  Future<void> _stepSearchResult({required bool forward}) async {
+    final number = await _topicSearchNotifier.stepResult(forward: forward);
+    if (mounted && number != null) {
+      await _jumpToPostInTopic(number, coalesceExplore: true);
+    }
+  }
+
   void _returnFromAiPage() {
     _pageController.animateToPage(
       0,
@@ -979,7 +995,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       return;
     }
     if (ref.read(topicSearchProvider(widget.topicId)).isSearchMode) {
-      _exitSearchMode();
+      _handleSearchBack();
       return;
     }
     if (_selectingForShare) {
@@ -1635,6 +1651,59 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     final reading =
         !widget.embeddedMode && FluxAdaptive.isPortraitPhone(context);
+    if (searchState.readingIndex case final index?) {
+      final count = searchState.results.length;
+      final last = index + 1 == count;
+      final retry = last && searchState.isLoadMoreFailed;
+      return FluxPageBar(
+        mode: reading ? FluxPageBarMode.pinned : FluxPageBarMode.standard,
+        backgroundMode: reading ? _readingBackground : null,
+        backgroundColor: sceneSurface,
+        centerTitle: false,
+        leading: FluxIconButton(
+          icon: AppIcon(AppIcons.back),
+          label: context.l10n.search_backToResults,
+          onPressed: _handleSearchBack,
+        ),
+        title: Row(
+          children: [
+            Flexible(child: Text(searchState.query)),
+            const SizedBox(width: FluxSpacing.small),
+            Text(
+              '${index + 1}/$count${searchState.hasMore ? '+' : ''}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          FluxIconButton(
+            icon: AppIcon(AppIcons.chevronUp),
+            label: context.l10n.search_previousResult,
+            onPressed: index == 0
+                ? null
+                : () => _stepSearchResult(forward: false),
+          ),
+          FluxIconButton(
+            icon: last && searchState.isLoading
+                ? const FluxSpinner(size: 16)
+                : AppIcon(retry ? AppIcons.reload : AppIcons.chevronDown),
+            label: retry
+                ? context.l10n.common_retry
+                : context.l10n.search_nextResult,
+            onPressed: last && (!searchState.hasMore || searchState.isLoading)
+                ? null
+                : () => _stepSearchResult(forward: true),
+          ),
+          FluxIconButton(
+            icon: AppIcon(AppIcons.close),
+            label: context.l10n.common_close,
+            onPressed: _exitSearchMode,
+          ),
+        ],
+      );
+    }
     if (searchState.isSearchMode) {
       void submit(String query) {
         ref.read(topicSearchProvider(widget.topicId).notifier).search(query);
@@ -1646,6 +1715,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           context,
           controller: _searchController,
           focusNode: _searchFocusNode,
+          autofocus: searchState.query.isEmpty,
           hintText: hint,
           onSubmitted: submit,
           onClose: _exitSearchMode,
@@ -1659,7 +1729,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         title: FluxTextField(
           controller: _searchController,
           focusNode: _searchFocusNode,
-          autofocus: true,
+          autofocus: searchState.query.isEmpty,
           decoration: FluxInputDecoration(
             hintText: hint,
             hintStyle: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -3619,7 +3689,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     final hasActiveToolbar = isSearchMode || _selectingForShare;
     void exitActiveToolbar() {
       if (isSearchMode) {
-        _exitSearchMode();
+        _handleSearchBack();
       } else if (_selectingForShare) {
         _cancelShareSelection();
       }
@@ -3902,7 +3972,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }) {
     final params = _params;
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
-    final isSearchMode = searchState.isSearchMode;
+    final isSearchMode = searchState.showingResults;
     // 宽屏阅读栏:帖子列两侧留白够放下目录(左)与阅读栏(右)时,阅读工具
     // 移到右侧常驻,底部不再放任何东西
     final railMode = pageWidth >= _readingRailMinWidth;
@@ -4068,10 +4138,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           Positioned.fill(
             top: -searchInset,
             child: TopicSearchView(
+              key: ValueKey((searchState.query, searchState.resultsOffset)),
               topicId: widget.topicId,
               topInset: searchInset,
               onJumpToPost: (postNumber) {
-                _exitSearchMode();
+                _searchFocusNode.unfocus();
                 unawaited(_jumpToPostInTopic(postNumber));
               },
             ),
@@ -4354,7 +4425,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           active:
               _isRouteVisible &&
               _isParentActive &&
-              !ref.read(topicSearchProvider(widget.topicId)).isSearchMode,
+              !ref.read(topicSearchProvider(widget.topicId)).showingResults,
           onViewportPostChanged: (postNumber) {
             if (!_controller.isPositioned) _controller.markPositioned();
             _controller.updateViewportPostNumber(postNumber);

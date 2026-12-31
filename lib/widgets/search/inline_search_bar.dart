@@ -70,6 +70,7 @@ abstract final class InlineSearchBar {
     BuildContext context, {
     required TextEditingController controller,
     FocusNode? focusNode,
+    bool autofocus = true,
     required String hintText,
     ValueChanged<String>? onSubmitted,
     required VoidCallback onClose,
@@ -92,7 +93,7 @@ abstract final class InlineSearchBar {
         context,
         controller: controller,
         focusNode: focusNode,
-        autofocus: true,
+        autofocus: autofocus,
         hintText: hintText,
         onSubmitted: onSubmitted,
         onChanged: onChanged,

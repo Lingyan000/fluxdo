@@ -55,6 +55,12 @@ void main() {
     expect(SearchQuery('dart @alice #dev').incompleteOffset, isNull);
   });
 
+  test('补查用户只传关键词或作者名，排除帖子专用的条件', () {
+    expect(SearchQuery('"Anna Yu" @bob #dev order:likes').userTerm, 'Anna Yu');
+    expect(SearchQuery('@Alice in:title').userTerm, 'Alice');
+    expect(SearchQuery('tags:dart status:open').userTerm, isEmpty);
+  });
+
   test('插入条件不拆开光标所在关键词，也不丢掉后面已有条件', () {
     const value = TextEditingValue(
       text: '📱 Flutter #dev',

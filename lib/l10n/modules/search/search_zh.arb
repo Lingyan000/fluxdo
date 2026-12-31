@@ -147,6 +147,10 @@
     }
   },
   "search_topicSearchHint": "输入关键词搜索本话题",
+  "search_backToResults": "返回搜索结果",
+  "search_previousResult": "上一条结果",
+  "search_nextResult": "下一条结果",
+  "search_moreUsers": "查看更多用户",
   "search_tryOtherKeywords": "请尝试其他关键词",
   "search_users": "用户",
   "search_viewCount": "{count} 浏览",

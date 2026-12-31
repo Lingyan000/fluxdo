@@ -11,6 +11,7 @@ import '../common/paged_list_footer.dart';
 import '../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../providers/selected_topic_provider.dart';
 import 'search_list_skeleton.dart';
+import 'search_no_results.dart';
 import 'search_post_card.dart';
 import 'search_preview_dialog.dart';
 import '../../providers/preferences_provider.dart';
@@ -37,12 +38,18 @@ class TopicSearchView extends ConsumerStatefulWidget {
 }
 
 class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
-  final ScrollController _scrollController = ScrollController();
+  late final ScrollController _scrollController;
   final LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
 
   @override
   void initState() {
     super.initState();
+    _scrollController = ScrollController(
+      initialScrollOffset: ref
+          .read(topicSearchProvider(widget.topicId))
+          .resultsOffset,
+      keepScrollOffset: false,
+    );
     _scrollController.addListener(_onScroll);
   }
 
@@ -127,11 +134,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
     if (searchState.results.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: widget.topInset),
-        child: FluxEmptyState(
-          icon: AppEmptyIcon(AppIcons.searchEmpty),
-          title: context.l10n.search_noResults,
-          message: context.l10n.search_tryOtherKeywords,
-        ),
+        child: SearchNoResults(query: searchState.query),
       );
     }
 
@@ -184,68 +187,50 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
                 }
 
                 final post = searchState.results[index];
+                void openPost() {
+                  if (!mounted) return;
+                  if (widget.onJumpToPost case final jump?) {
+                    final number = ref
+                        .read(topicSearchProvider(widget.topicId).notifier)
+                        .openResult(
+                          index,
+                          resultsOffset: _scrollController.offset,
+                        );
+                    if (number != null) jump(number);
+                    return;
+                  }
+                  final topic = post.topic;
+                  if (topic != null) {
+                    if (EmbeddedStackScope.maybePushTopic(
+                      context,
+                      topicId: topic.id,
+                      scrollToPostNumber: post.postNumber,
+                    )) {
+                      return;
+                    }
+                    Navigator.push(
+                      context,
+                      InteractionPageRoute(
+                        builder: (_) => TopicDetailPage(
+                          topicId: topic.id,
+                          scrollToPostNumber: post.postNumber,
+                        ),
+                      ),
+                    );
+                  }
+                }
 
                 final enableLongPress = ref
                     .watch(preferencesProvider)
                     .longPressPreview;
                 return SearchPostCard(
                   post: post,
-                  onTap: () {
-                    // 优先使用话题内跳转
-                    if (widget.onJumpToPost != null) {
-                      widget.onJumpToPost!(post.postNumber);
-                    } else {
-                      // 跨话题:平行视界面板内压当前栈,全屏页照旧 push
-                      final topic = post.topic;
-                      if (topic != null) {
-                        if (EmbeddedStackScope.maybePushTopic(
-                          context,
-                          topicId: topic.id,
-                          scrollToPostNumber: post.postNumber,
-                        )) {
-                          return;
-                        }
-                        Navigator.push(
-                          context,
-                          InteractionPageRoute(
-                            builder: (_) => TopicDetailPage(
-                              topicId: topic.id,
-                              scrollToPostNumber: post.postNumber,
-                            ),
-                          ),
-                        );
-                      }
-                    }
-                  },
+                  onTap: openPost,
                   onLongPress: enableLongPress
                       ? (cardContext) => SearchPreviewDialog.show(
                           context,
                           post: post,
-                          onOpen: () {
-                            if (widget.onJumpToPost != null) {
-                              widget.onJumpToPost!(post.postNumber);
-                              return;
-                            }
-                            final topic = post.topic;
-                            if (topic != null) {
-                              if (EmbeddedStackScope.maybePushTopic(
-                                context,
-                                topicId: topic.id,
-                                scrollToPostNumber: post.postNumber,
-                              )) {
-                                return;
-                              }
-                              Navigator.push(
-                                context,
-                                InteractionPageRoute(
-                                  builder: (_) => TopicDetailPage(
-                                    topicId: topic.id,
-                                    scrollToPostNumber: post.postNumber,
-                                  ),
-                                ),
-                              );
-                            }
-                          },
+                          onOpen: openPost,
                           sourceContext: cardContext,
                         )
                       : null,

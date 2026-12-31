@@ -68,6 +68,7 @@ import 'package:fluxdo/widgets/post/post_item/widgets/post_action_bar.dart';
 import 'package:fluxdo/widgets/post/post_item_skeleton.dart';
 import 'package:fluxdo/widgets/read_later/read_later_bubble.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
+import 'package:fluxdo/widgets/search/search_post_card.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_item_builder.dart';
 import 'package:fluxdo/widgets/topic/topic_preview_dialog.dart';
@@ -125,17 +126,22 @@ class _DetailNotifier extends TopicDetailNotifier {
 }
 
 class _PagingService extends Fake implements DiscourseService {
+  SearchResult? searchResponse;
+
   @override
   Future<SearchResult> search({
     required String query,
     int page = 1,
     String? typeFilter,
-  }) async => SearchResult.fromJson({
-    'posts': [
-      for (var i = 1; i <= 20; i++)
-        {'id': i, 'username': 'author', 'blurb': '搜索结果 $i'},
-    ],
-  });
+  }) async {
+    return searchResponse ??
+        SearchResult.fromJson({
+          'posts': [
+            for (var i = 1; i <= 20; i++)
+              {'id': i, 'username': 'author', 'blurb': '搜索结果 $i'},
+          ],
+        });
+  }
 
   late Completer<PostStream> previous;
   int previousCalls = 0;
@@ -497,6 +503,75 @@ void main() {
     });
   }
 
+  testWidgets('话题内定位后能逐条切换，返回保留搜索词和列表位置，关闭才清空', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.display.devicePixelRatio = 1;
+    tester.view.display.size = tester.view.physicalSize;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.display.reset);
+    addTearDown(() => disposePage(tester));
+    initialDetail = _detail(1, 32, total: 32);
+    service.searchResponse = SearchResult.fromJson({
+      'posts': [
+        for (var i = 1; i <= 20; i++)
+          {'id': i, 'post_number': i + 5, 'username': 'author', 'blurb': '结果 $i'},
+      ],
+    });
+    await tester.pumpWidget(
+      app(initialFloor: 1, embedded: false, withFullscreenBack: true),
+    );
+    await tester.pumpAndSettle();
+    final search = find.byTooltip(S.current.topicDetail_searchTopic);
+    final field = find.byType(FluxSearchBar);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'Flux');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    ScrollController results() =>
+        tester.widget<ListView>(find.byType(ListView)).controller!;
+    results().jumpTo(240);
+    await tester.pumpAndSettle();
+    final item = find.byType(SearchPostCard).hitTestable().at(1);
+    final number = tester.widget<SearchPostCard>(item).post.postNumber;
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expectFloorAtTop(tester, number);
+    await tester.tap(find.byTooltip(S.current.search_nextResult));
+    await tester.pumpAndSettle();
+    expectFloorAtTop(tester, number + 1);
+    await tester.tap(find.byTooltip(S.current.search_previousResult));
+    await tester.pumpAndSettle();
+    expectFloorAtTop(tester, number);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final restored = tester.widget<FluxSearchBar>(field);
+    expect(restored.controller!.text, 'Flux');
+    expect(restored.focusNode!.hasFocus, isFalse);
+    expect(results().offset, closeTo(240, .5));
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(S.current.search_backToResults));
+    await tester.pumpAndSettle();
+    expect(results().offset, closeTo(240, .5));
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(FluxPageBar),
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FluxSearchBar>(field).controller!.text, isEmpty);
+    expect(find.byType(SearchPostCard), findsNothing);
+  });
+
   testWidgets('短话题触底越界和回弹期间保持浮动顶栏', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);
@@ -593,7 +668,11 @@ void main() {
     expect(tester.getRect(heading).bottom, greaterThan(edge));
     expect(mode(), FluxPageBarMode.pinned);
     expect(filters, findsOneWidget);
-    expect(tester.getRect(filters), tester.getRect(bar));
+    // 全宽顶栏的渐变向下延伸 8dp，标题交接仍按栏的布局下沿计算。
+    expect(
+      tester.getRect(filters),
+      const EdgeInsets.only(bottom: 8).inflateRect(tester.getRect(bar)),
+    );
     expect(compact, findsNothing);
     expect(tester.getRect(search), searchRect);
 

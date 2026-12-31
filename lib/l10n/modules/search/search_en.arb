@@ -81,6 +81,10 @@
   "search_tags": "Tags",
   "search_tagsLoadFailed": "Failed to load tags: {error}",
   "search_topicSearchHint": "Search this topic",
+  "search_backToResults": "Back to search results",
+  "search_previousResult": "Previous result",
+  "search_nextResult": "Next result",
+  "search_moreUsers": "Show more users",
   "search_tryOtherKeywords": "Try other keywords",
   "search_users": "Users",
   "search_viewCount": "{count} views"

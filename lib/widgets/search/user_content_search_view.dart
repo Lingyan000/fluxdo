@@ -13,6 +13,7 @@ import '../common/paged_list_footer.dart';
 import '../../pages/topic_detail_page/topic_detail_page.dart';
 import 'search_filter_panel.dart';
 import 'search_list_skeleton.dart';
+import 'search_no_results.dart';
 import 'search_post_card.dart';
 import 'search_preview_dialog.dart';
 import '../../providers/preferences_provider.dart';
@@ -313,10 +314,9 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     // 无结果
     if (searchState.results.isEmpty) {
       return layout(
-        FluxEmptyState(
-          icon: AppEmptyIcon(AppIcons.searchEmpty),
-          title: context.l10n.search_noResults,
-          message: context.l10n.search_tryOtherKeywords,
+        SearchNoResults(
+          query: searchState.query,
+          onClearFilters: searchState.filter.isNotEmpty ? _onClearAll : null,
         ),
       );
     }

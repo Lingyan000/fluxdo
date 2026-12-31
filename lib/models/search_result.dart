@@ -48,6 +48,9 @@ class SearchSuggestions {
 
 /// 搜索结果响应
 class SearchResult {
+  /// /search.json 最多允许请求到第 10 页，末页仍可能标记有更多命中。
+  static const pageLimit = 10;
+
   final List<SearchPost> posts;
   final List<SearchUser> users;
   final GroupedSearchResult groupedResult;

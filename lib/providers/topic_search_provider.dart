@@ -12,6 +12,11 @@ class TopicSearchState {
   /// 是否处于搜索模式
   final bool isSearchMode;
 
+  /// 阅读命中楼层时保留搜索会话，但不再用列表挡住正文。
+  final int? readingIndex;
+  final double resultsOffset;
+  bool get showingResults => isSearchMode && readingIndex == null;
+
   /// 当前搜索关键词
   final String query;
 
@@ -36,6 +41,8 @@ class TopicSearchState {
   const TopicSearchState({
     required this.topicId,
     this.isSearchMode = false,
+    this.readingIndex,
+    this.resultsOffset = 0,
     this.query = '',
     this.results = const [],
     this.isLoading = false,
@@ -47,6 +54,9 @@ class TopicSearchState {
 
   TopicSearchState copyWith({
     bool? isSearchMode,
+    int? readingIndex,
+    double? resultsOffset,
+    bool showResults = false,
     String? query,
     List<SearchPost>? results,
     bool? isLoading,
@@ -59,6 +69,8 @@ class TopicSearchState {
     return TopicSearchState(
       topicId: topicId,
       isSearchMode: isSearchMode ?? this.isSearchMode,
+      readingIndex: showResults ? null : readingIndex ?? this.readingIndex,
+      resultsOffset: resultsOffset ?? this.resultsOffset,
       query: query ?? this.query,
       results: results ?? this.results,
       isLoading: isLoading ?? this.isLoading,
@@ -74,20 +86,50 @@ class TopicSearchState {
 class TopicSearchNotifier extends StateNotifier<TopicSearchState> {
   final Ref _ref;
   int _requestGeneration = 0;
+  int _selectionGeneration = 0;
 
   TopicSearchNotifier(this._ref, int topicId)
       : super(TopicSearchState(topicId: topicId));
 
-  /// 进入搜索模式
+  /// 首次打开或从命中楼层回到结果列表，不重复请求。
   void enterSearchMode() {
     if (!mounted) return;
-    state = state.copyWith(isSearchMode: true);
+    _selectionGeneration++;
+    state = state.copyWith(isSearchMode: true, showResults: true);
+  }
+
+  int? openResult(int index, {double? resultsOffset}) {
+    if (!mounted ||
+        !state.isSearchMode ||
+        index < 0 ||
+        index >= state.results.length) {
+      return null;
+    }
+    _selectionGeneration++;
+    state = state.copyWith(readingIndex: index, resultsOffset: resultsOffset);
+    return state.results[index].postNumber;
+  }
+
+  /// 跨页时等新结果到达再切换。等待中返回列表或点了其他项则不再跳转。
+  Future<int?> stepResult({required bool forward}) async {
+    if (!mounted) return null;
+    final index = state.readingIndex;
+    if (index == null) return null;
+    final next = index + (forward ? 1 : -1);
+    if (next == state.results.length) {
+      if (!state.hasMore || state.isLoading) return null;
+      final generation = _selectionGeneration;
+      await (state.isLoadMoreFailed ? retryLoadMore() : loadMore());
+      if (!mounted || generation != _selectionGeneration) return null;
+    }
+    return openResult(next);
   }
 
   /// 退出搜索模式，清除搜索状态
   void exitSearchMode() {
     if (!mounted) return;
     _requestGeneration++;
+    _selectionGeneration++;
     state = TopicSearchState(topicId: state.topicId);
   }
 
@@ -96,8 +138,11 @@ class TopicSearchNotifier extends StateNotifier<TopicSearchState> {
     if (!mounted) return;
     final trimmedQuery = query.trim();
     final generation = ++_requestGeneration;
+    _selectionGeneration++;
 
     state = state.copyWith(
+      showResults: true,
+      resultsOffset: 0,
       query: trimmedQuery,
       isLoading: true,
       page: 1,
@@ -172,9 +217,14 @@ class TopicSearchNotifier extends StateNotifier<TopicSearchState> {
       final result = await service.search(query: fullQuery, page: nextPage, typeFilter: 'topic');
       if (!mounted || generation != _requestGeneration) return;
 
+      final ids = state.results.map((post) => post.id).toSet();
+      final added = result.posts.where((post) => ids.add(post.id)).toList();
       state = state.copyWith(
-        results: [...state.results, ...result.posts],
-        hasMore: result.hasMorePosts && result.posts.isNotEmpty,
+        results: [...state.results, ...added],
+        hasMore:
+            nextPage < SearchResult.pageLimit &&
+            result.hasMorePosts &&
+            added.isNotEmpty,
         isLoading: false,
       );
     } catch (e) {
