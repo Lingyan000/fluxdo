@@ -37,6 +37,7 @@ import '../../utils/svg_animation_parser.dart';
 import '../../utils/svg_animation_timeline.dart';
 import '../../utils/svg_text_layout.dart';
 import '../../utils/svg_utils.dart';
+import '../common/animated_image_boundary.dart';
 import '../common/app_bottom_sheet.dart';
 import 'signature_animation_scope.dart';
 
@@ -633,7 +634,9 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
   /// 用户通过长按/右键菜单或控制器对该单图手动覆盖的播放意图（null = 跟随设置）。
   bool? _userPlayOverride;
 
-  /// 当前在视口内的可见比例（初始按可见 1.0，由 VisibilityDetector 实时更新）。
+  // VisibilityDetector 不上报首次不可见。预建区可以生成快照，
+  // 等图层真正进入画面再申请播放名额，原有的可见比例门槛仍然生效。
+  bool _inView = false;
   double _visibleFraction = 1.0;
 
   bool _adaptiveFrameRate = false;
@@ -715,7 +718,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     if (!_wantsPlay) return false;
     if (!_tickerEnabled || !_isAppForeground) return false;
     if (_isSuspendedByGate) return false;
-    if (!widget.autoPlay && _visibleFraction < 0.1) return false;
+    if (!widget.autoPlay && (!_inView || _visibleFraction < 0.1)) return false;
     if (_hasKnownAnimationVerdict && !_hasAnimations) return false;
     if (_isSettledFinite) return false;
     return true;
@@ -768,10 +771,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       _offscreenReleaseTimer = null;
       _scrollHoldTimer?.cancel();
       _scrollHoldTimer = null;
-      if (!_electArmed && _armTimer != null) {
-        _armTimer!.cancel();
-        _armTimer = null;
-      }
       _reconcilePlayback();
       if (_playerMounted && !_scrollFrozen) {
         final hadHold = _scrollHoldSnapshot != null;
@@ -1190,6 +1189,11 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     }
     _syncLeaseRegistration();
     if (_canRunPlaybackNow) {
+      // 首次进屏也可能直接拿到播放名额，取消尚未开始的离屏首帧任务。
+      if (!_electArmed && _armTimer != null) {
+        _armTimer!.cancel();
+        _armTimer = null;
+      }
       _offscreenReleaseTimer?.cancel();
       _offscreenReleaseTimer = null;
       if (!_isPlaying && !_pendingPlay) {
@@ -3112,6 +3116,16 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       );
     }
 
+    if (!widget.autoPlay) {
+      framed = ImageVisibilityBoundary(
+        onVisibilityChanged: (visible) {
+          if (!mounted || visible == _inView) return;
+          _inView = visible;
+          _reconcilePlayback();
+        },
+        child: framed,
+      );
+    }
     return VisibilityDetector(
       key: ValueKey('animated-svg-$hashCode'),
       onVisibilityChanged: (info) {

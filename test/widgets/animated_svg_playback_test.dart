@@ -123,6 +123,48 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('缓存区预建的 SVG 在首次可见前不占播放名额，进屏后自动播放', (tester) async {
+    final controller = AnimatedSvgPlaybackController();
+    final scroll = ScrollController();
+    addTearDown(controller.dispose);
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      AppWindow(
+        home: Center(
+          child: SizedBox.square(
+            dimension: 100,
+            child: ListView(
+              controller: scroll,
+              children: [
+                const SizedBox(height: 150),
+                AnimatedSvgView(
+                  svgSource: '''<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60">
+                    <rect width="20" height="60" fill="red">
+                      <animate attributeName="x" values="0;80;0" dur="6s" repeatCount="indefinite"/>
+                    </rect>
+                  </svg>''',
+                  inlineAutoPlay: true,
+                  cacheToDisk: false,
+                  controller: controller,
+                ),
+                const SizedBox(height: 200),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(AnimatedSvgView, skipOffstage: false), findsOneWidget);
+    expect(AnimatedSvgView.debugLiveLeaseCount, 0);
+    expect(AnimatedSvgView.debugMountPlayerStarts, 0);
+    scroll.jumpTo(140);
+    await waitFor(tester, () => controller.isPlaying);
+    scroll.jumpTo(0);
+    await waitFor(tester, () => !controller.isPlaying);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('原位自动播放时无悬浮角标且像素随时间变化，通过控制器暂停后停止变化', (
     tester,
   ) async {
