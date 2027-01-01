@@ -60,13 +60,13 @@ class UserApiKeyLoginFlow {
   Future<bool> start() async {
     final authorizeUrl = await UserApiKeyService().buildAuthorizeUrl();
     try {
-      // Android 用 Custom Tabs(inAppBrowserView),不用 externalApplication:
-      // Chrome 对已建立 App Links 关联的域名(fluxdo 已 autoVerify linux.do)会把
-      // externalApplication 打开的链接直接弹回本 app,表现为"浏览器一闪就跳回"
-      // (仅 Chrome 有此行为,换其他浏览器正常)。Custom Tabs 在 app 上下文内打开,
-      // 不触发该回弹,且共享 Chrome cookie 复用浏览器登录态(OAuth 标准做法)。
+      // Android/iOS 用 Custom Tabs / SFSafariViewController(inAppBrowserView),
+      // 不用 externalApplication: Chrome/Safari 对已建立 App Links / Universal
+      // Links 关联的域名(fluxdo 已关联 linux.do)会把 externalApplication 打开的
+      // 链接直接弹回本 app,表现为"浏览器一闪就跳回"。应用内浏览器视图在 app
+      // 上下文内打开,不触发该回弹,且共享系统浏览器 cookie 复用登录态(OAuth 标准做法)。
       // 其他平台 externalApplication 已验证正常,保持不变。
-      final mode = Platform.isAndroid
+      final mode = Platform.isAndroid || Platform.isIOS
           ? LaunchMode.inAppBrowserView
           : LaunchMode.externalApplication;
       return await launchUrl(authorizeUrl, mode: mode);

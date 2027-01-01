@@ -10,12 +10,18 @@ import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../pages/user_profile_page.dart';
 import '../pages/group_page.dart';
 import '../pages/groups_page.dart';
+import '../pages/chat/channel/chat_channel_page.dart';
+import '../pages/search_page.dart';
+import '../pages/tag_topics_page.dart';
 import '../utils/category_navigation.dart';
+import '../utils/linux_do_host.dart';
 import '../pages/webview_login_page.dart';
 import '../pages/webview_page.dart';
 import '../constants.dart';
 import '../modules/mini_apps/mini_app_navigation.dart';
+import '../modules/metaverse/metaverse_link_router.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_file_service.dart';
+import '../navigation/nav_action_bus.dart';
 import '../utils/discourse_url_parser.dart';
 import '../providers/core_providers.dart';
 import '../widgets/common/loading_dialog.dart';
@@ -35,9 +41,15 @@ class DeepLinkService {
   BuildContext? _navigatorContext;
   bool _initialized = false;
 
-  /// 防重复：记录最近处理的链接和时间
-  Uri? _lastHandledUri;
-  DateTime? _lastHandledTime;
+  /// 防重复：短时间内重复到达的同一链接只处理一次（如初始链接与流事件重复、
+  /// 系统重复派发同一 intent）。
+  static const Duration _duplicateWindow = Duration(seconds: 2);
+  static const Duration _recentLinkTtl = Duration(seconds: 10);
+  final Map<String, DateTime> _recentLinks = <String, DateTime>{};
+
+  /// 当前由深链打开且仍在页面栈中的链接 key，避免同一链接在页面已打开时
+  /// 再次压入重复页面。
+  String? _activeLinkKey;
 
   /// 邮箱登录成功回调（用于 Onboarding 页面完成引导）
   VoidCallback? onEmailLoginSuccess;
@@ -84,17 +96,51 @@ class DeepLinkService {
   @visibleForTesting
   bool canHandleUri(Uri uri) => _canHandleUri(uri);
 
+  /// 链接去重 key：统一 scheme/host 大小写、去掉默认端口与末尾斜杠。
+  static String _linkKey(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    final normalizedScheme = isLinuxDoHttpScheme(scheme) ? 'https' : scheme;
+    var host = uri.host.toLowerCase();
+    if (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    final port = uri.hasPort ? uri.port : null;
+    final keepPort = port != null && port != 80 && port != 443;
+    var path = uri.path;
+    if (path.isEmpty) {
+      path = '/';
+    } else if (path.length > 1 && path.endsWith('/')) {
+      path = path.replaceFirst(RegExp(r'/+$'), '');
+    }
+    final query = uri.hasQuery ? '?${uri.query}' : '';
+    final fragment = uri.hasFragment ? '#${uri.fragment}' : '';
+    return '$normalizedScheme://$host${keepPort ? ':$port' : ''}'
+        '$path$query$fragment';
+  }
+
+  void _pruneRecentLinks(DateTime now) {
+    _recentLinks.removeWhere(
+      (_, handledAt) => now.difference(handledAt) >= _recentLinkTtl,
+    );
+  }
+
+  bool _isDuplicateLink(String key, DateTime now) {
+    if (_activeLinkKey == key) return true;
+    _pruneRecentLinks(now);
+    final handledAt = _recentLinks[key];
+    return handledAt != null && now.difference(handledAt) < _duplicateWindow;
+  }
+
+  void _rememberLink(String key, DateTime now) {
+    _recentLinks[key] = now;
+    _pruneRecentLinks(now);
+  }
+
   /// 处理链接
   Future<void> _handleLink(Uri uri) async {
     final now = DateTime.now();
-    if (_lastHandledUri == uri &&
-        _lastHandledTime != null &&
-        now.difference(_lastHandledTime!).inSeconds < 1) {
-      return;
-    }
     if (MetaversePluginFileService.instance.handleUri(uri)) {
-      _lastHandledUri = uri;
-      _lastHandledTime = now;
+      _rememberLink(_linkKey(uri), now);
       return;
     }
     if (_navigatorContext == null) {
@@ -103,6 +149,10 @@ class DeepLinkService {
     }
 
     final context = _navigatorContext!;
+    if (!context.mounted) {
+      debugPrint('DeepLinkService: 导航 context 已失效');
+      return;
+    }
     final url = uri.toString();
 
     if (!_canHandleUri(uri)) {
@@ -110,9 +160,12 @@ class DeepLinkService {
       return;
     }
 
-    // 防重复：1秒内相同链接不重复处理
-    _lastHandledUri = uri;
-    _lastHandledTime = now;
+    final linkKey = _linkKey(uri);
+    if (_isDuplicateLink(linkKey, now)) {
+      debugPrint('DeepLinkService: 忽略重复链接 $url');
+      return;
+    }
+    _rememberLink(linkKey, now);
 
     debugPrint('DeepLinkService: 收到链接 $url');
 
@@ -124,25 +177,37 @@ class DeepLinkService {
     }
 
     // 自定义 scheme (fluxdo://...)
-    if (uri.scheme == 'fluxdo') {
-      _handleCustomScheme(context, uri);
+    if (uri.scheme.toLowerCase() == 'fluxdo') {
+      _handleCustomScheme(context, uri, linkKey);
       return;
     }
 
-    if (await openMiniAppLink(context, uri.toString())) return;
+    if (await openMiniAppLink(context, url)) return;
     if (!context.mounted) return;
+
+    // 已开启的服务声明式链接（如 cdk.linux.do/receive/:id）；第三方插件
+    // 不能覆盖论坛内链，未命中或服务未开启时继续走下面的内置路由。
+    if (await openMetaverseLink(context, url)) return;
+    if (!context.mounted) return;
+
+    // 邮箱链接登录：/session/email-login/{token}
+    if (isLinuxDoHost(uri.host) &&
+        uri.path.startsWith('/session/email-login/')) {
+      await _handleEmailLogin(context, url, linkKey);
+      return;
+    }
 
     final directoryInfo = DiscourseUrlParser.parseGroupDirectory(url);
     if (directoryInfo != null) {
-      Navigator.of(context).push(
-        InteractionPageRoute(
-          builder: (_) => GroupsPage(
-            initialFilter: directoryInfo.filter,
-            initialType: directoryInfo.type,
-            initialOrder: directoryInfo.order,
-            initialAscending: directoryInfo.ascending,
-            username: directoryInfo.username,
-          ),
+      _pushPage(
+        context,
+        linkKey,
+        (_) => GroupsPage(
+          initialFilter: directoryInfo.filter,
+          initialType: directoryInfo.type,
+          initialOrder: directoryInfo.order,
+          initialAscending: directoryInfo.ascending,
+          username: directoryInfo.username,
         ),
       );
       return;
@@ -150,31 +215,48 @@ class DeepLinkService {
 
     final groupInfo = DiscourseUrlParser.parseGroup(url);
     if (groupInfo != null) {
-      Navigator.of(context).push(
-        InteractionPageRoute(
-          builder: (_) => GroupPage(
-            name: groupInfo.name,
-            initialSection: groupInfo.section,
-            initialActivityFilter: groupInfo.activityFilter,
-            initialCategoryId: groupInfo.categoryId,
-          ),
+      _pushPage(
+        context,
+        linkKey,
+        (_) => GroupPage(
+          name: groupInfo.name,
+          initialSection: groupInfo.section,
+          initialActivityFilter: groupInfo.activityFilter,
+          initialCategoryId: groupInfo.categoryId,
         ),
       );
       return;
     }
+
     final categoryInfo = DiscourseUrlParser.parseCategory(url);
     if (categoryInfo != null) {
       await openCategoryPage(context, categoryInfo.categoryId);
       return;
     }
 
+    // 聊天链接必须在话题分支之前：thread 形态 /chat/c/-/:cid/t/:tid/:mid
+    // 里的 "/t/数字" 会被话题正则误命中。
+    final chatInfo = DiscourseUrlParser.parseChat(uri.path);
+    if (chatInfo != null) {
+      _pushPage(
+        context,
+        linkKey,
+        (_) => ChatChannelPage(
+          channelId: chatInfo.channelId,
+          threadId: chatInfo.threadId,
+          initialMessageId: chatInfo.messageId,
+        ),
+      );
+      return;
+    }
+
     // 尝试匹配用户链接 /u/username
     final userInfo = DiscourseUrlParser.parseUser(uri.path);
     if (userInfo != null) {
-      Navigator.of(context).push(
-        InteractionPageRoute(
-          builder: (_) => UserProfilePage(username: userInfo.username),
-        ),
+      _pushPage(
+        context,
+        linkKey,
+        (_) => UserProfilePage(username: userInfo.username),
       );
       return;
     }
@@ -182,12 +264,12 @@ class DeepLinkService {
     // 尝试匹配话题链接（带 ID）：/t/123、/t/123/5、/t/topic-slug/123 等
     final topicInfo = DiscourseUrlParser.parseTopic(uri.path);
     if (topicInfo != null) {
-      Navigator.of(context).push(
-        InteractionPageRoute(
-          builder: (_) => TopicDetailPage(
-            topicId: topicInfo.topicId,
-            scrollToPostNumber: topicInfo.postNumber,
-          ),
+      _pushPage(
+        context,
+        linkKey,
+        (_) => TopicDetailPage(
+          topicId: topicInfo.topicId,
+          scrollToPostNumber: topicInfo.postNumber,
         ),
       );
       return;
@@ -196,24 +278,81 @@ class DeepLinkService {
     // 尝试匹配话题链接（只有 slug）：/t/topic-slug
     final topicSlug = DiscourseUrlParser.parseTopicSlug(uri.path);
     if (topicSlug != null) {
-      _handleTopicBySlug(context, topicSlug);
+      await _handleTopicBySlug(context, topicSlug, linkKey);
       return;
     }
 
-    // 邮箱链接登录：/session/email-login/{token}
-    if (uri.host == 'linux.do' &&
-        uri.path.startsWith('/session/email-login/')) {
-      _handleEmailLogin(context, url);
+    final tag = DiscourseUrlParser.parseTag(uri.path);
+    if (tag != null && tag.isNotEmpty) {
+      _pushPage(context, linkKey, (_) => TagTopicsPage(tagName: tag));
       return;
     }
 
-    // 其他 linux.do 链接：使用内置浏览器
-    if (uri.host == 'linux.do' || uri.host.endsWith('.linux.do')) {
-      WebViewPage.open(context, url);
+    if (DiscourseUrlParser.isHomepage(url)) {
+      _openHome(context);
+      return;
+    }
+
+    if (uri.path == '/search') {
+      final query =
+          uri.queryParameters['q'] ?? uri.queryParameters['search_query'];
+      _pushPage(context, linkKey, (_) => SearchPage(initialQuery: query));
+      return;
+    }
+
+    // 其他 linux.do 链接（含各子域名服务）：使用内置浏览器
+    if (isLinuxDoUri(uri)) {
+      await _openInWebView(context, url, linkKey);
       return;
     }
 
     debugPrint('DeepLinkService: 未知链接类型 $url');
+  }
+
+  /// 压入深链目标页面，并记录当前活跃链接用于重复打开保护。
+  void _pushPage(
+    BuildContext context,
+    String linkKey,
+    WidgetBuilder builder, {
+    RouteSettings? settings,
+  }) {
+    _activeLinkKey = linkKey;
+    unawaited(
+      Navigator.of(context)
+          .push(InteractionPageRoute(builder: builder, settings: settings))
+          .whenComplete(() {
+            if (_activeLinkKey == linkKey) {
+              _activeLinkKey = null;
+            }
+          }),
+    );
+  }
+
+  Future<void> _openInWebView(
+    BuildContext context,
+    String url,
+    String linkKey,
+  ) async {
+    _activeLinkKey = linkKey;
+    try {
+      await WebViewPage.open<void>(context, url);
+    } finally {
+      if (_activeLinkKey == linkKey) {
+        _activeLinkKey = null;
+      }
+    }
+  }
+
+  void _openHome(BuildContext context) {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final previous = container.read(navDestinationRequestProvider);
+    container
+        .read(navDestinationRequestProvider.notifier)
+        .state = NavDestinationRequest(
+      targetId: NavEntryIds.home,
+      nonce: (previous?.nonce ?? 0) + 1,
+    );
   }
 
   /// 处理自定义 scheme
@@ -221,7 +360,7 @@ class DeepLinkService {
   /// - fluxdo://topic/123
   /// - fluxdo://topic/123/5 (指定楼层)
   /// - fluxdo://user/username
-  void _handleCustomScheme(BuildContext context, Uri uri) {
+  void _handleCustomScheme(BuildContext context, Uri uri, String linkKey) {
     final pathSegments = [
       if (uri.host.isNotEmpty) uri.host,
       ...uri.pathSegments,
@@ -238,12 +377,12 @@ class DeepLinkService {
               : null;
 
           if (topicId != null) {
-            Navigator.of(context).push(
-              InteractionPageRoute(
-                builder: (_) => TopicDetailPage(
-                  topicId: topicId,
-                  scrollToPostNumber: postNumber,
-                ),
+            _pushPage(
+              context,
+              linkKey,
+              (_) => TopicDetailPage(
+                topicId: topicId,
+                scrollToPostNumber: postNumber,
               ),
             );
           }
@@ -254,10 +393,10 @@ class DeepLinkService {
       case 'u':
         if (pathSegments.length >= 2) {
           final username = pathSegments[1];
-          Navigator.of(context).push(
-            InteractionPageRoute(
-              builder: (_) => UserProfilePage(username: username),
-            ),
+          _pushPage(
+            context,
+            linkKey,
+            (_) => UserProfilePage(username: username),
           );
         }
         break;
@@ -265,26 +404,42 @@ class DeepLinkService {
       default:
         // 未知路径，打开网页版
         final webUrl = '${AppConstants.baseUrl}/${pathSegments.join('/')}';
-        WebViewPage.open(context, webUrl);
+        unawaited(_openInWebView(context, webUrl, linkKey));
     }
   }
 
   /// 处理邮箱链接登录
-  Future<void> _handleEmailLogin(BuildContext context, String url) async {
+  Future<void> _handleEmailLogin(
+    BuildContext context,
+    String url,
+    String linkKey,
+  ) async {
     debugPrint('DeepLinkService: 处理邮箱链接登录: $url');
-    final result = await Navigator.of(context).push<bool>(
-      InteractionPageRoute(
-        settings: const RouteSettings(arguments: ExternalStateRoute()),
-        builder: (_) => WebViewLoginPage(initialUrl: url),
-      ),
-    );
+    _activeLinkKey = linkKey;
+    bool? result;
+    try {
+      result = await Navigator.of(context).push<bool>(
+        InteractionPageRoute(
+          settings: const RouteSettings(arguments: ExternalStateRoute()),
+          builder: (_) => WebViewLoginPage(initialUrl: url),
+        ),
+      );
+    } finally {
+      if (_activeLinkKey == linkKey) {
+        _activeLinkKey = null;
+      }
+    }
     if (result == true) {
       onEmailLoginSuccess?.call();
     }
   }
 
   /// 通过 slug 获取话题并打开
-  Future<void> _handleTopicBySlug(BuildContext context, String slug) async {
+  Future<void> _handleTopicBySlug(
+    BuildContext context,
+    String slug,
+    String linkKey,
+  ) async {
     try {
       debugPrint('DeepLinkService: 通过 slug 获取话题: $slug');
       final service = ProviderScope.containerOf(
@@ -298,18 +453,22 @@ class DeepLinkService {
       if (detail == null) return;
 
       if (context.mounted) {
-        Navigator.of(context).push(
-          InteractionPageRoute(
-            builder: (_) =>
-                TopicDetailPage(topicId: detail.id, initialTitle: detail.title),
-          ),
+        _pushPage(
+          context,
+          linkKey,
+          (_) =>
+              TopicDetailPage(topicId: detail.id, initialTitle: detail.title),
         );
       }
     } catch (e) {
       debugPrint('DeepLinkService: 通过 slug 获取话题失败: $e');
       // 失败时使用 WebView 打开
       if (context.mounted) {
-        WebViewPage.open(context, '${AppConstants.baseUrl}/t/$slug');
+        await _openInWebView(
+          context,
+          '${AppConstants.baseUrl}/t/$slug',
+          linkKey,
+        );
       }
     }
   }
@@ -320,22 +479,18 @@ class DeepLinkService {
     _linkSubscription = null;
     _navigatorContext = null;
     _initialized = false;
-    _lastHandledUri = null;
-    _lastHandledTime = null;
+    _activeLinkKey = null;
+    _recentLinks.clear();
   }
 
   static bool _canHandleUri(Uri uri) {
-    if (uri.scheme == 'fluxdo') return true;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'fluxdo') return true;
     // 浏览器授权登录回调(仅 auth_redirect,不接管其他 discourse:// 链接)
-    if (uri.scheme == 'discourse' && uri.host == 'auth_redirect') return true;
-    if (uri.scheme != 'http' && uri.scheme != 'https') return false;
-    return _isLinuxDoHost(uri.host);
-  }
-
-  static bool _isLinuxDoHost(String host) {
-    final normalizedHost = host.toLowerCase();
-    return normalizedHost == 'linux.do' ||
-        normalizedHost == 'www.linux.do' ||
-        normalizedHost.endsWith('.linux.do');
+    if (scheme == 'discourse' && uri.host.toLowerCase() == 'auth_redirect') {
+      return true;
+    }
+    if (!isLinuxDoHttpScheme(scheme)) return false;
+    return isLinuxDoHost(uri.host);
   }
 }
