@@ -1,4 +1,8 @@
-﻿#include <flutter/dart_project.h>
+﻿#include <algorithm>
+#include <cwctype>
+#include <string>
+
+#include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
@@ -7,14 +11,47 @@
 #include "utils.h"
 #include "plugin_file_activation.h"
 
-// 深链启动(discourse:// / fluxdo://)时把 URL 转发给已运行实例并退出,
-// 避免为一次授权回调开出第二个窗口(app_links 官方集成方式)。
-// 仅对携带 scheme 链接的启动生效,普通启动的多开行为不变。
+// 命令行参数里的 http(s) linux.do 链接（含子域名）同样按深链转发，
+// 避免通过“打开方式”或默认浏览器唤起时多开一个窗口。
+static bool IsLinuxDoLinkCommandLine(const wchar_t* command_line) {
+  if (command_line == nullptr) return false;
+  std::wstring line(command_line);
+  std::transform(line.begin(), line.end(), line.begin(),
+                 [](wchar_t c) { return static_cast<wchar_t>(::towlower(c)); });
+  for (size_t pos = line.find(L"http"); pos != std::wstring::npos;
+       pos = line.find(L"http", pos + 4)) {
+    size_t host_begin = std::wstring::npos;
+    if (line.compare(pos, 7, L"http://") == 0) {
+      host_begin = pos + 7;
+    } else if (line.compare(pos, 8, L"https://") == 0) {
+      host_begin = pos + 8;
+    }
+    if (host_begin == std::wstring::npos) continue;
+    const size_t host_end = line.find_first_of(L"/?#\" ", host_begin);
+    std::wstring host = line.substr(
+        host_begin,
+        host_end == std::wstring::npos ? std::wstring::npos
+                                       : host_end - host_begin);
+    const size_t port = host.find(L':');
+    if (port != std::wstring::npos) host.resize(port);
+    if (host == L"linux.do" ||
+        (host.size() > 9 &&
+         host.compare(host.size() - 9, 9, L".linux.do") == 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 深链启动(discourse:// / fluxdo:// / linux.do 链接)时把 URL 转发给已运行实例并退出,
+// 避免为一次授权回调或站内链接开出第二个窗口(app_links 官方集成方式)。
+// 仅对携带链接的启动生效,普通启动的多开行为不变。
 // 窗口标题固定为下方 Create 的 L"FluxDO",Dart 侧无 setTitle 调用。
 static bool SendAppLinkToInstance(const wchar_t* command_line) {
   if (command_line == nullptr ||
       (::wcsstr(command_line, L"discourse://") == nullptr &&
-       ::wcsstr(command_line, L"fluxdo://") == nullptr)) {
+       ::wcsstr(command_line, L"fluxdo://") == nullptr &&
+       !IsLinuxDoLinkCommandLine(command_line))) {
     return false;
   }
 

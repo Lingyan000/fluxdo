@@ -29,6 +29,7 @@ import '../widgets/post/quote_navigation_scope.dart';
 import 'discourse_url_parser.dart';
 import 'category_navigation.dart';
 import 'link_security.dart';
+import 'linux_do_host.dart';
 import 'platform_utils.dart';
 import 'url_helper.dart';
 
@@ -43,15 +44,8 @@ bool get _backgroundClick =>
 
 /// 检查 URL 是否属于站点内部链接（主域名或子域名）
 bool isInternalUrl(Uri uri) {
-  if (uri.scheme != 'http' && uri.scheme != 'https') return false;
-  final baseUri = Uri.tryParse(AppConstants.baseUrl);
-  if (baseUri == null) return false;
-
-  final baseHost = baseUri.host; // 如 'linux.do'
-  final host = uri.host;
-
-  final hostMatches = host == baseHost || host.endsWith('.$baseHost');
-  if (!hostMatches) return false;
+  if (!isLinuxDoHttpScheme(uri.scheme)) return false;
+  if (!isLinuxDoHost(uri.host)) return false;
 
   return UrlHelper.samePrefix(uri.toString());
 }
@@ -158,8 +152,13 @@ Future<void> launchExternalLink(
 
   // Android 的包可见性查询可能返回 false，但实际 ACTION_VIEW 仍能打开。
   // 确认之后直接尝试启动；网页失败则交给内置浏览器，不能悄悄丢掉点击。
+  // linux.do 系链接走排除自身的系统浏览器，避免被已注册的 App Links
+  // 重新拦回本应用形成重复跳转或死循环。
   try {
-    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    final launched = isLinuxDoUri(uri)
+        ? await launchInExternalBrowser(url)
+        : await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (launched) return;
   } catch (_) {
     // 无可用处理程序、平台插件异常均进入同一兜底。
   }
@@ -352,10 +351,9 @@ Future<void> launchContentLink(
     if (onDownloadAttachment != null) {
       onDownloadAttachment(fullUrl);
     } else {
-      final uri = Uri.tryParse(fullUrl);
-      if (uri != null && await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      }
+      // 站点附件同样属于 linux.do，直接交给系统浏览器时需排除本应用，
+      // 否则会被 App Links 拦回内置浏览器打开附件页。
+      await launchInExternalBrowser(fullUrl);
     }
     return;
   }
@@ -396,19 +394,16 @@ Future<bool> launchInExternalBrowser(String url) async {
       return result ?? false;
     } catch (e) {
       debugPrint('[LinkLauncher] Failed to launch browser: $e');
-      // 回退到 url_launcher
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-        return true;
-      }
+      // 不再回退到 launchUrl(externalApplication)：默认浏览器就是本应用时
+      // 会被 App Links 重新拦回，形成重复跳转；由调用方回退内置浏览器。
       return false;
     }
   } else {
     // iOS 和其他平台使用 url_launcher
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-      return true;
+    try {
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
     }
-    return false;
   }
 }

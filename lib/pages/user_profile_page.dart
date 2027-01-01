@@ -6,7 +6,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:m3e_ui/m3e_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/user.dart';
@@ -22,6 +21,7 @@ import '../utils/pagination_helper.dart';
 import 'package:dio/dio.dart';
 
 import '../utils/category_navigation.dart';
+import '../utils/link_launcher.dart';
 import '../services/app_error_handler.dart';
 import '../utils/share_utils.dart';
 import '../providers/preferences_provider.dart';
@@ -779,7 +779,9 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: InkWell(
-        onTap: isLink && url != null ? () => launchUrl(Uri.parse(url)) : null,
+        onTap: isLink && url != null
+            ? () => launchContentLink(context, url)
+            : null,
         customBorder: RoundedSuperellipseBorder(
           borderRadius: context.shapes.borderRadius(8),
         ),
@@ -3000,7 +3002,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 SegmentedCardGroup(
                   children: [
                     for (final link in summary.links)
-                      _buildSummaryLinkItem(theme, link),
+                      _buildSummaryLinkItem(context, theme, link),
                   ],
                 ),
                 const SizedBox(height: 20),
@@ -3419,7 +3421,11 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
-  Widget _buildSummaryLinkItem(ThemeData theme, SummaryLink link) {
+  Widget _buildSummaryLinkItem(
+    BuildContext context,
+    ThemeData theme,
+    SummaryLink link,
+  ) {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
@@ -3432,7 +3438,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               scrollToPostNumber: link.postNumber,
             );
           } else {
-            launchUrl(Uri.parse(link.url));
+            launchContentLink(context, link.url);
           }
         },
         child: Padding(
