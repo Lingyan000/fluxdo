@@ -61,4 +61,19 @@ void main() {
     expect(avifIntrinsicSize(_avif(size: null)), isNull);
     expect(avifIntrinsicSize([0x89, 0x50, 0x4E, 0x47]), isNull);
   });
+
+  test('AVIF 长图保留预览长边，大方图限制像素量且仍可放大补清', () {
+    for (final size in [(1159, 16383), (16383, 1159)]) {
+      expect(avifPreviewDimension(_avif(size: size), 7200), 7200);
+    }
+    final square = _avif(size: (8192, 8192));
+    final limit = avifPreviewDimension(square, 8192);
+    expect(limit * limit, lessThanOrEqualTo(8 << 20));
+    expect(atAvifPreviewBudget(limit.toDouble(), limit.toDouble()), isTrue);
+    expect(avifPreviewDimension(_avif(size: null), 8192), limit);
+    expect(avifPreviewDimension(square, 2400), 2400);
+    expect(atAvifPreviewBudget(2400, 2400), isFalse);
+    expect(avifPreviewDimension(_avif(size: (4000, 8000)), 8192), 4096);
+    expect(atAvifPreviewBudget(2048, 4096), isTrue);
+  });
 }

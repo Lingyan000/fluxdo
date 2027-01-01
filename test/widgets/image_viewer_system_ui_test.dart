@@ -130,6 +130,7 @@ void main() {
               discourseImageProvider(
                 url,
                 bucket: BlobImageCache.originalBucket,
+                staticMaxDimension: 2400,
               ),
               width: 2400,
               height: 2400,
@@ -544,12 +545,15 @@ void main() {
     expect(controller.details!.totalScale, 1);
   });
 
-  testWidgets('超长截图在双击动画和拖动中补清可见区域，缩回或翻页释放高清纹理', (tester) async {
-    const urls = [
+  Future<void> checkLongImage(
+    WidgetTester tester,
+    String format,
+    Uint8List screenshot,
+  ) async {
+    final urls = [
       'https://example.test/normal.png',
-      'https://example.test/long.png',
+      'https://example.test/long.$format',
     ];
-    final screenshot = img.encodePng(img.Image(width: 160, height: 4800));
     await openViewer(
       tester,
       open: (context) async {
@@ -563,9 +567,13 @@ void main() {
         );
       },
     );
-    final controller = tester
-        .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
-        .controller;
+    final active = find.byType(GestureImageView).hitTestable();
+    final controller = tester.widget<GestureImageView>(active).controller;
+    final preview = tester.widget<RawGestureImage>(
+      find.descendant(of: active, matching: find.byType(RawGestureImage)),
+    );
+    expect(preview.image!.height, 2400);
+    expect(preview.image!.width, 80);
     expect(controller.detail, isNull);
     final native = FluxdoCoreLibrary.open(FluxdoModule.image);
     Future<void> waitDetail({Rect? before}) async {
@@ -629,6 +637,19 @@ void main() {
     await tester.pump();
     expect(controller.detail, isNull);
     expect(tester.takeException(), isNull);
+  }
+
+  testWidgets('超长截图在双击动画和拖动中补清可见区域，缩回或翻页释放高清纹理', (tester) async {
+    final screenshot = img.encodePng(img.Image(width: 160, height: 4800));
+    await checkLongImage(tester, 'png', screenshot);
+  });
+
+  testWidgets('有损 WebP 长图按查看器尺寸预览，放大后按原图宽度补清并随拖动更新', (tester) async {
+    final screenshot = img.encodeWebP(
+      img.Image(width: 160, height: 4800),
+      lossless: false,
+    );
+    await checkLongImage(tester, 'webp', screenshot);
   });
 
   testWidgets('取消拖动从松手位置回弹，中途再拖可以接住图片', (tester) async {

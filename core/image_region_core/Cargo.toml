@@ -8,3 +8,4 @@ description = "FluxDO 查看器静态长图可见区域解码"
 [dependencies]
 png = "0.18.1"
 jpeg = { package = "libjpeg-turbo-rs", version = "0.10.2" }
+libwebp-sys = "0.14.5"

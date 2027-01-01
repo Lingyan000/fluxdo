@@ -6,7 +6,101 @@ import 'dart:ui' as ui;
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
+import '../utils/image_format.dart';
+import 'avif_fast_bridge.dart';
 import 'native/fluxdo_core_library.dart';
+
+/// 只在放大期间持有。支持局部解码的格式保留压缩数据，AVIF 复用一帧 CPU 像素。
+final class ImageRegionSource {
+  ImageRegionSource._(this.size, this._encoded, this._rgba);
+
+  final ui.Size size;
+  final Uint8List? _encoded;
+  final Uint8List? _rgba;
+
+  // AVIF 的整帧像素只留在当前放大的页面，单帧最多 80 MiB。
+  static const _maxFrameBytes = 80 << 20;
+  static int _nextDecoder = 0;
+
+  static Future<ImageRegionSource?> open(
+    Uint8List data, {
+    required ui.Size preview,
+    required bool Function() isCurrent,
+  }) async {
+    if (data.length > 64 << 20) return null;
+    if (!bytesLookLikeAvif(data)) {
+      final size = await imageRegionSourceSize(data);
+      return size == null ? null : ImageRegionSource._(size, data, null);
+    }
+    if (avifLooksAnimated(data) || !AvifFastBridge.available) return null;
+
+    // 有些版本初始化时只返回帧数，先用 ispe 估算内存，取帧后再核对实际尺寸。
+    final key = 'region${_nextDecoder++}';
+    try {
+      final info = await AvifFastBridge.initDecoder(key, data);
+      if (!isCurrent() || info.imageCount != 1) return null;
+      final dimensions = info.width > 0 && info.height > 0
+          ? (info.width, info.height)
+          : avifIntrinsicSize(data);
+      if (dimensions == null) return null;
+      final (w, h) = dimensions;
+      if (w > _maxFrameBytes ~/ 4 ~/ h ||
+          math.max(w, h) <= preview.longestSide ||
+          // 平台应用了旋转或裁剪时，不能把原始帧贴到不同宽高比的预览上。
+          (w * preview.height - h * preview.width).abs() > math.max(w, h)) {
+        return null;
+      }
+      final frame = await AvifFastBridge.getNextFramePixels(key);
+      if (!isCurrent() || frame.width != w || frame.height != h) return null;
+      return ImageRegionSource._(
+        ui.Size(w.toDouble(), h.toDouble()),
+        null,
+        frame.rgba,
+      );
+    } finally {
+      await AvifFastBridge.disposeDecoder(key);
+    }
+  }
+
+  ImageRegionRequest? plan(ui.Rect visible) =>
+      ImageRegionRequest.plan(visible, size, encoded: _encoded);
+
+  Future<ui.Image?> decode(ImageRegionRequest request) {
+    final pixels = _rgba;
+    if (pixels == null) return decodeImageRegion(_encoded!, request);
+    return _cropPixels(pixels, request);
+  }
+
+  Future<ui.Image> _cropPixels(Uint8List rgba, ImageRegionRequest request) {
+    final rect = request.pixels;
+    final width = rect.width.toInt();
+    final height = rect.height.toInt();
+    final stride = size.width.toInt() * 4;
+    final row = width * 4;
+    final start = rect.top.toInt() * stride + rect.left.toInt() * 4;
+    final Uint8List crop;
+    if (row == stride) {
+      // 长图按屏宽阅读时整行连续，无需再复制一份原始像素。
+      crop = Uint8List.sublistView(rgba, start, start + height * row);
+    } else {
+      crop = Uint8List(row * height);
+      for (var y = 0; y < height; y++) {
+        crop.setRange(y * row, (y + 1) * row, rgba, start + y * stride);
+      }
+    }
+    final result = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      crop,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+      result.complete,
+      targetWidth: request.width,
+      targetHeight: request.height,
+    );
+    return result.future;
+  }
+}
 
 /// 原图 0..1 坐标，和缩放倍率、设备像素比无关。
 class ImageRegionRequest {
@@ -30,14 +124,23 @@ class ImageRegionRequest {
     );
   }
 
-  static ImageRegionRequest? plan(ui.Rect visible, ui.Size source) {
+  static ImageRegionRequest? plan(
+    ui.Rect visible,
+    ui.Size source, {
+    Uint8List? encoded,
+  }) {
     if (source.isEmpty || visible.isEmpty || !visible.isFinite) return null;
+    // WebP 的色度采样要求裁切起点为偶数。先向外对齐再计算纹理预算和绘制比例。
+    final alignment = encoded != null && _isStaticWebP(encoded) ? 2 : 1;
+    double origin(double value) =>
+        (value / alignment).floorToDouble() * alignment;
+
     ui.Rect bounds(double margin) {
       final dx = visible.width * margin;
       final dy = visible.height * margin;
       return ui.Rect.fromLTRB(
-        ((visible.left - dx) * source.width).floorToDouble(),
-        ((visible.top - dy) * source.height).floorToDouble(),
+        origin((visible.left - dx) * source.width),
+        origin((visible.top - dy) * source.height),
         ((visible.right + dx) * source.width).ceilToDouble(),
         ((visible.bottom + dy) * source.height).ceilToDouble(),
       ).intersect(ui.Offset.zero & source);
@@ -84,12 +187,26 @@ class ImageRegionRequest {
   }
 }
 
+bool _isStaticWebP(Uint8List data) {
+  if (data.length < 21) return false;
+  final header = ByteData.sublistView(data);
+  // RIFF 长度字段之后是 WEBP 容器标识，再按首个数据块判断是否为静图。
+  if (header.getUint32(0) != 0x52494646 || header.getUint32(8) != 0x57454250) {
+    return false;
+  }
+  return switch (header.getUint32(12)) {
+    0x56503820 || 0x5650384c => true, // VP8 或 VP8L
+    0x56503858 => data[20] & 0x02 == 0, // VP8X 未设置动画位
+    _ => false,
+  };
+}
+
 /// 仅读取编码头。动画、矢量图以及旧版原生库均可继续展示原有预览。
 Future<ui.Size?> imageRegionSourceSize(Uint8List data) async {
   if (data.length < 8 || data.length > 64 << 20) return null;
   final png = data[0] == 0x89 && data[1] == 0x50;
   final jpeg = data[0] == 0xff && data[1] == 0xd8;
-  if (!png && !jpeg) return null;
+  if (!png && !jpeg && !_isStaticWebP(data)) return null;
   final buffer = await ui.ImmutableBuffer.fromUint8List(data);
   try {
     final descriptor = await ui.ImageDescriptor.encoded(buffer);

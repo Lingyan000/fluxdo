@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:mime/mime.dart';
@@ -144,3 +145,19 @@ bool avifLooksAnimated(List<int> bytes) {
   }
   return null;
 }
+
+// 按约 32 MiB 的 RGBA 预算限制预览。单限长边会让 8192 方图占用 256 MiB。
+const _avifPreviewPixels = 8 << 20;
+
+/// 长图尽量保留查看器请求的长边。无法确认比例时按方图估算。
+int avifPreviewDimension(List<int> bytes, int requested) {
+  if (requested * requested <= _avifPreviewPixels) return requested;
+  final (w, h) = avifIntrinsicSize(bytes) ?? (1, 1);
+  final ratio = math.max(w, h) / math.min(w, h);
+  final limit = math.sqrt(_avifPreviewPixels * ratio).floor();
+  return math.min(requested, limit);
+}
+
+/// 命中像素预算时仍需允许放大补清。长短边各自取整可能相差两行像素。
+bool atAvifPreviewBudget(double width, double height) =>
+    (width * height - _avifPreviewPixels).abs() <= 3 * math.max(width, height);

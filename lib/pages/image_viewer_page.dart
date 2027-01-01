@@ -576,6 +576,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   Future<void> _loadMemoryImage() async {
     if (_memoryLoading) return;
+    _memoryImage?._evictAvifPreview();
     setState(() {
       _memoryLoading = true;
       _memoryImage = null;
@@ -878,6 +879,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
   }
 
+  // 部分 CDN 不带正确后缀，按本次查看时收到的文件头选择解码器。
+  final _detectedAvif = <String>{};
+
+  void _onAvifDetected(String url) {
+    if (!mounted || _detectedAvif.contains(url)) return;
+    setState(() => _detectedAvif.add(url));
+  }
+
   /// 预览仍限制在屏幕长边的三倍以内。大图放大后单独解码可见区域。
   ResizeImage _clampedViewerProvider(
     String url, {
@@ -892,6 +901,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         // 用户主动点开的大图,插到所有预建/预取前面
         priority: priority,
         decodeAfter: decodeAfter,
+        staticMaxDimension: longestPx,
+        detectedAvif: _detectedAvif.contains(url),
       ),
       width: longestPx,
       height: longestPx,
@@ -1311,6 +1322,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     _toolCancellation.cancel();
     _predecodeDelay?.cancel();
     _predecoder.dispose();
+    _memoryImage?._evictAvifPreview();
     HeroVisibilityController.instance.setExitFlightRect(null);
     _route?.animation?.removeStatusListener(_onRouteAnimationStatus);
     _route?.animation?.removeListener(_syncStatusBarBrightness);
@@ -1436,7 +1448,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       controller.config = _viewerConfig(controller.config.inPageView, fill);
     }
     if (widget._prepared != null ||
-        size.longestSide < _viewerMaxDimension - 1) {
+        (size.longestSide < _viewerMaxDimension - 1 &&
+            !atAvifPreviewBudget(size.width, size.height))) {
       return;
     }
     final bytes = _memoryImage?.bytes;
@@ -2922,14 +2935,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     final bytes = image.bytes;
     if (image.size case final size?) _imageSizeReady(0, size);
     final content = GestureImageView(
-      image: bytes == null
-          ? null
-          : ResizeImage(
-              MemoryImage(bytes),
-              width: _viewerMaxDimension,
-              height: _viewerMaxDimension,
-              policy: ResizeImagePolicy.fit,
-            ),
+      image: bytes == null ? null : image._preview(_viewerMaxDimension),
       contentBuilder: bytes != null
           ? null
           : (_, controller) => RawGestureImage(
@@ -4004,6 +4010,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     return _ImageDecodeFallback(
       key: ValueKey(url),
       imageUrl: url,
+      onAvifDetected: _onAvifDetected,
       onRetry: recovery.retry,
       recoveryBuilder: message,
     );
@@ -4026,7 +4033,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         ),
       );
     }
-    return _ImageDecodeFallback(imageUrl: imageUrl);
+    return _ImageDecodeFallback(
+      imageUrl: imageUrl,
+      onAvifDetected: _onAvifDetected,
+    );
   }
 }
 
@@ -4122,12 +4132,14 @@ class _ImageRetryMessage extends StatelessWidget {
 /// 当普通图片解码失败时，依次检测 SVG 和 AVIF 并渲染
 class _ImageDecodeFallback extends StatefulWidget {
   final String imageUrl;
+  final ValueChanged<String> onAvifDetected;
   final VoidCallback? onRetry;
   final Widget Function(VoidCallback? retry)? recoveryBuilder;
 
   const _ImageDecodeFallback({
     super.key,
     required this.imageUrl,
+    required this.onAvifDetected,
     this.onRetry,
     this.recoveryBuilder,
   });
@@ -4140,7 +4152,6 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
   Uint8List? _bytes;
   bool _checked = false;
   bool _isSvg = false;
-  bool _isAvif = false;
   bool _retrying = false;
 
   @override
@@ -4163,7 +4174,8 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
             );
       if (!mounted || bytes == null || bytes.isEmpty) return;
       _isSvg = SvgUtils.isSvgBytes(bytes);
-      _isAvif = bytesLookLikeAvif(bytes);
+      // 交回主图流，沿用手势、预览尺寸和高清区域，避免另挂一张全尺寸图片。
+      if (bytesLookLikeAvif(bytes)) widget.onAvifDetected(widget.imageUrl);
       if (_isSvg || widget.onRetry != null) _bytes = bytes;
     } catch (_) {
       // 本地嗅探失败也允许用户重试。
@@ -4206,23 +4218,6 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
     if (recovery != null && (!_checked || _retrying)) {
       return _retrying ? recovery(null) : const SizedBox.shrink();
     }
-    if (_isAvif) {
-      // 使用 AvifImageProvider 解码并渲染，自动支持动画 AVIF
-      return Center(
-        child: Image(
-          // 查看器要原图清晰度,放开帖内默认的 2048 帧上限;bucket 与
-          // 本组件嗅探时的 fetch 一致(original),避免同图双份缓存。
-          image: AvifImageProvider(
-            widget.imageUrl,
-            maxDimension: null,
-            bucket: BlobImageCache.originalBucket,
-          ),
-          fit: BoxFit.contain,
-          errorBuilder: recovery == null ? null : (_, _, _) => recovery(_retry),
-        ),
-      );
-    }
-
     if (!_checked) {
       return const Center(child: FluxSpinner());
     }

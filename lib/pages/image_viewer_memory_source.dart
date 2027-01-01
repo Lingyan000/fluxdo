@@ -23,6 +23,32 @@ final class ViewerMemoryImage {
   final GesturePicture? vector;
   final Future<Uint8List> Function()? _export;
   Future<Uint8List>? _pending;
+  AvifImageProvider? _avifPreview;
+
+  ImageProvider _preview(int maxDimension) {
+    final data = bytes!;
+    if (bytesLookLikeAvif(data)) {
+      if (_avifPreview?.staticMaxDimension != maxDimension) {
+        _evictAvifPreview();
+        _avifPreview = AvifImageProvider.memory(
+          data,
+          staticMaxDimension: maxDimension,
+        );
+      }
+      return _avifPreview!;
+    }
+    return ResizeImage(
+      MemoryImage(data),
+      width: maxDimension,
+      height: maxDimension,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
+  void _evictAvifPreview() {
+    unawaited(_avifPreview?.evict());
+    _avifPreview = null;
+  }
 
   Size? get size {
     final bitmap = decoded;

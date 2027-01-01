@@ -1,7 +1,8 @@
-//! 只保存可见区域和按行解码的缓冲，不把整张长截图展开为 RGBA。
+//! 只输出可见区域，按格式限制解码器的工作内存。
 use std::io::{Cursor, ErrorKind};
 
 mod progressive;
+mod webp;
 
 const MAX_PIXELS: u64 = 128 * 1024 * 1024;
 // 解析时即限制扫描数，避免异常文件堆积扫描头和哈夫曼表。
@@ -82,6 +83,8 @@ pub fn decode(data: &[u8], region: Region, pixels: &mut [u8]) -> Option<()> {
                 channels,
             );
         }
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        return webp::decode(data, region, pixels);
     } else if data.starts_with(&[0xff, 0xd8]) {
         let limits = jpeg::DecodeLimits {
             max_pixels: MAX_PIXELS,

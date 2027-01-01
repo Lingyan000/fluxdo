@@ -1623,6 +1623,7 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
     this.priority = DownloadPriority.normal,
     this.decodeAfter,
     this.fallbackUrl,
+    this.avifMaxDimension,
   });
 
   final String url;
@@ -1634,6 +1635,9 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
   /// [url] 404 时改取的地址(见 [BlobImageCache.fetch])。决定取到哪份
   /// 字节,参与 == / hashCode。
   final String? fallbackUrl;
+
+  /// 无 AVIF 后缀的静图也可能由 Android 原生通道解码。
+  final int? avifMaxDimension;
 
   /// 初始下载优先级(用户主动打开的查看器传 high;正文/面板图默认
   /// normal,靠首帧 paint 的 [BlobImageCache.bump] 动态提级)。
@@ -1791,9 +1795,12 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
         // 上交给原生 libavif,不走会让 UI 线程等 IO 线程的系统解码器。
         ui.Codec? codec;
         if (bytesLookLikeAvif(bytes) && AndroidAvifDecoder.isAvailable) {
+          final requested = key.avifMaxDimension;
           codec = await AndroidAvifDecoder.instantiateCodec(
             bytes,
-            maxDim: AndroidAvifDecoder.maxDisplayDim,
+            maxDim: requested == null || avifLooksAnimated(bytes)
+                ? AndroidAvifDecoder.maxDisplayDim
+                : avifPreviewDimension(bytes, requested),
           );
         }
         if (codec == null) {
@@ -1843,11 +1850,13 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
         other.url == url &&
         other.bucket == bucket &&
         other.scale == scale &&
+        other.avifMaxDimension == avifMaxDimension &&
         other.fallbackUrl == fallbackUrl;
   }
 
   @override
-  int get hashCode => Object.hash(url, bucket, scale, fallbackUrl);
+  int get hashCode =>
+      Object.hash(url, bucket, scale, fallbackUrl, avifMaxDimension);
 
   @override
   String toString() => 'BlobImageProvider("$_debugUrl", bucket: $bucket)';

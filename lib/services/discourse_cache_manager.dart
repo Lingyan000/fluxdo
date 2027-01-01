@@ -2,6 +2,7 @@ import 'package:flutter/painting.dart';
 import 'package:native_animated_image/native_animated_image.dart'
     show NativeAnimatedImageProvider;
 
+import 'android_avif_decoder.dart';
 import 'avif_image_provider.dart';
 export 'avif_image_provider.dart' show AvifImageProvider;
 import 'blob_image_cache.dart';
@@ -49,20 +50,24 @@ bool _isAvifUrl(String url) {
 ///
 /// 正文图通过 [resizeContentImage] 限制解码尺寸，AVIF 使用自身的尺寸上限。
 /// [decodeAfter] 只推迟新下载或磁盘命中的字节进入解码器，下载和已解码缓存照常使用。
+/// 动图加载器不调用 ResizeImage 的回调，查看器通过 [staticMaxDimension] 指定静图预览上限。
 ImageProvider discourseImageProvider(
   String url, {
   double scale = 1.0,
   String bucket = BlobImageCache.contentBucket,
   DownloadPriority priority = DownloadPriority.normal,
   Future<void>? decodeAfter,
+  int? staticMaxDimension,
+  bool detectedAvif = false,
 }) {
-  if (_isAvifUrl(url)) {
+  if (detectedAvif || _isAvifUrl(url)) {
     return AvifImageProvider(
       url,
       scale: scale,
       bucket: bucket,
       decodeAfter: decodeAfter,
       priority: priority,
+      staticMaxDimension: staticMaxDimension,
     );
   }
   if (isNativeAnimatedUrl(url)) {
@@ -78,6 +83,7 @@ ImageProvider discourseImageProvider(
       },
       tag: url,
       debugLabel: ImageDataUri.debugLabel(url),
+      staticMaxDimension: staticMaxDimension,
       scale: scale,
     );
   }
@@ -87,6 +93,8 @@ ImageProvider discourseImageProvider(
     scale: scale,
     priority: priority,
     decodeAfter: decodeAfter,
+    // 只有 Android 的 AVIF 原生通道会绕过 ResizeImage 的解码回调。
+    avifMaxDimension: AndroidAvifDecoder.isAvailable ? staticMaxDimension : null,
   );
 }
 

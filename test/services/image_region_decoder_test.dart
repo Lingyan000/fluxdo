@@ -66,22 +66,41 @@ void main() {
     expect(request.fraction.bottom, lessThanOrEqualTo(1));
   });
 
+  test('静态 WebP 先对齐裁切起点，按实际像素定位高清纹理', () async {
+    final image = img.Image(width: 121, height: 401);
+    for (final lossless in [false, true]) {
+      final data = img.encodeWebP(image, lossless: lossless);
+      final size = await imageRegionSourceSize(data);
+      expect(size, const ui.Size(121, 401));
+      const visible = ui.Rect.fromLTRB(0.25, 0.283, 0.53, 0.443);
+      final request = ImageRegionRequest.plan(visible, size!, encoded: data)!;
+      expect(request.pixels.left, 20);
+      expect(request.pixels.top, 96);
+      expect(request.fraction.left, 20 / 121);
+      expect(request.fraction.top, 96 / 401);
+      expect(request.fraction.intersect(visible), visible);
+    }
+  });
+
   final native = FluxdoCoreLibrary.open(FluxdoModule.image);
-  for (final format in ['png', 'jpeg']) {
+  for (final format in ['png', 'jpeg', 'webp']) {
     test('原生 $format 局部解码按像素裁切，非整块边界不会错位', () async {
       final image = img.Image(width: 120, height: 400);
       for (final px in image) {
         final value = (px.x + px.y) % 200;
         px.setRgb(value, value, value);
       }
-      final bytes = format == 'png'
-          ? img.encodePng(image)
-          : img.encodeJpg(image, quality: 100);
+      final bytes = switch (format) {
+        'png' => img.encodePng(image),
+        'webp' => img.encodeWebP(image),
+        _ => img.encodeJpg(image, quality: 100),
+      };
       final size = await imageRegionSourceSize(bytes);
       expect(size, const ui.Size(120, 400));
       final request = ImageRegionRequest.plan(
         const ui.Rect.fromLTRB(0.23, 0.42, 0.65, 0.52),
         size!,
+        encoded: bytes,
       )!;
       final detail = (await decodeImageRegion(bytes, request))!;
       addTearDown(detail.dispose);
@@ -98,7 +117,7 @@ void main() {
         final y = request.pixels.top + i ~/ request.width;
         expect(
           pixels.getUint8(i * 4),
-          closeTo((x + y) % 200, format == 'png' ? 0 : 2),
+          closeTo((x + y) % 200, format == 'jpeg' ? 2 : 0),
         );
         expect(pixels.getUint8(i * 4 + 3), 255);
       }

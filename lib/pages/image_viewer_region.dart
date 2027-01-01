@@ -18,15 +18,13 @@ class _ViewerRegion {
   bool _disabled = false;
   int _generation = 0;
   GestureDetails? _observed;
-  Uint8List? _data;
-  Size? _sourceSize;
+  ImageRegionSource? _source;
   int _step = 0;
 
   void _release() {
     _generation++;
     _pending = false;
-    _data = null;
-    _sourceSize = null;
+    _source = null;
     controller.replaceDetail(null);
   }
 
@@ -84,21 +82,27 @@ class _ViewerRegion {
     _busy = true;
     final generation = _generation;
     try {
-      final data = _data ?? await load();
-      if (generation != _generation || data == null) return;
-      final size = _sourceSize ?? await imageRegionSourceSize(data);
-      if (generation != _generation) return;
-      if (size == null || size.longestSide <= preview.longestSide) {
-        dispose();
-        return;
+      var source = _source;
+      if (source == null) {
+        final data = await load();
+        if (generation != _generation || data == null) return;
+        source = await ImageRegionSource.open(
+          data,
+          preview: preview,
+          isCurrent: () => generation == _generation && _visible() != null,
+        );
+        if (generation != _generation || _visible() == null) return;
+        if (source == null || source.size.longestSide <= preview.longestSide) {
+          dispose();
+          return;
+        }
+        _source = source;
       }
-      _sourceSize = size;
-      _data = data;
       final visible = _visible();
       if (visible == null) return;
-      final request = ImageRegionRequest.plan(visible, size);
+      final request = source.plan(visible);
       if (request == null ||
-          size.longestSide / request.step <= preview.longestSide) {
+          source.size.longestSide / request.step <= preview.longestSide) {
         return;
       }
       final previous = controller.detail;
@@ -111,7 +115,7 @@ class _ViewerRegion {
         return;
       }
 
-      final image = await decodeImageRegion(data, request);
+      final image = await source.decode(request);
       // 快速反向拖动回原区域时，迟到的结果不能把仍清晰的画面换掉。
       final latest = _visible();
       if (generation != _generation ||

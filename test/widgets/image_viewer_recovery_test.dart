@@ -113,12 +113,18 @@ void main() {
     if (directory.existsSync()) directory.deleteSync(recursive: true);
   });
 
-  Future<Object> imageKey(String url) => ResizeImage(
-    discourseImageProvider(url, bucket: BlobImageCache.originalBucket),
-    width: 2400,
-    height: 2400,
-    policy: ResizeImagePolicy.fit,
-  ).obtainKey(ImageConfiguration.empty);
+  Future<Object> imageKey(String url, {bool detectedAvif = false}) =>
+      ResizeImage(
+        discourseImageProvider(
+          url,
+          bucket: BlobImageCache.originalBucket,
+          staticMaxDimension: 2400,
+          detectedAvif: detectedAvif,
+        ),
+        width: 2400,
+        height: 2400,
+        policy: ResizeImagePolicy.fit,
+      ).obtainKey(ImageConfiguration.empty);
 
   Future<void> show(
     WidgetTester tester, {
@@ -170,6 +176,53 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
   }
+
+  testWidgets('普通解码失败后按文件头切换 AVIF 主图流，保留手势且不重新下载', (tester) async {
+    // 文件头用于格式识别，两次解码结果由测试控制，模拟系统不支持 AVIF。
+    final header = Uint8List.fromList([
+      0,
+      0,
+      0,
+      16,
+      ...'ftypavif'.codeUnits,
+      0,
+      0,
+      0,
+      0,
+    ]);
+    await tester.runAsync(
+      () => BlobImageCache.write(BlobImageCache.originalBucket, _first, header),
+    );
+    final cache = tester.binding.imageCache;
+    final key = await imageKey(_first);
+    final avif = await imageKey(_first, detectedAvif: true);
+    final original = Completer<ImageInfo>();
+    cache.putIfAbsent(key, () => OneFrameImageStreamCompleter(original.future));
+    final pixels = (await tester.runAsync(
+      () => createTestImage(width: 80, height: 2400, cache: false),
+    ))!;
+    cache.putIfAbsent(
+      avif,
+      () => OneFrameImageStreamCompleter(
+        SynchronousFuture(ImageInfo(image: pixels)),
+      ),
+    );
+    addTearDown(() {
+      cache.evict(key);
+      cache.evict(avif);
+    });
+    await show(tester);
+    final view = find.byType(GestureImageView);
+    final controller = tester.widget<GestureImageView>(view).controller;
+    original.completeError(Exception('不支持该图片格式'));
+    await tester.pump();
+    final layer = find.byType(RawGestureImage);
+    await _waitFor(tester, () => layer.evaluate().isNotEmpty);
+    expect(tester.widget<GestureImageView>(view).controller, same(controller));
+    expect(tester.widget<RawGestureImage>(layer).image!.height, 2400);
+    expect(images.attempts, 0);
+    expect(find.text(S.current.common_retry), findsNothing);
+  });
 
   for (final thumb in [true, false]) {
     testWidgets('原图失败仅用户点击才重取，缩略图=$thumb', (tester) async {

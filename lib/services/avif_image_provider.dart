@@ -141,7 +141,10 @@ bool _looksAnimatedAvif(Uint8List bytes) {
 /// 首次解码后将缩放结果以 PNG 写入磁盘缓存，后续直接读取 PNG，
 /// 完全绕过 AV1 解码，性能与普通 PNG 一致。
 class AvifImageProvider extends ImageProvider<AvifImageProvider> {
+  static const _defaultMaxDimension = 2048;
+
   final String url;
+  final Uint8List? _bytes;
   final double scale;
 
   /// 原文件所在 blob bucket(默认正文 content;贴纸场景传 stickerOriginal)。
@@ -163,6 +166,9 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
   /// 需要原图的场景显式传更大值或 null(不限制)。
   final int? maxDimension;
 
+  /// 查看器单独指定的静图预览上限。动画仍按 [maxDimension] 限制每帧。
+  final int? staticMaxDimension;
+
   /// 仅影响完整图片的解码调度，不参与缓存键。
   final Future<void>? decodeAfter;
   final DownloadPriority priority;
@@ -173,10 +179,25 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
     this.bucket = BlobImageCache.contentBucket,
     this.singleFrame = false,
     this.targetSize,
-    this.maxDimension = 2048,
+    this.maxDimension = _defaultMaxDimension,
+    this.staticMaxDimension,
     this.decodeAfter,
     this.priority = DownloadPriority.normal,
-  });
+  }) : _bytes = null;
+
+  /// 内存来源沿用同一套静图和动图解码器，不读写网络缓存。
+  const AvifImageProvider.memory(
+    Uint8List bytes, {
+    required this.staticMaxDimension,
+  }) : _bytes = bytes,
+       url = '',
+       scale = 1,
+       bucket = BlobImageCache.originalBucket,
+       singleFrame = false,
+       targetSize = null,
+       maxDimension = _defaultMaxDimension,
+       decodeAfter = null,
+       priority = DownloadPriority.normal;
 
   static bool isAvifUrl(String url) {
     try {
@@ -248,6 +269,7 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
       scale: key.scale,
       singleFrame: key.singleFrame,
       maxDimension: key.maxDimension,
+      staticMaxDimension: key.staticMaxDimension,
       onError: () {
         scheduleMicrotask(() {
           PaintingBinding.instance.imageCache.evict(key);
@@ -264,15 +286,21 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
   /// protobuf 解析 + 双重拷贝,且带 decode-time 降采样),桥不可用
   /// (理论上只有 web)才落官方 `MultiFrameAvifCodec`。
   static Future<fa.AvifCodec> _createCodec(AvifImageProvider key) async {
-    final bytes = await BlobImageCache.fetch(
-      key.bucket,
-      key.url,
-      priority: key.priority,
-    );
+    final bytes = key._bytes ??
+        await BlobImageCache.fetch(
+          key.bucket,
+          key.url,
+          priority: key.priority,
+        );
     if (key.decodeAfter != null) await key.decodeAfter;
-    if (!_avifPlatformCodecUnavailable && !_looksAnimatedAvif(bytes)) {
+    final animated = _looksAnimatedAvif(bytes);
+    final requested = key.staticMaxDimension;
+    final stillLimit = animated || requested == null
+        ? key.maxDimension
+        : avifPreviewDimension(bytes, requested);
+    if (!_avifPlatformCodecUnavailable && !animated) {
       final platformCodec =
-          await _tryPlatformAvifCodec(bytes, maxDim: key.maxDimension);
+          await _tryPlatformAvifCodec(bytes, maxDim: stillLimit);
       if (platformCodec != null) {
         return _PlatformAvifCodec(platformCodec);
       }
@@ -284,6 +312,7 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
       final codec = _FastAvifCodec(
         key: '${_avifCodecKeySeq++}',
         maxDim: key.maxDimension,
+        stillLimit: stillLimit,
       );
       await codec.init(bytes);
       return codec;
@@ -490,6 +519,7 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
     double scale = 1.0,
     bool singleFrame = false,
     int? maxDimension,
+    int? staticMaxDimension,
     Future<ui.Image> Function(ui.Image src, int maxDim)? resizeImage,
     VoidCallback? onError,
   }) => _AvifAnimatedImageStreamCompleter(
@@ -497,6 +527,7 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
     scale: scale,
     singleFrame: singleFrame,
     maxDimension: maxDimension,
+    staticMaxDimension: staticMaxDimension,
     resizeImage: resizeImage,
     onError: onError,
   );
@@ -608,17 +639,27 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is AvifImageProvider &&
+        other._bytes == _bytes &&
         other.url == url &&
         other.bucket == bucket &&
         other.scale == scale &&
         other.singleFrame == singleFrame &&
         other.targetSize == targetSize &&
-        other.maxDimension == maxDimension;
+        other.maxDimension == maxDimension &&
+        other.staticMaxDimension == staticMaxDimension;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(url, bucket, scale, singleFrame, targetSize, maxDimension);
+  int get hashCode => Object.hash(
+    url,
+    _bytes,
+    bucket,
+    scale,
+    singleFrame,
+    targetSize,
+    maxDimension,
+    staticMaxDimension,
+  );
 
   @override
   String toString() =>
@@ -660,12 +701,13 @@ class _PlatformAvifCodec implements fa.AvifCodec {
 /// 与官方 `MultiFrameAvifCodec` 共用 Rust 端 decoder 注册表与调用契约,
 /// 仅 Dart 桥不同(见 avif_fast_bridge.dart 头注释)。
 class _FastAvifCodec implements fa.AvifCodec {
-  _FastAvifCodec({required String key, this.maxDim}) : _key = key;
+  _FastAvifCodec({required this._key, this.maxDim, this.stillLimit});
 
   final String _key;
 
   /// 帧长边上限,超限帧解码时直接降采样(替代 completer 的 GPU 缩放兜底)。
   final int? maxDim;
+  final int? stillLimit;
 
   int _frameCount = 1;
   double _durationSec = 0;
@@ -687,7 +729,10 @@ class _FastAvifCodec implements fa.AvifCodec {
 
   @override
   Future<fa.AvifFrameInfo> getNextFrame() async {
-    final frame = await AvifFastBridge.getNextFrame(_key, maxDim: maxDim);
+    final frame = await AvifFastBridge.getNextFrame(
+      _key,
+      maxDim: _frameCount == 1 ? stillLimit : maxDim,
+    );
     return fa.AvifFrameInfo(image: frame.image, duration: frame.duration);
   }
 
@@ -732,15 +777,14 @@ abstract interface class AvifPlaybackProgress {
 class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
     implements AvifPlaybackProgress {
   _AvifAnimatedImageStreamCompleter({
-    required Future<fa.AvifCodec> Function() codecFactory,
+    required this._codecFactory,
     required this.scale,
     this.singleFrame = false,
     this.maxDimension,
+    this.staticMaxDimension,
     Future<ui.Image> Function(ui.Image src, int maxDim)? resizeImage,
-    VoidCallback? onError,
-  })  : _codecFactory = codecFactory,
-        _resizeImage = resizeImage ?? AvifImageProvider._resize,
-        _onError = onError;
+    this._onError,
+  }) : _resizeImage = resizeImage ?? AvifImageProvider._resize;
 
   final Future<fa.AvifCodec> Function() _codecFactory;
   final Future<ui.Image> Function(ui.Image src, int maxDim) _resizeImage;
@@ -751,6 +795,7 @@ class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
 
   /// 帧尺寸上限(长边)。超限帧 GPU 缩放后 setImage,防全尺寸纹理上传。
   final int? maxDimension;
+  final int? staticMaxDimension;
 
   /// 初始化 / 解帧失败时回调(provider 用它做 ImageCache evict)。
   final VoidCallback? _onError;
@@ -891,7 +936,9 @@ class _AvifAnimatedImageStreamCompleter extends ImageStreamCompleter
     // 超限帧缩到上限再交付:防原图级帧全尺寸上传纹理独占 raster；
     // 无论缩放成功或异常，都确保源 frame.image 在 finally 中释放。
     var image = frame.image;
-    final cap = maxDimension;
+    final cap = codec.frameCount == 1
+        ? staticMaxDimension ?? maxDimension
+        : maxDimension;
     if (cap != null && (image.width > cap || image.height > cap)) {
       final ui.Image resized;
       try {

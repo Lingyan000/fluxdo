@@ -66,6 +66,14 @@ class AvifFastFrame {
   final Duration duration;
 }
 
+/// 原生回包里的 RGBA 视图，不创建原图大小的 GPU 纹理。
+typedef AvifPixelFrame = ({
+  Uint8List rgba,
+  int width,
+  int height,
+  Duration duration,
+});
+
 typedef _NativeCall = int Function(
   int port,
   ffi.Pointer<ffi.UnsignedChar> ptr,
@@ -113,7 +121,7 @@ class AvifFastBridge {
     Uint8List buf, {
     int? maxDim,
   }) =>
-      _frameToImage(buf, maxDim: maxDim);
+      _toImage(_parseFrame(buf), maxDim: maxDim);
 
   /// 初始化 Rust 端 decoder(容器解析,不解帧),与官方桥共用同一个
   /// key 索引的 decoder 注册表。
@@ -129,12 +137,17 @@ class AvifFastBridge {
   /// 增量解下一帧(到尾自动回绕)。[maxDim] 为帧长边上限,超限时
   /// decode-time 降采样直接出小图。
   static Future<AvifFastFrame> getNextFrame(String key, {int? maxDim}) async {
+    final frame = await getNextFramePixels(key);
+    return _toImage(frame, maxDim: maxDim);
+  }
+
+  static Future<AvifPixelFrame> getNextFramePixels(String key) async {
     final api = _apiOrNull!;
     final response = await _call(
       _encodeKeyRequest(key, const [1]),
       api.get_next_frame,
     );
-    return _frameToImage(response as Uint8List, maxDim: maxDim);
+    return _parseFrame(response as Uint8List);
   }
 
   /// 释放 Rust 端 decoder(fire-and-forget,与官方桥同语义)。
@@ -225,11 +238,7 @@ class AvifFastBridge {
   }
 
   /// Frame{ 1: data(bytes), 2: duration(double), 3: width, 4: height }
-  /// → ui.Image(RGBA 零拷贝视图直接喂引擎,超限帧 decode-time 降采样)。
-  static Future<AvifFastFrame> _frameToImage(
-    Uint8List buf, {
-    int? maxDim,
-  }) async {
+  static AvifPixelFrame _parseFrame(Uint8List buf) {
     Uint8List? rgba;
     var durationSec = 0.0;
     var width = 0, height = 0;
@@ -253,13 +262,29 @@ class AvifFastBridge {
           _skipField(buf, c, tag & 7);
       }
     }
-    if (rgba == null || width <= 0 || height <= 0 || rgba.length < width * height * 4) {
+    if (rgba == null ||
+        width <= 0 ||
+        height <= 0 ||
+        width > rgba.length ~/ 4 ~/ height) {
       throw StateError(
         'AvifFastBridge: malformed frame response '
         '(w=$width h=$height rgba=${rgba?.length})',
       );
     }
 
+    return (
+      rgba: rgba,
+      width: width,
+      height: height,
+      duration: Duration(milliseconds: (durationSec * 1000).round()),
+    );
+  }
+
+  static Future<AvifFastFrame> _toImage(
+    AvifPixelFrame frame, {
+    int? maxDim,
+  }) async {
+    final (:rgba, :width, :height, :duration) = frame;
     int? targetW, targetH;
     if (maxDim != null && (width > maxDim || height > maxDim)) {
       // 只给长边,短边由引擎按宽高比推出
@@ -281,10 +306,7 @@ class AvifFastBridge {
       allowUpscaling: false,
     );
     final image = await completer.future;
-    return AvifFastFrame(
-      image: image,
-      duration: Duration(milliseconds: (durationSec * 1000).round()),
-    );
+    return AvifFastFrame(image: image, duration: duration);
   }
 
   static int _readVarint(Uint8List buf, _Cursor c) {

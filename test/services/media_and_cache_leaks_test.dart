@@ -708,6 +708,37 @@ void main() {
       );
     });
 
+    test('AVIF 大图预览只提高静图分辨率，动图仍限制每帧尺寸', () async {
+      final image = await _createSolidUiImage(width: 16, height: 64);
+      addTearDown(image.dispose);
+      for (final count in [1, 3]) {
+        final codec = _SpyAvifCodec(
+          frameCount: count,
+          nextFrameLoader: () async => fa.AvifFrameInfo(
+            image: image.clone(),
+            duration: const Duration(milliseconds: 40),
+          ),
+        );
+        final stream = AvifImageProvider.debugCreateAnimatedCompleter(
+          codecFactory: () async => codec,
+          maxDimension: 16,
+          staticMaxDimension: 48,
+        );
+        final first = Completer<ImageInfo>();
+        final listener = ImageStreamListener(
+          (info, _) => first.complete(info),
+          onError: first.completeError,
+        );
+        stream.addListener(listener);
+        final info = await first.future;
+        stream.removeListener(listener);
+        addTearDown(info.dispose);
+        expect(info.image.height, count == 1 ? 48 : 16);
+        expect(codec.disposeCount, 1);
+        expect(AvifImageProvider.debugHasActiveAnimationTimer(stream), isFalse);
+      }
+    });
+
     test('AVIF 回放保活帧时，静图或已同步退订的动图不重建解码器', () async {
       final image = await _createSolidUiImage();
       addTearDown(image.dispose);

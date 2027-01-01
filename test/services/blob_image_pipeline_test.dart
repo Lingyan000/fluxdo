@@ -4,12 +4,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart'
     show discourseImageProvider, resizeContentImage;
 import 'package:fluxdo/services/dio_http_client.dart';
+import 'package:fluxdo/services/image_region_decoder.dart';
 
 class _Images implements HttpClientAdapter {
   int requests = 0;
@@ -208,10 +209,19 @@ void main() {
     expect(await frameSizes(sized(549, 4096), 1), [(549, 549)]);
     expect(await frameSizes(sized(900, 300), 1), [(300, 300)]);
     expect(await frameSizes(original, 1), [(1280, 1280)]);
+    final viewer = discourseImageProvider(url, staticMaxDimension: 2400);
+    expect(viewer, isNot(original));
+    expect(
+      viewer,
+      isNot(discourseImageProvider(url, staticMaxDimension: 2048)),
+    );
+    expect(await frameSizes(viewer, 1), [(1380, 1380)]);
     expect(adapter.requests, 1);
   });
 
-  test('同扩展名的多帧 WebP 仍按动图尺寸连续播放', () async {
+  testWidgets('同扩展名的多帧 WebP 仍按动图尺寸连续播放', (tester) async {
+    // 动图只在宿主可出帧时继续播放，先挂载根节点。
+    await tester.pumpWidget(const SizedBox.shrink());
     // 两帧 1100×1000 动图，触发流式播放分支，无需测试机加载原生库。
     adapter.bytes = base64Decode(
       'UklGRuwAAABXRUJQVlA4WAoAAAACAAAASwQA5wMAQU5JTQYAAAD/////AABBTk1GXAAAAAAA'
@@ -225,7 +235,10 @@ void main() {
       width: 120,
       height: 120,
     );
-    expect(await frameSizes(image, 2), [(1100, 1000), (1100, 1000)]);
+    final viewer = discourseImageProvider(
+      'https://cdn.example.com/animated.webp',
+      staticMaxDimension: 600,
+    );
     final embedded = resizeContentImage(
       discourseImageProvider(
         'data:image/webp;base64,${base64Encode(adapter.bytes)}',
@@ -233,7 +246,13 @@ void main() {
       width: 120,
       height: 120,
     );
-    expect(await frameSizes(embedded, 2), [(1100, 1000), (1100, 1000)]);
+    await tester.runAsync(() async {
+      for (final provider in [image, viewer, embedded]) {
+        expect(await frameSizes(provider, 2), [(1100, 1000), (1100, 1000)]);
+      }
+      final bytes = Uint8List.fromList(adapter.bytes);
+      expect(await imageRegionSourceSize(bytes), isNull);
+    });
     expect(adapter.requests, 1);
   });
 
