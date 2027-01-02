@@ -1,4 +1,4 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/services.dart';
@@ -366,6 +366,71 @@ void main() {
           ((w.decoration as ShapeDecoration).color?.a ?? 0) > 0,
     ),
   );
+
+  testWidgets('图文工具栏悬停四周等距，移到相邻热区立即换项', (tester) async {
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    final bar = find.byType(FluxFloatingToolbar);
+    final share = find.byKey(const ValueKey('分享'));
+    Rect paintedBounds(Finder slot) {
+      final feedback = visibleCapsule(slot);
+      final box = tester.widget<DecoratedBox>(feedback);
+      final shape = (box.decoration as ShapeDecoration).shape;
+      return shape.getOuterPath(tester.getRect(feedback)).getBounds();
+    }
+
+    for (final (width, overflow) in [(180.0, false), (84.0, true)]) {
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: width,
+            child: FluxFloatingToolbar(
+              showLabels: true,
+              moreLabel: '更多',
+              actions: [
+                for (final label in ['分享', '删除', if (overflow) '移动'])
+                  FluxToolbarAction(
+                    key: ValueKey(label),
+                    label: label,
+                    icon: const SizedBox(),
+                    onPressed: () {},
+                  ),
+              ],
+            ),
+          ),
+          density: FluxDensity.compact,
+          reduced: false,
+        ),
+      );
+      final frame = tester.getRect(bar);
+      final slot = tester.getRect(share);
+      final label = tester.getRect(find.text('分享'));
+      await mouse.moveTo(slot.center);
+      await tester.pumpAndSettle();
+      final capsule = paintedBounds(share);
+      expect(
+        capsule.topLeft,
+        offsetMoreOrLessEquals(frame.topLeft + const Offset(3, 3)),
+      );
+      expect(capsule.center, offsetMoreOrLessEquals(slot.center));
+      expect(tester.getRect(share), slot);
+      expect(tester.getRect(find.text('分享')), label);
+      await mouse.moveTo(frame.center + const Offset(1, 0));
+      await tester.pumpAndSettle();
+      expect(visibleCapsule(share), findsNothing);
+      final last = overflow
+          ? find.byType(FluxMenuButton<FluxToolbarAction>)
+          : find.byKey(const ValueKey('删除'));
+      expect(
+        paintedBounds(last).bottomRight,
+        offsetMoreOrLessEquals(frame.bottomRight - const Offset(3, 3)),
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(visibleCapsule(bar), findsNothing);
+    }
+  });
 
   testWidgets('图文操作胶囊按底栏时序收紧和复位，图文与热区保持原位', (tester) async {
     final calls = <String>[];

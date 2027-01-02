@@ -4,12 +4,17 @@ import 'package:flutter/widgets.dart';
 
 import 'action_group_outline.dart';
 import 'control_press.dart';
+import 'flux_divider.dart';
 import 'flux_list_group.dart';
+import 'flux_list_group_style.dart';
 import 'flux_list_item.dart';
 import 'flux_menu.dart';
 import 'flux_pressable.dart';
+import 'flux_surface.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
+
+const _dividerWidth = 1.0;
 
 /// 操作面板中的独立命令。图标从 [IconTheme] 继承大小和颜色。
 @immutable
@@ -39,7 +44,9 @@ class FluxQuickActionGroup extends StatelessWidget {
     final theme = FluxTheme.of(context);
     final style = FluxMenuStyle.subtitle(theme, theme.colorScheme.onSurface);
     final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-    const gap = FluxListGroup.defaultGap;
+    final groupStyle = FluxListGroupStyle.of(context);
+    final segmented = groupStyle.mode == FluxListMode.segmented;
+    final gap = segmented ? FluxListGroup.defaultGap : _dividerWidth;
     return LayoutBuilder(
       builder: (context, constraints) {
         // 给四字标签和图标保留空间。四项放不下时分成两行，避免留下孤立的一格。
@@ -49,22 +56,28 @@ class FluxQuickActionGroup extends StatelessWidget {
             .clamp(1, 4);
         final rows = (actions.length / fit).ceil();
         final columns = (actions.length / rows).ceil();
+        final children = [
+          for (var start = 0; start < actions.length; start += columns)
+            _QuickActionRow(
+              key: ValueKey((start, columns, actions.length)),
+              actions: actions.sublist(
+                start,
+                math.min(start + columns, actions.length),
+              ),
+              style: style,
+              groupStyle: groupStyle,
+              first: start == 0,
+              last: start + columns >= actions.length,
+            ),
+        ];
+        // 色块逐格绘制，其他模式交给列表统一处理组底、外框和换行分隔线。
+        if (!segmented) {
+          return FluxListGroup(animateChanges: false, children: children);
+        }
         return Column(
           mainAxisSize: MainAxisSize.min,
           spacing: gap,
-          children: [
-            for (var start = 0; start < actions.length; start += columns)
-              _QuickActionRow(
-                key: ValueKey((start, columns, actions.length)),
-                actions: actions.sublist(
-                  start,
-                  math.min(start + columns, actions.length),
-                ),
-                style: style,
-                first: start == 0,
-                last: start + columns >= actions.length,
-              ),
-          ],
+          children: children,
         );
       },
     );
@@ -76,12 +89,14 @@ class _QuickActionRow extends StatefulWidget {
     required super.key,
     required this.actions,
     required this.style,
+    required this.groupStyle,
     required this.first,
     required this.last,
   });
 
   final List<FluxQuickAction> actions;
   final TextStyle style;
+  final FluxListGroupStyle groupStyle;
   final bool first;
   final bool last;
 
@@ -124,17 +139,23 @@ class _QuickActionRowState extends State<_QuickActionRow>
     for (final press in _presses) {
       press.reduced = reduced;
     }
+    final segmented = widget.groupStyle.mode == FluxListMode.segmented;
+    final fill = segmented
+        ? theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow
+        : null;
     // 长译文允许自然换行，同一行的点击区域和分缝始终等高。
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: FluxListGroup.defaultGap,
+        spacing: segmented ? FluxListGroup.defaultGap : 0,
         children: [
-          for (var i = 0; i < _presses.length; i++)
+          for (var i = 0; i < _presses.length; i++) ...[
+            if (!segmented && i > 0) _dividerAfter(i - 1),
             Expanded(
               key: ValueKey((i, widget.actions[i].label)),
-              child: _cell(theme, i),
+              child: _cell(theme, i, fill),
             ),
+          ],
         ],
       ),
     );
@@ -144,6 +165,29 @@ class _QuickActionRowState extends State<_QuickActionRow>
   // 共用边取两格位移之差，同时按下或快速换手也不改变分缝宽度。
   double _travel(int i) =>
       _presses[i].motion.value * (i == 0 || i == _presses.length - 1 ? 6 : 4);
+
+  double _shiftAfter(int i) => _travel(i) - _travel(i + 1);
+
+  // 分隔线只跟随共用边绘制，不改变图文布局或两侧的点击范围。
+  Widget _dividerAfter(int i) => AnimatedBuilder(
+    animation: Listenable.merge([_presses[i].motion, _presses[i + 1].motion]),
+    builder: (context, child) {
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      final shift = _shiftAfter(i);
+      return Transform.translate(
+        offset: Offset(rtl ? -shift : shift, 0),
+        child: child,
+      );
+    },
+    child: IgnorePointer(
+      child: FluxDivider.vertical(
+        width: _dividerWidth,
+        indent: FluxSpacing.medium,
+        endIndent: FluxSpacing.medium,
+        color: widget.groupStyle.dividerColor,
+      ),
+    ),
+  );
 
   OutlinedBorder _outline(FluxThemeData theme, int i, TextDirection direction) {
     final head = i == 0;
@@ -160,8 +204,8 @@ class _QuickActionRowState extends State<_QuickActionRow>
         bottomEnd: widget.last && tail ? outer : inner,
       ),
     );
-    final start = head ? 0.0 : _travel(i) - _travel(i - 1);
-    final end = tail ? 0.0 : _travel(i) - _travel(i + 1);
+    final start = head ? 0.0 : -_shiftAfter(i - 1);
+    final end = tail ? 0.0 : _shiftAfter(i);
     if (start == 0 && end == 0) return base;
     final rtl = direction == TextDirection.rtl;
     return ActionGroupOutline(
@@ -175,14 +219,17 @@ class _QuickActionRowState extends State<_QuickActionRow>
     );
   }
 
-  Widget _cell(FluxThemeData theme, int i) {
+  Widget _cell(FluxThemeData theme, int i, Color? fill) {
     final action = widget.actions[i];
     final inline = _presses.length <= 2;
     final ink = action.onPressed == null
         ? theme.colors.disabled
-        : action.foregroundColor ?? theme.colorScheme.onSurface;
+        : action.foregroundColor;
     final icon = IconTheme.merge(
-      data: IconThemeData(size: inline ? 21 : 24, color: ink),
+      data: IconThemeData(
+        size: inline ? 21 : 24,
+        color: ink ?? theme.colorScheme.onSurfaceVariant,
+      ),
       child: action.icon,
     );
     final label = Text(
@@ -204,13 +251,12 @@ class _QuickActionRowState extends State<_QuickActionRow>
           return FluxPressable(
             onTap: action.onPressed,
             shape: shape,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: theme.colorScheme.surfaceContainer,
-                shape: shape,
-              ),
-              child: child,
-            ),
+            child: fill == null
+                ? child!
+                : DecoratedBox(
+                    decoration: ShapeDecoration(color: fill, shape: shape),
+                    child: child,
+                  ),
           );
         },
         child: Container(

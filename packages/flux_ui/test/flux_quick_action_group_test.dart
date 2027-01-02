@@ -61,6 +61,136 @@ void main() {
 
   Rect bounds(WidgetTester tester, int i) => face(tester, i).getBounds();
 
+  testWidgets('分段底色跟随列表，图标与文字分层并保留指定色和禁用色', (tester) async {
+    final colors = testTheme.colors;
+    final theme = testTheme.copyWith(
+      extensions: [FluxCardStyle(color: colors.panelHigh)],
+    );
+    await tester.pumpWidget(
+      progressHost(
+        FluxTheme(
+          data: theme,
+          child: FluxQuickActionGroup(
+            actions: [
+              for (var i = 0; i < 3; i++)
+                FluxQuickAction(
+                  icon: SizedBox.square(key: ValueKey(i), dimension: 20),
+                  label: '操作$i',
+                  foregroundColor: i == 0 ? null : colors.accent,
+                  onPressed: i == 2 ? null : () {},
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(FluxDivider), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is ShapeDecoration &&
+            (w.decoration as ShapeDecoration).color == colors.panelHigh,
+      ),
+      findsNWidgets(3),
+    );
+    Color? icon(int i) =>
+        IconTheme.of(tester.element(find.byKey(ValueKey(i)))).color;
+    Color? label(int i) => tester.widget<Text>(find.text('操作$i')).style?.color;
+    expect(icon(0), theme.colorScheme.onSurfaceVariant);
+    expect(label(0), theme.colorScheme.onSurface);
+    expect(icon(1), colors.accent);
+    expect(label(1), colors.accent);
+    expect(icon(2), colors.disabled);
+    expect(label(2), colors.disabled);
+  });
+
+  testWidgets('描边和浮起沿用主题组底与外框，平铺只保留短分隔线', (tester) async {
+    final colors = testTheme.colors;
+    for (final mode in [FluxListMode.outlined, FluxListMode.flat]) {
+      await tester.pumpWidget(
+        FluxListGroupStyleScope(
+          style: FluxListGroupStyle(
+            mode: mode,
+            background: colors.panelHighest,
+            borderColor: colors.outline,
+            dividerColor: colors.border,
+          ),
+          child: host(['回复', '提问', '翻译', '书签']),
+        ),
+      );
+      final surfaces = tester
+          .widgetList<FluxSurface>(find.byType(FluxSurface))
+          .where((s) => s.kind != FluxSurfaceKind.clear);
+      if (mode == FluxListMode.flat) {
+        expect(surfaces, isEmpty);
+      } else {
+        expect(surfaces.single.color, colors.panelHighest);
+        expect(
+          (surfaces.single.shape as OutlinedBorder).side.color,
+          colors.outline,
+        );
+      }
+      expect(find.byType(FluxDivider), findsNWidgets(3));
+      for (final line in tester.widgetList<FluxDivider>(
+        find.byType(FluxDivider),
+      )) {
+        expect(line.axis, Axis.vertical);
+        expect(line.color, colors.border);
+        expect(line.indent, FluxSpacing.medium);
+        expect(line.endIndent, FluxSpacing.medium);
+      }
+      expect(
+        find.descendant(
+          of: buttons,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.position == DecorationPosition.background,
+          ),
+        ),
+        findsNothing,
+      );
+    }
+  });
+
+  for (final direction in TextDirection.values) {
+    testWidgets('窄屏换行后短竖线随共用边让位，命中区域和下一行不动 $direction', (tester) async {
+      await tester.pumpWidget(
+        FluxListGroupStyleScope(
+          style: const FluxListGroupStyle(mode: FluxListMode.outlined),
+          child: host(
+            ['回复', '提问', '翻译', '添加书签'],
+            width: 288,
+            scale: 1.8,
+            direction: direction,
+          ),
+        ),
+      );
+      final lines = find.byType(FluxDivider);
+      expect(lines, findsNWidgets(2));
+      final first = tester.getRect(buttons.first);
+      expect(tester.getRect(buttons.at(2)).top, first.bottom);
+      final top = tester.getCenter(lines.first);
+      final bottom = tester.getCenter(lines.last);
+      final g = await tester.startGesture(first.center);
+      await tester.pumpAndSettle();
+      final dx = direction == TextDirection.rtl ? -6.0 : 6.0;
+      expect(tester.getCenter(lines.first).dx, closeTo(top.dx + dx, .01));
+      expect(tester.getCenter(lines.last), bottom);
+      expect(tester.getRect(buttons.first), first);
+      expect(
+        face(tester, 0, foreground: true).getBounds().width,
+        closeTo(first.width + 6, .01),
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(taps, [0]);
+      expect(tester.getCenter(lines.first), top);
+      expect(tester.hasRunningAnimations, isFalse);
+    });
+  }
+
   testWidgets('按中间项时两侧同步让位，内角变圆，图文和命中矩形不动', (tester) async {
     const labels = ['回复', '提问', '翻译', '书签'];
     await tester.pumpWidget(host(labels));

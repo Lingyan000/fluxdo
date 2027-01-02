@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'action_group_outline.dart';
 import 'control_press.dart';
 import 'floating_bar_metrics.dart';
 import 'flux_blur_surface.dart';
@@ -127,12 +128,12 @@ class _LabeledIcon extends StatelessWidget {
 class _ActionFeedback extends StatefulWidget {
   const _ActionFeedback({
     required this.enabled,
-    required this.overhang,
+    required this.insets,
     required this.child,
   });
 
   final bool enabled;
-  final double overhang;
+  final EdgeInsets insets;
   final Widget child;
 
   @override
@@ -176,10 +177,10 @@ class _ActionFeedbackState extends State<_ActionFeedback>
             children: [
               // 底色透明时也保留缩放起点，首次按下才能从完整轮廓收紧。
               Positioned(
-                left: -widget.overhang,
-                right: -widget.overhang,
-                top: FloatingBarMetrics.indicatorInset,
-                bottom: FloatingBarMetrics.indicatorInset,
+                left: widget.insets.left,
+                right: widget.insets.right,
+                top: widget.insets.top,
+                bottom: widget.insets.bottom,
                 child: IgnorePointer(
                   child: AnimatedScale(
                     scale: pressed ? FloatingBarMetrics.pressedScale : 1,
@@ -323,9 +324,18 @@ class FluxOverflowActions extends StatelessWidget {
           );
         }
 
-        final useCapsule = floating && labels;
-        final style = useCapsule
+        // 鼠标悬停、键盘焦点和选中底色沿用按压前的胶囊边界。
+        // 横向留白被窄窗口压缩时，反馈也随之内收，按钮热区仍然整格命中。
+        final insets = floating && labels
+            ? EdgeInsets.symmetric(
+                horizontal: FloatingBarMetrics.indicatorInset - _barInset,
+                vertical: FloatingBarMetrics.indicatorInset,
+              )
+            : null;
+        final style = insets != null
             ? FluxButtonStyle(
+                // 轮廓跟随窗口尺寸同步布局，按压动画由外层独立驱动。
+                animationDuration: Duration.zero,
                 foregroundColor: WidgetStateProperty.resolveWith(
                   (states) =>
                       states.contains(WidgetState.disabled) ||
@@ -334,10 +344,13 @@ class FluxOverflowActions extends StatelessWidget {
                       : theme.colors.foreground,
                 ),
                 shape: WidgetStatePropertyAll(
-                  RoundedSuperellipseBorder(
-                    borderRadius: theme.shapes.borderRadius(
-                      FluxShapes.fullThreshold,
+                  ActionGroupOutline(
+                    RoundedSuperellipseBorder(
+                      borderRadius: theme.shapes.borderRadius(
+                        FluxShapes.fullThreshold,
+                      ),
                     ),
+                    insets.deflateRect,
                   ),
                 ),
                 overlayColor: WidgetStateProperty.resolveWith(
@@ -351,10 +364,10 @@ class FluxOverflowActions extends StatelessWidget {
             SizedBox.fromSize(
               key: key,
               size: expand(size),
-              child: useCapsule
+              child: insets != null
                   ? _ActionFeedback(
                       enabled: enabled,
-                      overhang: _barInset - FloatingBarMetrics.indicatorInset,
+                      insets: insets,
                       child: child,
                     )
                   : child,
