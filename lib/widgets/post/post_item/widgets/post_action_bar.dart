@@ -381,7 +381,7 @@ class _PostActionBarState extends State<PostActionBar>
                         fill: showReplies ? 1 : 0,
                         size: 15,
                         color: showReplies
-                            ? theme.colorScheme.primary
+                            ? theme.colors.link
                             : theme.colorScheme.onSurfaceVariant,
                       ),
                       const SizedBox(width: 6),
@@ -389,7 +389,7 @@ class _PostActionBarState extends State<PostActionBar>
                         '${widget.post.replyCount}',
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: showReplies
-                              ? theme.colorScheme.primary
+                              ? theme.colors.link
                               : theme.colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w600,
                         ),
@@ -401,7 +401,7 @@ class _PostActionBarState extends State<PostActionBar>
                           AppIcons.chevronDown,
                           size: 18,
                           color: showReplies
-                              ? theme.colorScheme.primary
+                              ? theme.colors.link
                               : theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
@@ -591,7 +591,7 @@ class _PostActionBarState extends State<PostActionBar>
                               : theme.textTheme.labelMedium)
                           ?.copyWith(
                             color: widget.currentUserReaction != null
-                                ? theme.colorScheme.primary
+                                ? theme.colors.link
                                 : theme.colorScheme.onSurfaceVariant,
                             fontWeight: FontWeight.w600,
                             fontFeatures: const [FontFeature.tabularFigures()],

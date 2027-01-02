@@ -331,8 +331,16 @@ class TopicCard extends ConsumerWidget {
     final metaColor = theme.colorScheme.onSurfaceVariant.withValues(
       alpha: isFullyRead ? 0.6 : 0.8,
     );
-    // 右上角未读槽位：数字徽章 → 蓝点 → 无
-    final unreadIndicator = _buildUnreadIndicator(context);
+    // 普通卡的自定义尾部会占用未读槽位，私信的未读标记独立放在发件人行。
+    final unreadIndicator = messageStyle || titleTrailing == null
+        ? _buildUnreadIndicator(context)
+        : null;
+    final timeColor = topicTimeColor(
+      theme,
+      metaColor,
+      isUnread: isUnread,
+      hasUnreadBadge: unreadIndicator is TopicUnreadCount,
+    );
 
     // 获取分类信息
     final effectiveCategoryMap =
@@ -389,9 +397,8 @@ class TopicCard extends ConsumerWidget {
               child: messageStyle
                   ? _buildMessageBody(
                       context,
-                      isUnread: isUnread,
+                      timeColor: timeColor,
                       isFullyRead: isFullyRead,
-                      metaColor: metaColor,
                       unreadIndicator: unreadIndicator,
                     )
                   : _buildNormalBody(
@@ -400,7 +407,7 @@ class TopicCard extends ConsumerWidget {
                       titleStyle: titleStyle,
                       titleColor: titleColor,
                       metaColor: metaColor,
-                      isUnread: isUnread,
+                      timeColor: timeColor,
                       isFullyRead: isFullyRead,
                       unreadIndicator: unreadIndicator,
                       category: category,
@@ -429,7 +436,7 @@ class TopicCard extends ConsumerWidget {
     required TextStyle? titleStyle,
     required Color titleColor,
     required Color metaColor,
-    required bool isUnread,
+    required Color timeColor,
     required bool isFullyRead,
     required Widget? unreadIndicator,
     required Category? category,
@@ -467,7 +474,7 @@ class TopicCard extends ConsumerWidget {
         style: style,
         category: category,
         metaColor: metaColor,
-        isUnread: isUnread,
+        timeColor: timeColor,
         isFullyRead: isFullyRead,
         availableWidth: availableWidth,
       );
@@ -547,7 +554,7 @@ class TopicCard extends ConsumerWidget {
     required TopicCardStyle style,
     required Category? category,
     required Color metaColor,
-    required bool isUnread,
+    required Color timeColor,
     required bool isFullyRead,
     required double availableWidth,
   }) {
@@ -570,9 +577,7 @@ class TopicCard extends ConsumerWidget {
     // 时间是骨架字段,恒定显示
     final timeText = RelativeTimeText(
       dateTime: topic.lastPostedAt,
-      style: theme.textTheme.labelSmall?.copyWith(
-        color: isUnread ? theme.colorScheme.primary : metaColor,
-      ),
+      style: theme.textTheme.labelSmall?.copyWith(color: timeColor),
     );
     final authorName = style.showAuthor
         ? _buildAuthorName(context, metaColor, isFullyRead: isFullyRead)
@@ -759,9 +764,8 @@ class TopicCard extends ConsumerWidget {
   /// 私信语义与邮件一致:"谁发来的"是首要信息,主题次之
   Widget _buildMessageBody(
     BuildContext context, {
-    required bool isUnread,
+    required Color timeColor,
     required bool isFullyRead,
-    required Color metaColor,
     required Widget? unreadIndicator,
   }) {
     final theme = FluxTheme.of(context);
@@ -817,7 +821,7 @@ class TopicCard extends ConsumerWidget {
                   RelativeTimeText(
                     dateTime: topic.lastPostedAt,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: isUnread ? theme.colorScheme.primary : metaColor,
+                      color: timeColor,
                     ),
                   ),
                   if (unreadIndicator != null) ...[
@@ -1052,7 +1056,7 @@ class TopicUnreadCount extends StatelessWidget {
     final tonal = compact && !overprint;
     final scheme = theme.colorScheme;
     final foreground = dial
-        ? scheme.primary
+        ? theme.colors.link
         : tonal
         ? scheme.onPrimaryContainer
         : scheme.onPrimary;

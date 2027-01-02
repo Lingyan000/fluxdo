@@ -1,0 +1,102 @@
+{
+  "id": "clarity",
+  "name": {
+    "zh": "澄净",
+    "zh_TW": "澄淨",
+    "zh_HK": "澄淨",
+    "en": "Clarity"
+  },
+  "kind": "fixed",
+  "group": "clean",
+  "order": 40,
+  "style": {
+    "surfaces": "filled",
+    "controls": "accent",
+    "navIndicator": "tint",
+    "inputs": "filled",
+    "shadows": false
+  },
+  "allowCustomAccent": true,
+  "supportsPureBlack": true,
+  "light": {
+    "bg": "#F1F1F1",
+    "fg": "#242424",
+    "fgMuted": "#585858",
+    "border": "#DBDBDB",
+    "outline": "#858585",
+    "error": "#D83728",
+    "roles": {
+      "surfaceContainerLowest": "#FCFCFC",
+      "surfaceContainerLow": "#FBFBFB",
+      "surfaceContainer": "#EAEAEA",
+      "surfaceContainerHigh": "#E5E5E5",
+      "surfaceContainerHighest": "#E0E0E0",
+      "secondaryContainer": "#EAEAEA",
+      "onSecondaryContainer": "#242424"
+    },
+    "hues": {
+      "red": "#E94634",
+      "orange": "#F58029",
+      "yellow": "#EBA500",
+      "green": "#22A963",
+      "cyan": "#1DAFCA",
+      "blue": "#3482FF",
+      "purple": "#8359E5",
+      "teal": "#079D91"
+    }
+  },
+  "dark": {
+    "bg": "#151515",
+    "fg": "#DDDDDD",
+    "fgMuted": "#B0B0B0",
+    "border": "#3B3B3B",
+    "outline": "#888888",
+    "error": "#FF655B",
+    "roles": {
+      "surfaceBright": "#373737",
+      "surfaceContainerLowest": "#101010",
+      "surfaceContainerLow": "#232323",
+      "surfaceContainer": "#252525",
+      "surfaceContainerHigh": "#2B2B2B",
+      "surfaceContainerHighest": "#383838",
+      "secondaryContainer": "#343434",
+      "onSecondaryContainer": "#DDDDDD"
+    },
+    "hues": {
+      "red": "#FF675D",
+      "orange": "#FF9948",
+      "yellow": "#FDC349",
+      "green": "#49CB8A",
+      "cyan": "#4CCFE9",
+      "blue": "#559BFF",
+      "purple": "#AA89FF",
+      "teal": "#3BD2C2"
+    }
+  },
+  "accents": [
+    {
+      "id": "blue",
+      "name": {"zh": "晴蓝", "zh_TW": "晴藍", "zh_HK": "晴藍", "en": "Blue"},
+      "light": "#186AE8",
+      "dark": "#206CE7"
+    },
+    {
+      "id": "green",
+      "name": {"zh": "竹绿", "zh_TW": "竹綠", "zh_HK": "竹綠", "en": "Green"},
+      "light": "#098052",
+      "dark": "#088159"
+    },
+    {
+      "id": "violet",
+      "name": {"zh": "紫罗兰", "zh_TW": "紫羅蘭", "zh_HK": "紫羅蘭", "en": "Violet"},
+      "light": "#774EDC",
+      "dark": "#7959E0"
+    },
+    {
+      "id": "coral",
+      "name": {"zh": "珊瑚", "en": "Coral"},
+      "light": "#D33944",
+      "dark": "#D43B47"
+    }
+  ]
+}

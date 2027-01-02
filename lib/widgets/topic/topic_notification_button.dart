@@ -51,7 +51,7 @@ class TopicNotificationButton extends StatelessWidget {
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.primaryContainer.withValues(alpha: 0.3);
 
-    final fgColor = theme.colorScheme.primary;
+    final fgColor = theme.colors.link;
 
     return FluxSurface(
       color: FluxSwatches.transparent,
@@ -71,9 +71,7 @@ class TopicNotificationButton extends StatelessWidget {
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(8),
               side: BorderSide(
-                color: isWatching
-                    ? theme.colorScheme.primary
-                    : FluxSwatches.transparent,
+                color: isWatching ? fgColor : FluxSwatches.transparent,
                 width: 1,
               ),
             ),

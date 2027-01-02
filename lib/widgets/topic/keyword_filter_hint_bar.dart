@@ -74,7 +74,7 @@ class KeywordFilterHintBar extends ConsumerWidget {
                 Text(
                   l10n.topic_keywordFilter_manage,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.primary,
+                    color: theme.colors.link,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),

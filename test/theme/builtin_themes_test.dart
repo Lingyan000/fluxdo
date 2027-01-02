@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart' show UiShapes;
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
+import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
+import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/color_contrast.dart';
 import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
@@ -156,6 +159,118 @@ void main() {
       accentId: '#E91E63',
     );
     expect(themes.dark.primary, isNot(spec.accents.first.dark));
+  });
+
+  test('澄净默认使用深灰底，纯黑开关只改变深色模式', () {
+    final spec = specs.singleWhere((s) => s.id == 'clarity');
+    ResolvedTheme resolve({required bool black}) => ThemeResolver.resolve(
+      spec: spec,
+      mode: FluxThemeMode.system,
+      black: black,
+      seed: FluxSwatches.blue,
+      variant: SeedVariant.tonalSpot,
+    );
+
+    final normal = resolve(black: false);
+    final black = resolve(black: true);
+    expect(normal.light.surface, const Color(0xFFF1F1F1));
+    expect(normal.light.onSurface, const Color(0xFF242424));
+    expect(normal.dark.surface, const Color(0xFF151515));
+    expect(normal.dark.onSurface, const Color(0xFFDDDDDD));
+    expect(black.dark.surface, const Color(0xFF000000));
+    expect(black.light, normal.light);
+  });
+
+  test('澄净切换预设和自定义强调色时，页面、卡片与次要按钮保持中性', () {
+    final spec = specs.singleWhere((s) => s.id == 'clarity');
+    expect(spec.allowCustomAccent, isTrue);
+    expect(spec.style.navIndicator, NavIndicatorStyle.tint);
+    final variants = [
+      for (final id in [...spec.accents.map((a) => a.id), '#9E4681'])
+        ThemeResolver.resolve(
+          spec: spec,
+          mode: FluxThemeMode.system,
+          black: false,
+          seed: FluxSwatches.blue,
+          variant: SeedVariant.tonalSpot,
+          accentId: id,
+        ),
+    ];
+    for (final palettes in [
+      variants.map((v) => v.light),
+      variants.map((v) => v.dark),
+    ]) {
+      expect(
+        palettes.map((p) => p.primary).toSet(),
+        hasLength(variants.length),
+      );
+      for (final palette in palettes) {
+        expect(palette.surface, palettes.first.surface);
+        expect(palette.surfaceContainerLow, palettes.first.surfaceContainerLow);
+        expect(palette.secondaryContainer, palettes.first.secondaryContainer);
+        expect(palette.surfaceContainerLow, isNot(palette.surface));
+      }
+    }
+  });
+
+  test('澄净深色前景在不同底色上可读，浅色与实心色对不变', () {
+    final spec = specs.singleWhere((s) => s.id == 'clarity');
+    for (final id in [...spec.accents.map((a) => a.id), '#9E4681', '#A1DDF1']) {
+      for (final black in [false, true]) {
+        final resolved = ThemeResolver.resolve(
+          spec: spec,
+          mode: FluxThemeMode.system,
+          black: black,
+          seed: FluxSwatches.blue,
+          variant: SeedVariant.tonalSpot,
+          accentId: id,
+        );
+        for (final (scheme, colors) in [
+          (resolved.light, resolved.lightColors),
+          (resolved.dark, resolved.darkColors),
+        ]) {
+          final theme = buildAppTheme(
+            scheme,
+            colors,
+            UiShapes.standard,
+            const ThemeState(
+              mode: FluxThemeMode.system,
+              seedColor: FluxSwatches.blue,
+            ),
+            fullscreenSwipeBack: false,
+            pageBackground: false,
+            style: spec.style,
+          );
+          final c = theme.colors;
+          expect(c.accent, scheme.primary);
+          expect(c.onAccent, scheme.onPrimary);
+          expect(c.selected, scheme.primary);
+          expect(c.onSelected, scheme.onPrimary);
+          expect(c.accentForeground, c.link);
+          expect(c.selectedForeground, c.link);
+          expect(FluxEmphasis.of(theme).accent, c.link);
+          if (scheme.brightness == Brightness.light ||
+              ColorContrast.ratio(scheme.primary, c.panelHighest) >=
+                  ColorContrast.text) {
+            expect(c.link, scheme.primary);
+            continue;
+          }
+          for (final surface in [
+            c.surface,
+            c.panel,
+            c.panelHigh,
+            c.panelHighest,
+            Color.alphaBlend(c.accent.withValues(alpha: .12), c.surface),
+          ]) {
+            expect(
+              ColorContrast.ratio(c.link, surface),
+              greaterThanOrEqualTo(ColorContrast.text),
+              reason: '$id on $surface',
+            );
+          }
+        }
+      }
+    }
   });
 
   test('注册表按分组与顺序排列，同族可查', () {

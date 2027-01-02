@@ -872,7 +872,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
   Widget _buildNumber(FluxThemeData theme) {
     const tabular = [FontFeature.tabularFigures()];
     final numberStyle = theme.textTheme.displaySmall?.copyWith(
-      color: theme.colorScheme.primary,
+      color: theme.colors.link,
       fontWeight: FontWeight.w800,
       fontFeatures: tabular,
     );

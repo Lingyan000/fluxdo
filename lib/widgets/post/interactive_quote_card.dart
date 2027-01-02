@@ -193,7 +193,7 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
                             child: Text(
                               strings.common_retry,
                               style: statusStyle.copyWith(
-                                color: scheme.primary,
+                                color: theme.colors.link,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),

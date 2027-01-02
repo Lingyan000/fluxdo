@@ -28,8 +28,10 @@ typedef FluxColors = ({
   Color border,
   Color accent,
   Color onAccent,
+  Color accentForeground,
   Color selected,
   Color onSelected,
+  Color selectedForeground,
   Color inactiveTrack,
   Color progress,
   Color link,
@@ -41,8 +43,8 @@ typedef FluxColors = ({
 extension FluxIconColors on FluxColors {
   Color iconColor(Set<WidgetState> states, {bool prominent = false}) {
     if (states.contains(WidgetState.disabled)) return disabled;
-    if (states.contains(WidgetState.selected)) return selected;
-    return prominent ? accent : secondary;
+    if (states.contains(WidgetState.selected)) return selectedForeground;
+    return prominent ? accentForeground : secondary;
   }
 }
 
@@ -305,8 +307,14 @@ final class FluxThemeData {
     border: Color.lerp(a.border, b.border, t)!,
     accent: Color.lerp(a.accent, b.accent, t)!,
     onAccent: Color.lerp(a.onAccent, b.onAccent, t)!,
+    accentForeground: Color.lerp(a.accentForeground, b.accentForeground, t)!,
     selected: Color.lerp(a.selected, b.selected, t)!,
     onSelected: Color.lerp(a.onSelected, b.onSelected, t)!,
+    selectedForeground: Color.lerp(
+      a.selectedForeground,
+      b.selectedForeground,
+      t,
+    )!,
     inactiveTrack: Color.lerp(a.inactiveTrack, b.inactiveTrack, t)!,
     progress: Color.lerp(a.progress, b.progress, t)!,
     link: Color.lerp(a.link, b.link, t)!,

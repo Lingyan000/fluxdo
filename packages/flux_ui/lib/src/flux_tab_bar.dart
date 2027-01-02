@@ -8,6 +8,7 @@ import 'flux_adaptive.dart';
 import 'flux_bar_surface.dart';
 import 'flux_divider.dart';
 import 'flux_motion.dart';
+import 'flux_navigation_bar.dart';
 import 'flux_shapes.dart';
 import 'flux_swatch.dart';
 import 'flux_tab_controller.dart';
@@ -359,7 +360,7 @@ class _FluxTabBarState extends State<FluxTabBar> {
     final tabs = _tabs!;
     final segmented = widget._segmented;
     final selected =
-        widget.labelColor ?? defaults.labelColor ?? theme.colors.selected;
+        widget.labelColor ?? defaults.labelColor ?? theme.colors.selectedForeground;
     final normal =
         widget.unselectedLabelColor ??
         defaults.unselectedLabelColor ??
@@ -516,6 +517,7 @@ class _FluxTabBarState extends State<FluxTabBar> {
       );
     }
     if (segmented) {
+      final indicator = theme.navigationBarTheme.selection(radius);
       final widths = widget.minimumSegmentWidths;
       assert(widths == null || widths.length == widget.tabs.length);
       final minWidth = widths == null
@@ -561,6 +563,7 @@ class _FluxTabBarState extends State<FluxTabBar> {
                     height: height,
                     radius: radius,
                     selectedColor: selected,
+                    indicator: indicator,
                     viewport: (child) => _SegmentViewport(
                       tabs: tabs,
                       width: width,
@@ -588,6 +591,7 @@ class _FluxTabBarState extends State<FluxTabBar> {
                           height: height,
                           radius: radius,
                           selectedColor: selected,
+                          indicator: indicator,
                           child: row(),
                         ),
                       ),
@@ -611,6 +615,7 @@ class _FluxTabBarState extends State<FluxTabBar> {
                   tabs: tabs,
                   radius: radius,
                   selectedColor: selected,
+                  indicator: indicator,
                   child: row(edges),
                 );
               },

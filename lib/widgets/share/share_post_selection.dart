@@ -147,7 +147,7 @@ class ShareSelectableAvatar extends StatelessWidget {
     if (selection == null) return child;
     final eligible = canSharePost(post, scope!.blocked);
     final colors = FluxTheme.of(context).colorScheme;
-    final accent = context.emphasis.selected;
+    final accent = FluxTheme.of(context).colors.selected;
     final badge = (size * .48).clamp(14.0, 20.0);
     // 描边贴合 SmartAvatar 的真实轮廓，右上角勾选控件则跟随主题。
     final outline = BorderSide(color: accent, width: 2.5);

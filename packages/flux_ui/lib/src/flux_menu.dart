@@ -89,7 +89,7 @@ class _FluxMenuItemState<T> extends State<FluxMenuItem<T>> {
     final ink = !enabled
         ? theme.colors.disabled
         : checked == true
-        ? theme.colors.selected
+        ? theme.colors.selectedForeground
         : theme.colors.foreground;
     final content = checked == null
         ? widget.child

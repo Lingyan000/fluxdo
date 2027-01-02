@@ -44,6 +44,49 @@ void main() {
     return tester.getCenter(buttons.at(index)).dx - row.left;
   }
 
+  testWidgets('浅底选中项只在悬浮时跟随外框圆角，方正主题保留圆角上限', (tester) async {
+    for (final shapes in const [
+      FluxShapes(scale: .6),
+      FluxShapes(scale: .2, max: 3),
+    ]) {
+      final tint = testTheme.colors.tonal;
+      final style = FluxNavigationStyle(
+        indicatorColor: tint,
+        indicatorShape: RoundedSuperellipseBorder(
+          borderRadius: shapes.borderRadius(10),
+        ),
+      );
+      for (final floating in [true, false]) {
+        await tester.pumpWidget(
+          progressHost(
+            FluxTheme(
+              data: testTheme.copyWith(shapes: shapes, extensions: [style]),
+              child: FluxNavigationBar(
+                floating: floating,
+                selectedIndex: 0,
+                onDestinationSelected: (_) {},
+                destinations: const [
+                  FluxDestination(icon: SizedBox.shrink(), label: '首页'),
+                  FluxDestination(icon: SizedBox.shrink(), label: '聊天'),
+                ],
+              ),
+            ),
+          ),
+        );
+        final radius = shapes.radius(floating ? FluxShapes.fullThreshold : 10);
+        expect(
+          find.byType(FluxNavigationBar),
+          paints..something(
+            (method, args) =>
+                method == #drawRSuperellipse &&
+                (args.last as Paint).color.toARGB32() == tint.toARGB32() &&
+                (args.first as RSuperellipse).tlRadius == radius,
+          ),
+        );
+      }
+    }
+  });
+
   for (final direction in TextDirection.values) {
     testWidgets('嵌入工具栏横滑不触发选择，切换和缩窄后完整显示当前项 $direction', (tester) async {
       Widget strip(int selected, double width) => WidgetsApp(

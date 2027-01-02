@@ -444,10 +444,6 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
     final style = context.themeStyle;
-    final emphasisColor = context.emphasis.accent;
-    final onEmphasisColor = style.controls == ControlStyle.ink
-        ? scheme.surface
-        : scheme.onPrimary;
 
     final Color backgroundColor = switch (style.surfaces) {
       SurfaceStyle.filled => scheme.surfaceContainerHighest.withValues(
@@ -476,13 +472,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
         ),
         child: widget.hasError
             ? _buildError(context, theme, scheme)
-            : _buildControls(
-                context,
-                theme,
-                scheme,
-                emphasisColor,
-                onEmphasisColor,
-              ),
+            : _buildControls(context, theme, scheme),
       ),
     );
   }
@@ -542,9 +532,8 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     BuildContext context,
     FluxThemeData theme,
     FluxPalette scheme,
-    Color emphasisColor,
-    Color onEmphasisColor,
   ) {
+    final emphasisColor = theme.colors.accentForeground;
     final dragging = _previewPosition != null;
     final displayPosition = _previewPosition ?? widget.position;
     final timeStyle = theme.textTheme.labelSmall?.copyWith(
@@ -558,7 +547,7 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        _buildPlayButton(context, scheme, emphasisColor, onEmphasisColor),
+        _buildPlayButton(context, theme.colors),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -618,18 +607,13 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     );
   }
 
-  Widget _buildPlayButton(
-    BuildContext context,
-    FluxPalette scheme,
-    Color emphasisColor,
-    Color onEmphasisColor,
-  ) {
+  Widget _buildPlayButton(BuildContext context, FluxColors colors) {
     final shape = context.shapes.circle();
     final isInitialLoading = !widget.ready;
-    final fillColor = isInitialLoading
-        ? scheme.surfaceContainerHigh
-        : emphasisColor;
-    final fgColor = isInitialLoading ? emphasisColor : onEmphasisColor;
+    final fillColor = isInitialLoading ? colors.panelHigh : colors.accent;
+    final fgColor = isInitialLoading
+        ? colors.accentForeground
+        : colors.onAccent;
 
     final tooltip = widget.isPlaying
         ? context.l10n.mediaPlayer_pause

@@ -335,9 +335,12 @@ class PostHeader extends ConsumerWidget {
                               : Text(
                                   post.userTitle!,
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.primary.withValues(
-                                      alpha: 0.8,
-                                    ),
+                                    color: theme.colors.link ==
+                                            theme.colorScheme.primary
+                                        ? theme.colors.link.withValues(
+                                            alpha: 0.8,
+                                          )
+                                        : theme.colors.link,
                                     fontSize: 11,
                                   ),
                                   overflow: TextOverflow.ellipsis,
@@ -426,7 +429,7 @@ class PostHeader extends ConsumerWidget {
                 padding: const EdgeInsets.all(6),
                 child: DanmakuIcon(
                   color: danmakuActive!
-                      ? theme.colorScheme.primary
+                      ? theme.colors.link
                       : theme.colorScheme.onSurfaceVariant.withValues(
                           alpha: 0.7,
                         ),
@@ -498,7 +501,7 @@ class PostHeader extends ConsumerWidget {
               child: Text(
                 displayName,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.primary,
+                  color: theme.colors.link,
                   fontSize: 11,
                 ),
                 overflow: TextOverflow.ellipsis,

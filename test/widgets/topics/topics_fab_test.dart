@@ -13,6 +13,7 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/style_decorations.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/keyboard_shortcut_handler.dart';
@@ -278,6 +279,42 @@ void main() {
       expect(iconColor(AppIcons.add), scheme.surface);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('主按钮收起时恢复主题轮廓，展开后沿用中性色高光', (tester) async {
+    FluxSurface face() => tester.widget<FluxSurface>(
+      find.descendant(of: trigger, matching: find.byType(FluxSurface)).first,
+    );
+
+    const seed = Color(0xff3366cc);
+    for (final detail in [DetailStyle.glaze, DetailStyle.overprint]) {
+      final theme = buildAppTheme(
+        buildSeedPalette(seedColor: seed, brightness: Brightness.light),
+        AppColors.material(Brightness.light),
+        const UiShapes(scale: 1),
+        const ThemeState(mode: FluxThemeMode.system, seedColor: seed),
+        fullscreenSwipeBack: false,
+        pageBackground: false,
+        style: ThemeStyle(detail: detail),
+      );
+      await pumpFab(tester, theme: theme);
+      expect(
+        face().shape,
+        detail == DetailStyle.glaze
+            ? isA<GlazedBorder>()
+            : isA<OverprintBorder>(),
+      );
+      expect(face().color, theme.colors.accent);
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      expect(face().shape, isA<FluxEdgeBorder>());
+      expect(face().color, theme.colors.panelHigh);
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      expect(face().shape, theme.floatingActionButtonTheme.shape);
+      await pumpFab(tester, theme: theme, highContrast: true);
+      expect((face().shape! as OutlinedBorder).side.style, BorderStyle.solid);
     }
   });
 

@@ -643,7 +643,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                   child: Text(
                     l10n.topicDetail_quickReplyFormattingHint,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.primary,
+                      color: theme.colors.link,
                     ),
                   ),
                 ),

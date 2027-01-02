@@ -9,6 +9,7 @@ import '../models/content_display_style.dart';
 import '../providers/theme_provider.dart';
 import '../widgets/common/fullscreen_swipe_back.dart';
 import 'app_colors.dart';
+import 'color_contrast.dart';
 import '../services/fonts/font_catalog.dart';
 import 'render_host.dart';
 import 'style_decorations.dart';
@@ -179,6 +180,18 @@ FluxInputStyle _buildInputDecorationTheme(
   }
 }
 
+/// 深色下小字和细线还会叠在卡片、引用和选中底色上。只校正对比度不足的
+/// 前景，保留色相，并为小字抗锯齿留一些余量。实心控件继续用原始色对。
+Color _accentForeground(FluxPalette scheme) {
+  final primary = scheme.primary;
+  if (scheme.brightness == Brightness.light) return primary;
+  final surface = scheme.surfaceContainerHighest;
+  if (ColorContrast.ratio(primary, surface) >= ColorContrast.text) {
+    return primary;
+  }
+  return ColorContrast.ensure(primary, surface, 5.25);
+}
+
 /// 明暗两侧须注入相同的扩展类型，保证主题切换时可插值。
 FluxThemeData buildAppTheme(
   FluxPalette scheme,
@@ -276,7 +289,15 @@ FluxThemeData buildAppTheme(
     ),
   );
 
-  final emphasis = FluxEmphasis(accent: control, selected: control);
+  final link = _accentForeground(scheme);
+  final foreground = ink ? scheme.onSurface : link;
+  final emphasis = FluxEmphasis(
+    accent: foreground,
+    selected: foreground,
+    accentFill: control,
+    selectedFill: control,
+    link: link,
+  );
   final base = FluxThemeData.standard(
     colorScheme: scheme,
     fontFamily: themeState.fontFamilyName,
@@ -319,6 +340,16 @@ FluxThemeData buildAppTheme(
         )
       : scheme.surface;
   final barIcons = appIconThemeDefaults.copyWith(color: base.colors.foreground);
+  // 默认分段的选中文字落在滑块上，强调色与页面底色的对比度不能代表滑块上的可读性。
+  final tabLabel = standard
+      ? ColorContrast.ensure(
+          foreground,
+          scheme.brightness == Brightness.dark
+              ? scheme.surfaceContainerHighest
+              : scheme.surfaceContainerLowest,
+          ColorContrast.text,
+        )
+      : scheme.onSurface;
 
   return base.copyWith(
     textTheme: standard ? null : textTheme,
@@ -345,7 +376,7 @@ FluxThemeData buildAppTheme(
         pageTransitionStyle: pageTransitionStyle,
         predictiveBackMode: predictiveBackMode,
       ),
-      _buildInputDecorationTheme(scheme, shapes, style.inputs, control),
+      _buildInputDecorationTheme(scheme, shapes, style.inputs, foreground),
       FluxBarStyle(
         leadingBuilder: _buildLeading,
         // 插画和纹理需要单独按底色确定状态栏图标对比度。
@@ -368,7 +399,7 @@ FluxThemeData buildAppTheme(
               : style.detail,
           scheme,
           borderRadius: shapes.borderRadius(12),
-          side: filled ? BorderSide.none : hairlineSide,
+          side: style.surfaces.hasOutline ? hairlineSide : BorderSide.none,
         ),
       ),
       FluxDialogStyle(
@@ -484,6 +515,7 @@ FluxThemeData buildAppTheme(
             ),
           ),
         ),
+      if (standard && tabLabel != control) FluxTabStyle(labelColor: tabLabel),
       if (!standard)
         FluxTabStyle(
           indicator: switch (style.navIndicator) {
@@ -504,7 +536,7 @@ FluxThemeData buildAppTheme(
             ),
           },
           indicatorSize: FluxTabIndicatorSize.label,
-          labelColor: scheme.onSurface,
+          labelColor: tabLabel,
           unselectedLabelColor: scheme.onSurfaceVariant,
           labelStyle: const TextStyle(fontWeight: FontWeight.w600),
         ),

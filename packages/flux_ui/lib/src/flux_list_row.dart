@@ -155,7 +155,7 @@ class FluxListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final colors = theme.colors;
-    final active = selectedColor ?? colors.selected;
+    final active = selectedColor ?? colors.selectedForeground;
     final secondary = !enabled
         ? colors.disabled
         : selected
@@ -198,7 +198,7 @@ class FluxListRow extends StatelessWidget {
 
     Widget layout = IconTheme.merge(
       data: IconThemeData(
-        color: enabled && !selected ? colors.accent : secondary,
+        color: enabled && !selected ? colors.accentForeground : secondary,
         size: 20,
       ),
       child: Padding(

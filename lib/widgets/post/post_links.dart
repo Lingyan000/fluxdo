@@ -163,16 +163,12 @@ class _PostLinksState extends State<PostLinks>
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
-                  AppIcon(
-                    AppIcons.link,
-                    size: 16,
-                    color: theme.colorScheme.primary,
-                  ),
+                  AppIcon(AppIcons.link, size: 16, color: theme.colors.link),
                   const SizedBox(width: 8),
                   Text(
                     context.l10n.post_relatedLinks,
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
+                      color: theme.colors.link,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -193,7 +189,7 @@ class _PostLinksState extends State<PostLinks>
                     child: Text(
                       '${links.length}',
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.primary,
+                        color: theme.colors.link,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -284,7 +280,7 @@ class _PostLinksState extends State<PostLinks>
               child: EmojiText(
                 link.title ?? link.url,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.primary,
+                  color: theme.colors.link,
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,

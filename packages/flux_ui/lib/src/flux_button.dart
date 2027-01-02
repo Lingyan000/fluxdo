@@ -164,8 +164,11 @@ class ButtonFrame extends StatelessWidget {
   (Color?, Color) _paints(FluxColors colors, bool active) => switch (variant) {
     FluxButtonVariant.filled => (colors.accent, colors.onAccent),
     FluxButtonVariant.tonal => (colors.tonal, colors.onTonal),
-    _ when active => (colors.selected.withValues(alpha: .12), colors.selected),
-    _ => (null, iconOnly ? colors.secondary : colors.accent),
+    _ when active => (
+      colors.selected.withValues(alpha: .12),
+      colors.selectedForeground,
+    ),
+    _ => (null, iconOnly ? colors.secondary : colors.accentForeground),
   };
 
   @override

@@ -6,6 +6,66 @@ import 'package:flux_ui/src/segment_track.dart';
 import 'support.dart';
 
 void main() {
+  testWidgets('导航分段跟随主题标记，高对比度和表单分段保留原滑块', (tester) async {
+    final tabs = FluxTabController(length: 2, vsync: tester);
+    addTearDown(tabs.dispose);
+    final theme = testTheme.copyWith(
+      extensions: [
+        FluxNavigationStyle(
+          indicatorColor: testTheme.colors.accent,
+          indicatorShape: const CircleBorder(),
+        ),
+      ],
+    );
+    Future<SegmentIndicatorPainter> show(
+      Widget child, {
+      bool highContrast = false,
+    }) async {
+      await tester.pumpWidget(
+        progressHost(
+          MediaQuery(
+            data: MediaQueryData(highContrast: highContrast),
+            child: FluxTheme(data: theme, child: child),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final track = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is SegmentIndicatorPainter,
+      );
+      return tester.widget<CustomPaint>(track).painter!
+          as SegmentIndicatorPainter;
+    }
+
+    final bar = FluxTabBar.segmented(
+      controller: tabs,
+      tabs: const [
+        FluxTab(text: '最新'),
+        FluxTab(text: '热门'),
+      ],
+    );
+    final marker = await show(bar);
+    expect(marker.shape, isA<CircleBorder>());
+    expect(marker.color, testTheme.colors.accent);
+    final accessible = await show(bar, highContrast: true);
+    expect(
+      (accessible.shape as RoundedSuperellipseBorder).side,
+      isNot(BorderSide.none),
+    );
+    final control = await show(
+      FluxSegmentedControl<int>(
+        selected: 0,
+        onSelected: (_) {},
+        items: const [
+          FluxSegment(value: 0, label: '浅色'),
+          FluxSegment(value: 1, label: '深色'),
+        ],
+      ),
+    );
+    expect(control.shape, isA<RoundedSuperellipseBorder>());
+    expect(control.color, isNot(testTheme.colors.accent));
+  });
+
   testWidgets('桌面分段按内容收窄并居中，长标题、计数与菜单仍有足够空间', (tester) async {
     final tabs = FluxTabController(length: 4, vsync: tester);
     addTearDown(tabs.dispose);

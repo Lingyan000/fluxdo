@@ -31,6 +31,23 @@ TextStyle topicHeadline(
 double topicVerticalPadding(bool editorial, {bool standalone = true}) =>
     editorial ? 15 : (standalone ? 11 : 10);
 
+/// 深色主题的文字强调色提亮后，已有未读数字的行只突出徽章。
+Color topicTimeColor(
+  FluxThemeData theme,
+  Color metaColor, {
+  required bool isUnread,
+  required bool hasUnreadBadge,
+}) {
+  if (!isUnread) return metaColor;
+  final link = theme.colors.link;
+  if (hasUnreadBadge &&
+      theme.brightness == Brightness.dark &&
+      link != theme.colorScheme.primary) {
+    return metaColor;
+  }
+  return link;
+}
+
 /// 信息流、预排版、骨架和长按预览共用行尺寸。圆角在绘制时按主题换算。
 /// 设计依据: docs/component-guidelines.md §列表与分段
 @immutable
@@ -69,7 +86,7 @@ class TopicCardAppearance {
     }
     final standalone = !messageStyle && style.surfaces != SurfaceStyle.flat;
     final base = theme.cardTheme.color ?? theme.colorScheme.surface;
-    // 深色填充卡稍微靠近页面底色，描边、浮起和通铺背景沿用各自的材质。
+    // 纹理和节日插画会让页面层透明。混色取实底，壁纸透出由 background 处理。
     final soften =
         !messageStyle &&
         style.surfaces == SurfaceStyle.filled &&
@@ -83,7 +100,7 @@ class TopicCardAppearance {
         !messageStyle && style.detail == DetailStyle.editorial,
         standalone: standalone,
       ),
-      color: soften ? Color.lerp(theme.colors.page, base, .82)! : base,
+      color: soften ? Color.lerp(theme.colors.surface, base, .82)! : base,
     );
   }
 

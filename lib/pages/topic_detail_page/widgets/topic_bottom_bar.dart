@@ -612,7 +612,7 @@ class _FloorCounter extends StatelessWidget {
                             text: '$index',
                             style: numberStyle(theme)?.copyWith(
                               color: scrubbing
-                                  ? theme.colorScheme.primary
+                                  ? theme.colors.link
                                   : theme.colorScheme.onSurface,
                             ),
                           ),

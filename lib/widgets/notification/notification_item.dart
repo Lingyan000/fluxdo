@@ -116,7 +116,7 @@ class NotificationContent extends StatelessWidget {
                           width: 7,
                           height: 7,
                           decoration: BoxDecoration(
-                            color: context.emphasis.selected,
+                            color: theme.colors.selected,
                             shape: BoxShape.circle,
                           ),
                         ),

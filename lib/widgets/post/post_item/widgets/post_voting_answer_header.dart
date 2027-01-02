@@ -48,7 +48,7 @@ class PostVotingAnswerHeader extends StatelessWidget {
           label,
           style: theme.textTheme.labelMedium?.copyWith(
             color: selected
-                ? theme.colorScheme.primary
+                ? theme.colors.link
                 : theme.colorScheme.onSurfaceVariant,
             fontWeight: selected ? FontWeight.w600 : null,
           ),

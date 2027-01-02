@@ -507,7 +507,7 @@ class _FluxDatePickerViewState extends State<FluxDatePickerView> {
     final shape = theme.shapes.circle(
       side: focus || (!active && day == _today)
           ? BorderSide(
-              color: active ? colors.onSelected : colors.accent,
+              color: active ? colors.onSelected : colors.accentForeground,
               width: focus ? 2 : 1,
             )
           : BorderSide.none,

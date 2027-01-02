@@ -14,7 +14,7 @@ enum DirectoryRole {
 
   Color background(BuildContext context) {
     final color = switch (this) {
-      personal => context.emphasis.accent,
+      personal => FluxTheme.of(context).colors.accent,
       connection => context.appColors.blue,
       management => context.appColors.blueGrey,
     };

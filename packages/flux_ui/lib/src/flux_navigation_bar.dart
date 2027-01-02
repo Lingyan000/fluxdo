@@ -36,6 +36,23 @@ class FluxNavigationStyle extends FluxThemeExtension<FluxNavigationStyle> {
   final WidgetStateProperty<IconThemeData?>? iconTheme;
   final WidgetStateProperty<TextStyle?>? labelTextStyle;
 
+  /// 浅底跟随所在轨道的圆角，保留主题亮边与套印。短横等独立标记沿用原形状。
+  ShapeBorder _shapeFor(BorderRadiusGeometry radius, {bool fit = true}) =>
+      switch (indicatorShape) {
+        null => RoundedSuperellipseBorder(borderRadius: radius),
+        RoundedSuperellipseBorder shape when fit => shape.copyWith(
+          borderRadius: radius,
+        ),
+        final shape => shape,
+      };
+
+  /// 只覆盖主题明确指定的标记，其他情况由宿主保留自己的默认选中样式。
+  ShapeDecoration? selection(BorderRadiusGeometry radius) {
+    final color = indicatorColor;
+    if (color == null) return null;
+    return ShapeDecoration(color: color, shape: _shapeFor(radius));
+  }
+
   @override
   FluxNavigationStyle copyWith({
     Color? backgroundColor,
@@ -288,6 +305,8 @@ class FluxNavigationBar extends StatelessWidget {
     final theme = FluxTheme.of(context);
     final style = theme.navigationBarTheme;
     final minItemWidth = _minItemWidth;
+    final radius = theme.shapes.borderRadius(FluxShapes.fullThreshold);
+    final indicatorShape = style._shapeFor(radius, fit: floating);
     // 只显示选中项时也预留完整行高，切换入口不会改变页面的安全区。
     final showLabels = labelMode != FluxNavigationLabelMode.never;
     final bare = floating && !showLabels;
@@ -331,6 +350,7 @@ class FluxNavigationBar extends StatelessWidget {
             ? IgnorePointer(
                 child: _NavigationIndicator(
                   count: destinations.length,
+                  shape: indicatorShape,
                   index: selectedIndex,
                   preview: position,
                   floatingInset: floating ? _inset(labelMode) : null,
@@ -407,7 +427,6 @@ class FluxNavigationBar extends StatelessWidget {
     // 纯图标每项 48 加 12 间隔，旁边的空隙也平分给触控热区。
     // 有标签时略放宽，极窄屏幕优先保留入口，再压缩装饰留白。
     final width = floatingWidth(destinations.length, labelMode);
-    final radius = theme.shapes.borderRadius(FluxShapes.fullThreshold);
     final shape = RoundedSuperellipseBorder(borderRadius: radius);
     final surface = theme.colorScheme.surfaceContainerHigh;
     final content = Padding(
@@ -552,6 +571,7 @@ class _NavigationStripState extends State<_NavigationStrip> {
 class _NavigationIndicator extends StatefulWidget {
   const _NavigationIndicator({
     required this.count,
+    required this.shape,
     required this.index,
     required this.preview,
     required this.floatingInset,
@@ -559,6 +579,7 @@ class _NavigationIndicator extends StatefulWidget {
   });
 
   final int count;
+  final ShapeBorder shape;
   final int index;
   final double? preview;
   final double? floatingInset;
@@ -637,11 +658,7 @@ class _NavigationIndicatorState extends State<_NavigationIndicator>
         direction: Directionality.of(context),
         color: custom ?? tint.withValues(alpha: dark ? .12 : .06),
         pressedColor: custom ?? FloatingBarMetrics.pressedColor(theme),
-        shape:
-            style.indicatorShape ??
-            RoundedSuperellipseBorder(
-              borderRadius: theme.shapes.borderRadius(FluxShapes.fullThreshold),
-            ),
+        shape: widget.shape,
       ),
     );
   }
@@ -752,7 +769,7 @@ class _Destination extends StatelessWidget {
     final style = theme.navigationBarTheme;
     IconThemeData iconFor(bool active) => IconThemeData(
       size: iconSize,
-      color: active ? theme.colors.selected : theme.colors.secondary,
+      color: active ? theme.colors.selectedForeground : theme.colors.secondary,
     ).merge(style.iconTheme?.resolve({if (active) WidgetState.selected}));
     final idle = iconFor(false);
     final active = iconFor(true);
@@ -852,7 +869,9 @@ class _Destination extends StatelessWidget {
                 height: 1.33,
               ))
         .copyWith(
-          color: active ? theme.colors.selected : theme.colors.secondary,
+          color: active
+              ? theme.colors.selectedForeground
+              : theme.colors.secondary,
           fontWeight: active ? FontWeight.w600 : FontWeight.w400,
         )
         .merge(

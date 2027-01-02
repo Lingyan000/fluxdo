@@ -91,7 +91,7 @@ class PostSegmentFrame extends StatelessWidget {
                       child: Text(
                         context.l10n.post_lastReadHere,
                         style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.primary,
+                          color: theme.colors.link,
                           fontWeight: FontWeight.w500,
                         ),
                       ),

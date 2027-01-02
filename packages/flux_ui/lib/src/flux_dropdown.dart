@@ -1608,13 +1608,13 @@ class _FluxDropdownOptionTile<T> extends StatelessWidget {
     final textColor = !enabled
         ? colors.disabled
         : selected
-        ? colors.selected
+        ? colors.selectedForeground
         : colors.foreground;
     final labelStyle = FluxMenuStyle.label(theme, textColor);
     final shape = RoundedSuperellipseBorder(
       borderRadius: theme.shapes.borderRadius(FluxMenuStyle.rowRadius),
       side: focused
-          ? BorderSide(color: colors.selected, width: 2)
+          ? BorderSide(color: colors.selectedForeground, width: 2)
           : BorderSide.none,
     );
 

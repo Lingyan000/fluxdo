@@ -106,7 +106,7 @@ class FluxInputDecorator extends StatelessWidget {
           : d.errorText != null
           ? colors.danger
           : isFocused
-          ? colors.selected
+          ? colors.selectedForeground
           : colors.secondary,
     );
     Widget adornment(Widget icon, BoxConstraints? constraints) =>
@@ -134,7 +134,7 @@ class FluxInputDecorator extends StatelessWidget {
         : d.errorText != null
         ? colors.danger
         : isFocused && !inside
-        ? colors.selected
+        ? colors.selectedForeground
         : colors.secondary;
     final input = Stack(
       alignment: AlignmentDirectional(-1, align),

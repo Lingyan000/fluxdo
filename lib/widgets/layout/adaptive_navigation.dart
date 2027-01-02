@@ -202,11 +202,15 @@ class _NavigationRailItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final style = FluxTheme.of(context).navigationBarTheme;
+    final radius = context.shapes.borderRadius(16);
+    final selection = selected ? style.selection(radius) : null;
     final backgroundColor = selected
-        ? colorScheme.secondaryContainer
+        ? selection?.color ?? colorScheme.secondaryContainer
         : FluxSwatches.transparent;
     final iconColor = selected
-        ? colorScheme.onSecondaryContainer
+        ? style.iconTheme?.resolve({WidgetState.selected})?.color ??
+              colorScheme.onSecondaryContainer
         : colorScheme.onSurfaceVariant;
 
     return FluxTooltip(
@@ -215,13 +219,11 @@ class _NavigationRailItem extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: FluxSurface(
           color: backgroundColor,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(16),
-          ),
+          shape:
+              selection?.shape ??
+              RoundedSuperellipseBorder(borderRadius: radius),
           child: FluxPressable(
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(16),
-            ),
+            shape: RoundedSuperellipseBorder(borderRadius: radius),
             onTap: onTap,
             child: SizedBox(
               height: 56,

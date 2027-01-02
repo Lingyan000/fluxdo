@@ -55,7 +55,7 @@ class FluxSliderRow extends StatelessWidget {
           child: Text(
             formatValue(value),
             style: text.label.copyWith(
-              color: enabled ? colors.selected : colors.disabled,
+              color: enabled ? colors.selectedForeground : colors.disabled,
             ),
           ),
         ),

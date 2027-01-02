@@ -481,7 +481,7 @@ class FluxAlertDialog extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: 24, left: 24, right: 24),
           child: IconTheme.merge(
-            data: IconThemeData(color: colors.accent, size: 24),
+            data: IconThemeData(color: colors.accentForeground, size: 24),
             child: Center(child: icon),
           ),
         ),

@@ -240,7 +240,7 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
                   label,
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: isSelected
-                        ? theme.colorScheme.primary
+                        ? theme.colors.link
                         : theme.colorScheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
                   ),
@@ -259,7 +259,7 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
                 '$count',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: isSelected
-                      ? theme.colorScheme.primary
+                      ? theme.colors.link
                       : theme.colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
                 ),

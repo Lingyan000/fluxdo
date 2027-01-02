@@ -345,7 +345,7 @@ class _ExpandedContent extends StatelessWidget {
               child: Text(
                 context.l10n.post_readMore,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.primary,
+                  color: theme.colors.link,
                   fontWeight: FontWeight.w600,
                 ),
               ),

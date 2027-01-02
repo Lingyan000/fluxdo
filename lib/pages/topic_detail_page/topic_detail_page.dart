@@ -2236,9 +2236,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           submenu: FluxMenuActionSubmenu(
             icon: AppIcon(TopicNotificationButton.getIcon(detail.notificationLevel)),
             label: context.l10n.topic_notificationSettings,
-            iconColor: subscribed
-                ? FluxTheme.of(context).colorScheme.primary
-                : null,
+            iconColor: subscribed ? FluxTheme.of(context).colors.link : null,
             children: [
               for (final level in TopicNotificationLevel.values)
                 FluxMenuActionItem(

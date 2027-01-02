@@ -30,6 +30,7 @@ import 'package:fluxdo/providers/topic_list/topic_list_provider.dart';
 import 'package:fluxdo/providers/topic_list/tab_state_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
+import 'package:fluxdo/theme/color_contrast.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/paged_async_notifier.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
@@ -380,6 +381,55 @@ void main() {
       );
       await gesture.up();
       await tester.pumpAndSettle();
+    });
+  }
+
+  for (final (palette, primary, surface, transparent) in [
+    (
+      FluxPalette.light,
+      const Color(0xff2e7de9),
+      const Color(0xffe1e2e7),
+      false,
+    ),
+    (FluxPalette.dark, const Color(0xffbf616a), const Color(0xff2e3440), true),
+    (
+      FluxPalette.light,
+      const Color(0xff146c60),
+      const Color(0xffdfece8),
+      false,
+    ),
+  ]) {
+    testWidgets('首页分类在选中底色上保持文字对比度 $primary', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      container.read(pinnedCategoriesProvider.notifier).add(2);
+      final scheme = palette.withRoles({
+        FluxColorRole.primary: primary,
+        FluxColorRole.surface: surface,
+      });
+      final theme = FluxThemeData.standard(
+        colorScheme: scheme,
+        page: transparent ? FluxSwatches.transparent : surface,
+      );
+      await mount(
+        tester,
+        size: const Size(400, 850),
+        page: FluxTheme(data: theme, child: const TopicsPage()),
+      );
+      final tabs = tester.widget<FluxTabBar>(find.byType(FluxTabBar));
+      final background = Color.alphaBlend(
+        primary.withValues(
+          alpha: scheme.brightness == Brightness.dark ? .15 : .12,
+        ),
+        surface,
+      );
+      expect(
+        ColorContrast.ratio(tabs.labelColor!, background),
+        greaterThanOrEqualTo(ColorContrast.text),
+      );
+      if (ColorContrast.ratio(primary, background) >= ColorContrast.text) {
+        expect(tabs.labelColor, primary);
+      }
+      expect(tabs.unselectedLabelColor, scheme.onSurfaceVariant);
     });
   }
 

@@ -1,20 +1,24 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/models/content_display_style.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/color_contrast.dart';
 import 'package:fluxdo/theme/seed_palette.dart';
 import 'package:fluxdo/theme/style_decorations.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/color_utils.dart';
+import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart' show topicCardBorder;
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderStyle;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/input_field_shell.dart';
 
@@ -275,6 +279,75 @@ void main() {
       expect(theme.appBarTheme.iconTheme?.color, theme.colorScheme.onSurface);
       expect(theme.colorScheme.primary, isNot(theme.colorScheme.onSurface));
     });
+  });
+
+  test('分段选中文字按滑块底色校正，不改变其他控件的强调色', () {
+    for (final base in [FluxPalette.light, FluxPalette.dark]) {
+      final background = base.brightness == Brightness.dark
+          ? base.surfaceContainerHighest
+          : base.surfaceContainerLowest;
+      final scheme = base.withRoles({FluxColorRole.primary: background});
+      final theme = buildAppTheme(
+        scheme,
+        AppColors.material(base.brightness),
+        UiShapes.standard,
+        const ThemeState(
+          mode: FluxThemeMode.system,
+          seedColor: FluxSwatches.blue,
+        ),
+        fullscreenSwipeBack: false,
+        pageBackground: false,
+        style: ThemeStyle.material,
+      );
+      expect(theme.colors.selected, scheme.primary);
+      expect(
+        ColorContrast.ratio(theme.tabBarTheme.labelColor!, background),
+        greaterThanOrEqualTo(ColorContrast.text),
+      );
+    }
+  });
+
+  testWidgets('自适应侧栏采用主题短横，切回胶囊时清除短横', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    for (final marker in [NavIndicatorStyle.bar, NavIndicatorStyle.pill]) {
+      final theme = _build(ThemeStyle(navIndicator: marker));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: AppWindow(
+            theme: theme,
+            home: FluxScaffold(
+              body: AdaptiveNavigationRail(
+                selectedIndex: 0,
+                onDestinationSelected: (_) {},
+                destinations: const [
+                  AdaptiveDestination(
+                    id: 'home',
+                    icon: Icon(Symbols.home),
+                    selectedIcon: Icon(Symbols.home),
+                    label: '首页',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rail = find.byType(AdaptiveNavigationRail);
+      final bar = find.descendant(
+        of: rail,
+        matching: find.byWidgetPredicate(
+          (w) => w is FluxSurface && w.shape is ShortBarIndicatorShape,
+        ),
+      );
+      if (marker == NavIndicatorStyle.bar) {
+        expect(tester.widget<FluxSurface>(bar).color, theme.colorScheme.primary);
+      } else {
+        expect(bar, findsNothing);
+      }
+    }
   });
 
   group('同一区域图标同色', () {

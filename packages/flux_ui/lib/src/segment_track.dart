@@ -162,6 +162,7 @@ class SegmentTrack extends StatelessWidget {
     required this.radius,
     required this.selectedColor,
     required this.child,
+    this.indicator,
     this.edges,
     this.viewport,
     this.press,
@@ -174,6 +175,9 @@ class SegmentTrack extends StatelessWidget {
   final double height;
   final BorderRadiusGeometry radius;
   final Color selectedColor;
+
+  /// 分页导航可使用主题标记。表单里的分段选择仍用普通滑块。
+  final ShapeDecoration? indicator;
   final Widget child;
   final Animation<double>? press;
   final Animation<double>? squeeze;
@@ -234,6 +238,7 @@ class SegmentTrack extends StatelessWidget {
     required BorderRadiusGeometry radius,
     required Color selectedColor,
     required Widget child,
+    ShapeDecoration? indicator,
     bool Function(int index)? enabled,
     FluxTabController? tabs,
     List<double>? edges,
@@ -252,6 +257,7 @@ class SegmentTrack extends StatelessWidget {
       tabs: tabs,
       builder: (position, press, squeeze) => SegmentTrack(
         count: values.length,
+        indicator: indicator,
         edges: edges,
         position: position,
         press: press,
@@ -269,6 +275,8 @@ class SegmentTrack extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
     final scheme = theme.colorScheme;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final marker = highContrast ? null : indicator;
     final content = CustomPaint(
       painter: SegmentIndicatorPainter(
         count: count,
@@ -280,15 +288,19 @@ class SegmentTrack extends StatelessWidget {
           alpha: theme.brightness == Brightness.dark ? .26 : .14,
         ),
         direction: Directionality.of(context),
-        color: theme.brightness == Brightness.dark
-            ? scheme.surfaceContainerHighest
-            : scheme.surfaceContainerLowest,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: radius,
-          side: MediaQuery.highContrastOf(context)
-              ? BorderSide(color: selectedColor)
-              : BorderSide.none,
-        ),
+        color:
+            marker?.color ??
+            (theme.brightness == Brightness.dark
+                ? scheme.surfaceContainerHighest
+                : scheme.surfaceContainerLowest),
+        shape:
+            marker?.shape ??
+            RoundedSuperellipseBorder(
+              borderRadius: radius,
+              side: highContrast
+                  ? BorderSide(color: selectedColor)
+                  : BorderSide.none,
+            ),
       ),
       child: child,
     );
@@ -344,7 +356,7 @@ class SegmentIndicatorPainter extends CustomPainter {
   final Animation<double> position;
   final TextDirection direction;
   final Color color;
-  final RoundedSuperellipseBorder shape;
+  final ShapeBorder shape;
   final EdgeInsets inset;
   final Animation<double>? press;
   final Animation<double>? squeeze;
@@ -382,12 +394,15 @@ class SegmentIndicatorPainter extends CustomPainter {
             tint.withValues(alpha: tint.a * (press?.value ?? 0)),
             color,
           );
-    shape.paintInterior(
-      canvas,
-      rect,
-      Paint()..color = fill,
-      textDirection: direction,
-    );
+    final paint = Paint()..color = fill;
+    if (shape.preferPaintInterior) {
+      shape.paintInterior(canvas, rect, paint, textDirection: direction);
+    } else {
+      canvas.drawPath(
+        shape.getOuterPath(rect, textDirection: direction),
+        paint,
+      );
+    }
     shape.paint(canvas, rect, textDirection: direction);
   }
 

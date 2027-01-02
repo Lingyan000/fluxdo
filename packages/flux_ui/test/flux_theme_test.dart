@@ -37,6 +37,47 @@ void main() {
     );
   });
 
+  testWidgets('文字按钮与选中图标使用前景色，实心按钮使用原色对', (tester) async {
+    final scheme = FluxPalette.dark;
+    final theme = FluxThemeData.standard(
+      colorScheme: scheme,
+      extensions: [
+        FluxEmphasis(
+          accent: scheme.onSurface,
+          selected: scheme.onSurfaceVariant,
+          accentFill: scheme.primary,
+          selectedFill: scheme.primary,
+        ),
+      ],
+    );
+    final colors = theme.colors;
+    expect(colors.iconColor({}, prominent: true), scheme.onSurface);
+    expect(colors.iconColor({WidgetState.selected}), scheme.onSurfaceVariant);
+    expect(colors.selected, scheme.primary);
+    expect(colors.accent, scheme.primary);
+    await tester.pumpWidget(
+      progressHost(
+        FluxTheme(
+          data: theme,
+          child: Row(
+            children: [
+              FluxButton(
+                onPressed: () {},
+                variant: FluxButtonVariant.plain,
+                child: const Text('全部'),
+              ),
+              FluxButton(onPressed: () {}, child: const Text('确认')),
+            ],
+          ),
+        ),
+      ),
+    );
+    Color? ink(String text) =>
+        DefaultTextStyle.of(tester.element(find.text(text))).style.color;
+    expect(ink('全部'), scheme.onSurface);
+    expect(ink('确认'), scheme.onPrimary);
+  });
+
   test('形状风格按设计半径换算，胶囊只受上限约束', () {
     const compact = FluxShapes(scale: 0.6);
     const sharp = FluxShapes(scale: 0.2, max: 3);

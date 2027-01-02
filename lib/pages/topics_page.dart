@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../models/topic.dart';
+import '../theme/color_contrast.dart';
 import '../theme/style_decorations.dart';
 import '../theme/theme_style.dart';
 import '../modules/mini_apps/home_mini_apps_layer.dart';
@@ -1432,6 +1433,20 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     final overprint = detail == DetailStyle.overprint;
     final radius = context.shapes.borderRadius(FluxShapes.fullThreshold);
     final highContrast = MediaQuery.highContrastOf(context);
+    final indicator = overprint
+        ? scheme.primary
+        : Color.alphaBlend(
+            scheme.primary.withValues(
+              alpha: theme.brightness == Brightness.dark ? .15 : .12,
+            ),
+            theme.colors.page,
+          );
+    // 选中小字需要在指示块上可读。透明页面以主题表面估算底色，保留原有透底。
+    final selectedLabel = ColorContrast.ensure(
+      overprint ? scheme.onPrimary : theme.colors.link,
+      Color.alphaBlend(indicator, scheme.surface),
+      ColorContrast.text,
+    );
     final tabs = FluxTabBar.sliding(
       controller: _tabController,
       labels: [
@@ -1439,16 +1454,9 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
         for (final id in pinnedIds) categoryMap?[id]?.name ?? '...',
       ],
       onReselect: () => ref.read(scrollToTopProvider.notifier).trigger(),
-      labelColor: overprint ? scheme.onPrimary : scheme.primary,
+      labelColor: selectedLabel,
       unselectedLabelColor: scheme.onSurfaceVariant,
-      indicatorColor: overprint
-          ? scheme.primary
-          : Color.alphaBlend(
-              scheme.primary.withValues(
-                alpha: theme.brightness == Brightness.dark ? .15 : .12,
-              ),
-              theme.colors.page,
-            ),
+      indicatorColor: indicator,
       indicatorShape: overprint
           ? OverprintBorder(ink: scheme.onSurface, borderRadius: radius)
           : detailBorder(

@@ -427,7 +427,7 @@ class _BrowseMoreLine extends StatelessWidget {
             child: Text(
               label,
               style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.primary,
+                color: theme.colors.link,
               ),
             ),
           ),

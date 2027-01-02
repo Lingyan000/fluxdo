@@ -25,6 +25,7 @@ class AppRenderHost extends StatelessWidget {
       brightness: theme.brightness,
       platform: theme.platform,
       cardColor: theme.cardTheme.color,
+      linkColor: theme.colors.link,
       colorScheme: (
         primary: colors.primary,
         onPrimary: colors.onPrimary,

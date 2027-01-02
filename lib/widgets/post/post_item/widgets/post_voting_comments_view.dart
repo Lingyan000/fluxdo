@@ -277,7 +277,7 @@ class _PostVotingCommentsViewState
                   TextSpan(
                     text: displayName,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.primary,
+                      color: theme.colors.link,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

@@ -36,7 +36,7 @@ class MenuSelectionLabel extends StatelessWidget {
               ? FluxGlyph(
                   FluxGlyphKind.check,
                   size: 16,
-                  color: enabled ? colors.selected : colors.disabled,
+                  color: enabled ? colors.selectedForeground : colors.disabled,
                 )
               : null,
         ),

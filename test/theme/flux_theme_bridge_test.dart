@@ -47,6 +47,13 @@ void main() {
     FluxThemeData endpoint(double scale, Color color) => FluxThemeData.standard(
       extensions: [
         UiShapes(scale: scale),
+        FluxEmphasis(
+          accent: color,
+          selected: color,
+          accentFill: FluxPalette.light.primary,
+          selectedFill: FluxPalette.light.primary,
+          link: color,
+        ),
         AppColors.material(Brightness.light)
             .copyWith(render: render.FluxdoRenderPalette(blue: color)),
       ],
@@ -72,6 +79,12 @@ void main() {
     );
     final frame = frames.last;
     expect(frames.first, same(frame));
+    final foreground = Color.lerp(FluxSwatches.blue, FluxSwatches.teal, .25);
+    expect(frame.linkColor, foreground);
+    expect(mixed.colors.accentForeground, foreground);
+    expect(mixed.colors.selectedForeground, foreground);
+    expect(mixed.colors.accent, frame.colorScheme.primary);
+    expect(mixed.colors.selected, frame.colorScheme.primary);
     expect(frame.extension<render.FluxdoRenderShapes>()!.resolve(20), 17);
     expect(
       frame.extension<render.FluxdoRenderPalette>()!.blue,

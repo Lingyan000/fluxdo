@@ -72,16 +72,20 @@ class _BottomNavClearanceState extends State<BottomNavClearance> {
     _highContrast = contrast;
     final style = theme.floatingActionButtonTheme;
     final background = theme.colors.accent;
+    // 常态保留主题专用轮廓，高对比度时仍使用清晰的实线。
+    final shape =
+        (contrast ? null : style.shape) ??
+        FluxEdgeBorder.resolve(
+          context,
+          borderRadius: theme.shapes.borderRadius(FluxShapes.fullThreshold),
+          surface: background,
+        );
     return _buttonTheme = theme.copyWith(
       extensions: [
         for (final ext in theme.extensions.values)
           if (ext is! FluxFloatingButtonStyle) ext,
         style.copyWith(
-          shape: FluxEdgeBorder.resolve(
-            context,
-            borderRadius: theme.shapes.borderRadius(FluxShapes.fullThreshold),
-            surface: background,
-          ),
+          shape: shape,
           backgroundColor: background,
           foregroundColor: theme.colors.onAccent,
           elevation: style.elevation ?? 4,

@@ -138,7 +138,7 @@ class FluxSegmentedControl<T extends Object> extends StatelessWidget {
           index: index,
           height: height,
           normal: style.copyWith(color: theme.colors.secondary),
-          active: active.copyWith(color: theme.colors.selected),
+          active: active.copyWith(color: theme.colors.selectedForeground),
           reduced: isReducedMotionEnabled(context),
         );
         final requiredWidth = width * items.length;

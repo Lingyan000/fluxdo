@@ -352,7 +352,7 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
                     : AppIcons.down,
                 size: 16,
                 color: voter.direction == 'up'
-                    ? theme.colorScheme.primary
+                    ? theme.colors.link
                     : theme.colorScheme.error,
               ),
             ],

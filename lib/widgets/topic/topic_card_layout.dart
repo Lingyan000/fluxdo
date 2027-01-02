@@ -342,7 +342,8 @@ class TopicCardLayout {
         : null,
     theme.textTheme.labelSmall,
     theme.cardTheme.color,
-    theme.colors.page,
+    theme.colors.surface,
+    theme.colors.link,
     theme.extension<ThemeStyle>()?.surfaces,
     theme.extension<ThemeStyle>()?.detail,
     theme.appColors.green,
@@ -443,7 +444,6 @@ class TopicCardLayout {
       authorName: authorName,
       authorBold: !isFullyRead,
       timeStr: layout._resolveTimeStr!(),
-      timeHighlight: isUnread,
       excerptSegments: excerptSegments,
       category: category,
       tags: topic.tags,
@@ -545,7 +545,6 @@ class TopicCardLayout {
       authorName: post.username,
       authorBold: true,
       timeStr: layout._resolveTimeStr!(),
-      timeHighlight: false,
       excerptSegments: excerptSegments,
       category: category,
       tags: topic?.tags ?? const [],
@@ -659,7 +658,6 @@ class TopicCardLayout {
     required String authorName,
     required bool authorBold,
     required String timeStr,
-    required bool timeHighlight,
     required List<SearchTextRun>? excerptSegments,
     required Category? category,
     required List<Tag> tags,
@@ -814,7 +812,7 @@ class TopicCardLayout {
             ..pushStyle(
               _tStyle(
                 labelSmall,
-                color: dial ? scheme.primary : scheme.onPrimary,
+                color: dial ? theme.colors.link : scheme.onPrimary,
                 weight: dial ? FontWeight.w600 : FontWeight.w500,
               ),
             )
@@ -1016,7 +1014,12 @@ class TopicCardLayout {
           ..pushStyle(
             _tStyle(
               labelSmall,
-              color: timeHighlight ? scheme.primary : metaColor,
+              color: topicTimeColor(
+                theme,
+                metaColor,
+                isUnread: isUnread,
+                hasUnreadBadge: unreadBadgeP != null,
+              ),
             ),
           )
           ..addText(timeStr);

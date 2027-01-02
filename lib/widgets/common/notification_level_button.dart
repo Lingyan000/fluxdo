@@ -29,7 +29,7 @@ class NotificationLevelButton extends StatelessWidget {
     return FluxIconButton(
       label: errorTooltip ?? (label == null ? title : '$title: $label'),
       onPressed: isLoading ? null : onPressed,
-      color: subscribed ? FluxTheme.of(context).colorScheme.primary : null,
+      color: subscribed ? FluxTheme.of(context).colors.link : null,
       icon: isLoading
           ? const SizedBox.square(
               dimension: 20,
