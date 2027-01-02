@@ -235,7 +235,7 @@ class _CalendarViewState extends State<CalendarView> {
                 },
               ),
             ],
-            const FluxDivider(height: 16),
+            const FluxDivider.list(height: 16),
             if (monthView)
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),

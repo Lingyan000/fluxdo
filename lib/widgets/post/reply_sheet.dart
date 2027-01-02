@@ -1819,6 +1819,10 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
           expandToFill: true,
           showDragHandle: false,
           showCloseButton: false,
+          // 由面板互斥处理实色边界与滚动渐隐，避免正文上方出现两层分隔。
+          showTitleDivider:
+              PlatformUtils.isDesktop ||
+              !FluxBarBackground.blur.usesFadingEdge(context),
           bottomSafeArea: false,
           borderRadius: radius,
           contentPadding: EdgeInsets.zero,
@@ -1830,11 +1834,6 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
               LayoutBuilder(
                 builder: (context, bounds) =>
                     _buildResponsiveHeader(theme, bounds.maxWidth),
-              ),
-
-              FluxDivider(
-                height: 1,
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
               ),
             ],
           ),
@@ -1876,12 +1875,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                         },
                       ),
                     ),
-                    FluxDivider(
-                      height: 1,
-                      color: theme.colorScheme.outlineVariant.withValues(
-                        alpha: 0.2,
-                      ),
-                    ),
+                    const FluxDivider.list(indent: 16, endIndent: 16),
                   ],
 
                   // 2. 编辑器区域(feature flag:富文本 / markdown;

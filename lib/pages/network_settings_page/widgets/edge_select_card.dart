@@ -717,7 +717,7 @@ class _EdgeSelectEnableConfirmDialogState
             const SizedBox(height: 12),
             const _EdgeNotices(),
             const SizedBox(height: 12),
-            const FluxDivider(height: 1),
+            const FluxDivider.list(),
             const SizedBox(height: 4),
             FluxPressable(
               borderRadius: context.shapes.borderRadius(8),

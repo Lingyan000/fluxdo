@@ -2129,7 +2129,7 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const FluxDivider(height: 1),
+                  const FluxDivider.group(height: 1, indent: 0, endIndent: 0),
                   if (wide && !compact)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),

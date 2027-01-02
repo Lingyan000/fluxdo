@@ -134,7 +134,7 @@ class _RichNoteEditorState extends State<_RichNoteEditor> {
               );
             },
           ),
-          const FluxDivider(height: 1),
+          const FluxDivider.group(height: 1, indent: 0, endIndent: 0),
           Flexible(
             child: SizedBox(
               height: 136,

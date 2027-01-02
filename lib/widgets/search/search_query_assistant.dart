@@ -407,14 +407,10 @@ class _SearchActions extends StatelessWidget {
         top: false,
         child: Container(
           key: const ValueKey('search_actions'),
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: 0.35),
-              ),
-            ),
+          foregroundDecoration: BoxDecoration(
+            border: Border(top: FluxDivider.regionSideOf(context)),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
           child: LayoutBuilder(
             builder: (context, bounds) => Row(
               children: [

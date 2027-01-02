@@ -268,7 +268,7 @@ class _BookmarkNameAutocompleteFieldState
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 shrinkWrap: true,
                 itemCount: optionList.length,
-                separatorBuilder: (_, _) => const FluxDivider(height: 1),
+                separatorBuilder: (_, _) => const FluxDivider.list(),
                 itemBuilder: (context, index) {
                   final option = optionList[index];
                   return FluxListRow(

@@ -924,22 +924,16 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
       );
     }
 
-    // 根帖子外边距与柔和底部分隔（时间线靠倍增留白自然分组，仅附极淡发丝线）
+    // 只在两组根帖之间画线，树形连接线由分支自行绘制。
     if (isRoot) {
-      final dividerAlpha = style == _ResolvedNestedStyle.timeline ? 0.24 : 0.38;
       card = Container(
-        padding: metrics.rootPadding,
-        decoration: widget.isLastChild
+        padding: metrics.rootPadding.add(
+          EdgeInsets.only(bottom: widget.isLastChild ? 0 : .5),
+        ),
+        foregroundDecoration: widget.isLastChild
             ? null
             : BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: dividerAlpha,
-                    ),
-                    width: 0.5,
-                  ),
-                ),
+                border: Border(bottom: FluxDivider.listSideOf(context)),
               ),
         child: card,
       );

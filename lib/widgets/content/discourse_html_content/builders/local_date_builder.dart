@@ -247,14 +247,7 @@ class _LocalDatePopover extends StatelessWidget {
             children: [
               for (int i = 0; i < entries.length; i++) ...[
                 _buildRow(theme, entries[i]),
-                if (i != entries.length - 1)
-                  FluxDivider(
-                    height: 10,
-                    thickness: 0.5,
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.4,
-                    ),
-                  ),
+                if (i != entries.length - 1) const FluxDivider.list(height: 10),
               ],
             ],
           ),

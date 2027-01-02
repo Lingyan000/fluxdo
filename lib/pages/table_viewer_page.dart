@@ -736,7 +736,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                     : const SizedBox.shrink(),
               ),
               if (isSorted) _buildSortStatusBar(theme, scheme, l10n),
-              FluxDivider(height: 1, thickness: 1, color: scheme.outlineVariant),
+              const FluxDivider.region(),
               Expanded(
                 child: _visibleEntries.isEmpty && _searchQuery.trim().isNotEmpty
                     ? FluxEmptyState(
@@ -1004,12 +1004,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
                       if (nonEmptyDetails.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: FluxDivider(
-                            height: 1,
-                            color: scheme.outlineVariant.withValues(
-                              alpha: 0.45,
-                            ),
-                          ),
+                          child: const FluxDivider.list(),
                         ),
                         for (var i = 0; i < nonEmptyDetails.length; i++) ...[
                           if (i > 0) const SizedBox(height: 6),
@@ -1332,10 +1327,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
           if (stats != null) ...[
             Padding(
               padding: const EdgeInsets.only(top: 6, right: 8, bottom: 4),
-              child: FluxDivider(
-                height: 1,
-                color: scheme.outlineVariant.withValues(alpha: 0.5),
-              ),
+              child: const FluxDivider.list(),
             ),
             Padding(
               padding: const EdgeInsets.only(right: 8),

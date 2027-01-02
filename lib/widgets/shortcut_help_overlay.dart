@@ -83,10 +83,7 @@ class _ShortcutHelpDialogState extends State<_ShortcutHelpDialog> {
                 },
               ),
               const SizedBox(height: 14),
-              FluxDivider(
-                height: 1,
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-              ),
+              const FluxDivider.region(),
               const SizedBox(height: 16),
               Expanded(
                 child: LayoutBuilder(
@@ -297,10 +294,7 @@ class _ShortcutCategoryCard extends StatelessWidget {
             _ShortcutRow(entry: entries[i]),
             if (i != entries.length - 1) ...[
               const SizedBox(height: 8),
-              FluxDivider(
-                height: 1,
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
-              ),
+              const FluxDivider.list(),
               const SizedBox(height: 8),
             ],
           ],

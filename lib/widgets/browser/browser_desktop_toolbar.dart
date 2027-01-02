@@ -1372,7 +1372,7 @@ class _TabPickerState extends State<_TabPicker> {
               ],
             ),
           ),
-          const FluxDivider(height: 1),
+          const FluxDivider.region(),
           Flexible(
             child: ListView(
               controller: _scroll,

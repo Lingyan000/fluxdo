@@ -3590,16 +3590,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                       children: [
                         ...leftButtons,
                         if (leftButtons.isNotEmpty && canVisit)
-                          Container(
-                            key: const ValueKey('link-toolbar-divider'),
-                            width: 1,
+                          const SizedBox(
+                            key: ValueKey('link-toolbar-divider'),
                             height: 20,
-                            color: scheme.outlineVariant.withValues(
-                              alpha: FluxTheme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? 0.68
-                                  : 0.5,
-                            ),
+                            child: FluxDivider.vertical(width: 1),
                           ),
                         if (canVisit)
                           FluxTooltip(

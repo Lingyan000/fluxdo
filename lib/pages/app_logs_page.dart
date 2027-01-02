@@ -109,6 +109,10 @@ class AppLogsPage extends StatefulWidget {
 }
 
 class _AppLogsPageState extends State<AppLogsPage> {
+  static const _levelWidth = 3.0;
+  static const _rowStart = 14.0;
+  static const _rowEnd = 16.0;
+
   List<Map<String, dynamic>> _entries = [];
   List<Map<String, dynamic>> _filtered = [];
   final _localTimes = Map<Map<String, dynamic>, DateTime?>.identity();
@@ -1001,15 +1005,25 @@ class _AppLogsPageState extends State<AppLogsPage> {
                       final entry = _filtered[index];
                       final time = _entryLocalTime(entry);
                       final row = _buildLogRow(entry, time);
-                      if (time != null &&
-                          index > 0 &&
+                      if (index == 0) return row;
+                      final newDay =
+                          time != null &&
                           !_sameDay(
                             _entryLocalTime(_filtered[index - 1]),
                             time,
-                          )) {
-                        return Column(children: [_buildDateHeader(time), row]);
-                      }
-                      return row;
+                          );
+                      return Column(
+                        children: [
+                          if (newDay)
+                            _buildDateHeader(time)
+                          else
+                            const FluxDivider.list(
+                              indent: _rowStart,
+                              endIndent: _rowEnd,
+                            ),
+                          row,
+                        ],
+                      );
                     },
                   ),
           ),
@@ -1029,7 +1043,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
     final theme = FluxTheme.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+      padding: const EdgeInsets.fromLTRB(_rowStart, 6, _rowStart, 4),
       color: theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.6),
       child: Text(
         TimeUtils.formatMonthDay(local),
@@ -1061,17 +1075,14 @@ class _AppLogsPageState extends State<AppLogsPage> {
     return FluxPressable(
       onTap: () => _showDetail(entry),
       // 色条随内容高度绘制，无需预先测量整行文字。
-      child: Container(
+      child: DecoratedBox(
         decoration: BoxDecoration(
           border: BorderDirectional(
-            start: BorderSide(width: 3, color: barColor),
-            bottom: BorderSide(
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.15),
-            ),
+            start: BorderSide(width: _levelWidth, color: barColor),
           ),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(11, 8, 16, 8),
+          padding: const EdgeInsetsDirectional.fromSTEB(_rowStart, 8, _rowEnd, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

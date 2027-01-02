@@ -663,11 +663,7 @@ class StickerPickerState extends ConsumerState<StickerPicker>
               onPressed: openSearch,
               label: S.current.sticker_searchTooltip,
             ),
-            Container(
-              height: 20,
-              width: 1,
-              color: theme.colorScheme.outlineVariant,
-            ),
+            const SizedBox(height: 20, child: FluxDivider.vertical(width: 1)),
           ],
           Expanded(
             child: SizedBox(
@@ -757,11 +753,7 @@ class StickerPickerState extends ConsumerState<StickerPicker>
               ),
             ),
           ),
-          Container(
-            height: 20,
-            width: 1,
-            color: theme.colorScheme.outlineVariant,
-          ),
+          const SizedBox(height: 20, child: FluxDivider.vertical(width: 1)),
           FluxIconButton(
             icon: AppIcon(AppIcons.plusCircle, size: 20),
             density: compact ? FluxDensity.compact : null,

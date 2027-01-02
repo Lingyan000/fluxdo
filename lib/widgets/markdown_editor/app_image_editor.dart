@@ -708,7 +708,7 @@ class _AppImageEditorState extends State<AppImageEditor> {
             SizedBox(height: desktop || landscape ? 8 : 12),
             controls,
             if (desktop)
-              const FluxDivider(height: 24)
+              const FluxDivider.group(height: 24, indent: 0, endIndent: 0)
             else
               SizedBox(height: landscape ? 8 : 20),
             if (pinned)

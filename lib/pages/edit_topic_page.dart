@@ -896,10 +896,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
             ),
 
           const SizedBox(height: 20),
-          FluxDivider(
-            height: 1,
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
+          const FluxDivider.list(),
         ],
       );
     }
@@ -1127,7 +1124,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                           ),
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 24),
-                          child: FluxDivider(height: 1),
+                          child: FluxDivider.list(),
                         ),
                         if (_contentController.text.isEmpty)
                           Text(

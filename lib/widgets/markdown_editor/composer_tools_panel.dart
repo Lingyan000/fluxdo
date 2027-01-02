@@ -261,6 +261,11 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
               .where((a) => a.group == group && !_pinned.contains(a))
               .toList(),
       };
+      final divider = FluxDivider.group(
+        height: 1,
+        indent: headingInset,
+        endIndent: headingInset,
+      );
       final theme = FluxTheme.of(context);
       return Column(
         key: const ValueKey('composer-tools-panel'),
@@ -290,12 +295,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
                 ],
               ),
             ),
-            FluxDivider(
-              height: 1,
-              indent: 12,
-              endIndent: 12,
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
-            ),
+            divider,
           ],
           Expanded(
             child: ClipRect(
@@ -382,14 +382,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
               ),
             ),
           ),
-          if (widget.showBottomDivider)
-            FluxDivider(
-              height: 1,
-              thickness: 0.6,
-              indent: 10,
-              endIndent: 10,
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.32),
-            ),
+          if (widget.showBottomDivider) divider,
         ],
       );
     },

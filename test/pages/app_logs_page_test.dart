@@ -191,6 +191,33 @@ void main() {
     expect(find.text('日志 0').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('两条日志只在行间画一条细线，左右对齐时间列和正文末端', (tester) async {
+    await _openLogs(tester, count: 2);
+    final divider = find.descendant(
+      of: find.byType(SliverList),
+      matching: find.byType(FluxDivider),
+    );
+    expect(divider, findsOneWidget);
+    final line = tester.getRect(
+      find.descendant(of: divider, matching: find.byType(ColoredBox)),
+    );
+    final content = tester.getRect(
+      find
+          .descendant(
+            of: find.widgetWithText(FluxPressable, '日志 0').first,
+            matching: find.byType(Row),
+          )
+          .last,
+    );
+    expect(line.left, content.left);
+    expect(line.right, content.right);
+    expect(line.top, greaterThanOrEqualTo(content.bottom));
+    expect(
+      line.bottom,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('日志 1')).dy),
+    );
+  });
+
   testWidgets('日志搜索保留筛选和条数，搜索框不叠模糊', (tester) async {
     await _openLogs(tester);
     await tester.drag(find.text('日志 5'), const Offset(0, -180));
@@ -218,6 +245,7 @@ void main() {
       tester.getCenter(find.text(S.current.appLogs_title)).dx,
       lessThan(300),
     );
+    final side = FluxDivider.regionSideOf(tester.element(surface));
     final border = find.descendant(
       of: surface,
       matching: find.byWidgetPredicate(
@@ -225,7 +253,7 @@ void main() {
             widget is DecoratedBox &&
             widget.position == DecorationPosition.foreground &&
             widget.decoration is BoxDecoration &&
-            (widget.decoration as BoxDecoration).border?.bottom.width == 0,
+            (widget.decoration as BoxDecoration).border?.bottom == side,
       ),
     );
     expect(border, findsNothing);

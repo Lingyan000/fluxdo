@@ -1963,7 +1963,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                     ),
                                   const Padding(
                                     padding: EdgeInsets.symmetric(vertical: 24),
-                                    child: FluxDivider(height: 1),
+                                    child: FluxDivider.list(),
                                   ),
                                   if (_contentController.text.isEmpty)
                                     Text(

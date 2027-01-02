@@ -30,13 +30,8 @@ class PickerSearchSheetHeader extends StatelessWidget {
     final theme = FluxTheme.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-            width: 0.5,
-          ),
-        ),
+      foregroundDecoration: BoxDecoration(
+        border: Border(bottom: FluxDivider.regionSideOf(context)),
       ),
       child: Row(
         children: [

@@ -322,13 +322,9 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
 
   Widget _buildFooter(FluxThemeData theme) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
-          ),
-        ),
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
+      foregroundDecoration: BoxDecoration(
+        border: Border(top: FluxDivider.listSideOf(context)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {

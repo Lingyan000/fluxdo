@@ -573,11 +573,10 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                     ),
                   ),
                   if (_expanded) ...[
-                    FluxDivider(
+                    const FluxDivider.group(
                       height: 1,
                       indent: 14,
                       endIndent: 14,
-                      color: colors.outlineVariant.withValues(alpha: .35),
                     ),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxHeight: 216),

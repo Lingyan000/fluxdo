@@ -241,12 +241,10 @@ Widget buildPollStaticPreview({
           ),
         // 底部:属性摘要
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
           margin: const EdgeInsets.only(top: 4),
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: scheme.outline.withValues(alpha: 0.2)),
-            ),
+          foregroundDecoration: BoxDecoration(
+            border: Border(top: FluxDivider.listSideOf(context)),
           ),
           child: Row(
             children: [
@@ -521,13 +519,9 @@ class _PollWidgetState extends State<_PollWidget> {
           if (_showResults) _buildResults(theme) else _buildOptions(theme),
 
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: theme.colorScheme.outline.withValues(alpha: 0.2),
-                ),
-              ),
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
+            foregroundDecoration: BoxDecoration(
+              border: Border(top: FluxDivider.listSideOf(context)),
             ),
             child: Row(
               children: [

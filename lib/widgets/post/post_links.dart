@@ -224,13 +224,7 @@ class _PostLinksState extends State<PostLinks>
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FluxDivider(
-                        height: 1,
-                        thickness: 0.5,
-                        color: theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.3,
-                        ),
-                      ),
+                      const FluxDivider.list(),
                       ..._displayedLinks.map(
                         (link) => _buildLinkItem(link, theme),
                       ),

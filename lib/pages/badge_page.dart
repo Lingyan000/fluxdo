@@ -179,14 +179,9 @@ class _BadgePageState extends ConsumerState<BadgePage> {
                 final grant = data.grants[index];
                 return _UserBadgeItem(userBadge: grant.entry, user: grant.user);
               },
-              separatorBuilder: (context, index) => Padding(
-                padding: const EdgeInsetsDirectional.only(start: 73, end: 20),
-                child: FluxDivider(
-                  height: 1,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: .46,
-                  ),
-                ),
+              separatorBuilder: (_, _) => const FluxDivider.list(
+                indent: 73,
+                endIndent: 20,
               ),
             ),
           ),

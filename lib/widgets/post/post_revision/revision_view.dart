@@ -281,7 +281,7 @@ class _PostRevisionViewState extends ConsumerState<PostRevisionView> {
                   ? null
                   : () => _navigateTo(revision.lastRevision),
             ),
-            const FluxDivider(height: 1),
+            const FluxDivider.region(),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -679,7 +679,7 @@ class _MetaChanges extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < entries.length; i++) ...[
-            if (i > 0) const FluxDivider(height: 16),
+            if (i > 0) const FluxDivider.list(height: 16),
             _MetaRow(entry: entries[i]),
           ],
         ],
@@ -998,14 +998,10 @@ class _StaffActions extends ConsumerWidget {
     final theme = FluxTheme.of(context);
     final l10n = context.l10n;
     return Container(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
+      foregroundDecoration: BoxDecoration(
+        border: Border(top: FluxDivider.regionSideOf(context)),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 12),
       child: Wrap(
         spacing: 8,
         runSpacing: 8,

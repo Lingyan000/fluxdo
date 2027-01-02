@@ -553,7 +553,7 @@ class _DividerWithLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        const Expanded(child: FluxDivider()),
+        const Expanded(child: FluxDivider.list()),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
@@ -563,7 +563,7 @@ class _DividerWithLabel extends StatelessWidget {
             ),
           ),
         ),
-        const Expanded(child: FluxDivider()),
+        const Expanded(child: FluxDivider.list()),
       ],
     );
   }

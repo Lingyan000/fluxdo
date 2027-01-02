@@ -669,7 +669,7 @@ class TrustLevelProgressView extends StatelessWidget {
       ),
       children: [
         for (final (i, item) in entries.indexed) ...[
-          if (i > 0) const FluxDivider(height: 1, thickness: .5),
+          if (i > 0) const FluxDivider.list(),
           _CompactRow(item),
         ],
       ],

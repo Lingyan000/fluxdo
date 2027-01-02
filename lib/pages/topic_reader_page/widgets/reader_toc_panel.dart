@@ -68,11 +68,7 @@ class ReaderTocPanel extends StatelessWidget {
               ],
             ),
           ),
-          FluxDivider(
-            height: 1,
-            thickness: 0.5,
-            color: palette.outline.withValues(alpha: 0.5),
-          ),
+          const FluxDivider.region(),
         ],
         Expanded(
           child: headings.isEmpty

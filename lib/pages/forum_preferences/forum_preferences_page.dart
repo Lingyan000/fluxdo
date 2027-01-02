@@ -630,9 +630,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               animate:
                   !(MediaQuery.disableAnimationsOf(context) ||
                       MediaQuery.reduceMotionOf(context)),
-              dividerColor: wide
-                  ? FluxTheme.of(context).colorScheme.outlineVariant
-                  : null,
+              dividerColor: wide ? FluxDivider.regionSideOf(context).color : null,
               master: FluxScaffold(
                 appBar: FluxPageBar(
                   backgroundMode: wide ? FluxBarBackground.solid : null,

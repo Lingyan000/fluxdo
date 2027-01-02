@@ -379,7 +379,7 @@ class _LinkInsertDialogState extends State<LinkInsertDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final (index, topic) in topics.indexed) ...[
-            if (index != 0) const FluxDivider(height: 1, indent: 36),
+            if (index != 0) const FluxDivider.list(indent: 36, endIndent: 8),
             FluxPressable(
               onTap: () => _selectTopic(topic),
               borderRadius: context.shapes.borderRadius(12),

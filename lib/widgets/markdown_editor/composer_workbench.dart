@@ -564,7 +564,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
             math.max(0.0, available - baseHeight - 40),
           );
     _expansionHeight = expansionHeight;
-    final theme = FluxTheme.of(context);
     Widget buildFooter(double progress) => desktop
         ? SizedBox(
             key: const ValueKey('composer-format-row'),
@@ -574,12 +573,9 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                 Expanded(child: widget.tools),
                 if (widget.controls.isNotEmpty) ...[
                   const SizedBox(width: 4),
-                  SizedBox(
+                  const SizedBox(
                     height: 18,
-                    child: FluxDivider.vertical(
-                      width: 8,
-                      color: theme.colorScheme.outlineVariant,
-                    ),
+                    child: FluxDivider.vertical(width: 8),
                   ),
                   ...widget.controls,
                 ],
@@ -621,20 +617,10 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                                 ),
                               ),
                             ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              child: FluxDivider(
-                                height: ComposerWorkbench._rowDividerHeight,
-                                thickness: 0.6,
-                                color: theme.colorScheme.outlineVariant
-                                    .withValues(
-                                      alpha: theme.brightness == Brightness.dark
-                                          ? 0.54
-                                          : 0.4,
-                                    ),
-                              ),
+                            const FluxDivider.group(
+                              height: ComposerWorkbench._rowDividerHeight,
+                              indent: 10,
+                              endIndent: 10,
                             ),
                           ],
                         ),

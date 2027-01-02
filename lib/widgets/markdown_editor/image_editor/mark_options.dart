@@ -131,7 +131,7 @@ class _MarkOptionsState extends State<MarkOptions> {
             ],
           ),
           if (layer != null || tool != MarkTool.eraser)
-            const FluxDivider(height: 24),
+            const FluxDivider.group(height: 24, indent: 0, endIndent: 0),
           if (layer != null)
             ?widget.actions
           else if (tool != MarkTool.eraser) ...[

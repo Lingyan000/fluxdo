@@ -207,20 +207,9 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     ),
   );
 
-  Widget _divider(Axis axis) {
-    final theme = FluxTheme.of(context);
-    final color = theme.colorScheme.outlineVariant.withValues(
-      alpha: theme.brightness == Brightness.dark ? 0.55 : 0.45,
-    );
-    return Padding(
-      padding: axis == Axis.vertical
-          ? const EdgeInsets.symmetric(vertical: 4, horizontal: 9)
-          : const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
-      child: axis == Axis.vertical
-          ? FluxDivider(height: 1, color: color)
-          : FluxDivider.vertical(width: 1, color: color),
-    );
-  }
+  Widget _divider(Axis axis) => axis == Axis.vertical
+      ? const FluxDivider.group(height: 9, indent: 9, endIndent: 9)
+      : const FluxDivider.vertical(width: 7, indent: 10, endIndent: 10);
 
   Widget _wrapFormatting(Widget child) {
     if (!widget.formattingDisabled) return child;
@@ -457,11 +446,10 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                         ],
                       ),
                     ),
-                    FluxDivider(
+                    const FluxDivider.group(
                       height: 1,
                       indent: 8,
                       endIndent: 8,
-                      color: colors.outlineVariant.withValues(alpha: 0.35),
                     ),
                     Expanded(
                       child: ComposerExpandedTools(

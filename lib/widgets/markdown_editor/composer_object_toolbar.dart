@@ -60,28 +60,17 @@ Future<void> showComposerObjectMenu(
       builder: (menuContext) {
         final theme = FluxTheme.of(menuContext);
         final colors = theme.colorScheme;
-        final isDark = theme.brightness == Brightness.dark;
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < allItems.length; i++) ...[
               if (i > 0 && i == firstDestructive)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  child: FluxDivider(
-                    key: const ValueKey(
-                      'composer-object-menu-destructive-divider',
-                    ),
-                    height: 1,
-                    thickness: 0.8,
-                    color: colors.outlineVariant.withValues(
-                      alpha: isDark ? 0.55 : 0.45,
-                    ),
-                  ),
+                const FluxDivider.group(
+                  key: ValueKey('composer-object-menu-destructive-divider'),
+                  height: 9,
+                  indent: 8,
+                  endIndent: 8,
                 ),
               FluxButton(
                 variant: FluxButtonVariant.plain,

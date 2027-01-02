@@ -177,14 +177,9 @@ class _PostSignatureBlockState extends ConsumerState<PostSignatureBlock> {
       padding: EdgeInsets.only(top: widget.spacing),
       child: Container(
         width: double.infinity,
-        padding: EdgeInsets.only(top: widget.spacing),
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-              width: 0.5,
-            ),
-          ),
+        padding: EdgeInsets.only(top: widget.spacing + .5),
+        foregroundDecoration: BoxDecoration(
+          border: Border(top: FluxDivider.listSideOf(context)),
         ),
         child: SignatureAnimationScope(
           adaptiveFrameRate: adaptiveFrameRate,

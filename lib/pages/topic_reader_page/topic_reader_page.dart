@@ -1013,50 +1013,51 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             : PageBackgroundScope.isActive(context)
             ? palette.surface.withValues(alpha: 0.56)
             : palette.surface.withValues(alpha: 0.72),
-        border: sidebarOpen
-            ? Border(
-                right: BorderSide(
-                  color: palette.outline.withValues(alpha: 0.55),
-                  width: 0.5,
-                ),
-              )
-            : null,
       );
       body = Row(
         children: [
-          AnimatedContainer(
-            key: const ValueKey('reader_wide_toc_sidebar'),
-            duration: sidebarDuration,
-            curve: sidebarCurve,
-            width: sidebarOpen ? TopicReaderPage._tocSidebarWidth : 0,
-            decoration: sidebarDecoration,
-            child: ClipRect(
-              child: sidebarOpen
-                  ? OverflowBox(
-                      alignment: Alignment.topLeft,
-                      minWidth: TopicReaderPage._tocSidebarWidth,
-                      maxWidth: TopicReaderPage._tocSidebarWidth,
-                      child: Padding(
-                        padding: EdgeInsets.only(top: topPadding),
-                        child: ValueListenableBuilder<
-                          ({double progress, String? activeHeadingId})
-                        >(
-                          valueListenable: _readingStateNotifier,
-                          builder: (context, readingState, _) => ReaderTocPanel(
-                            headings: doc.headings,
-                            palette: palette,
-                            activeHeadingId: readingState.activeHeadingId,
-                            isSidebar: true,
-                            onClose: () => setState(() {
-                              _wideSidebarOverride = false;
-                            }),
-                            onSelectHeading: (heading) =>
-                                unawaited(_jumpToHeading(heading)),
-                          ),
+          Builder(
+            builder: (context) => AnimatedContainer(
+              key: const ValueKey('reader_wide_toc_sidebar'),
+              duration: sidebarDuration,
+              curve: sidebarCurve,
+              width: sidebarOpen ? TopicReaderPage._tocSidebarWidth : 0,
+              decoration: sidebarDecoration.copyWith(
+                border: sidebarOpen
+                    ? Border(right: FluxDivider.regionSideOf(context))
+                    : null,
+              ),
+              child: ClipRect(
+                child: sidebarOpen
+                    ? OverflowBox(
+                        alignment: Alignment.topLeft,
+                        minWidth: TopicReaderPage._tocSidebarWidth,
+                        maxWidth: TopicReaderPage._tocSidebarWidth,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: topPadding),
+                          child:
+                              ValueListenableBuilder<
+                                ({double progress, String? activeHeadingId})
+                              >(
+                                valueListenable: _readingStateNotifier,
+                                builder: (context, readingState, _) =>
+                                    ReaderTocPanel(
+                                      headings: doc.headings,
+                                      palette: palette,
+                                      activeHeadingId:
+                                          readingState.activeHeadingId,
+                                      isSidebar: true,
+                                      onClose: () => setState(() {
+                                        _wideSidebarOverride = false;
+                                      }),
+                                      onSelectHeading: (heading) =>
+                                          unawaited(_jumpToHeading(heading)),
+                                    ),
+                              ),
                         ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+                      )
+                    : const SizedBox.shrink(),
+              ),
             ),
           ),
           Expanded(child: readingSurface),
@@ -1191,11 +1192,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
             ],
           ),
           const SizedBox(height: 22),
-          FluxDivider(
-            height: 1,
-            thickness: 0.6,
-            color: palette.outline.withValues(alpha: 0.55),
-          ),
+          const FluxDivider.list(),
         ],
       ),
     );
@@ -1342,13 +1339,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         children: [
           Row(
             children: [
-              Expanded(
-                child: FluxDivider(
-                  height: 1,
-                  thickness: 0.6,
-                  color: palette.outline.withValues(alpha: 0.6),
-                ),
-              ),
+              Expanded(child: const FluxDivider.list()),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: Text(
@@ -1358,13 +1349,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
                   ),
                 ),
               ),
-              Expanded(
-                child: FluxDivider(
-                  height: 1,
-                  thickness: 0.6,
-                  color: palette.outline.withValues(alpha: 0.6),
-                ),
-              ),
+              Expanded(child: const FluxDivider.list()),
             ],
           ),
           const SizedBox(height: 18),

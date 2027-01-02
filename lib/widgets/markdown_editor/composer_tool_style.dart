@@ -46,27 +46,15 @@ class ComposerToolbarDivider extends StatelessWidget {
   final double height;
   final ComposerToolsAnchor? anchor;
 
-  Widget _line(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: SizedBox(
-        height: height,
-        child: FluxDivider.vertical(
-          width: 1,
-          thickness: 0.8,
-          color: theme.colorScheme.outlineVariant.withValues(
-            alpha: theme.brightness == Brightness.dark ? 0.7 : 0.52,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget get _line => SizedBox(
+    height: height,
+    child: const FluxDivider.vertical(width: 5),
+  );
 
   @override
   Widget build(BuildContext context) {
     final controller = anchor;
-    if (controller == null) return _line(context);
+    if (controller == null) return _line;
     return AnimatedBuilder(
       animation: controller,
       builder: (context, child) => AnimatedBuilder(
@@ -82,7 +70,7 @@ class ComposerToolbarDivider extends StatelessWidget {
           return Opacity(opacity: opacity, child: child);
         },
       ),
-      child: _line(context),
+      child: _line,
     );
   }
 }
@@ -99,13 +87,9 @@ class ComposerEditingControls extends StatelessWidget {
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
         separated.add(
-          SizedBox(
+          const SizedBox(
             height: 14,
-            child: FluxDivider.vertical(
-              width: 1,
-              thickness: 0.8,
-              color: colors.outlineVariant.withValues(alpha: 0.45),
-            ),
+            child: FluxDivider.vertical(width: 1),
           ),
         );
       }

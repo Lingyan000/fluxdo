@@ -475,9 +475,10 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                       ],
                     ),
                   ),
-                  FluxDivider(
+                  const FluxDivider.group(
                     height: 1,
-                    color: colors.outlineVariant.withValues(alpha: .5),
+                    indent: FluxMenuStyle.contentInset,
+                    endIndent: FluxMenuStyle.contentInset,
                   ),
                 ],
                 Flexible(
@@ -552,12 +553,11 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                 ),
                 if (PlatformUtils.isDesktop ||
                     constraints.maxHeight >= 320) ...[
-                  FluxDivider(
-                    key: const ValueKey('composer-block-picker-footer-divider'),
+                  const FluxDivider.group(
+                    key: ValueKey('composer-block-picker-footer-divider'),
                     height: 1,
-                    color: colors.outlineVariant.withValues(
-                      alpha: isDark ? 0.54 : 0.45,
-                    ),
+                    indent: 16,
+                    endIndent: 16,
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),

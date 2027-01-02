@@ -267,7 +267,7 @@ class BrowserToolbar extends StatelessWidget implements PreferredSizeWidget {
                           value: progress.clamp(0.0, 1.0),
                           minHeight: 2,
                         )
-                      : const FluxDivider(height: 1),
+                      : const FluxDivider.region(),
                 ),
             ],
           ),
@@ -673,9 +673,7 @@ class BrowserActionBar extends StatelessWidget {
             color: colors.surface,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: colors.outlineVariant, width: 0),
-                ),
+                border: Border(top: FluxDivider.regionSideOf(context)),
               ),
               child: SafeArea(
                 top: false,

@@ -290,11 +290,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                   ],
                 ),
               ),
-              FluxDivider(
-                height: 1,
-                thickness: 0.6,
-                color: colors.outlineVariant.withValues(alpha: 0.35),
-              ),
+              const FluxDivider.group(height: 1, indent: 12, endIndent: 12),
               Expanded(
                 child: ClipRect(
                   child: matches.isEmpty
@@ -413,11 +409,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                 ),
               ),
               if (bounds.maxHeight > 220) ...[
-                FluxDivider(
-                  height: 1,
-                  thickness: 0.6,
-                  color: colors.outlineVariant.withValues(alpha: 0.35),
-                ),
+                const FluxDivider.group(height: 1, indent: 12, endIndent: 12),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,

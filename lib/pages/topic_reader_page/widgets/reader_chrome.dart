@@ -112,12 +112,7 @@ class ReaderTopBar extends StatelessWidget {
     final barContent = FluxBarActions(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: palette.outline.withValues(alpha: 0.45),
-              width: 0.5,
-            ),
-          ),
+          border: Border(bottom: FluxDivider.regionSideOf(context)),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(4, topPadding + 4, 16, 8),

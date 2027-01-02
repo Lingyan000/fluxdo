@@ -413,9 +413,11 @@ class _PhotoEmojiPickerState extends State<PhotoEmojiPicker> {
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
-              if (emoji) _categoriesBar(context, desktop),
-              const FluxDivider(height: 8),
+              if (emoji) ...[
+                const SizedBox(height: 4),
+                _categoriesBar(context, desktop),
+              ],
+              const FluxDivider.group(height: 8, indent: 0, endIndent: 0),
               Expanded(
                 child: emoji ? _emojis(context, desktop) : _packs(desktop),
               ),

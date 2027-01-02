@@ -123,7 +123,7 @@ class _LicenseDetail extends StatelessWidget {
         child: ListView.separated(
           padding: EdgeInsets.fromLTRB(20, 20 + topInset, 20, 20),
           itemCount: entry.value.length,
-          separatorBuilder: (_, _) => const FluxDivider(height: 32),
+          separatorBuilder: (_, _) => const FluxDivider.list(height: 32),
           itemBuilder: (context, index) {
             final paragraphs = entry.value[index].paragraphs;
             return FluxSelectableText(

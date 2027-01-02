@@ -623,11 +623,7 @@ class _SuggestionList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (var index = 0; index < items.length; index++) ...[
-          if (index > 0)
-            FluxDivider(
-              height: 18,
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
-            ),
+          if (index > 0) const FluxDivider.list(height: 18, indent: 34),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(

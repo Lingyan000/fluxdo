@@ -321,13 +321,7 @@ class _ComposerTextContextMenuState extends State<ComposerTextContextMenu> {
         : 0;
     final needsBack = !root && _path[depth - 1].anchor == null;
     final colors = FluxTheme.of(context).colorScheme;
-    final divider = FluxDivider(
-      height: 9,
-      indent: 7,
-      endIndent: 7,
-      thickness: .8,
-      color: colors.outlineVariant.withValues(alpha: .56),
-    );
+    const divider = FluxDivider.group(height: 9, indent: 7, endIndent: 7);
     final style = FluxButtonStyle.fixed(
       alignment: AlignmentDirectional.centerStart,
       minimumSize: const Size(0, 28),

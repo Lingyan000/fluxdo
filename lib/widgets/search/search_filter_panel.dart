@@ -682,14 +682,10 @@ class ActiveSearchFiltersBar extends StatelessWidget {
           ? const SizedBox.shrink()
           : Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainer.withValues(alpha: 0.5),
-                border: Border(
-                  bottom: BorderSide(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.2),
-                  ),
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 9),
+              color: colorScheme.surfaceContainer.withValues(alpha: 0.5),
+              foregroundDecoration: BoxDecoration(
+                border: Border(bottom: FluxDivider.regionSideOf(context)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

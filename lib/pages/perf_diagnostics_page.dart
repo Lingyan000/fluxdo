@@ -206,7 +206,7 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
                 if (mounted) setState(() {});
               },
             ),
-            const FluxDivider(height: 1),
+            const FluxDivider.list(),
             const SizedBox(height: 8),
             Text(
               '本次会话:$frames 帧,掉帧 $janks 次'

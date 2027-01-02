@@ -163,7 +163,7 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       itemCount: filtered.length,
-      separatorBuilder: (_, _) => const FluxDivider(height: 1),
+      separatorBuilder: (_, _) => const FluxDivider.list(),
       itemBuilder: (context, index) {
         final template = filtered[index];
         final isExpanded = _expandedId == template.id;

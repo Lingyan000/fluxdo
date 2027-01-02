@@ -486,13 +486,10 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
         // 顶部实时指标带：全宽柔和底色 + 居中限宽，不额外堆叠大卡片
         Container(
           width: double.infinity,
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerLow.withValues(alpha: 0.6),
-            border: Border(
-              bottom: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: 0.2),
-              ),
-            ),
+          color: colors.surfaceContainerLow.withValues(alpha: 0.6),
+          padding: const EdgeInsets.only(bottom: 1),
+          foregroundDecoration: BoxDecoration(
+            border: Border(bottom: FluxDivider.listSideOf(context)),
           ),
           child: Center(
             child: ConstrainedBox(
@@ -509,12 +506,9 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                         children: [
                           for (var i = 0; i < metrics.length; i++) ...[
                             if (i > 0)
-                              Container(
-                                width: 1,
+                              const SizedBox(
                                 height: 22,
-                                color: colors.outlineVariant.withValues(
-                                  alpha: 0.24,
-                                ),
+                                child: FluxDivider.vertical(width: 1),
                               ),
                             Expanded(
                               child: _MetricCell(
@@ -611,10 +605,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             ),
           ),
         ),
-        FluxDivider(
-          height: 1,
-          color: colors.outlineVariant.withValues(alpha: 0.24),
-        ),
+        const FluxDivider.region(),
         // 全出血列表区
         Expanded(
           child: FluxRefreshIndicator(
@@ -647,11 +638,9 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(hInset, 4, hInset, 16),
                         itemCount: records.length,
-                        separatorBuilder: (_, _) => FluxDivider(
-                          height: 1,
-                          indent: 16,
-                          endIndent: 16,
-                          color: colors.outlineVariant.withValues(alpha: 0.16),
+                        separatorBuilder: (_, _) => const FluxDivider.list(
+                          indent: FluxSpacing.medium,
+                          endIndent: FluxSpacing.medium,
                         ),
                         itemBuilder: (context, index) =>
                             _buildRequestRow(context, records[index]),
@@ -823,10 +812,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
               ),
             ),
           ),
-          FluxDivider(
-            height: 1,
-            color: colors.outlineVariant.withValues(alpha: 0.24),
-          ),
+          const FluxDivider.region(),
         ],
         Expanded(
           child: FluxRefreshIndicator(
@@ -859,11 +845,9 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(hInset, 4, hInset, 16),
                         itemCount: records.length,
-                        separatorBuilder: (_, _) => FluxDivider(
-                          height: 1,
-                          indent: 16,
-                          endIndent: 16,
-                          color: colors.outlineVariant.withValues(alpha: 0.16),
+                        separatorBuilder: (_, _) => const FluxDivider.list(
+                          indent: FluxSpacing.medium,
+                          endIndent: FluxSpacing.medium,
                         ),
                         itemBuilder: (context, index) {
                           final r = records[index];
