@@ -46,6 +46,9 @@ impl Family {
 pub(super) enum ProbeFailure {
     Timeout,
     Offline,
+    /// 连接被拒、不许联网、网络已关闭：多半是设备自己出不去，但连接被拒也可能来自对端，
+    /// 要有别的候选对照才能当作断网。
+    Refused,
     Rejected,
 }
 
@@ -171,12 +174,22 @@ where
         winner,
         tested,
         passed: passes.len(),
-        offline: !outcomes.is_empty()
-            && outcomes
-                .iter()
-                .all(|(_, result)| *result == Err(ProbeFailure::Offline)),
+        offline: is_offline(&outcomes),
         error: winner.is_none().then_some("no candidate passed"),
     }
+}
+
+/// 全部候选都是路由不可达，或至少两个候选全部被本机挡下，才认定这一轮是断网。
+/// 只有一个候选被拒时没有对照，分不清是它自己坏了还是设备出不去，不算断网。
+fn is_offline(outcomes: &[(IpAddr, ProbeResult)]) -> bool {
+    let local = |accept_refused: bool| {
+        outcomes.iter().all(|(_, result)| match result {
+            Err(ProbeFailure::Offline) => true,
+            Err(ProbeFailure::Refused) => accept_refused,
+            _ => false,
+        })
+    };
+    !outcomes.is_empty() && (local(false) || (outcomes.len() >= 2 && local(true)))
 }
 
 #[cfg(test)]
@@ -259,6 +272,49 @@ mod tests {
             .await;
             assert!(result.winner.is_none());
             assert_eq!(result.offline, offline);
+        }
+    }
+
+    #[tokio::test]
+    async fn locally_refused_probes_count_as_offline_only_with_a_second_candidate() {
+        let candidates: Vec<IpAddr> = (1..=3).map(|n| IpAddr::from([104, 18, 0, n])).collect();
+        for (count, failures, offline) in [
+            // App 在后台被系统断网：所有候选都被本机挡下。
+            (3, [ProbeFailure::Refused; 3], true),
+            (
+                3,
+                [
+                    ProbeFailure::Refused,
+                    ProbeFailure::Offline,
+                    ProbeFailure::Refused,
+                ],
+                true,
+            ),
+            // 只有一个候选时没有对照，连接被拒不能当作断网。
+            (1, [ProbeFailure::Refused; 3], false),
+            // 有候选是被站点拒绝或超时的，说明设备出得去。
+            (
+                3,
+                [
+                    ProbeFailure::Refused,
+                    ProbeFailure::Rejected,
+                    ProbeFailure::Refused,
+                ],
+                false,
+            ),
+        ] {
+            let result = run(
+                candidates[..count].to_vec(),
+                family(IpPreference::Auto),
+                |ip, patient| {
+                    assert!(!patient);
+                    let IpAddr::V4(ip) = ip else { unreachable!() };
+                    std::future::ready(Err(failures[usize::from(ip.octets()[3]) - 1]))
+                },
+            )
+            .await;
+            assert!(result.winner.is_none());
+            assert_eq!(result.offline, offline, "{count} {failures:?}");
         }
     }
 

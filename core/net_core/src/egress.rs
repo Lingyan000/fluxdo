@@ -1213,6 +1213,13 @@ impl EgressConnector {
                 _ => None,
             },
             pending: targets.into(),
+            edge_blame: Mutex::new(EdgeBlame {
+                recorder: self
+                    .edge_select
+                    .clone()
+                    .filter(|_| !self.is_edge_probe()),
+                ..Default::default()
+            }),
         }
     }
 
@@ -1609,6 +1616,45 @@ struct ConnectRace {
     has_alternative: bool,
     fallback: Option<IpAddr>,
     pending: VecDeque<EgressTarget>,
+    edge_blame: Mutex<EdgeBlame>,
+}
+
+/// 优选赢家被本机挡下的那次 TCP 失败先不记，等同一趟里别的地址出了结果再定算不算它的。
+///
+/// App 退到后台被系统断网时，所有地址都是一连就被本机拒掉。这时把失败算到赢家头上，
+/// 长轮询失败两次就会把它撤掉，回到前台没有赢家可用。连接被拒也可能是对端回的，
+/// 所以只有同一趟里试过不止一个地址、每个都被本机挡下、没有一个连上或还悬着，
+/// 才认定是设备自己出不去；其余情况照旧记到赢家头上。
+#[derive(Default)]
+struct EdgeBlame {
+    recorder: Option<Arc<EdgeSelect>>,
+    deferred: Option<SelectedEdge>,
+    started: usize,
+    refused_locally: usize,
+}
+
+impl EdgeBlame {
+    /// `connected`：同一趟里有别的地址连上了，说明设备有网。
+    fn settle(&mut self, connected: bool, exhausted: bool) {
+        let Some(edge) = self.deferred.take() else {
+            return;
+        };
+        let device_offline = !connected
+            && exhausted
+            && self.started >= 2
+            && self.refused_locally == self.started;
+        if !device_offline && let Some(recorder) = &self.recorder {
+            recorder.record(edge, false);
+        }
+    }
+}
+
+impl Drop for ConnectRace {
+    fn drop(&mut self) {
+        // 这一趟没有地址连上就结束了：还有没试的或没试完的地址时，没法认定是设备出不去。
+        let exhausted = self.pending.is_empty() && self.fallback.is_none();
+        self.edge_blame.get_mut().settle(false, exhausted);
+    }
 }
 
 impl ConnectRace {
@@ -1630,24 +1676,44 @@ impl ConnectRace {
         let host = self.host.as_str();
         let port = self.port;
         let has_alternative = self.has_alternative;
-        crate::address_race::race(
+        let blame = &self.edge_blame;
+        let result = crate::address_race::race(
             &mut self.pending,
             |t| {
                 t.direct_ip()
                     .is_none_or(|ip| connector.permits_address(ip, has_alternative))
             },
             |target| async move {
+                blame.lock().started += 1;
                 let result = connector.open_target(&target, host, port, epoch).await;
                 if let Err(error) = &result {
                     if target.should_warn_tcp_failure(error) {
                         warn!("Egress TCP to {host}:{port} via {target} failed: {error}");
                     }
-                    connector.record_failure(host, &target, epoch);
+                    let deferred = {
+                        let mut blame = blame.lock();
+                        let local = crate::error::is_local_refusal(error);
+                        blame.refused_locally += usize::from(local);
+                        match &target {
+                            EgressTarget::Edge(edge) if local && blame.recorder.is_some() => {
+                                blame.deferred = Some(*edge);
+                                true
+                            }
+                            _ => false,
+                        }
+                    };
+                    if !deferred {
+                        connector.record_failure(host, &target, epoch);
+                    }
                 }
                 result
             },
         )
-        .await
+        .await;
+        if matches!(&result, Some((_, Ok(_)))) {
+            self.edge_blame.get_mut().settle(true, false);
+        }
+        result
     }
 }
 
@@ -1727,6 +1793,118 @@ mod tests {
         assert!(
             matches!(selected.as_slice(), [EgressTarget::Edge(edge)] if edge.addr.ip() == edge_ip)
         );
+    }
+
+    /// 没人监听的本机端口：一连就被拒，和 App 在后台被系统断网时各个地址的表现一样。
+    async fn refused_addr() -> SocketAddr {
+        TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap()
+    }
+
+    /// 赢家固定连不上（被拒），其余地址按 `others` 给出，把这一趟建连跑到有地址连上或全部试完。
+    async fn race_with_refused_winner(
+        egress: &EgressConnector,
+        selector: &Arc<EdgeSelect>,
+        winner_port: u16,
+        others: &[SocketAddr],
+    ) -> bool {
+        let edge = selector.target("localhost", winner_port).expect("赢家还在");
+        let targets = std::iter::once(EgressTarget::Edge(edge))
+            .chain(others.iter().map(|addr| EgressTarget::Addr {
+                addr: *addr,
+                sticky: false,
+            }))
+            .collect();
+        let mut race = egress.race_connect("localhost", winner_port, targets);
+        // 回退地址已经直接给出，不再经 DNS 取。
+        race.fallback = None;
+        let epoch = egress.route_epoch();
+        while let Some((_, result)) = race.next(egress, epoch).await {
+            if result.is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn refusals_on_every_address_do_not_count_against_the_winner() {
+        let winner = refused_addr().await;
+        let other = refused_addr().await;
+        let selector = crate::edge_select::test_selector(true);
+        selector.install_test_winner(&["localhost"], winner.ip());
+        let egress = connector().with_edge_select(selector.clone());
+        // 后台断网期间长轮询反复失败：每个地址都是一连就被本机拒掉。
+        for _ in 0..3 {
+            assert!(!race_with_refused_winner(&egress, &selector, winner.port(), &[other]).await);
+        }
+        assert!(selector.target("localhost", winner.port()).is_some());
+    }
+
+    #[tokio::test]
+    async fn refused_winner_is_still_demoted_when_another_address_connects() {
+        let winner = refused_addr().await;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let other = listener.local_addr().unwrap();
+        let selector = crate::edge_select::test_selector(true);
+        selector.install_test_winner(&["localhost"], winner.ip());
+        let egress = connector().with_edge_select(selector.clone());
+        // 别的地址连得上，说明设备有网，是赢家自己坏了：60 秒内两次照常撤掉。
+        assert!(race_with_refused_winner(&egress, &selector, winner.port(), &[other]).await);
+        assert!(selector.target("localhost", winner.port()).is_some());
+        assert!(race_with_refused_winner(&egress, &selector, winner.port(), &[other]).await);
+        assert!(selector.target("localhost", winner.port()).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_lone_refused_winner_is_still_demoted() {
+        let winner = refused_addr().await;
+        let selector = crate::edge_select::test_selector(true);
+        selector.install_test_winner(&["localhost"], winner.ip());
+        let egress = connector().with_edge_select(selector.clone());
+        // 只试了赢家一个地址时没有对照，分不清是它坏了还是设备出不去，照旧记。
+        assert!(!race_with_refused_winner(&egress, &selector, winner.port(), &[]).await);
+        assert!(selector.target("localhost", winner.port()).is_some());
+        assert!(!race_with_refused_winner(&egress, &selector, winner.port(), &[]).await);
+        assert!(selector.target("localhost", winner.port()).is_none());
+    }
+
+    #[tokio::test]
+    async fn deferred_winner_blame_needs_every_started_address_refused_and_none_left() {
+        // (已发起的地址数, 其中被本机挡下的, 有地址连上, 这一趟试完) → 是否仍记到赢家头上
+        for (started, refused_locally, connected, exhausted, blamed) in [
+            (2, 2, false, true, false),
+            (4, 4, false, true, false),
+            // 有地址超时等其他失败，或还悬着没出结果：设备未必出不去。
+            (3, 2, false, true, true),
+            (2, 2, false, false, true),
+            (2, 2, true, false, true),
+            (1, 1, false, true, true),
+        ] {
+            let selector = crate::edge_select::test_selector(true);
+            let ip: IpAddr = "104.18.1.2".parse().unwrap();
+            selector.install_test_winner(&["covered.example"], ip);
+            for _ in 0..2 {
+                let Some(edge) = selector.target("covered.example", 443) else {
+                    break;
+                };
+                EdgeBlame {
+                    recorder: Some(selector.clone()),
+                    deferred: Some(edge),
+                    started,
+                    refused_locally,
+                }
+                .settle(connected, exhausted);
+            }
+            assert_eq!(
+                selector.target("covered.example", 443).is_none(),
+                blamed,
+                "{started} {refused_locally} {connected} {exhausted}"
+            );
+        }
     }
 
     #[tokio::test]

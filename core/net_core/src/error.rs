@@ -36,6 +36,24 @@ pub(crate) fn is_route_unreachable(error: &(dyn StdError + 'static)) -> bool {
     })
 }
 
+/// 建连被本机挡下：路由不可达之外，还包括连接被拒、不许联网、网络已关闭。
+/// App 退到后台被系统断网、飞行模式刚切换时就是这几类。
+///
+/// 连接被拒也可能是对端回的 RST，单看一个地址分不清，
+/// 调用方要用同一趟里的其他地址作对照后才能认定是设备自己出不去。
+pub(crate) fn is_local_refusal(error: &(dyn StdError + 'static)) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NetworkDown, PermissionDenied};
+    is_route_unreachable(error)
+        || causes(error).any(|cause| {
+            cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                matches!(
+                    error.kind(),
+                    ConnectionRefused | PermissionDenied | NetworkDown
+                ) || matches!(error.raw_os_error(), Some(10013 | 10050 | 10061))
+            })
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Http2FailureKind {
