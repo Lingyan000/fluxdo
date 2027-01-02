@@ -22,6 +22,7 @@ import 'flux_theme.dart';
 import 'blur_settings.dart';
 import 'flux_blur_surface.dart';
 import 'motion.dart';
+import 'page_background.dart';
 
 export 'bar_action_dock.dart' show FluxBarActionDock, FluxBarDockFrame;
 
@@ -65,13 +66,15 @@ class FluxBarSurface extends StatelessWidget {
     this.scrolledUnder = true,
     this.backdropRadius,
     this.fadeBottom = false,
+    this.illustrated = false,
     this.highlightActions = false,
     this.color,
     this.elevation = 0,
     this.shadowColor,
     this.surfaceTintColor,
     required this.child,
-  }) : _mode = mode;
+  }) : assert(!illustrated || mode == FluxBarBackground.solid),
+       _mode = mode;
 
   /// 回顶时渐隐区随背景淡出，前景与命中范围始终保留。
   final bool scrolledUnder;
@@ -88,6 +91,9 @@ class FluxBarSurface extends StatelessWidget {
 
   /// 栏下允许绘制渐隐区。没有可变半径采样时，按本地坐标淡出同样的范围。
   final bool fadeBottom;
+
+  /// 实色栏用对齐页面的插画遮住正文，只有操作组在插画上增加轻高光。
+  final bool illustrated;
 
   /// 固定工具栏可单独开启前景高光，无需采样背后内容。
   final bool highlightActions;
@@ -106,12 +112,13 @@ class FluxBarSurface extends StatelessWidget {
   static bool blurActiveOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_BarMaterial>()?.blur ?? false;
 
-  /// 操作组和分段轨道共用所在栏的高光进度。独立放置时只保留底色。
-  static double edgeProgressOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_BarMaterial>()
-          ?.edgeProgress ??
-      0;
+  /// 仅操作组在插画上补半强度高光，搜索框和分段轨道沿用原有进度。
+  static double edgeProgressOf(BuildContext context, {bool action = false}) {
+    final host = context.dependOnInheritedWidgetOfExactType<_BarMaterial>();
+    final progress = host?.edgeProgress ?? 0.0;
+    if (action && host?.illustrated == true && progress < .5) return .5;
+    return progress;
+  }
 
   Widget _foreground(BuildContext context) {
     final blur = mode?.usesBlur(context) ?? false;
@@ -129,6 +136,7 @@ class FluxBarSurface extends StatelessWidget {
             : null;
         return _BarMaterial(
           blur: host?.blur ?? blur,
+          illustrated: host?.illustrated ?? illustrated,
           edgeProgress: host?.edgeProgress ?? progress.clamp(0.0, 1.0),
           child: content!,
         );
@@ -139,6 +147,13 @@ class FluxBarSurface extends StatelessWidget {
 
   Widget _background(BuildContext context) {
     final theme = FluxTheme.of(context);
+    if (illustrated) {
+      return PageBackdrop(
+        child: ColoredBox(
+          color: theme.colorScheme.surface.withValues(alpha: .22),
+        ),
+      );
+    }
     final fill = Color.alphaBlend(
       color ?? theme.colors.surface,
       theme.colors.surface,
@@ -264,15 +279,19 @@ class FluxBarSurface extends StatelessWidget {
 class _BarMaterial extends InheritedWidget {
   const _BarMaterial({
     required this.blur,
+    required this.illustrated,
     required this.edgeProgress,
     required super.child,
   });
   final bool blur;
+  final bool illustrated;
   final double edgeProgress;
 
   @override
   bool updateShouldNotify(_BarMaterial oldWidget) =>
-      blur != oldWidget.blur || edgeProgress != oldWidget.edgeProgress;
+      blur != oldWidget.blur ||
+      illustrated != oldWidget.illustrated ||
+      edgeProgress != oldWidget.edgeProgress;
 }
 
 /// 顶栏和面板共用的操作区。单个图标与多个操作使用相同高度，
@@ -421,7 +440,7 @@ class FluxBarActionGroup extends StatelessWidget {
                 context,
                 borderRadius: shape.borderRadius,
                 surface: color,
-                intensity: FluxBarSurface.edgeProgressOf(context),
+                intensity: FluxBarSurface.edgeProgressOf(context, action: true),
               ),
               child: icons,
             ),

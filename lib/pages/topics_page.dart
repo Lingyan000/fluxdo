@@ -2046,9 +2046,11 @@ class _CollapsibleHeader extends StatelessWidget {
                         toolbarHeight: _toolbarRowHeight,
                         clipBehavior: merge ? Clip.none : Clip.hardEdge,
                         backgroundMode: mode,
-                        backgroundColor: desktop
-                            ? FluxTheme.of(context).colorScheme.surface
-                            : FluxSwatches.transparent,
+                        backgroundColor: !desktop
+                            ? FluxSwatches.transparent
+                            : FluxPageBarScene.isActive(context)
+                            ? null
+                            : FluxTheme.of(context).colorScheme.surface,
                         scrolledUnderElevation: 0,
                         leading: menu,
                         centerTitle: false,

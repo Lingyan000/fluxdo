@@ -89,6 +89,122 @@ void main() {
     });
   }
 
+  testWidgets('桌面插画随主题切换，只给首层操作组半强度高光，滚动不改变栏底', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    const title = Text('最新');
+    const detail = Text('详情');
+    Future<void> show({
+      bool scene = true,
+      bool contrast = false,
+      bool primary = true,
+      Color? color,
+      TargetPlatform platform = TargetPlatform.windows,
+    }) async {
+      await tester.pumpWidget(
+        progressHost(
+          MediaQuery(
+            data: MediaQueryData(
+              size: const Size(800, 600),
+              highContrast: contrast,
+            ),
+            child: FluxAdaptiveScope(
+              platform: platform,
+              input: FluxInput.desktop,
+              child: PageBackgroundScope(
+                backgroundBuilder: (_) =>
+                    ColoredBox(color: testTheme.colors.page),
+                transparentContent: false,
+                child: FluxPageBarScene(
+                  enabled: scene,
+                  child: FluxScaffold(
+                    appBar: FluxPageBar(
+                      primary: primary,
+                      backgroundMode: FluxBarBackground.solid,
+                      backgroundColor: color,
+                      leading: const Text('返回'),
+                      title: title,
+                      actions: const [Text('搜索'), Text('更多')],
+                    ),
+                    body: ListView(
+                      controller: controller,
+                      children: const [
+                        SizedBox(
+                          height: 1200,
+                          child: FluxScaffold(
+                            appBar: FluxPageBar(title: detail),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    final anchor = find.byType(BarMenuAnchor);
+    final groups = tester
+        .renderObjectList<RenderBarMenuAnchor>(anchor)
+        .toList();
+    expect(groups, hasLength(2));
+    final context = tester.element(find.byWidget(title));
+    final line = find.descendant(
+      of: find.byWidgetPredicate((w) => w is FluxPageBar && w.title == title),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).border != null,
+      ),
+    );
+    for (final offset in [0.0, 80.0, 0.0]) {
+      controller.jumpTo(offset);
+      await tester.pumpAndSettle();
+      expect(line, offset == 0 ? findsNothing : findsOneWidget);
+      expect(find.byType(PageBackdrop), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(FluxBarSurface.edgeProgressOf(context), 0);
+      expect(
+        FluxBarSurface.edgeProgressOf(
+          tester.element(find.byWidget(detail)),
+          action: true,
+        ),
+        0,
+      );
+      for (final group in groups) {
+        final edge = group.surface.shape as FluxEdgeBorder;
+        final full = FluxEdgeBorder.resolve(
+          context,
+          borderRadius: edge.borderRadius,
+        );
+        expect(edge.side.color.a, closeTo(full.side.color.a / 2, .001));
+      }
+    }
+    await show(scene: false);
+    expect(find.byType(PageBackdrop), findsNothing);
+    expect(
+      tester.renderObjectList<RenderBarMenuAnchor>(anchor),
+      orderedEquals(groups),
+    );
+    for (final group in groups) {
+      expect((group.surface.shape as FluxEdgeBorder).side.color.a, 0);
+    }
+    await show(color: testTheme.colors.panel);
+    expect(find.byType(PageBackdrop), findsNothing);
+    await show(contrast: true);
+    expect(find.byType(PageBackdrop), findsNothing);
+    await show(primary: false);
+    expect(find.byType(PageBackdrop), findsNothing);
+    await show(platform: TargetPlatform.android);
+    expect(find.byType(PageBackdrop), findsNothing);
+  });
+
   testWidgets('无着色器与非全宽视口沿用相同的栏底渐隐范围，首行仍可点击', (tester) async {
     for (final enabled in [false, true]) {
       for (final bar in <PreferredSizeWidget>[

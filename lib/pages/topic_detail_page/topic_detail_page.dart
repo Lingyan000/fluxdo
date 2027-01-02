@@ -1649,6 +1649,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }) {
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
 
+    // 桌面两栏共用一幅插画。搜索、定位和普通阅读沿用同一栏底。
+    final illustrated = FluxPageBarScene.isActive(context);
+    final barColor = illustrated ? null : sceneSurface;
     final reading =
         !widget.embeddedMode && FluxAdaptive.isPortraitPhone(context);
     if (searchState.readingIndex case final index?) {
@@ -1658,7 +1661,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       return FluxPageBar(
         mode: reading ? FluxPageBarMode.pinned : FluxPageBarMode.standard,
         backgroundMode: reading ? _readingBackground : null,
-        backgroundColor: sceneSurface,
+        backgroundColor: barColor,
         centerTitle: false,
         leading: FluxIconButton(
           icon: AppIcon(AppIcons.back),
@@ -1725,7 +1728,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       }
       return FluxPageBar(
         automaticallyImplyLeading: false,
-        backgroundColor: sceneSurface,
+        backgroundColor: barColor,
         title: FluxTextField(
           controller: _searchController,
           focusNode: _searchFocusNode,
@@ -1818,9 +1821,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             ? FluxBarBackground.translucent
             : null;
         // 露出场景时不叠加正文卡片的底色，由栏面单独提供主题遮罩。
-        final background = sceneMode == null
-            ? sceneSurface ?? theme.colorScheme.surface
-            : FluxSwatches.transparent;
+        final background = sceneMode != null
+            ? FluxSwatches.transparent
+            : illustrated
+            ? null
+            : sceneSurface ?? theme.colorScheme.surface;
         if (reading) {
           // 详情和顶栏构成同一块表面。只在展开开始和收起结束时切换底色，
           // 避免滑入过程采样正文，或在两块表面之间残留吸顶分隔线。

@@ -15,6 +15,7 @@ import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
+import 'package:fluxdo/widgets/layout/draggable_divider.dart';
 import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
 
 const _frame = ValueKey('frame');
@@ -39,6 +40,10 @@ Future<Uint32List> _capture(
     ),
   );
   await tester.pumpAndSettle();
+  return _pixels(tester);
+}
+
+Future<Uint32List> _pixels(WidgetTester tester) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(_frame),
   );
@@ -213,6 +218,121 @@ void main() {
           size.width.toInt();
       expect(pixels.take(end).any((v) => v != pixels.last), isTrue);
       expect(pixels.skip(end).every((v) => v == pixels.last), isTrue);
+    }
+  });
+
+  testWidgets('桌面插画顶栏在拖动分隔线前后均与整幅画面对齐', (tester) async {
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const size = Size(1360, 144);
+    const rail = 62.0;
+    const master = ValueKey('master');
+    for (final scene in [
+      ThemeScene.galaxy,
+      ThemeScene.cumulus,
+      ThemeScene.winter,
+    ]) {
+      final theme = FluxThemeData.standard(
+        brightness: scene == ThemeScene.galaxy
+            ? Brightness.dark
+            : Brightness.light,
+        platform: TargetPlatform.windows,
+      );
+      Widget sky(BuildContext _) =>
+          ThemeSceneBackground(scene: scene, scheme: theme.colorScheme);
+      final before = await _capture(
+        tester,
+        FluxAdaptiveScope(
+          platform: TargetPlatform.windows,
+          input: FluxInput.desktop,
+          child: FluxTheme(
+            data: theme,
+            child: PageBackgroundScope(
+              transparentContent: false,
+              backgroundBuilder: sky,
+              child: Overlay.wrap(
+                child: const RoutePageBackground(
+                  child: FluxPageBarScene(
+                    enabled: true,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: rail),
+                      child: MasterDetailLayout(
+                        masterWidth: 320,
+                        showBothPanes: true,
+                        showDivider: false,
+                        animatePanes: false,
+                        master: FluxScaffold(
+                          key: master,
+                          appBar: FluxPageBar(
+                            automaticallyImplyLeading: false,
+                            backgroundMode: FluxBarBackground.solid,
+                          ),
+                        ),
+                        detail: RoutePageBackground(
+                          child: FluxScaffold(
+                            appBar: FluxPageBar(
+                              automaticallyImplyLeading: false,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        size,
+      );
+      final start = tester.getSize(find.byKey(master)).width;
+      await tester.drag(
+        find.byType(DraggableDivider),
+        const Offset(48, 0),
+      );
+      await tester.pumpAndSettle();
+      final end = tester.getSize(find.byKey(master)).width;
+      expect(end, greaterThan(start));
+      final after = await _pixels(tester);
+      for (final (width, pixels) in [(start, before), (end, after)]) {
+        final reference = await _capture(
+          tester,
+          ThemeSceneLayout(
+            width: size.width - rail,
+            masterWidth: width,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Builder(builder: sky),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: FluxPageBar.standardHeight,
+                  child: ColoredBox(
+                    color: theme.colorScheme.surface.withValues(alpha: .22),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          size,
+        );
+        var changed = 0;
+        for (var y = 0; y < FluxPageBar.standardHeight; y++) {
+          for (var x = rail.toInt(); x < size.width; x++) {
+            final i = y * size.width.toInt() + x;
+            if (pixels[i] != reference[i]) changed++;
+          }
+        }
+        expect(
+          changed,
+          lessThan(size.width * FluxPageBar.standardHeight * .002),
+          reason: '${scene.name} @ $width',
+        );
+      }
     }
   });
 

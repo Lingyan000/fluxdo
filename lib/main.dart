@@ -2105,6 +2105,16 @@ class _MainPageState extends ConsumerState<MainPage>
       for (final e in entries) AdaptiveDestination.fromEntry(context, e),
     ];
 
+    // 只让工作区内的页面顶栏延续插画。窗口标题、侧栏、独立弹窗保留实色。
+    final desktop = PlatformUtils.isDesktop;
+    final illustrated =
+        desktop &&
+        ref.watch(themeProvider.select((state) => state.pageScene != null));
+    Widget transition(Widget child) {
+      final tabs = FluxBarTabTransition(selection: _currentEntryId, child: child);
+      return desktop ? FluxPageBarScene(enabled: illustrated, child: tabs) : tabs;
+    }
+
     // 通知入口在桌面侧栏可能出现两处：
     // 1) 用户把 notifications 加入底栏布局，作为 NavEntry 渲染
     // 2) railBottomLeading 默认提供的 NotificationIconButton
@@ -2187,9 +2197,8 @@ class _MainPageState extends ConsumerState<MainPage>
                 // "详情页悬在 tab 骨架上";合成路由时代盖住一切,投影态
                 // 用显式谓词达成同样观感。
                 hideBottomNavigation: paneProjectionOpen,
-                body: FluxBarTabTransition(
-                  selection: _currentEntryId,
-                  child: IndexedStack(
+                body: transition(
+                  IndexedStack(
                     index: safePageIndex,
                     children: [
                       for (int i = 0; i < pageEntries.length; i++)

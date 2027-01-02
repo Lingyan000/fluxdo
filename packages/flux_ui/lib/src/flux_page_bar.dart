@@ -18,6 +18,7 @@ import 'flux_search_bar.dart';
 import 'flux_swatch.dart';
 import 'flux_theme.dart';
 import 'flux_bar_theme.dart';
+import 'page_background.dart';
 
 export 'bar_search_transition.dart'
     show FluxSearchAnchor, FluxSearchResultsTransition;
@@ -30,6 +31,30 @@ export 'flux_bar_transition.dart'
 
 /// 阅读页在正文标题可见时让导航与操作各自成组，滚动后并入固定顶栏。
 enum FluxPageBarMode { standard, floating, pinned, search }
+
+/// 桌面内容区的首层顶栏共用页面插画。作用域随页面树传递，弹窗不会继承。
+class FluxPageBarScene extends InheritedWidget {
+  const FluxPageBarScene({
+    super.key,
+    required this.enabled,
+    required super.child,
+  });
+
+  final bool enabled;
+
+  static FluxPageBarScene? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FluxPageBarScene>();
+
+  static bool isActive(BuildContext context) =>
+      maybeOf(context)?.enabled == true &&
+      FluxBarTheme.isDesktop(context) &&
+      !MediaQuery.highContrastOf(context) &&
+      PageBackgroundScope.isActive(context);
+
+  @override
+  bool updateShouldNotify(FluxPageBarScene oldWidget) =>
+      enabled != oldWidget.enabled;
+}
 
 class FluxPageBar extends StatelessWidget implements FluxBarWithBackground {
   const FluxPageBar({
@@ -338,6 +363,11 @@ class FluxPageBar extends StatelessWidget implements FluxBarWithBackground {
         (input || (!reading && backgroundMode == null)) &&
         (material?.hasFadingEdge ?? false);
     final desktop = material == FluxBarBackground.solid && desktopHost;
+    final illustrated =
+        desktop &&
+        primary &&
+        backgroundColor == null &&
+        FluxPageBarScene.isActive(context);
     final flat = material != FluxBarBackground.solid || reading || desktop;
     final base = flat ? 0.0 : elevation ?? 0;
     final raised = flat
@@ -359,6 +389,7 @@ class FluxPageBar extends StatelessWidget implements FluxBarWithBackground {
         child: FluxBarSurface(
           mode: material,
           scrolledUnder: active,
+          illustrated: illustrated,
           highlightActions: highlightActions,
           fadeBottom: !desktopHost,
           color: bg,

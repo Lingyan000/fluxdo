@@ -112,6 +112,8 @@ class FluxScaffold extends StatelessWidget {
       },
     );
     final direction = Directionality.of(context);
+    // 工作区已显示标签栏时，正文中的详情顶栏不再重复绘制同一幅插画。
+    final scene = FluxPageBarScene.maybeOf(context);
     final layout = _PageLayout(
       topSize: topSize,
       keyboard: keyboard,
@@ -140,7 +142,15 @@ class FluxScaffold extends StatelessWidget {
             viewport: viewport,
             delegate: layout,
             children: [
-              LayoutId(id: _Slot.content, child: content),
+              LayoutId(
+                id: _Slot.content,
+                child: scene == null
+                    ? content
+                    : FluxPageBarScene(
+                        enabled: scene.enabled && top == null,
+                        child: content,
+                      ),
+              ),
               if (top != null)
                 LayoutId(
                   id: _Slot.top,
