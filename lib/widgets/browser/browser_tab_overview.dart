@@ -599,6 +599,12 @@ class _BrowserTabsPanelState extends State<_BrowserTabsPanel>
     final colors = theme.colorScheme;
     final l10n = context.l10n;
     final all = _selected.length == view.tabs.length;
+    final layoutToggle = FluxIconButton(
+      label: _list ? l10n.webview_tabGrid : l10n.webview_tabList,
+      key: const ValueKey('browser-toggle-list'),
+      onPressed: _toggleLayout,
+      icon: AppIcon(_list ? AppIcons.grid : AppIcons.listView, size: 20),
+    );
     final short =
         MediaQuery.sizeOf(context).width < 360 ||
         MediaQuery.textScalerOf(context).scale(14) > 19;
@@ -629,17 +635,14 @@ class _BrowserTabsPanelState extends State<_BrowserTabsPanel>
                       centerTitle: true,
                       backgroundMode: FluxBarBackground.solid,
                       backgroundColor: colors.surfaceContainerLow,
-                      leading: FluxIconButton(
-                        label: _list
-                            ? l10n.webview_tabGrid
-                            : l10n.webview_tabList,
-                        key: const ValueKey('browser-toggle-list'),
-                        onPressed: _toggleLayout,
-                        icon: AppIcon(
-                          _list ? AppIcons.grid : AppIcons.listView,
-                          size: 20,
-                        ),
-                      ),
+                      leading: _selecting
+                          ? FluxIconButton(
+                              key: const ValueKey('browser-cancel-selection'),
+                              label: l10n.common_cancel,
+                              icon: AppIcon(AppIcons.close),
+                              onPressed: _endSelection,
+                            )
+                          : layoutToggle,
                       title: _selecting
                           ? Text(
                               l10n.webview_selectedTabs(_selected.length),
@@ -666,6 +669,7 @@ class _BrowserTabsPanelState extends State<_BrowserTabsPanel>
                               ],
                             ),
                       actions: [
+                        if (_selecting) layoutToggle,
                         if (view.onCloseSelected != null)
                           FluxButton(
                             variant: FluxButtonVariant.plain,
@@ -722,32 +726,27 @@ class _BrowserTabsPanelState extends State<_BrowserTabsPanel>
               ),
             ),
           if (_selecting)
-            BrowserActionBar(
-              children: [
-                FluxButton(
-                  variant: FluxButtonVariant.plain,
-                  onPressed: _endSelection,
-                  child: Text(l10n.common_cancel),
-                ),
-                const Spacer(),
-                FluxButton(
-                  key: const ValueKey('browser-close-selected'),
-                  variant: FluxButtonVariant.plain,
-                  onPressed: _selected.isEmpty ? null : _closeSelected,
-                  child: Text(
-                    all && _selected.length > 1
-                        ? l10n.webview_closeAll
-                        : l10n.common_close,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _selected.isEmpty
-                          ? theme.colors.disabled
-                          : colors.error,
+            SafeArea(
+              top: false,
+              maintainBottomViewPadding: true,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: FluxSpacing.small),
+                child: FluxFloatingToolbar(
+                  showLabels: true,
+                  blurred: true,
+                  moreLabel: l10n.common_more,
+                  actions: [
+                    FluxToolbarAction(
+                      key: const ValueKey('browser-close-selected'),
+                      icon: AppIcon(AppIcons.closeAll),
+                      label: all && _selected.length > 1
+                          ? l10n.webview_closeAll
+                          : l10n.common_close,
+                      onPressed: _selected.isEmpty ? null : _closeSelected,
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             )
           else
             BrowserActionBar(

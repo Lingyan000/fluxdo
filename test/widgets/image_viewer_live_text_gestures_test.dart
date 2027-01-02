@@ -21,6 +21,8 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/services/ocr/local_ocr_service.dart';
 import 'package:fluxdo/services/ocr/ocr_model_store.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/utils/share_utils.dart';
+import 'package:fluxdo/widgets/common/image_context_menu.dart';
 import 'package:fluxdo/widgets/common/image_live_overlay.dart';
 import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -264,6 +266,9 @@ void main() {
     await tester.longPressAt(const Offset(160, 120));
     await tester.pumpAndSettle();
     expect(find.text(S.current.image_copyImage), findsOneWidget);
+    expect(find.text(S.current.imageUpload_editImage), findsOneWidget);
+    expect(find.text(S.current.imageViewer_recognizeText), findsOneWidget);
+    expect(find.text(S.current.imageViewer_directTextSelect), findsNothing);
     expect(find.byType(ImageLiveOverlay), findsNothing);
     expect(service.calls, 0);
   });
@@ -284,7 +289,77 @@ void main() {
     expect(_overlay(tester).hasSelection, isTrue);
   });
 
-  testWidgets('普通看图和选字中都能从更多直接打开完整图片菜单', (tester) async {
+  for (final gallery in [true, false]) {
+    testWidgets('选字后${gallery ? '画廊' : '内存图'}更多面板保留完整分组', (tester) async {
+      ShareUtils.debugPlatformOverride = TargetPlatform.android;
+      addTearDown(() => ShareUtils.debugPlatformOverride = null);
+      await _openViewer(tester, gallery: gallery);
+      await tester.longPressAt(const Offset(140, 230));
+      await _waitForSelection(tester);
+      await tester.tap(findAppIcon(AppIcons.moreVert));
+      await tester.pumpAndSettle();
+
+      final labels = S.current;
+      final quick = tester.widget<FluxQuickActionGroup>(
+        find.byType(FluxQuickActionGroup),
+      );
+      expect(quick.actions.map((action) => action.label), [
+        labels.image_copyImage,
+        if (gallery) labels.image_copyLink,
+        labels.common_shareImage,
+      ]);
+
+      Element groupOf(String label) =>
+          tester.element(find.widgetWithText(FluxListGroup, label));
+      final tools = groupOf(labels.imageUpload_editImage);
+      expect(groupOf(labels.imageViewer_recognizeText), same(tools));
+      expect(groupOf(labels.imageViewer_translateImage), same(tools));
+      final saves = groupOf(labels.share_saveToGallery);
+      expect(saves, isNot(same(tools)));
+      if (gallery) {
+        expect(groupOf(labels.sticker_saveImageAsSticker), same(saves));
+        expect(groupOf(labels.common_exitPreview), isNot(same(saves)));
+      } else {
+        expect(find.text(labels.image_copyLink), findsNothing);
+        expect(find.text(labels.sticker_saveImageAsSticker), findsNothing);
+      }
+      expect(find.text(labels.imageViewer_directTextSelect), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxQuickActionGroup), findsNothing);
+      expect(_overlay(tester).hasSelection, isTrue);
+    });
+  }
+
+  testWidgets('动图完整菜单保留编辑并回复提示，点击只执行一次且不退出看图', (tester) async {
+    await _openViewer(tester, gallery: true);
+    final labels = S.current;
+    var edits = 0;
+    ImageContextMenu.show(
+      context: tester.element(find.byType(ImageViewerPage)),
+      imageUrl: 'https://example.test/reply.gif',
+      showViewFullImage: false,
+      editLabel: labels.imageViewer_editReply,
+      editHint: labels.imageViewer_editFrameHint,
+      onEdit: () => edits++,
+    );
+    await tester.pumpAndSettle();
+    final edit = find.widgetWithText(FluxListRow, labels.imageViewer_editReply);
+    expect(
+      find.descendant(
+        of: edit,
+        matching: find.text(labels.imageViewer_editFrameHint),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(edits, 1);
+    expect(edit, findsNothing);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+  });
+
+  testWidgets('普通看图和选字时都能从更多复制链接，选字时保留完整图片操作', (tester) async {
     final service = await _openViewer(tester, gallery: true);
     for (final selected in [false, true]) {
       if (selected) {
@@ -296,6 +371,10 @@ void main() {
       expect(find.text(S.current.image_copyLink), findsOneWidget);
       expect(find.text(S.current.sticker_saveImageAsSticker), findsOneWidget);
       expect(find.text(S.current.imageViewer_directTextSelect), findsOneWidget);
+      if (selected) {
+        expect(find.text(S.current.imageViewer_translateImage), findsOneWidget);
+        expect(find.text(S.current.imageUpload_editImage), findsOneWidget);
+      }
       await tester.tap(find.text(S.current.image_copyLink));
       await tester.pumpAndSettle();
       expect(
@@ -321,6 +400,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ImageLiveOverlay), findsNothing);
     expect(find.text(S.current.image_copyImage), findsOneWidget);
+    expect(
+      find.widgetWithText(FluxListGroup, S.current.imageViewer_recognizeText),
+      findsOneWidget,
+    );
+    expect(find.text(S.current.imageViewer_directTextSelect), findsNothing);
   }
 
   testWidgets('长按行间留白不会被附近文字吸附，内存图片菜单仍能复制图片', (tester) async {

@@ -6,6 +6,8 @@ part of 'chat_channel_page.dart';
 /// 移动端输入条底部面板类型(键盘位互换,编辑器同款机制)
 enum _ComposerPanel { none, keyboard, emoji }
 
+enum _AttachmentMenuGroup { attachments, insert }
+
 /// 仅供单测驱动真实 [_ChatComposer] 图片确认、上传重试与退场清理流程。
 @visibleForTesting
 class ChatComposerTestHarness {
@@ -841,31 +843,37 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
     final action = await showAdaptiveMenu<String>(
       context: context,
       anchorContext: buttonContext,
+      mobileQuickGroup: _AttachmentMenuGroup.attachments,
       items: [
         if (!PlatformUtils.isDesktop)
           AdaptiveMenuItem(
             value: 'camera',
+            mobileGroup: _AttachmentMenuGroup.attachments,
             icon: AppIcons.camera,
             label: l10n.chat_attachCamera,
           ),
         AdaptiveMenuItem(
           value: 'gallery',
+          mobileGroup: _AttachmentMenuGroup.attachments,
           icon: AppIcons.gallery,
           label: l10n.chat_attachGallery,
         ),
         AdaptiveMenuItem(
           value: 'file',
+          mobileGroup: _AttachmentMenuGroup.attachments,
           icon: AppIcons.attachment,
           label: l10n.chat_attachFile,
         ),
         AdaptiveMenuDivider(),
         AdaptiveMenuItem(
           value: 'template',
+          mobileGroup: _AttachmentMenuGroup.insert,
           icon: AppIcons.article,
           label: l10n.chat_insertTemplate,
         ),
         AdaptiveMenuItem(
           value: 'datetime',
+          mobileGroup: _AttachmentMenuGroup.insert,
           icon: AppIcons.dateTime,
           label: l10n.chat_insertDateTime,
         ),

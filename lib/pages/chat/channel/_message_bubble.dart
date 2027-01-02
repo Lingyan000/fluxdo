@@ -434,7 +434,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
               textBaseline: TextBaseline.alphabetic,
               children: [
                 Flexible(
-                  child: GestureDetector(
+                  child: FluxPressable(
+                    borderRadius: context.shapes.borderRadius(4),
                     onTap: message.user == null ? null : _openUserCard,
                     child: Text(
                       message.user?.name?.isNotEmpty == true
@@ -854,16 +855,7 @@ class _HoverActionBar extends StatelessWidget {
                   ),
                 ),
             if (interactive) ...[
-              SizedBox(
-                height: 20,
-                child: FluxDivider.vertical(
-                  width: 8,
-                  thickness: 1,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.4,
-                  ),
-                ),
-              ),
+              SizedBox(height: 20, child: const FluxDivider.vertical(width: 8)),
               _HoverBarButton(
                 icon: AppIcons.react,
                 tooltip: context.l10n.chat_moreReactions,

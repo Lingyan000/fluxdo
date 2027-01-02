@@ -155,11 +155,16 @@ class ShareUtils {
     return last.isEmpty ? null : last;
   }
 
+  @visibleForTesting
+  static TargetPlatform? debugPlatformOverride;
+
   /// 当前平台能否走系统分享面板发送文件。
   ///
   /// Linux 上 share_plus 只支持文本（分享文件会抛 UnimplementedError），
   /// 因此该平台的入口应隐藏"分享"，只留"保存"。
-  static bool get canShareFiles => kIsWeb || !Platform.isLinux;
+  static bool get canShareFiles => debugPlatformOverride == null
+      ? kIsWeb || !Platform.isLinux
+      : debugPlatformOverride != TargetPlatform.linux;
 
   /// 走系统分享面板发送文件（不落地保存）。
   ///
@@ -170,6 +175,69 @@ class ShareUtils {
       ShareParams(files: [file], subject: subject),
     );
     return const ShareOutcome(shared: true);
+  }
+
+  /// 一次分享一组已落盘的本地文件，任一文件不可用时整批中止。
+  ///
+  /// [sharePositionOrigin] 使用触发控件的全局矩形，供平板定位弹出层。
+  /// 只有系统明确回报成功时才清空选择。Windows 无法回报结果，保留选择。
+  static Future<ShareOutcome> shareFiles(
+    Iterable<XFile> files, {
+    String? subject,
+    Rect? sharePositionOrigin,
+  }) async {
+    const cancelled = ShareOutcome(shared: false);
+    if (!canShareFiles) return cancelled;
+    // 部分下载来源把未知类型回写为空串，让系统插件按扩展名推断。
+    final batch = [
+      for (final file in files)
+        if (file.mimeType?.trim().isEmpty == true) XFile(file.path) else file,
+    ];
+    if (batch.isEmpty) return cancelled;
+    try {
+      if (!kIsWeb) {
+        final android = debugPlatformOverride == null
+            ? Platform.isAndroid
+            : debugPlatformOverride == TargetPlatform.android;
+        final names = <String>{};
+        for (final file in batch) {
+          // 下载可能被手动删除或替换成指向其他文件的链接。
+          if (!p.isAbsolute(file.path) ||
+              await FileSystemEntity.type(file.path, followLinks: false) !=
+                  FileSystemEntityType.file) {
+            ToastService.showError(S.current.myBrowser_fileNotFound);
+            return cancelled;
+          }
+          // Android 分享插件按文件名复制到同一缓存目录，重名会覆盖。
+          if (android && !names.add(p.basename(file.path))) {
+            ToastService.showError(S.current.common_shareFailed);
+            return cancelled;
+          }
+        }
+      }
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          files: batch,
+          subject: subject,
+          sharePositionOrigin: sharePositionOrigin,
+        ),
+      );
+      return ShareOutcome(shared: result.status == ShareResultStatus.success);
+    } catch (error, stackTrace) {
+      if (error is PlatformException &&
+          (error.code == 'CANCELLED' || error.code == 'USER_CANCELLED')) {
+        return cancelled;
+      }
+      AppLogger.error(
+        '批量分享文件失败',
+        tag: 'FileShare',
+        error: error,
+        stackTrace: stackTrace,
+        fields: {'count': batch.length},
+      );
+      ToastService.showError(S.current.common_shareFailed);
+      return cancelled;
+    }
   }
 
   /// 把文件落地保存到本机的「公共」位置。

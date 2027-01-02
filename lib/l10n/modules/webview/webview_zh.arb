@@ -16,6 +16,10 @@
     "placeholders": { "count": { "type": "int" } }
   },
   "myBrowser_deleteDownload": "删除下载文件",
+  "myBrowser_deleteSelectedConfirm": "将删除选中的 {count} 个文件及其下载记录。另存的副本会保留。",
+  "@myBrowser_deleteSelectedConfirm": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "myBrowser_deleteDownloadConfirm": "将删除「{name}」及其下载记录。另存的副本会保留。",
   "@myBrowser_deleteDownloadConfirm": {
     "placeholders": { "name": { "type": "String" } }

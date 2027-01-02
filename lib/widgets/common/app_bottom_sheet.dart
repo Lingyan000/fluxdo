@@ -13,6 +13,7 @@ abstract final class AppBottomSheet {
   static Future<T?> show<T>({
     required BuildContext context,
     FluxSheetVariant style = FluxSheetVariant.edge,
+    BoxConstraints? mobileConstraints,
     String? title,
     Widget? titleWidget,
     List<Widget> actions = const [],
@@ -40,6 +41,7 @@ abstract final class AppBottomSheet {
     return showAppBottomSheet<T>(
       context: context,
       isScrollControlled: true,
+      constraints: mobileConstraints,
       backgroundColor: FluxSwatches.transparent,
       isDismissible: isDismissible,
       enableDrag: draggable,

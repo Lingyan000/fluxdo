@@ -1,5 +1,7 @@
 part of '../post_footer_section.dart';
 
+enum _PostMenuGroup { quick, post, share, manage, danger, debug }
+
 extension _PostFooterMenuActions on _PostFooterSectionState {
   Future<void> _sharePost() async {
     // 与话题详情页的「分享回复」同口径:走 buildShareUrl 并遵守匿名分享偏好,
@@ -97,6 +99,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
 
     AdaptiveMenuItem<VoidCallback> debugCopy(String label, String content) =>
         AdaptiveMenuItem(
+          mobileGroup: _PostMenuGroup.debug,
           label: label,
           subtitle: labels.post_debugLength(content.length),
           icon: AppIcons.debug,
@@ -110,12 +113,12 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
     final action = await showAdaptiveMenu<VoidCallback>(
       context: context,
       anchorContext: anchor,
-      mobileContentPadding: EdgeInsets.zero,
       mobileMaxHeightFactor: .7,
-      mobileCancelLabel: labels.common_cancel,
+      mobileQuickGroup: _PostMenuGroup.quick,
       items: [
         if (widget.onShowPostDetail case final detail?)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.post,
             icon: widget.postDetailLabel != null
                 ? AppIcons.openInNew
                 : AppIcons.article,
@@ -124,12 +127,14 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
           ),
         if (widget.onReply case final reply?)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.quick,
             icon: AppIcons.reply,
             label: labels.common_reply,
             value: reply,
           ),
         if (post.canEdit && widget.onEdit != null)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.post,
             icon: AppIcons.compose,
             label: labels.common_edit,
             foregroundColor: accent,
@@ -137,18 +142,21 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
           ),
         if (ref.read(preferencesProvider).aiTranslationEnabled)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.quick,
             icon: AppIcons.translate,
             label: labels.ai_translationMenuLabel,
             value: () =>
                 showAiTranslationSheet(context, cookedHtml: post.cooked),
           ),
         AdaptiveMenuItem(
+          mobileGroup: _PostMenuGroup.share,
           icon: AppIcons.share,
           label: labels.common_shareLink,
           value: _sharePost,
         ),
         if (widget.onShareAsImage case final share?)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.share,
             icon: AppIcons.photo,
             label: labels.post_generateShareImage,
             value: share,
@@ -157,12 +165,14 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
             viewer.username != post.username &&
             post.userId != null)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.manage,
             icon: AppIcons.tip,
             label: labels.post_tipLdc,
             value: _tipPost,
           ),
         if (viewer != null && (post.canAcceptAnswer || post.canUnacceptAnswer))
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.manage,
             icon: _isAcceptedAnswer ? AppIcons.solved : AppIcons.unanswered,
             label: _isAcceptedAnswer
                 ? labels.post_unacceptSolution
@@ -173,6 +183,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
           ),
         if (viewer != null)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.quick,
             icon: AppIcons.bookmark,
             iconFill: _isBookmarked ? 1 : 0,
             iconColor: _isBookmarked ? colors.primary : null,
@@ -183,12 +194,14 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
           ),
         if (widget.canAssignPost && widget.onAssignPost != null)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.manage,
             icon: AppIcons.assignUser,
             label: labels.post_assignPost,
             value: widget.onAssignPost!,
           ),
         if (viewer != null)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.danger,
             icon: AppIcons.report,
             label: labels.common_report,
             destructive: true,
@@ -196,6 +209,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
           ),
         if (viewer != null && post.canRecover)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.manage,
             icon: AppIcons.history,
             label: labels.common_restore,
             foregroundColor: accent,
@@ -204,6 +218,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
           ),
         if (viewer != null && post.canDelete && !post.isDeleted)
           AdaptiveMenuItem(
+            mobileGroup: _PostMenuGroup.danger,
             icon: AppIcons.trash,
             label: labels.common_delete,
             destructive: true,

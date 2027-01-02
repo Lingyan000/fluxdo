@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -20,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/chat/chat_message.dart';
+import 'package:fluxdo/models/chat/chat_user.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/chat/channel/chat_channel_page.dart';
@@ -51,6 +53,21 @@ const _pastLoading = ValueKey('chat_loading_past');
 const _futureLoading = ValueKey('chat_loading_future');
 
 class _ChannelService extends Fake implements DiscourseService {
+  final deleted = <List<int>>[];
+  final quoted = <List<int>>[];
+  final quoteResult = Completer<String>();
+
+  @override
+  Future<void> deleteChatMessages(int channelId, List<int> messageIds) async {
+    deleted.add(messageIds);
+  }
+
+  @override
+  Future<String> quoteChatMessages(int channelId, List<int> messageIds) {
+    quoted.add(messageIds);
+    return quoteResult.future;
+  }
+
   @override
   Future<List<ChatMessage>> getChannelPins(int channelId) async => [
     ChatMessage(id: 1, channelId: channelId, message: '频道公告', cooked: ''),
@@ -61,8 +78,11 @@ class _ChannelService extends Fake implements DiscourseService {
 }
 
 class _CurrentUser extends CurrentUserNotifier {
+  _CurrentUser(this.user);
+  final User? user;
+
   @override
-  Future<User?> build() async => null;
+  Future<User?> build() async => user;
 }
 
 class _Channels extends ChatChannelsNotifier {
@@ -74,10 +94,12 @@ List<ChatMessage> _messages(
   int first,
   int last, {
   bool variedHeights = false,
+  ChatUser? sender,
 }) => [
   for (var id = first; id <= last; id++)
     ChatMessage(
       id: id,
+      user: sender,
       channelId: 1,
       message: '消息 $id',
       cooked:
@@ -92,10 +114,16 @@ class _Messages extends ChatMessagesNotifier {
   _Messages({
     int count = 40,
     int? threadId = 1,
+    ChatUser? sender,
     this.variedHeights = false,
     bool canLoadMoreFuture = true,
   }) : initial = ChatMessagesState(
-         messages: _messages(101, 100 + count, variedHeights: variedHeights),
+         messages: _messages(
+           101,
+           100 + count,
+           variedHeights: variedHeights,
+           sender: sender,
+         ),
          canLoadMorePast: true,
          canLoadMoreFuture: canLoadMoreFuture,
        ),
@@ -254,6 +282,8 @@ Future<ScrollController> _pumpPage(
   int? initialMessageId,
   bool highContrast = false,
   bool blurEnabled = true,
+  User? user,
+  _ChannelService? service,
 }) async {
   final prefs = await SharedPreferences.getInstance();
   await tester.pumpWidget(
@@ -263,10 +293,12 @@ Future<ScrollController> _pumpPage(
         emojiGroupsProvider.overrideWith(
           (ref) => Stream.value(const <String, List<Emoji>>{}),
         ),
-        currentUserProvider.overrideWith(_CurrentUser.new),
+        currentUserProvider.overrideWith(() => _CurrentUser(user)),
         chatChannelsProvider.overrideWith(_Channels.new),
-        if (!messages.isThread)
-          discourseServiceProvider.overrideWithValue(_ChannelService()),
+        if (!messages.isThread || service != null)
+          discourseServiceProvider.overrideWithValue(
+            service ?? _ChannelService(),
+          ),
         chatMessagesProvider((
           channelId: 1,
           threadId: messages.threadId,
@@ -347,6 +379,24 @@ Finder _visibleMessage(WidgetTester tester) {
   return find.byKey(visible.widget.key!);
 }
 
+Future<void> _messageAction(
+  WidgetTester tester,
+  int id,
+  String action,
+) async {
+  final row = find.byKey(ValueKey('chat_msg_$id'));
+  final press = await tester.startGesture(
+    tester.getCenter(row),
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await tester.pump(const Duration(milliseconds: 130));
+  await press.up();
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(action));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -354,6 +404,219 @@ void main() {
   });
 
   tearDown(() => PlatformUtils.debugDesktopOverride = null);
+
+  group('消息多选', () {
+    final toolbar = find.byType(FluxFloatingToolbar);
+    final editor = find.byType(FluxTextField);
+    Finder row(int id) => find.byKey(ValueKey('chat_msg_$id'));
+    Finder mark(int id) => find.descendant(
+      of: row(id),
+      matching: find.byType(FluxCheckboxIndicator),
+    );
+    Finder tool(String label) => find.descendant(
+      of: toolbar,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is FluxIconButton && widget.label == label,
+      ),
+    );
+
+    testWidgets('长按进入，整行和尾部复选标记都可切换，系统返回先恢复草稿', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+      tester.view.padding = const FakeViewPadding(bottom: 24);
+      addTearDown(tester.view.reset);
+      await cacheChatReactions(tester, await loadQuickReactions());
+      await _pumpPage(tester, _Messages(count: 6, canLoadMoreFuture: false));
+      final l = S.current;
+      tester.widget<FluxTextField>(editor).controller!.text = '未发送的消息';
+      await tester.pumpAndSettle();
+      await tester.longPress(
+        find.descendant(
+          of: row(103),
+          matching: find.byType(FluxContextMenuSource),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l.chat_menuSelect));
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(find.text(l.chat_selectedCount(1)), findsOneWidget);
+      expect(tester.widget<FluxCheckboxIndicator>(mark(103)).value, isTrue);
+      expect(tester.getCenter(mark(103)).dx, greaterThan(340));
+      final bar = tester.getRect(toolbar);
+      expect(bar.width, lessThan(390));
+      expect(bar.center.dx, closeTo(195, 1));
+      expect(bar.bottom, lessThan(844 - 24));
+      expect(tester.getRect(row(106)).bottom, lessThan(bar.top));
+      expect(find.text(l.chat_selectionQuote), findsOneWidget);
+      expect(find.text(l.chat_menuCopy), findsOneWidget);
+      expect(
+        tester.widget<FluxIconButton>(tool(l.chat_menuDelete)).onPressed,
+        isNull,
+      );
+      await tester.tap(row(104));
+      await tester.pumpAndSettle();
+      expect(find.text(l.chat_selectedCount(2)), findsOneWidget);
+      await tester.tap(mark(103));
+      await tester.pumpAndSettle();
+      expect(find.text(l.chat_selectedCount(1)), findsOneWidget);
+      expect(tester.widget<FluxCheckboxIndicator>(mark(103)).value, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxCheckboxIndicator), findsNothing);
+      expect(tool(l.chat_menuDelete), findsNothing);
+      expect(tester.widget<FluxTextField>(editor).controller!.text, '未发送的消息');
+      await _disposePage(tester);
+    });
+
+    testWidgets('桌面取消末项退出，旧引用请求完成不影响新选择', (tester) async {
+      PlatformUtils.debugDesktopOverride = true;
+      final service = _ChannelService();
+      await _pumpPage(
+        tester,
+        _Messages(count: 4),
+        service: service,
+        platform: TargetPlatform.windows,
+      );
+      final l = S.current;
+      await _messageAction(tester, 103, l.chat_menuSelect);
+      await tester.tap(row(102));
+      await tester.pumpAndSettle();
+      await tester.tap(tool(l.chat_selectionQuote));
+      await tester.pump();
+      expect(service.quoted, [
+        [102, 103],
+      ]);
+      expect(
+        tester.widget<FluxIconButton>(tool(l.chat_selectionQuote)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byTooltip(l.common_cancel));
+      await tester.pumpAndSettle();
+      await _messageAction(tester, 104, l.chat_menuSelect);
+      service.quoteResult.complete('旧的引用');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FluxCheckboxIndicator>(mark(104)).value, isTrue);
+      await tester.tap(mark(104));
+      await tester.pumpAndSettle();
+      expect(editor, findsOneWidget);
+      await _disposePage(tester);
+    });
+
+    testWidgets('桌面 Tab 按消息行移动，空格勾选，复制按消息顺序拼接', (tester) async {
+      PlatformUtils.debugDesktopOverride = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final clipboard = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await _pumpPage(
+        tester,
+        _Messages(count: 4),
+        platform: TargetPlatform.windows,
+      );
+      final l = S.current;
+      await _messageAction(tester, 104, l.chat_menuSelect);
+      Focus.of(tester.element(mark(101))).requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(Focus.of(tester.element(mark(102))).hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(find.text(l.chat_selectedCount(2)), findsOneWidget);
+      await tester.tap(tool(l.chat_menuCopy));
+      await tester.pumpAndSettle();
+      expect(clipboard, ['消息 102\n\n消息 104']);
+      expect(editor, findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await _disposePage(tester);
+    });
+
+    testWidgets('历史窗口多选保留阅读位置，窄窗放大文字时工具栏收纳操作', (tester) async {
+      PlatformUtils.debugDesktopOverride = true;
+      final controller = await _pumpPage(
+        tester,
+        _Messages(),
+        platform: TargetPlatform.windows,
+        textScaler: TextScaler.linear(1.6),
+      );
+      await _nearHistory(tester, controller);
+      final visible = _visibleMessage(tester);
+      final key = tester.widget<KeyedSubtree>(visible).key! as ValueKey<String>;
+      final id = int.parse(key.value.substring('chat_msg_'.length));
+      final before = tester.getTopLeft(visible);
+      final l = S.current;
+      await _messageAction(tester, id, l.chat_menuSelect);
+      expect(tester.getTopLeft(visible).dy, closeTo(before.dy, 1));
+      await tester.tap(mark(id));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(visible).dy, closeTo(before.dy, 1));
+      await _messageAction(tester, id, l.chat_menuSelect);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(174, 800);
+      addTearDown(tester.view.reset);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(toolbar).width, lessThanOrEqualTo(174));
+      expect(find.text(l.common_more), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _disposePage(tester);
+    });
+
+    testWidgets('删除只提交确认过的消息，确认期间移除消息会使旧确认失效', (tester) async {
+      PlatformUtils.debugDesktopOverride = true;
+      final service = _ChannelService();
+      final messages = _Messages(
+        count: 4,
+        sender: const ChatUser(id: 3, username: 'tester'),
+      );
+      await _pumpPage(
+        tester,
+        messages,
+        service: service,
+        user: User(
+          id: 3,
+          username: 'tester',
+          trustLevel: 1,
+          hidePresence: true,
+        ),
+        platform: TargetPlatform.windows,
+      );
+      final l = S.current;
+      await _messageAction(tester, 102, l.chat_menuSelect);
+      await tester.tap(row(103));
+      await tester.pumpAndSettle();
+      final delete = tool(l.chat_menuDelete);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      expect(find.text(l.chat_deleteSelectedConfirm(2)), findsOneWidget);
+      expect(service.deleted, isEmpty);
+      messages.removeMessage(103);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l.chat_menuDelete).last);
+      await tester.pumpAndSettle();
+      expect(service.deleted, isEmpty);
+      expect(find.text(l.chat_selectedCount(1)), findsOneWidget);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      expect(find.text(l.chat_deleteSelectedConfirm(1)), findsOneWidget);
+      await tester.tap(find.text(l.chat_menuDelete).last);
+      await tester.pumpAndSettle();
+      expect(service.deleted, [
+        [102],
+      ]);
+      expect(editor, findsOneWidget);
+      await _disposePage(tester);
+    });
+  });
 
   testWidgets('倒序消息首屏贴底即有顶栏模糊，到历史起点恢复实色', (tester) async {
     final controller = await _pumpPage(tester, _Messages());
@@ -468,6 +731,55 @@ void main() {
     );
     expect(messages.pastCalls, 0);
     expect(messages.futureCalls, 0);
+    await _disposePage(tester);
+  });
+
+  testWidgets('聊天附件在手机上首排提供拍照、相册和文件，插入操作在下方同组', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await _pumpPage(tester, _Messages());
+    final s = S.current;
+    await tester.tap(find.byTooltip(s.chat_attach));
+    await tester.pumpAndSettle();
+
+    final camera = tester.getCenter(find.text(s.chat_attachCamera));
+    final gallery = tester.getCenter(find.text(s.chat_attachGallery));
+    final file = tester.getCenter(find.text(s.chat_attachFile));
+    expect(camera.dx, lessThan(gallery.dx));
+    expect(gallery.dx, lessThan(file.dx));
+    expect(camera.dy, gallery.dy);
+    expect(file.dy, gallery.dy);
+    final insert = find.widgetWithText(FluxListGroup, s.chat_insertTemplate);
+    expect(tester.getTopLeft(insert).dy, greaterThan(file.dy));
+    expect(
+      find.descendant(of: insert, matching: find.text(s.chat_insertDateTime)),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _disposePage(tester);
+  });
+
+  testWidgets('聊天附件在桌面保留四项菜单和组间分隔线', (tester) async {
+    PlatformUtils.debugDesktopOverride = true;
+    await _pumpPage(tester, _Messages(), platform: TargetPlatform.windows);
+    final s = S.current;
+    await tester.tap(find.byTooltip(s.chat_attach));
+    await tester.pumpAndSettle();
+
+    expect(find.text(s.chat_attachCamera), findsNothing);
+    expect(find.byType(FluxMenuDivider), findsOneWidget);
+    for (final label in [
+      s.chat_attachGallery,
+      s.chat_attachFile,
+      s.chat_insertTemplate,
+      s.chat_insertDateTime,
+    ]) {
+      expect(find.widgetWithText(FluxMenuItem<String>, label), findsOneWidget);
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await _disposePage(tester);
   });
 

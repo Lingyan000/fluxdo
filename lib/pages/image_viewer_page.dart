@@ -31,6 +31,7 @@ import '../services/image_decode_spec_memo.dart';
 import '../services/image_predecode_controller.dart';
 import '../services/image_region_decoder.dart';
 import '../services/prepared_svg.dart';
+import '../utils/adaptive_menu.dart';
 import '../utils/double_tap_zoom_controller.dart';
 import '../utils/hero_visibility_controller.dart';
 import '../utils/image_save_utils.dart';
@@ -2343,72 +2344,62 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       }
     }
 
-    AppBottomSheet.show(
-      context: context,
-      contentPadding: EdgeInsets.zero,
-      builder: (ctx) {
-        return ListView(
-          shrinkWrap: true,
-          padding: EdgeInsets.zero,
-          children: [
-            if (!_isEditing.value)
-              FluxListRow(
-                leading: AppIcon(AppIcons.compose),
-                title: Text(S.current.imageUpload_editImage),
-                subtitle: _currentImageMayBeAnimated
-                    ? Text(S.current.imageViewer_editFrameHint)
-                    : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _editCurrentImage();
-                },
-              ),
-            FluxListRow(
-              leading: AppIcon(AppIcons.scanText),
-              title: Text(S.current.imageViewer_recognizeText),
-              onTap: () {
-                Navigator.pop(ctx);
-                _recognizeText();
-              },
-            ),
-            FluxListRow(
-              leading: AppIcon(AppIcons.translate),
-              title: Text(S.current.imageViewer_translateImage),
-              onTap: () {
-                Navigator.pop(ctx);
-                _translateImage();
-              },
-            ),
-            FluxListRow(
-              leading: AppIcon(AppIcons.download),
-              title: Text(ImageSaveUtils.actionLabel),
-              onTap: () {
-                Navigator.pop(ctx);
-                _saveMemoryImage();
-              },
-            ),
-            FluxListRow(
-              leading: AppIcon(AppIcons.copy),
-              title: Text(S.current.image_copyImage),
-              onTap: () {
-                Navigator.pop(ctx);
-                _copyMemoryImage();
-              },
-            ),
-            if (ShareUtils.canShareFiles)
-              FluxListRow(
-                leading: AppIcon(AppIcons.share),
-                title: Text(S.current.common_shareImage),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _shareMemoryImage();
-                },
-              ),
-            ?sheetFooter,
-          ],
-        );
-      },
-    );
+    final index = currentIndex;
+    final labels = _l10n(context);
+    ImageContextMenu.showActionSheet(context, [
+      if (!_isEditing.value)
+        AdaptiveMenuItem(
+          mobileGroup: ImageViewerMenuGroup.tools,
+          value: _editCurrentImage,
+          icon: AppIcons.compose,
+          label: labels.imageUpload_editImage,
+          subtitle: _currentImageMayBeAnimated
+              ? labels.imageViewer_editFrameHint
+              : null,
+        ),
+      AdaptiveMenuItem(
+        mobileGroup: ImageViewerMenuGroup.tools,
+        value: _recognizeText,
+        icon: AppIcons.scanText,
+        label: labels.imageViewer_recognizeText,
+      ),
+      AdaptiveMenuItem(
+        mobileGroup: ImageViewerMenuGroup.tools,
+        value: _translateImage,
+        icon: AppIcons.translate,
+        label: labels.imageViewer_translateImage,
+      ),
+      AdaptiveMenuItem(
+        mobileGroup: ImageViewerMenuGroup.image,
+        value: _saveMemoryImage,
+        icon: AppIcons.download,
+        label: ImageSaveUtils.actionLabel,
+      ),
+      ..._memoryTransferActions(shareInDock: false),
+    ], footer: sheetFooter).then((run) {
+      if (mounted && index == currentIndex) run?.call();
+    });
+  }
+
+  List<AdaptiveMenuItem<VoidCallback>> _memoryTransferActions({
+    required bool shareInDock,
+  }) {
+    final labels = _l10n(context);
+    return [
+      AdaptiveMenuItem(
+        mobileGroup: ImageViewerMenuGroup.transfer,
+        value: _copyMemoryImage,
+        icon: AppIcons.copy,
+        label: labels.image_copyImage,
+      ),
+      if (!shareInDock && ShareUtils.canShareFiles)
+        AdaptiveMenuItem(
+          mobileGroup: ImageViewerMenuGroup.transfer,
+          value: _shareMemoryImage,
+          icon: AppIcons.share,
+          label: labels.common_shareImage,
+        ),
+    ];
   }
 
   /// 分享当前图片
@@ -3919,7 +3910,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   Widget _directTextSelectSetting() => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      const FluxDivider(height: 1),
+      const FluxDivider.group(),
       Consumer(
         builder: (ctx, ref, _) {
           final enabled = ref.watch(

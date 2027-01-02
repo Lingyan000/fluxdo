@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/utils/dialog_utils.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/app_bottom_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -285,6 +286,8 @@ void main() {
   }
 
   testWidgets('公共列表入口使用两档面板，正文滚动不影响底页，拖动取消恢复原档', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
     var builds = 0;
     await _host(tester, onBuild: () => builds++);
     final original = tester.getRect(_page);
@@ -400,6 +403,65 @@ void main() {
       expect(_page, findsOneWidget);
     });
   }
+
+  testWidgets('拖动取消按实际高度平滑回位，随后正常关闭恢复路由曲线', (tester) async {
+    await _host(tester);
+    showAppBottomSheet<void>(
+      context: tester.element(_page),
+      suspendDynamicContent: false,
+      builder: (_) => const SizedBox(height: 300),
+    );
+    await tester.pumpAndSettle();
+    final sheet = find.byType(FluxBottomSheet);
+    final original = tester.getRect(sheet);
+    final drag = await tester.startGesture(original.center);
+    await drag.moveBy(const Offset(0, 30));
+    await drag.moveBy(const Offset(0, 60));
+    await tester.pump();
+    final pulled = tester.getTopLeft(sheet).dy;
+    await drag.cancel();
+    await tester.pump();
+    expect(tester.getTopLeft(sheet).dy, closeTo(pulled, 1));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(
+      tester.getTopLeft(sheet).dy,
+      inExclusiveRange(original.top + 5, pulled),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(sheet), original);
+
+    Navigator.of(tester.element(sheet)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getTopLeft(sheet).dy, greaterThan(original.center.dy));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+  });
+
+  testWidgets('同位置向下松手，速度更高的面板离场更快', (tester) async {
+    await _host(tester);
+    Future<double> displacement(double speed) async {
+      showAppBottomSheet<void>(
+        context: tester.element(_page),
+        suspendDynamicContent: false,
+        builder: (_) => const SizedBox(height: 300),
+      );
+      await tester.pumpAndSettle();
+      final sheet = find.byType(FluxBottomSheet);
+      await tester.fling(sheet, const Offset(0, 100), speed);
+      await tester.pump();
+      final start = tester.getTopLeft(sheet).dy;
+      await tester.pump(const Duration(milliseconds: 40));
+      final distance = tester.getTopLeft(sheet).dy - start;
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      return distance;
+    }
+
+    final slow = await displacement(900);
+    final fast = await displacement(2100);
+    expect(fast, greaterThan(slow + 10));
+  });
 
   testWidgets('入场中启用减弱动态后停止位移，下拉关闭被拒绝时恢复高度', (tester) async {
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);

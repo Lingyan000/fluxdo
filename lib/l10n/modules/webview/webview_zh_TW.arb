@@ -2,6 +2,7 @@
   "@@locale": "zh_TW",
   "myBrowser_clearCompletedConfirm": "將刪除 {count} 筆已完成的下載記錄及對應檔案。另存的副本會保留。",
   "myBrowser_deleteDownload": "刪除下載檔案",
+  "myBrowser_deleteSelectedConfirm": "將刪除選取的 {count} 個檔案及其下載記錄。另存的副本會保留。",
   "myBrowser_deleteDownloadConfirm": "將刪除「{name}」及其下載記錄。另存的副本會保留。",
   "myBrowser_downloadDeleteFailed": "無法刪除檔案，已保留對應記錄",
   "myBrowser_cancelDownload": "取消下載",

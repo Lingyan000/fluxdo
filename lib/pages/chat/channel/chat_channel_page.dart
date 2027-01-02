@@ -171,9 +171,10 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
   final Set<int> _expandedDeletedIds = {};
   Timer? _highlightTimer;
 
-  /// 多选模式:非空集合语义由 _selecting 承担(空集合=选择模式刚开启)
-  bool _selecting = false;
-  final Set<int> _selectedIds = {};
+  /// 每次改选都保留独立快照，异步操作完成时只退出发起它的那次选择。
+  Set<int> _selectedIds = const {};
+  bool get _selecting => _selectedIds.isNotEmpty;
+  bool _selectionBusy = false;
 
   /// 离开最新消息一侧时显示"回到底部"浮钮。
   /// 离底跟踪之外,滚动进行中标志:桌面 hover 工具条在滚动时抑制,
@@ -873,10 +874,8 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         await showChatFlagSheet(context: context, message: message);
       case ChatMessageAction.select:
         setState(() {
-          _selecting = true;
-          _selectedIds
-            ..clear()
-            ..add(message.id);
+          _composerPanelOpen = false;
+          _selectedIds = {message.id};
         });
       case ChatMessageAction.restore:
         await _notifier.restore(message.id);
@@ -903,40 +902,55 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
 
   void _exitSelection() {
     setState(() {
-      _selecting = false;
-      _selectedIds.clear();
+      _selectedIds = const {};
+      _selectionBusy = false;
     });
   }
 
   void _toggleSelected(int messageId) {
-    setState(() {
-      if (!_selectedIds.add(messageId)) _selectedIds.remove(messageId);
-    });
+    if (_selectionBusy) return;
+    final next = {..._selectedIds};
+    if (!next.add(messageId)) next.remove(messageId);
+    HapticFeedback.selectionClick();
+    setState(() => _selectedIds = next);
+  }
+
+  Future<void> _runSelectionAction(
+    Future<void> Function(List<int> ids) action,
+    String errorMessage,
+  ) async {
+    if (!_selecting || _selectionBusy) return;
+    final selected = _selectedIds;
+    setState(() => _selectionBusy = true);
+    try {
+      await action(selected.toList()..sort());
+      if (mounted && identical(selected, _selectedIds)) _exitSelection();
+    } catch (e) {
+      if (!mounted || !identical(selected, _selectedIds)) return;
+      setState(() => _selectionBusy = false);
+      showChatActionError(e, errorMessage);
+    }
   }
 
   /// 引用所选:服务端生成 transcript markdown,复制到剪贴板
   Future<void> _quoteSelected() async {
-    if (_selectedIds.isEmpty) return;
-    try {
+    final selected = _selectedIds;
+    await _runSelectionAction((ids) async {
       final markdown = await ref
           .read(discourseServiceProvider)
-          .quoteChatMessages(widget.channelId, _selectedIds.toList()..sort());
-      if (!mounted) return;
-      if (markdown.isNotEmpty) {
-        await Clipboard.setData(ClipboardData(text: markdown));
-        if (!mounted) return;
-        ToastService.showSuccess(S.current.chat_quoteCopied);
+          .quoteChatMessages(widget.channelId, ids);
+      if (!mounted || !identical(selected, _selectedIds) || markdown.isEmpty) {
+        return;
       }
-      _exitSelection();
-    } catch (e) {
-      if (mounted) showChatActionError(e, context.l10n.chat_quoteFailed);
-    }
+      await Clipboard.setData(ClipboardData(text: markdown));
+      if (mounted) ToastService.showSuccess(S.current.chat_quoteCopied);
+    }, context.l10n.chat_quoteFailed);
   }
 
   /// 复制所选原文(按 id 顺序拼接)
   void _copySelected() {
     final state = ref.read(chatMessagesProvider(_streamKey)).value;
-    if (state == null || _selectedIds.isEmpty) return;
+    if (state == null || !_selecting || _selectionBusy) return;
     final texts = [
       for (final m in state.messages)
         if (_selectedIds.contains(m.id) && !m.isDeleted) m.message,
@@ -946,41 +960,49 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     _exitSelection();
   }
 
-  /// 批量删除所选(仅自己的可删;工具栏按钮已按此禁用)
+  /// 确认期间消息或权限可能变化，只提交确认时的同一组消息。
   Future<void> _deleteSelected() async {
-    if (_selectedIds.isEmpty) return;
+    if (!_canDeleteSelected() || _selectionBusy) return;
+    final selected = _selectedIds;
     final confirmed = await showAppConfirmation(
       context: context,
-      title: context.l10n.chat_deleteSelectedConfirm(_selectedIds.length),
+      title: context.l10n.chat_deleteSelectedConfirm(selected.length),
       confirmText: context.l10n.chat_menuDelete,
       destructive: true,
     );
-    if (!confirmed || !mounted) return;
-    try {
-      await ref
-          .read(discourseServiceProvider)
-          .deleteChatMessages(widget.channelId, _selectedIds.toList());
-      if (mounted) _exitSelection();
-    } catch (e) {
-      if (mounted) showChatActionError(e, context.l10n.chat_deleteFailed);
+    if (!confirmed ||
+        !mounted ||
+        !identical(selected, _selectedIds) ||
+        !_canDeleteSelected()) {
+      return;
     }
+    await _runSelectionAction(
+      (ids) => ref
+          .read(discourseServiceProvider)
+          .deleteChatMessages(widget.channelId, ids),
+      context.l10n.chat_deleteFailed,
+    );
   }
 
   /// 所选是否全部可删(全是自己的,或频道允许删他人)
   bool _canDeleteSelected() {
+    if (!_selecting) return false;
     final state = ref.read(chatMessagesProvider(_streamKey)).value;
     final channel = _findChannel();
     final currentUserId = ref.read(currentUserProvider).value?.id;
     if (state == null || currentUserId == null) return false;
+    var available = 0;
     for (final m in state.messages) {
       if (!_selectedIds.contains(m.id)) continue;
-      final isSelf = m.user?.id == currentUserId;
-      final can = isSelf
-          ? (channel?.canDeleteSelf ?? true)
-          : (channel?.canDeleteOthers ?? false);
-      if (!can) return false;
+      final caps = ChatMessageCaps.compute(
+        message: m,
+        isSelf: m.user?.id == currentUserId,
+        channel: channel,
+      );
+      if (m.isStaged || !caps.canDelete) return false;
+      available++;
     }
-    return true;
+    return available == _selectedIds.length;
   }
 
   /// 打开 thread 面板(窄屏 push,宽屏也 push——thread 是临时查看面)
@@ -1106,7 +1128,21 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
 
     ref.listen(chatMessagesProvider(_streamKey), (prev, next) {
       final state = next.value;
-      if (state == null) return;
+      if (state == null || next.isLoading) return;
+      // 消息被其他端删除后，数量和可执行操作只对应屏幕上仍可选择的消息。
+      if (_selecting && !identical(prev?.value?.messages, state.messages)) {
+        final remaining = {
+          for (final m in state.messages)
+            if (_selectedIds.contains(m.id) && !m.isStaged && !m.isDeleted)
+              m.id,
+        };
+        if (remaining.length != _selectedIds.length) {
+          setState(() {
+            _selectedIds = remaining;
+            _selectionBusy = false;
+          });
+        }
+      }
       // 锚点模式首屏就绪:滚到目标消息并高亮(仅一次,prev 无数据时)
       // 与跳转同源,走同一套落点收尾
       final target = _anchorMessageId;
@@ -1164,22 +1200,40 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
       return _buildMessageList(messagesAsync.requireValue, currentUserId);
     }
 
-    return PopScope(
-      // 移动端表情面板开着时,返回键先收面板(编辑器同款),不退页
-      canPop: PlatformUtils.isDesktop || !_composerPanelOpen,
+    // 先退出多选，再处理路由返回。
+    final interceptBack =
+        _selecting || (!PlatformUtils.isDesktop && _composerPanelOpen);
+    final page = PopScope(
+      canPop: !interceptBack,
       onPopInvokedWithResult: (didPop, _) {
         // 输入面板拦截返回时，路由不会自动消费菜单的本地历史。
-        if (didPop || FluxContextMenu.dismissForRoute(context)) return;
+        if (didPop ||
+            FluxContextMenu.dismissForRoute(context)) {
+          return;
+        }
+        if (_selecting) {
+          _exitSelection();
+          return;
+        }
         _composerKey.currentState?.closePanel();
       },
       child: FluxScaffold(
         // 键盘让位由 ChatBottomPanelContainer 的占位承担(编辑器同款),
         // Scaffold 再 resize 会双重抬升
         resizeToAvoidBottomInset: false,
+        floatingToolbar: _SelectionToolbar(
+          visible: _selecting,
+          onQuote: _selectionBusy ? null : _quoteSelected,
+          onCopy: _selectionBusy ? null : _copySelected,
+          onDelete: !_selectionBusy && _canDeleteSelected()
+              ? _deleteSelected
+              : null,
+        ),
         appBar: _selecting
             ? FluxPageBar(
                 scrolledUnder: scrolledUnder,
                 leading: FluxIconButton(
+                  label: context.l10n.common_cancel,
                   icon: AppIcon(AppIcons.close),
                   onPressed: _exitSelection,
                 ),
@@ -1325,7 +1379,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                   key: ValueKey('chat_loading_future'),
                 ),
               ),
-            // 回到底部浮钮(离底/锚点模式时出现):钉在输入条上沿
+            // 多选时右侧留给勾选标记，避免点击末条消息却跳到最新位置。
             ValueListenableBuilder<double>(
               valueListenable: _composerHeight,
               builder: (context, composerHeight, child) => Positioned(
@@ -1335,8 +1389,9 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
               ),
               child: FabAppearance(
                 visible:
-                    _awayFromBottom ||
-                    (messagesAsync.value?.canLoadMoreFuture ?? false),
+                    !_selecting &&
+                    (_awayFromBottom ||
+                        (messagesAsync.value?.canLoadMoreFuture ?? false)),
                 child: FluxFloatingButton.small(
                   heroTag: 'chatJumpBottom_${widget.channelId}',
                   onPressed: _jumpToLatest,
@@ -1344,7 +1399,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
                 ),
               ),
             ),
-            // 输入条/多选工具条:悬浮贴底,高度回传给列表做避让
+            // 多选时复用布局测得的工具栏遮挡，列表、回底按钮和已读判断共用。
             Positioned(
               left: 0,
               right: 0,
@@ -1352,13 +1407,10 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
               child: HeightReporter(
                 onHeight: (height) => _composerHeight.value = height,
                 child: _selecting
-                    ? _SelectionToolbar(
-                        count: _selectedIds.length,
-                        canDelete:
-                            _selectedIds.isNotEmpty && _canDeleteSelected(),
-                        onQuote: _quoteSelected,
-                        onCopy: _copySelected,
-                        onDelete: _deleteSelected,
+                    ? Builder(
+                        builder: (context) => SizedBox(
+                          height: MediaQuery.paddingOf(context).bottom,
+                        ),
                       )
                     : _ChatComposer(
                         key: _composerKey,
@@ -1386,6 +1438,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
         ),
       ),
     );
+    return page;
   }
 
   Widget _buildTitle(ChatChannel? channel, {required bool syncing}) {
@@ -1635,31 +1688,42 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     );
   }
 
-  /// 选择模式:气泡左侧勾选圈,整行点击 toggle 并吞掉气泡内交互
+  /// 多选时由整行统一处理勾选、焦点和读屏，保留消息正文起始位置。
   Widget _wrapSelectable(ChatMessage message, Widget bubble) {
     if (!_selecting) return bubble;
     final selectable = !message.isStaged && !message.isDeleted;
-    final selected = _selectedIds.contains(message.id);
-    final theme = FluxTheme.of(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: selectable ? () => _toggleSelected(message.id) : null,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: AppIcon(
-              selected ? AppIcons.checkCircle : AppIcons.radioButtonOff,
-              fill: selected ? 1 : 0,
-              size: 22,
-              color: selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.outlineVariant,
-            ),
+    final selected = selectable && _selectedIds.contains(message.id);
+    final onTap = selectable && !_selectionBusy
+        ? () => _toggleSelected(message.id)
+        : null;
+    return Semantics(
+      container: true,
+      checked: selected,
+      enabled: onTap != null,
+      onTap: onTap,
+      child: FluxPressable(
+        onTap: onTap,
+        excludeFromSemantics: true,
+        child: ColoredBox(
+          color: selected
+              ? FluxTheme.of(context).colors.selected.withValues(alpha: .09)
+              : FluxSwatches.transparent,
+          child: Row(
+            children: [
+              Expanded(
+                child: ExcludeFocus(child: IgnorePointer(child: bubble)),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 12),
+                child: FluxCheckboxIndicator(
+                  value: selected,
+                  enabled: selectable,
+                  size: 22,
+                ),
+              ),
+            ],
           ),
-          Expanded(child: IgnorePointer(child: bubble)),
-        ],
+        ),
       ),
     );
   }

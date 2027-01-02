@@ -260,7 +260,7 @@ class _DayDivider extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
       child: Row(
         children: [
-          Expanded(child: FluxDivider(height: 1, color: line)),
+          Expanded(child: FluxDivider.list(color: line)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
@@ -271,7 +271,7 @@ class _DayDivider extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(child: FluxDivider(height: 1, color: line)),
+          Expanded(child: FluxDivider.list(color: line)),
         ],
       ),
     );
@@ -289,7 +289,7 @@ class _UnreadDivider extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: FluxDivider(
+            child: FluxDivider.list(
               color: theme.colorScheme.primary.withValues(alpha: 0.5),
             ),
           ),
@@ -304,7 +304,7 @@ class _UnreadDivider extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: FluxDivider(
+            child: FluxDivider.list(
               color: theme.colorScheme.primary.withValues(alpha: 0.5),
             ),
           ),

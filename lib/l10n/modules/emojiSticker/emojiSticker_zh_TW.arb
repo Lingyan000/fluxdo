@@ -47,6 +47,7 @@
   "sticker_uploading": "上傳中 {done}/{total}",
   "sticker_uploadFailed": "{count} 張圖片上傳失敗",
   "sticker_moveTo": "移動到…",
+  "sticker_moveAction": "移至",
   "sticker_selectedCount": "已選 {count} 個",
   "sticker_deleteSelectedConfirm": "刪除選取的 {count} 個表情？",
   "sticker_transferring": "正在轉存表情…",

@@ -9,9 +9,11 @@ import 'package:super_clipboard/super_clipboard.dart';
 import '../../l10n/s.dart';
 import '../../models/sticker.dart';
 import '../markdown_editor/sticker_favorite_ui.dart';
+import '../../utils/adaptive_menu.dart';
 import '../../utils/image_save_utils.dart';
 import '../../utils/image_format.dart';
 import '../../utils/image_tool_bytes.dart';
+import '../../utils/platform_utils.dart';
 import '../../utils/share_utils.dart';
 import '../../models/topic.dart';
 import '../../pages/image_viewer_page.dart';
@@ -24,6 +26,9 @@ import '../content/animated_svg_view.dart';
 import '../content/discourse_html_content/image_utils.dart';
 import '../content/image_refresh_scope.dart';
 import '../content/svg_view.dart';
+
+/// 复制和分享放在首排，图片工具、保存与收藏、引用和退出分别成组。
+enum ImageViewerMenuGroup { transfer, tools, image, quote, exit }
 
 /// 帖内图片移交给浮层的预览内容和来源。
 class ImageLiftSpec {
@@ -173,8 +178,38 @@ class ImageContextMenu {
         return;
       }
     }
-    _showSheet(context, actions, editHint: editHint, footer: sheetFooter);
+    showActionSheet(context, [
+      for (final action in actions) action.menuItem(editHint: editHint),
+    ], footer: sheetFooter).then((run) {
+      if (context.mounted) run?.call();
+    });
   }
+
+  static _ImageAction _copyLinkAction(
+    BuildContext context,
+    String originalUrl,
+  ) => _ImageAction('copyLink', AppIcons.link, context.l10n.image_copyLink, () {
+    Clipboard.setData(ClipboardData(text: originalUrl));
+    ToastService.showSuccess(S.current.common_linkCopied);
+  }, group: ImageViewerMenuGroup.transfer);
+
+  static _ImageAction _stickerAction(
+    BuildContext context,
+    String originalUrl,
+    String imageUrl,
+    String? fileName,
+  ) => _ImageAction(
+    'favoriteSticker',
+    AppIcons.stickerOutline,
+    context.l10n.sticker_saveImageAsSticker,
+    () => _saveAsSticker(
+      context,
+      originalUrl: originalUrl,
+      displayUrl: ImageDataUri.hasScheme(imageUrl) ? originalUrl : imageUrl,
+      fileName: fileName,
+    ),
+    group: ImageViewerMenuGroup.image,
+  );
 
   static List<_ImageAction> _imageActions({
     required BuildContext context,
@@ -233,53 +268,45 @@ class ImageContextMenu {
           onTranslate,
         ),
       if (showViewFullImage)
-        _ImageAction('viewFull', AppIcons.zoomIn, S.current.image_viewFull, () {
-          if (!context.mounted) return;
-          ImageViewerPage.open(
-            context,
-            originalUrl,
-            thumbnailUrl: imageUrl,
-            heroTag: heroTag,
-            filenames: [fileName],
-          );
-        }),
+        _ImageAction(
+          'viewFull',
+          AppIcons.zoomIn,
+          S.current.image_viewFull,
+          () {
+            if (!context.mounted) return;
+            ImageViewerPage.open(
+              context,
+              originalUrl,
+              thumbnailUrl: imageUrl,
+              heroTag: heroTag,
+              filenames: [fileName],
+            );
+          },
+        ),
       _ImageAction(
         'copyImage',
         AppIcons.copy,
         S.current.image_copyImage,
         () => _copyImage(originalUrl),
+        group: ImageViewerMenuGroup.transfer,
       ),
-      if (!inline)
-        _ImageAction('copyLink', AppIcons.link, S.current.image_copyLink, () {
-          Clipboard.setData(ClipboardData(text: originalUrl));
-          ToastService.showSuccess(S.current.common_linkCopied);
-        }),
+      if (!inline) _copyLinkAction(context, originalUrl),
       _ImageAction(
         'save',
         AppIcons.download,
         ImageSaveUtils.actionLabel,
         () => _saveImage(originalUrl, fileName: fileName),
+        group: ImageViewerMenuGroup.image,
       ),
       if (!inline)
-        _ImageAction(
-          'favoriteSticker',
-          AppIcons.stickerOutline,
-          S.current.sticker_saveImageAsSticker,
-          () => _saveAsSticker(
-            context,
-            originalUrl: originalUrl,
-            displayUrl: ImageDataUri.hasScheme(imageUrl)
-                ? originalUrl
-                : imageUrl,
-            fileName: fileName,
-          ),
-        ),
+        _stickerAction(context, originalUrl, imageUrl, fileName),
       if (ShareUtils.canShareFiles)
         _ImageAction(
           'share',
           AppIcons.share,
           S.current.common_shareImage,
           () => _shareImage(originalUrl, fileName: fileName),
+          group: ImageViewerMenuGroup.transfer,
         ),
       if (post != null && topicId != null && onQuoteImage != null)
         _ImageAction(
@@ -296,6 +323,7 @@ class ImageContextMenu {
             ),
             post,
           ),
+          group: ImageViewerMenuGroup.quote,
         ),
       if (post != null && topicId != null)
         _ImageAction(
@@ -313,19 +341,35 @@ class ImageContextMenu {
             Clipboard.setData(ClipboardData(text: quote));
             ToastService.showSuccess(S.current.common_quoteCopied);
           },
+          group: ImageViewerMenuGroup.quote,
         ),
       if (onClose != null)
-        _ImageAction('close', AppIcons.close, S.current.common_close, onClose),
+        _ImageAction(
+          'close',
+          AppIcons.close,
+          S.current.common_close,
+          onClose,
+          group: ImageViewerMenuGroup.exit,
+        ),
     ];
   }
 
-  static void _showSheet(
+  /// 查看器的完整菜单和底栏补充菜单共用同一面板。
+  /// 桌面没有鼠标锚点时保留居中列表和原始操作顺序。
+  static Future<VoidCallback?> showActionSheet(
     BuildContext context,
-    List<_ImageAction> actions, {
-    String? editHint,
+    List<AdaptiveMenuItem<VoidCallback>> items, {
     Widget? footer,
   }) {
-    AppBottomSheet.show(
+    if (!PlatformUtils.isDesktop) {
+      return showAdaptiveMenu<VoidCallback>(
+        context: context,
+        items: items,
+        mobileQuickGroup: ImageViewerMenuGroup.transfer,
+        mobileFooter: footer,
+      );
+    }
+    return AppBottomSheet.show<VoidCallback>(
       context: context,
       contentPadding: EdgeInsets.zero,
       builder: (ctx) {
@@ -333,17 +377,12 @@ class ImageContextMenu {
           shrinkWrap: true,
           padding: EdgeInsets.zero,
           children: [
-            for (final action in actions)
+            for (final item in items)
               FluxListRow(
-                leading: AppIcon(action.icon),
-                title: Text(action.label),
-                subtitle: action.id == 'edit' && editHint != null
-                    ? Text(editHint)
-                    : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  action.run();
-                },
+                leading: item.buildIcon(),
+                title: Text(item.label),
+                subtitle: item.subtitle == null ? null : Text(item.subtitle!),
+                onTap: () => Navigator.pop(ctx, item.value),
               ),
             ?footer,
           ],
@@ -469,14 +508,33 @@ class ImageContextMenu {
 
 /// 各种图片菜单共用的操作与展示顺序。
 class _ImageAction {
-  const _ImageAction(this.id, this.icon, this.label, this.run);
+  const _ImageAction(
+    this.id,
+    this.icon,
+    this.label,
+    this.run, {
+    this.group = ImageViewerMenuGroup.tools,
+  });
 
   final String id;
   final AppIconSpec icon;
   final String label;
+  final ImageViewerMenuGroup group;
 
   /// 纯动作,不含任何菜单关闭逻辑(关闭由菜单外壳负责)。
   final VoidCallback run;
+
+  AdaptiveMenuItem<VoidCallback> menuItem({
+    String? editHint,
+  }) => AdaptiveMenuItem(
+    mobileGroup: group,
+    value: run,
+    icon: icon,
+    label: group == ImageViewerMenuGroup.exit && !PlatformUtils.isDesktop
+        ? S.current.common_exitPreview
+        : label,
+    subtitle: id == 'edit' ? editHint : null,
+  );
 }
 
 /// Popup Menu 菜单项行（图标 + 文字）

@@ -17,6 +17,9 @@ class AdaptiveMenuItem<T> {
   final Color? foregroundColor;
   final Color? iconColor;
 
+  /// 移动端操作面板按业务枚举分组，同组操作不要求在桌面菜单中相邻。
+  final Enum? mobileGroup;
+
   /// 非空时按互斥选项呈现，普通动作保留各自的图标。
   final bool? checked;
 
@@ -30,6 +33,7 @@ class AdaptiveMenuItem<T> {
     this.enabled = true,
     this.foregroundColor,
     this.iconColor,
+    this.mobileGroup,
     this.checked,
   });
 
@@ -48,48 +52,196 @@ class AdaptiveMenuDivider<T> extends AdaptiveMenuItem<T?> {
   AdaptiveMenuDivider() : super(value: null, icon: AppIcons.remove, label: '');
 }
 
+/// 按权限或页面状态过滤操作后，只在相邻的非空组之间保留一条线。
+Iterable<AdaptiveMenuItem<T?>> _groupedItems<T>(
+  List<AdaptiveMenuItem<T?>> items,
+) sync* {
+  var hasItem = false;
+  AdaptiveMenuItem<T?>? pending;
+  for (final item in items) {
+    if (item is AdaptiveMenuDivider) {
+      if (hasItem) pending = item;
+      continue;
+    }
+    if (pending != null) yield pending;
+    pending = null;
+    yield item;
+    hasItem = true;
+  }
+}
+
 /// 声明式按钮和按坐标打开的菜单共用同一套菜单行。
 List<FluxMenuEntry<T>> adaptivePopupMenuEntries<T>(
   BuildContext context,
   List<AdaptiveMenuItem<T?>> items,
 ) {
-  final colors = FluxTheme.of(context).colorScheme;
+  final theme = FluxTheme.of(context);
+  final colors = theme.colorScheme;
+  Widget row(AdaptiveMenuItem<T?> item) {
+    final subtitle = item.subtitle;
+    final label = Text(
+      item.label,
+      style: item.enabled
+          ? TextStyle(color: item.labelInk(colors.error))
+          : null,
+    );
+    if (subtitle == null && item.checked != null) return label;
+    return Row(
+      children: [
+        item.buildIcon(
+          size: 20,
+          color: item.checked == true
+              ? theme.colors.selected
+              : item.labelInk(colors.error) ?? colors.onSurfaceVariant,
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: subtitle == null
+              ? label
+              : Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      label,
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: item.enabled
+                              ? colors.onSurfaceVariant
+                              : theme.colors.disabled,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
   return [
-    for (final item in items)
+    for (final item in _groupedItems<T>(items))
       if (item is AdaptiveMenuDivider)
-        const FluxMenuDivider(height: 8) as FluxMenuEntry<T>
+        const FluxMenuDivider() as FluxMenuEntry<T>
       else if (item.checked case final checked?)
         FluxCheckedMenuItem<T>(
           value: item.value as T,
           enabled: item.enabled,
           checked: checked,
           height: 42,
-          child: Text(item.label),
+          child: row(item),
         )
       else
         FluxMenuItem<T>(
           value: item.value as T,
           enabled: item.enabled,
           height: 42,
-          child: Row(
-            children: [
-              item.buildIcon(
-                size: 20,
-                color: item.labelInk(colors.error) ?? colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  item.label,
-                  style: item.enabled
-                      ? TextStyle(color: item.labelInk(colors.error))
-                      : null,
-                ),
-              ),
-            ],
-          ),
+          child: row(item),
         ),
   ];
+}
+
+Widget _mobileRow<T>(
+  BuildContext context,
+  AdaptiveMenuItem<T> item, {
+  bool grouped = false,
+}) {
+  void select() => Navigator.pop(context, item.value);
+  final subtitle = item.subtitle == null ? null : Text(item.subtitle!);
+  if (item.checked case final checked?) {
+    return FluxChoiceRow(
+      selected: checked,
+      enabled: item.enabled,
+      title: Text(item.label),
+      subtitle: subtitle,
+      onTap: select,
+    );
+  }
+  final theme = FluxTheme.of(context);
+  final colors = theme.colorScheme;
+  final ink = item.labelInk(colors.error);
+  return FluxListRow(
+    enabled: item.enabled,
+    dense: grouped ? true : null,
+    gap: grouped ? 14 : FluxSpacing.medium,
+    leading: item.buildIcon(
+      color: ink ?? (grouped ? colors.onSurfaceVariant : null),
+    ),
+    title: Text(
+      item.label,
+      style: grouped
+          ? FluxMenuStyle.label(
+              theme,
+              item.enabled ? ink ?? colors.onSurface : theme.colors.disabled,
+            )
+          : item.enabled
+          ? TextStyle(color: ink)
+          : null,
+    ),
+    subtitle: subtitle,
+    onTap: select,
+  );
+}
+
+/// 只处理有权限显示的操作。单个快捷操作回到普通行，避免单独占据整排。
+class _ActionPanel<T> extends StatelessWidget {
+  const _ActionPanel({required this.items, required this.quickGroup});
+
+  final List<AdaptiveMenuItem<T?>> items;
+  final Enum quickGroup;
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = <Enum?, List<AdaptiveMenuItem<T?>>>{};
+    for (final item in items) {
+      if (item is AdaptiveMenuDivider) continue;
+      (groups[item.mobileGroup] ??= []).add(item);
+    }
+    final quick = groups[quickGroup];
+    // 只有短操作能用图文按钮，带说明或选中状态的条目仍需完整行语义。
+    final useShortcuts =
+        quick != null &&
+        quick.length > 1 &&
+        quick.every(
+          (item) =>
+              item.subtitle == null &&
+              item.checked == null &&
+              !item.destructive,
+        );
+    if (useShortcuts) groups.remove(quickGroup);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 10,
+      children: [
+        if (useShortcuts)
+          Padding(
+            padding: const EdgeInsets.only(top: FluxMenuStyle.verticalInset),
+            child: FluxQuickActionGroup(
+              actions: [
+                for (final item in quick)
+                  FluxQuickAction(
+                    icon: item.buildIcon(),
+                    label: item.label,
+                    foregroundColor: item.foregroundColor,
+                    onPressed: item.enabled
+                        ? () => Navigator.pop(context, item.value)
+                        : null,
+                  ),
+              ],
+            ),
+          ),
+        for (final group in groups.values)
+          FluxListGroup(
+            children: [
+              for (final item in group)
+                _mobileRow(context, item, grouped: true),
+            ],
+          ),
+      ],
+    );
+  }
 }
 
 /// 双模式菜单:桌面 = 锚点弹出菜单(showFluxMenu,项目标准
@@ -100,6 +252,9 @@ List<FluxMenuEntry<T>> adaptivePopupMenuEntries<T>(
 ///
 /// [anchorContext] 桌面锚点:优先用触发按钮的 context(菜单挂其下缘);
 /// [globalPosition] 次优(右键场景传鼠标位置);都缺省时退化为移动弹层。
+/// [mobileQuickGroup] 指定移动端首排快捷操作，其余组按首次出现的顺序排列。
+/// 未指定时保留普通菜单行，桌面端始终沿用原始顺序和分隔线。
+/// [mobileFooter] 随操作列表滚动，适用于操作之后的独立设置行。
 Future<T?> showAdaptiveMenu<T>({
   required BuildContext context,
   required List<AdaptiveMenuItem<T?>> items,
@@ -108,13 +263,11 @@ Future<T?> showAdaptiveMenu<T>({
   String? title,
   Widget? mobileTitleWidget,
   WidgetBuilder? mobileContentBuilder,
+  Enum? mobileQuickGroup,
+  Widget? mobileFooter,
+  bool mobileShowCloseButton = false,
   String? mobileCancelLabel,
-  EdgeInsetsGeometry mobileContentPadding = const EdgeInsets.fromLTRB(
-    8,
-    0,
-    8,
-    8,
-  ),
+  EdgeInsetsGeometry? mobileContentPadding,
   double mobileMaxHeightFactor = .9,
 }) {
   if (PlatformUtils.isDesktop) {
@@ -152,13 +305,28 @@ Future<T?> showAdaptiveMenu<T>({
     }
   }
 
-  // 移动端(或桌面无锚点兜底):底部弹层
+  // 移动端保留底部弹层。
+  final hasActions = items.any((item) => item is! AdaptiveMenuDivider);
+  if (!hasActions &&
+      mobileContentBuilder == null &&
+      mobileFooter == null &&
+      mobileCancelLabel == null) {
+    return Future<T?>.value();
+  }
   return AppBottomSheet.show<T>(
     context: context,
     title: title,
     titleWidget: mobileTitleWidget,
-    showCloseButton: false,
-    contentPadding: mobileContentPadding,
+    showCloseButton: mobileShowCloseButton,
+    // 宽屏收紧整个面板，常见大屏手机仍能贴满左右边缘。
+    mobileConstraints: mobileQuickGroup == null
+        ? null
+        : const BoxConstraints(maxWidth: 448),
+    contentPadding:
+        mobileContentPadding ??
+        (mobileQuickGroup == null
+            ? const EdgeInsets.fromLTRB(8, 0, 8, 8)
+            : const EdgeInsets.fromLTRB(12, 0, 12, 14)),
     maxHeightFactor: mobileMaxHeightFactor,
     builder:
         mobileContentBuilder ??
@@ -166,50 +334,21 @@ Future<T?> showAdaptiveMenu<T>({
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final item in items)
-                if (item is AdaptiveMenuDivider)
-                  FluxDivider(
-                    height: 8,
-                    indent: 16,
-                    endIndent: 16,
-                    color: FluxTheme.of(sheetContext).colorScheme.outlineVariant
-                        .withValues(alpha: 0.4),
-                  )
-                else if (item.checked case final checked?)
-                  FluxChoiceRow(
-                    selected: checked,
-                    enabled: item.enabled,
-                    title: Text(item.label),
-                    subtitle: item.subtitle == null
-                        ? null
-                        : Text(item.subtitle!),
-                    onTap: () => Navigator.pop(sheetContext, item.value),
-                  )
-                else
-                  FluxListRow(
-                    enabled: item.enabled,
-                    leading: item.buildIcon(
-                      color: item.labelInk(
-                        FluxTheme.of(sheetContext).colorScheme.error,
-                      ),
-                    ),
-                    title: Text(
-                      item.label,
-                      style: item.enabled
-                          ? TextStyle(
-                              color: item.labelInk(
-                                FluxTheme.of(sheetContext).colorScheme.error,
-                              ),
-                            )
-                          : null,
-                    ),
-                    subtitle: item.subtitle == null
-                        ? null
-                        : Text(item.subtitle!),
-                    onTap: () => Navigator.pop(sheetContext, item.value),
-                  ),
+              if (mobileQuickGroup != null)
+                _ActionPanel<T>(items: items, quickGroup: mobileQuickGroup)
+              else
+                for (final item in _groupedItems<T>(items))
+                  if (item is AdaptiveMenuDivider)
+                    const FluxDivider.group()
+                  else
+                    _mobileRow(sheetContext, item),
+              if (mobileFooter != null) ...[
+                if (hasActions) const SizedBox(height: 10),
+                FluxListGroup(children: [mobileFooter]),
+              ],
               if (mobileCancelLabel != null) ...[
-                const FluxDivider(height: 1, indent: 16, endIndent: 16),
+                if (hasActions || mobileFooter != null)
+                  const FluxDivider.group(),
                 FluxListRow(
                   title: Text(
                     mobileCancelLabel,

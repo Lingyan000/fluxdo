@@ -13,6 +13,7 @@
   "myBrowser_clearCompleted": "Clear completed",
   "myBrowser_clearCompletedConfirm": "This will delete completed downloads ({count}) and their files. Copies saved separately will be kept.",
   "myBrowser_deleteDownload": "Delete download",
+  "myBrowser_deleteSelectedConfirm": "Delete the selected files ({count}) and their download records? Copies saved separately will be kept.",
   "myBrowser_deleteDownloadConfirm": "This will delete “{name}” and its download record. Copies saved separately will be kept.",
   "myBrowser_downloadDeleteFailed": "Couldn’t delete files. Their download records were kept.",
   "myBrowser_cancelDownload": "Cancel download",

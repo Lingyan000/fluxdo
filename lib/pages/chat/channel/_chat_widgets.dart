@@ -69,17 +69,15 @@ List<String>? jumboEmojiUrls(String cooked) {
   return urls;
 }
 
-/// 多选工具栏(对齐官方 selection-manager:引用/复制/删除/由 AppBar 取消)
+/// 与输入条共用消息流的底部避让，工具栏的安全区和收纳交给页面布局。
 class _SelectionToolbar extends StatelessWidget {
-  final int count;
-  final bool canDelete;
-  final VoidCallback onQuote;
-  final VoidCallback onCopy;
-  final VoidCallback onDelete;
+  final bool visible;
+  final VoidCallback? onQuote;
+  final VoidCallback? onCopy;
+  final VoidCallback? onDelete;
 
   const _SelectionToolbar({
-    required this.count,
-    required this.canDelete,
+    required this.visible,
     required this.onQuote,
     required this.onCopy,
     required this.onDelete,
@@ -87,87 +85,29 @@ class _SelectionToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
-    final enabled = count > 0;
-    return Container(
-      padding: EdgeInsets.only(top: 6, bottom: 6 + bottomPadding),
-      decoration: ShapeDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.vertical(top: context.shapes.radius(16)),
+    final l = context.l10n;
+    return FluxFloatingToolbar(
+      visible: visible,
+      blurred: true,
+      showLabels: true,
+      moreLabel: l.common_more,
+      actions: [
+        FluxToolbarAction(
+          icon: AppIcon(AppIcons.quote),
+          label: l.chat_selectionQuote,
+          onPressed: onQuote,
         ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _SelectionAction(
-            icon: AppIcons.quote,
-            label: context.l10n.chat_selectionQuote,
-            enabled: enabled,
-            onTap: onQuote,
-          ),
-          _SelectionAction(
-            icon: AppIcons.copy,
-            label: context.l10n.chat_menuCopy,
-            enabled: enabled,
-            onTap: onCopy,
-          ),
-          _SelectionAction(
-            icon: AppIcons.trash,
-            label: context.l10n.chat_menuDelete,
-            enabled: enabled && canDelete,
-            destructive: true,
-            onTap: onDelete,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SelectionAction extends StatelessWidget {
-  final AppIconSpec icon;
-  final String label;
-  final bool enabled;
-  final bool destructive;
-  final VoidCallback onTap;
-
-  const _SelectionAction({
-    required this.icon,
-    required this.label,
-    required this.enabled,
-    this.destructive = false,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-    final color = !enabled
-        ? theme.colorScheme.onSurface.withValues(alpha: 0.3)
-        : destructive
-        ? theme.colorScheme.error
-        : theme.colorScheme.onSurfaceVariant;
-    return FluxPressable(
-      onTap: enabled ? onTap : null,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(icon, size: 22, color: color),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: theme.textTheme.labelSmall?.copyWith(color: color),
-            ),
-          ],
+        FluxToolbarAction(
+          icon: AppIcon(AppIcons.copy),
+          label: l.chat_menuCopy,
+          onPressed: onCopy,
         ),
-      ),
+        FluxToolbarAction(
+          icon: AppIcon(AppIcons.trash),
+          label: l.chat_menuDelete,
+          onPressed: onDelete,
+        ),
+      ],
     );
   }
 }
