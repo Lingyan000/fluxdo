@@ -40,6 +40,10 @@ class TopicParticipantList extends StatelessWidget {
         return _ListItem(
           index: index,
           count: participants.length,
+          dividerInsets: FluxListGroup.dividerAfterLeading(
+            _ParticipantRow.avatarSize,
+            gap: _ParticipantRow.avatarGap,
+          ),
           onTap: onTap == null ? null : () => onTap!(participant),
           child: _ParticipantRow(participant: participant),
         );
@@ -140,12 +144,14 @@ class _ListItem extends StatelessWidget {
   const _ListItem({
     required this.index,
     required this.count,
+    this.dividerInsets = FluxListGroup.defaultDividerInsets,
     required this.onTap,
     required this.child,
   });
 
   final int index;
   final int count;
+  final EdgeInsetsDirectional dividerInsets;
   final VoidCallback? onTap;
   final Widget child;
 
@@ -155,10 +161,14 @@ class _ListItem extends StatelessWidget {
       index: index,
       count: count,
       gap: FluxListGroup.defaultGap,
+      dividerInsets: dividerInsets,
       child: FluxListAction(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(
+            horizontal: FluxSpacing.medium,
+            vertical: 12,
+          ),
           child: child,
         ),
       ),
@@ -222,6 +232,9 @@ class _CountPill extends StatelessWidget {
 class _ParticipantRow extends StatelessWidget {
   const _ParticipantRow({required this.participant});
 
+  static const avatarSize = 36.0;
+  static const avatarGap = 12.0;
+
   final TopicUser participant;
 
   @override
@@ -233,12 +246,12 @@ class _ParticipantRow extends StatelessWidget {
       children: [
         SmartAvatar(
           imageUrl: participant.getAvatarUrl(size: 96),
-          radius: 18,
+          radius: avatarSize / 2,
           fallbackText: participant.username,
           backgroundColor: colorScheme.secondaryContainer,
           foregroundColor: colorScheme.onSecondaryContainer,
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: avatarGap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

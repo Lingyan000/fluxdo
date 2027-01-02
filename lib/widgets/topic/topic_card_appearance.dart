@@ -37,6 +37,7 @@ double topicVerticalPadding(bool editorial, {bool standalone = true}) =>
 class TopicCardAppearance {
   const TopicCardAppearance._({
     required this.continuous,
+    required this.leadingWidth,
     required this.radius,
     required this.gap,
     required this.verticalPadding,
@@ -47,11 +48,14 @@ class TopicCardAppearance {
     FluxThemeData theme, {
     bool messageStyle = false,
     bool continuous = false,
+    double leadingWidth = 0,
   }) {
     final style = theme.extension<ThemeStyle>() ?? ThemeStyle.material;
+    final leading = messageStyle ? columnWidth : leadingWidth;
     if (continuous) {
       return TopicCardAppearance._(
         continuous: true,
+        leadingWidth: leading,
         // 静止时透出页面，圆角只用于按压、高亮与长按预览。
         radius: 10,
         gap: 0,
@@ -72,6 +76,7 @@ class TopicCardAppearance {
         theme.brightness == Brightness.dark;
     return TopicCardAppearance._(
       continuous: false,
+      leadingWidth: leading,
       radius: standalone ? cardRadius : 10,
       gap: standalone ? cardGap : 8,
       verticalPadding: topicVerticalPadding(
@@ -92,6 +97,13 @@ class TopicCardAppearance {
   static const double rowInset = 16 - listInset;
   static const double _cardInset = 12;
 
+  /// 私信与头像独占一列的话题共用这段宽度。行内署名不影响标题起点。
+  static const columnAvatarSize = 40.0;
+  static const columnGap = 10.0;
+  static const columnWidth = columnAvatarSize + columnGap;
+  static double avatarIndent(TopicCardAvatarLayout layout) =>
+      layout == TopicCardAvatarLayout.column ? columnWidth : 0;
+
   /// 书签信息与标题共用左边缘，间距与摘要一致。
   static const double bookmarkCaptionGap = 4;
   static const double reminderSpacing = 6;
@@ -108,11 +120,14 @@ class TopicCardAppearance {
   }) {
     final inset = continuous ? rowInset : _cardInset;
     final layout = avatarLayout ?? TopicCardStyleScope.current.avatarLayout;
-    final avatar = layout == TopicCardAvatarLayout.column ? 40 + 10 : 32 + 8;
+    final avatar = layout == TopicCardAvatarLayout.column
+        ? columnWidth
+        : 32 + 8;
     return cardWidth - 2 * inset - avatar;
   }
 
   final bool continuous;
+  final double leadingWidth;
   double get horizontalPadding => continuous ? rowInset : _cardInset;
   final double radius;
   final double gap;
@@ -126,6 +141,25 @@ class TopicCardAppearance {
     horizontal: horizontalPadding,
     vertical: verticalPadding,
   );
+
+  /// 连续行在下条上沿画线，平铺卡片沿用底部间距，不占用额外行高。
+  Widget withDivider(BuildContext context, Widget child, {bool? first}) {
+    final atTop = first != null;
+    final insets = EdgeInsetsDirectional.only(
+      start: horizontalPadding + leadingWidth,
+      end: horizontalPadding,
+    ).resolve(Directionality.of(context));
+    return CustomPaint(
+      foregroundPainter: first == true
+          ? null
+          : TopicDividerPainter(
+              FluxDivider.listSideOf(context),
+              atTop: atTop,
+              insets: insets,
+            ),
+      child: child,
+    );
+  }
 
   /// 交互层由各内容组件管理。选中、定位高亮和主题描边共用这一层表面。
   Widget frame(
@@ -163,19 +197,8 @@ class TopicCardAppearance {
       padding: EdgeInsets.only(bottom: gap),
       child: card,
     );
-    if (first != null && context.themeStyle.surfaces == SurfaceStyle.flat) {
-      return first
-          ? card
-          : CustomPaint(
-              foregroundPainter: TopicDividerPainter(
-                FluxDivider.listSideOf(context),
-                atTop: true,
-                inset: horizontalPadding,
-              ),
-              child: card,
-            );
-    }
-    return withTopicDivider(context, card);
+    if (context.themeStyle.surfaces != SurfaceStyle.flat) return card;
+    return withDivider(context, card, first: first);
   }
 }
 
@@ -208,6 +231,7 @@ class FeedCardFrame extends StatelessWidget {
     super.key,
     required this.child,
     this.first = false,
+    this.leadingWidth = 0,
     this.inset = true,
     this.padded = true,
     this.selected = false,
@@ -216,6 +240,7 @@ class FeedCardFrame extends StatelessWidget {
 
   final Widget child;
   final bool first;
+  final double leadingWidth;
   final bool inset;
   final bool padded;
   final bool selected;
@@ -232,7 +257,10 @@ class FeedCardFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final appearance = TopicCardAppearance.of(FluxTheme.of(context));
+    final appearance = TopicCardAppearance.of(
+      FluxTheme.of(context),
+      leadingWidth: leadingWidth,
+    );
     final card = appearance.frame(
       context,
       selected: selected,
@@ -278,53 +306,38 @@ class FeedCardFrame extends StatelessWidget {
   );
 }
 
-/// 实卡和骨架沿用同一条平铺分隔线，画在原有底部留白中，不增加行高。
-Widget withTopicDivider(BuildContext context, Widget card) {
-  if (context.themeStyle.surfaces != SurfaceStyle.flat) return card;
-  return CustomPaint(
-    foregroundPainter: TopicDividerPainter(FluxDivider.listSideOf(context)),
-    child: card,
-  );
-}
-
-/// 连续列表把线画在下一条的上沿，位于长按预览锚点之外，不增加行高。
-Widget withTopicRowDivider(
-  BuildContext context,
-  Widget child, {
-  required bool first,
-}) => CustomPaint(
-  foregroundPainter: first
-      ? null
-      : TopicDividerPainter(FluxDivider.listSideOf(context), atTop: true),
-  child: child,
-);
-
-/// 主题平铺使用原有 8dp 间距的中线，连续行则从内容左侧起笔。
+/// 平铺卡片使用原有 8dp 间距的中线，连续行沿顶部绘制。
 class TopicDividerPainter extends CustomPainter {
-  const TopicDividerPainter(this.side, {this.atTop = false, this.inset});
+  const TopicDividerPainter(
+    this.side, {
+    this.atTop = false,
+    this.insets = const EdgeInsets.symmetric(
+      horizontal: TopicCardAppearance._cardInset,
+    ),
+  });
 
-  final double? inset;
-
+  final EdgeInsets insets;
   final BorderSide side;
   final bool atTop;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final inset =
-        this.inset ??
-        (atTop ? TopicCardAppearance.rowInset : TopicCardAppearance._cardInset);
-    if (size.width <= 2 * inset) return;
+    if (size.width <= insets.horizontal) return;
     final y = atTop ? side.width / 2 : size.height - 4;
     final paint = Paint()
       ..color = side.color
       ..isAntiAlias = false
       ..strokeWidth = side.width;
-    canvas.drawLine(Offset(inset, y), Offset(size.width - inset, y), paint);
+    canvas.drawLine(
+      Offset(insets.left, y),
+      Offset(size.width - insets.right, y),
+      paint,
+    );
   }
 
   @override
   bool shouldRepaint(TopicDividerPainter oldDelegate) =>
       oldDelegate.side != side ||
       oldDelegate.atTop != atTop ||
-      oldDelegate.inset != inset;
+      oldDelegate.insets != insets;
 }

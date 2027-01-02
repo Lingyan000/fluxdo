@@ -18,7 +18,7 @@ import '../../widgets/common/error_view.dart';
 import '../../widgets/common/paged_list_footer.dart';
 import '../../widgets/desktop_refresh_indicator.dart';
 import 'channel/chat_channel_page.dart';
-import 'chat_list_page.dart' show ChatChannelAvatar;
+import 'chat_list_page.dart' show ChatChannelAvatar, ChatChannelRowLayout;
 import '../../widgets/common/emoji_text.dart';
 
 /// 频道浏览器:全部公共频道(含未加入),搜索 + 加入/进入
@@ -52,6 +52,9 @@ final class _JoinFailure implements _JoinState {
 
 class _ChatBrowseChannelsPageState
     extends ConsumerState<ChatBrowseChannelsPage> {
+  static const _avatarRadius = 22.0;
+  static final _dividerInsets = ChatChannelRowLayout.dividerInsets(_avatarRadius);
+
   static const _pageSize = 25;
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
@@ -299,14 +302,15 @@ class _ChatBrowseChannelsPageState
           index: index,
           count: channels.length,
           gap: FluxListGroup.defaultGap,
+          dividerInsets: _dividerInsets,
           child: FluxListAction(
             onTap: following ? () => _open(channel) : null,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: ChatChannelRowLayout.padding,
               child: Row(
                 children: [
-                  ChatChannelAvatar(channel: channel, radius: 22),
-                  const SizedBox(width: 12),
+                  ChatChannelAvatar(channel: channel, radius: _avatarRadius),
+                  const SizedBox(width: ChatChannelRowLayout.avatarGap),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

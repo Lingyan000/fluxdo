@@ -1055,7 +1055,17 @@ void main() {
       expect(find.byTooltip('切换用户组'), findsNothing);
 
       final table = find.byType(GroupMemberColumns);
+      final member = find.byType(GroupMemberTile).first;
+      final item = find.descendant(
+        of: member,
+        matching: find.byType(FluxListItem),
+      );
+      final start = tester.widget<FluxListItem>(item).dividerInsets.start;
       if (width >= 760) {
+        expect(
+          start,
+          tester.getTopLeft(find.text('@member_0')).dx - contentLeft,
+        );
         final headers = find.descendant(
           of: table.first,
           matching: findFluxButton(FluxButtonVariant.plain),
@@ -1110,6 +1120,7 @@ void main() {
         await tester.pumpAndSettle();
       } else {
         expect(table, findsNothing);
+        expect(start, FluxListGroup.defaultDividerInsets.start);
       }
       await _capture(tester, 'aligned-members-$width');
 

@@ -360,6 +360,7 @@ class TopicCard extends ConsumerWidget {
     final appearance = TopicCardAppearance.of(
       theme,
       messageStyle: messageStyle,
+      leadingWidth: TopicCardAppearance.avatarIndent(style.avatarLayout),
       continuous: continuous,
     );
     final hasBand = topWidget != null && !_hasCaption;
@@ -527,11 +528,15 @@ class TopicCard extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _fadeWhenRead(
-          _buildOriginalPosterAvatar(context, style: style, radius: 20),
+          _buildOriginalPosterAvatar(
+            context,
+            style: style,
+            radius: TopicCardAppearance.columnAvatarSize / 2,
+          ),
           isFullyRead: isFullyRead,
           opacity: 0.6,
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: TopicCardAppearance.columnGap),
         Expanded(child: content),
       ],
     );
@@ -785,11 +790,14 @@ class TopicCard extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _fadeWhenRead(
-          _buildOriginalPosterAvatar(context, radius: 20),
+          _buildOriginalPosterAvatar(
+            context,
+            radius: TopicCardAppearance.columnAvatarSize / 2,
+          ),
           isFullyRead: isFullyRead,
           opacity: 0.6,
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: TopicCardAppearance.columnGap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

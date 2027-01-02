@@ -25,6 +25,7 @@ import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Chat extends Fake implements DiscourseService {
@@ -153,6 +154,43 @@ Future<void> _rightClick(WidgetTester tester, Offset position) async {
 }
 
 void main() {
+  testWidgets('会话列表分隔线与骨架和真实标题的起点一致', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final pending = Completer<ChatChannelsState>();
+    await _open(tester, desktop: false, pendingChannels: pending.future);
+
+    void checkRow(Finder row, Finder title) {
+      final insets = tester.widget<FluxListItem>(row).dividerInsets;
+      expect(
+        tester.getTopLeft(row).dx + insets.start,
+        tester.getTopLeft(title).dx,
+      );
+      expect(insets.end, FluxListGroup.defaultDividerInsets.end);
+    }
+
+    final skeleton = find.byType(FluxListItem).at(1);
+    checkRow(
+      skeleton,
+      find.descendant(of: skeleton, matching: find.byType(SkeletonBox)).first,
+    );
+    pending.complete(
+      _channels.copyWith(
+        publicChannels: [
+          ..._channels.publicChannels,
+          const ChatChannel(id: 8, title: '技术分享', chatableType: 'Category'),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final title = find.text('技术分享');
+    checkRow(
+      find.ancestor(of: title, matching: find.byType(FluxListItem)),
+      title,
+    );
+  });
+
   testWidgets('手机频道和私信空列表都可以从插画下拉刷新一次', (tester) async {
     var loads = 0;
     await _open(

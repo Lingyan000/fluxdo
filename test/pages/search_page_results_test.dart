@@ -2488,6 +2488,10 @@ void main() {
       expect(header.left, post.left + result.appearance.horizontalPadding);
       expect(tester.getRect(avatar).left, header.left);
       expect(
+        header.left + tester.widget<FeedCardFrame>(cards).leadingWidth,
+        tester.getTopLeft(find.text('dartDev')).dx,
+      );
+      expect(
         tester.getRect(first).bottom + result.appearance.gap,
         tester.getRect(second).top,
       );

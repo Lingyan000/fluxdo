@@ -1761,6 +1761,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           FeedCardFrame(
                             inset: false,
                             first: userIndex == 0,
+                            leadingWidth: _SearchUserCard.leadingWidth,
                             interactive: (face) => TopicCardInteractiveSurface(
                               borderRadius: context.shapes.borderRadius(
                                 TopicCardAppearance.of(
@@ -1861,6 +1862,10 @@ class _FadeInSection extends StatelessWidget {
 
 /// 搜索结果用户卡片
 class _SearchUserCard extends StatelessWidget {
+  static const _avatarSize = 40.0;
+  static const _avatarGap = 12.0;
+  static const leadingWidth = _avatarSize + _avatarGap;
+
   final SearchUser user;
 
   const _SearchUserCard({required this.user});
@@ -1874,11 +1879,11 @@ class _SearchUserCard extends StatelessWidget {
           imageUrl: user.getAvatarUrl().isNotEmpty
               ? user.getAvatarUrl(size: 80)
               : null,
-          radius: 20,
+          radius: _avatarSize / 2,
           fallbackText: user.username,
           backgroundColor: theme.colorScheme.secondaryContainer,
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: _avatarGap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -110,6 +110,64 @@ void main() {
     expect(width(TopicCardAvatarLayout.inline, continuous: false), 292);
   });
 
+  testWidgets('独立头像列的话题和骨架从标题画线，切回行内头像恢复整行', (tester) async {
+    final saved = TopicCardStyleScope.current;
+    addTearDown(() => TopicCardStyleScope.current = saved);
+    for (final mode in [
+      TopicCardAvatarLayout.column,
+      TopicCardAvatarLayout.inline,
+    ]) {
+      TopicCardStyleScope.current = TopicCardStyle(avatarLayout: mode);
+      await tester.pumpWidget(
+        AppWindow(
+          home: SizedBox(
+            width: 360,
+            child: Column(
+              children: [
+                Builder(
+                  builder: (context) => buildTopicItem(
+                    context: context,
+                    topic: topic,
+                    categoryMap: const {},
+                    availableWidth: 360,
+                    isSelected: false,
+                    enableLongPress: false,
+                    onTap: () {},
+                  ),
+                ),
+                Expanded(
+                  child: TopicListSkeleton(
+                    key: ValueKey(mode),
+                    padding: EdgeInsets.zero,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final layout = tester
+          .widget<PaintedTopicCard>(find.byType(PaintedTopicCard))
+          .layout;
+      final lines = tester.widgetList<CustomPaint>(
+        find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.foregroundPainter is TopicDividerPainter,
+        ),
+      );
+      expect(lines.length, greaterThan(1));
+      for (final line in lines) {
+        final insets = (line.foregroundPainter! as TopicDividerPainter).insets;
+        expect(insets.left, layout.titleOffset.dx);
+        expect(insets.right, 4);
+      }
+      expect(
+        layout.titleOffset.dx,
+        mode == TopicCardAvatarLayout.column ? 54 : 4,
+      );
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final (name, message, flat, dark, continuous) in const [
     ('普通话题', false, false, false, false),
     ('深色话题', false, false, true, false),
@@ -251,6 +309,14 @@ void main() {
         final divider = paint.foregroundPainter! as TopicDividerPainter;
         expect(divider.side, FluxDivider.listSideOf(element));
         expect(divider.atTop, continuous);
+        final size = element.size!;
+        final y = continuous ? divider.side.width / 2 : size.height - 4;
+        final edge = continuous ? 4.0 : 12.0;
+        final start = message ? edge + 40 + 10 : edge;
+        expect(
+          (Canvas canvas) => divider.paint(canvas, size),
+          paints..line(p1: Offset(start, y), p2: Offset(size.width - edge, y)),
+        );
       }
       for (final type in [TopicCard, PaintedTopicCard]) {
         final card = find.byType(type);

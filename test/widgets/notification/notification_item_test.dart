@@ -8,6 +8,7 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/notification.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/common/emoji_text.dart';
 import 'package:fluxdo/widgets/common/relative_time_text.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
@@ -50,10 +51,11 @@ void main() {
     );
   }
 
-  Widget wrap(Widget child) {
+  Widget wrap(Widget child, {FluxThemeData? theme}) {
     return ProviderScope(
       child: TranslationProvider(
         child: AppWindow(
+          theme: theme,
           navigatorKey: navigatorKey,
           home: FluxScaffold(body: child),
         ),
@@ -241,6 +243,49 @@ void main() {
       await tester.pump();
     }
     expect(opened, 2);
+  });
+
+  testWidgets('平铺通知实卡和两种骨架的分隔线都从正文开始，末端不内移', (tester) async {
+    final theme = FluxThemeData.standard(
+      extensions: const [ThemeStyle(surfaces: SurfaceStyle.flat)],
+    );
+    for (final body in [
+      NotificationItem(
+        notification: buildNotification(
+          id: 1,
+          type: NotificationType.replied,
+          read: true,
+        ),
+        position: (index: 1, count: 2),
+        onTap: () {},
+      ),
+      const NotificationListSkeleton(),
+      const NotificationCardListSkeleton(itemCount: 2),
+    ]) {
+      await tester.pumpWidget(
+        wrap(SizedBox(width: 390, child: body), theme: theme),
+      );
+      final line = find
+          .byWidgetPredicate(
+            (w) =>
+                w is CustomPaint && w.foregroundPainter is TopicDividerPainter,
+          )
+          .first;
+      final text = find
+          .descendant(
+            of: line,
+            matching: find.byType(
+              body is NotificationItem ? ActivityCardHeader : SkeletonBox,
+            ),
+          )
+          .first;
+      final divider =
+          tester.widget<CustomPaint>(line).foregroundPainter!
+              as TopicDividerPainter;
+      final bounds = tester.getRect(line);
+      expect(bounds.left + divider.insets.left, tester.getTopLeft(text).dx);
+      expect(divider.insets.right, 12);
+    }
   });
 
   testWidgets('通知历史和快捷面板骨架使用同一张卡片的头像起点', (tester) async {

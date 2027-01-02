@@ -418,6 +418,12 @@ void main() {
       expect(item.count, 24);
       expect(item.gap, FluxListGroup.defaultGap);
       expect((item.child as FluxListRow).dense, isTrue);
+      final second = find.byType(FluxListItem).at(1);
+      expect(
+        tester.widget<FluxListItem>(second).dividerInsets.start,
+        tester.getTopLeft(find.text('@user1')).dx -
+            tester.getTopLeft(second).dx,
+      );
       final offset = tester
           .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
           .edgeOffset;

@@ -247,6 +247,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
           final message = messages?[index];
           return ActivityCardFrame(
             position: (index: index, count: count),
+            leadingWidth: _MessageSummary.avatarSize + _MessageSummary.avatarGap,
             onTap: message == null ? null : () => _openResult(message),
             child: _MessageSummary(message: message),
           );
@@ -259,6 +260,9 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
 class _MessageSummary extends StatelessWidget {
   const _MessageSummary({required this.message});
 
+  static const avatarSize = 36.0;
+  static const avatarGap = 12.0;
+
   final ChatMessage? message;
 
   @override
@@ -270,14 +274,14 @@ class _MessageSummary extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (message == null)
-          const SkeletonCircle(size: 36)
+          const SkeletonCircle(size: avatarSize)
         else
           SmartAvatar(
             imageUrl: message.user?.getAvatarUrl(size: 64),
-            radius: 18,
+            radius: avatarSize / 2,
             fallbackText: message.user?.username,
           ),
-        const SizedBox(width: 12),
+        const SizedBox(width: avatarGap),
         Expanded(
           child: Column(
             mainAxisSize: MainAxisSize.min,

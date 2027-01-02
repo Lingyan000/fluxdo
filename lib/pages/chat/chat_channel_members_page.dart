@@ -43,6 +43,11 @@ class ChatChannelMembersPage extends ConsumerStatefulWidget {
 
 class _ChatChannelMembersPageState
     extends ConsumerState<ChatChannelMembersPage> {
+  static const _avatarRadius = 18.0;
+  static final _dividerInsets = FluxListGroup.dividerAfterLeading(
+    _avatarRadius * 2,
+  );
+
   static const _pageSize = 50;
 
   final TextEditingController _searchController = TextEditingController();
@@ -294,6 +299,7 @@ class _ChatChannelMembersPageState
                 index: row,
                 count: otherCount,
                 gap: FluxListGroup.defaultGap,
+                dividerInsets: _dividerInsets,
                 child: _memberTile(member, isSelf: false),
               );
             },
@@ -321,7 +327,7 @@ class _ChatChannelMembersPageState
     return FluxListRow(
       leading: SmartAvatar(
         imageUrl: member.user.getAvatarUrl(size: 96),
-        radius: 18,
+        radius: _avatarRadius,
         fallbackText: member.user.username,
       ),
       title: Text(member.user.username),

@@ -26,6 +26,7 @@ class NotificationListSkeleton extends StatelessWidget {
         itemCount: 10,
         itemBuilder: (context, index) => ActivityCardFrame(
           position: (index: index, count: 10),
+          leadingWidth: NotificationContent.leadingWidth,
           child: const _NotificationContentSkeleton(),
         ),
       ),
@@ -48,6 +49,7 @@ class NotificationCardListSkeleton extends StatelessWidget {
           itemCount: itemCount,
           itemBuilder: (context, index) => ActivityCardFrame(
             position: (index: index, count: itemCount),
+            leadingWidth: NotificationContent.leadingWidth,
             child: const _NotificationContentSkeleton(),
           ),
         ),

@@ -427,6 +427,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (page, name, service) in [
+    (const ChatBrowseChannelsPage(), '频道 2', _BrowseChat.new),
+    (const ChatChannelMembersPage(channelId: 7), 'initial2', _DelayedMembers.new),
+  ]) {
+    testWidgets('${page.runtimeType} 分隔线跳过头像，与名称对齐', (tester) async {
+      await _open(tester, page, fake: service());
+      final title = find.text(name);
+      final row = find.ancestor(of: title, matching: find.byType(FluxListItem));
+      final insets = tester.widget<FluxListItem>(row).dividerInsets;
+      expect(
+        tester.getTopLeft(row).dx + insets.start,
+        tester.getTopLeft(title).dx,
+      );
+      expect(insets.end, FluxListGroup.defaultDividerInsets.end);
+    });
+  }
+
   testWidgets('成员按需创建，翻页失败原位重试，输入变化后旧页不能写回', (tester) async {
     final api = _DelayedMembers();
     await _open(tester, const ChatChannelMembersPage(channelId: 7), fake: api);
@@ -506,6 +523,8 @@ void main() {
     final cards = find.byType(ActivityCardFrame);
     final first = tester.getTopLeft(cards.first);
     final avatar = tester.getRect(find.byType(SkeletonCircle).first);
+    final leading = tester.widget<ActivityCardFrame>(cards.first).leadingWidth;
+    expect(avatar.left + leading, tester.getTopLeft(find.byType(SkeletonBox).first).dx);
     expect(tester.widget<ActivityCardFrame>(cards.first).onTap, isNull);
     api.searches.single.complete((
       messages: [
@@ -527,6 +546,8 @@ void main() {
     expect(tester.getTopLeft(cards), first);
     expect(tester.getRect(find.byType(SmartAvatar)), avatar);
     expect(tester.widget<ActivityCardFrame>(cards).onTap, isNotNull);
+    expect(tester.widget<ActivityCardFrame>(cards).leadingWidth, leading);
+    expect(avatar.left + leading, tester.getTopLeft(find.text('bob')).dx);
     expect(find.byType(RelativeTimeText), findsOneWidget);
     expect(find.text('bob'), findsOneWidget);
     expect(

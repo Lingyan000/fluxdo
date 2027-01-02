@@ -464,6 +464,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
           if (users.isNotEmpty) ...[
             _AssignSectionLabel(l10n.topicAssign_suggestions),
             FluxListGroup(
+              dividerInsets: _AssigneeIdentity.dividerInsets,
               children: [
                 for (final user in users)
                   FluxListRow(
@@ -477,6 +478,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
           if (groups.isNotEmpty) ...[
             _AssignSectionLabel(l10n.topicAssign_groups),
             FluxListGroup(
+              dividerInsets: _AssigneeIdentity.dividerInsets,
               children: [
                 for (final group in groups)
                   FluxListRow(
@@ -513,6 +515,13 @@ class _AssignSectionLabel extends StatelessWidget {
 class _AssigneeIdentity extends StatelessWidget {
   const _AssigneeIdentity({this.user, this.groupName});
 
+  static const _avatarSize = 40.0;
+  static const _gap = 12.0;
+  static final dividerInsets = FluxListGroup.dividerAfterLeading(
+    _avatarSize,
+    gap: _gap,
+  );
+
   final TopicUser? user;
   final String? groupName;
 
@@ -524,13 +533,13 @@ class _AssigneeIdentity extends StatelessWidget {
         if (user != null)
           SmartAvatar(
             imageUrl: user!.getAvatarUrl(),
-            radius: 20,
+            radius: _avatarSize / 2,
             fallbackText: user!.displayName,
           )
         else
           Container(
-            width: 40,
-            height: 40,
+            width: _avatarSize,
+            height: _avatarSize,
             decoration: ShapeDecoration(
               color: theme.colorScheme.secondaryContainer,
               shape: context.shapes.circle(),
@@ -541,7 +550,7 @@ class _AssigneeIdentity extends StatelessWidget {
               color: theme.colorScheme.onSecondaryContainer,
             ),
           ),
-        const SizedBox(width: 12),
+        const SizedBox(width: _gap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -403,6 +403,7 @@ class TopicCardLayout {
       TopicCardAppearance.of(
         theme,
         messageStyle: messageStyle,
+        leadingWidth: TopicCardAppearance.avatarIndent(effStyle.avatarLayout),
         continuous: continuous,
       ),
     ).._stamp = stamp;
@@ -506,7 +507,11 @@ class TopicCardLayout {
     }
     final layout = TopicCardLayout._(
       identity,
-      TopicCardAppearance.of(theme, continuous: continuous),
+      TopicCardAppearance.of(
+        theme,
+        leadingWidth: TopicCardAppearance.avatarIndent(style.avatarLayout),
+        continuous: continuous,
+      ),
     ).._stamp = stamp;
     layout._resolveTimeStr = () => TimeUtils.formatRelativeTime(post.createdAt);
 
@@ -688,11 +693,10 @@ class TopicCardLayout {
 
     // 头像布局:inline = 头像在元信息行内(32);column = 头像独占
     // 左列(40,与私信卡一致),标题/摘要/元信息统一从 contentX 起排
-    final avatarCol =
-        !messageStyle && style.avatarLayout == TopicCardAvatarLayout.column;
-    const colAvatarD = 40.0;
-    final contentX = avatarCol ? hPad + colAvatarD + 10 : hPad;
-    final contentW = avatarCol ? innerWidth - colAvatarD - 10 : innerWidth;
+    final avatarCol = appearance.leadingWidth > 0;
+    const colAvatarD = TopicCardAppearance.columnAvatarSize;
+    final contentX = hPad + appearance.leadingWidth;
+    final contentW = innerWidth - appearance.leadingWidth;
 
     // 原地重排(ensureWidth / refreshTime)前集中释放上一轮全部原生段落,
     // 防止旧 ui.Paragraph 滞留 Skia 堆。
@@ -933,8 +937,7 @@ class TopicCardLayout {
     }
     // 普通卡标题右侧要让出未读槽位宽;私信卡主题行满宽
     final titleAvailW = messageStyle
-        ? innerWidth -
-              50 // 头像 40 + 间距 10
+        ? contentW
         : contentW - (unreadW > 0 ? unreadW : 0) - titleRightW;
     title = tb.build()
       ..layout(ui.ParagraphConstraints(width: titleAvailW.clamp(40, width)));
@@ -986,8 +989,7 @@ class TopicCardLayout {
           ex.addText(text);
         }
       }
-      final exW = messageStyle ? innerWidth - 50 : contentW;
-      excerpt = ex.build()..layout(ui.ParagraphConstraints(width: exW));
+      excerpt = ex.build()..layout(ui.ParagraphConstraints(width: contentW));
       final exBoxes = excerpt!.getBoxesForPlaceholders();
       for (var i = 0; i < exBoxes.length && i < excerptEmojiNames.length; i++) {
         excerptEmojis.add((
@@ -1080,19 +1082,19 @@ class TopicCardLayout {
     var y = bandHeight + vPad;
 
     if (messageStyle) {
-      // Gmail 式:头像 40 跨两行,右侧 发件人行 + 主题行
-      const avatarD = 40.0;
-      final rightX = hPad + avatarD + 10;
-      final rightW = innerWidth - avatarD - 10;
+      // 私信头像在发件人与主题两行之间垂直居中。
       // 发件人行:发件人 … 时间 + 未读
       author = ab.build()
         ..layout(
           ui.ParagraphConstraints(
-            width: (rightW - time!.longestLine - 8 - unreadW).clamp(20, rightW),
+            width: (contentW - time!.longestLine - 8 - unreadW).clamp(
+              20,
+              contentW,
+            ),
           ),
         );
       final row1H = author!.height;
-      authorOffset = Offset(rightX, y);
+      authorOffset = Offset(contentX, y);
       var rx = width - hPad;
       if (unreadW > 0) {
         rx = _placeUnread(
@@ -1112,20 +1114,20 @@ class TopicCardLayout {
         y + (row1H - time!.height) / 2,
       );
       y += row1H + 2;
-      titleOffset = Offset(rightX, y);
+      titleOffset = Offset(contentX, y);
       y += title!.height;
       if (excerpt != null) {
         y += 2;
-        excerptOffset = Offset(rightX, y);
+        excerptOffset = Offset(contentX, y);
         y += excerpt!.height;
       }
       final contentH = y - (bandHeight + vPad);
-      final rowH = contentH > avatarD ? contentH : avatarD;
+      final rowH = contentH > colAvatarD ? contentH : colAvatarD;
       avatarRect = Rect.fromLTWH(
         hPad,
-        bandHeight + vPad + (rowH - avatarD) / 2,
-        avatarD,
-        avatarD,
+        bandHeight + vPad + (rowH - colAvatarD) / 2,
+        colAvatarD,
+        colAvatarD,
       );
       contentHeight = bandHeight + vPad + rowH + vPad;
       // 私信卡分支不绘制 titleRightChips,若有预构建段落须及时释放

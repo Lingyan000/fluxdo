@@ -32,6 +32,7 @@ class NotificationItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ActivityCardFrame(
     position: position,
+    leadingWidth: NotificationContent.leadingWidth,
     highlighted: selected,
     onTap: onTap,
     child: NotificationContent(
@@ -46,6 +47,7 @@ class NotificationItem extends StatelessWidget {
 class NotificationContent extends StatelessWidget {
   static const avatarRadius = 18.0;
   static const avatarGap = 12.0;
+  static const leadingWidth = avatarRadius * 2 + avatarGap;
 
   const NotificationContent({
     super.key,

@@ -1,7 +1,9 @@
 import 'package:flutter/widgets.dart';
 
+import '../../models/topic_card_style.dart';
 import '../common/skeleton.dart';
 import '../topic/topic_card_appearance.dart';
+import '../topic/topic_list_skeleton.dart';
 import 'search_post_card.dart' show searchResultBody;
 
 /// 搜索结果列表骨架屏 — 匹配 SearchPostCard 的标题置顶布局:
@@ -58,6 +60,9 @@ class SearchListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final leadingWidth = TopicCardAppearance.avatarIndent(
+      TopicCardStyleScope.current.avatarLayout,
+    );
     return Skeleton(
       child: ListView.builder(
         padding: padding,
@@ -66,7 +71,11 @@ class SearchListSkeleton extends StatelessWidget {
           FeedCardFrame(
             inset: false,
             first: index == 0,
-            child: _SearchPostCardSkeleton(spec: _specs[index]),
+            leadingWidth: leadingWidth,
+            child: _SearchPostCardSkeleton(
+              spec: _specs[index],
+              avatarColumn: leadingWidth > 0,
+            ),
           ),
         ),
       ),
@@ -90,12 +99,18 @@ class _SearchSkeletonSpec {
 
 class _SearchPostCardSkeleton extends StatelessWidget {
   final _SearchSkeletonSpec spec;
-  const _SearchPostCardSkeleton({required this.spec});
+  final bool avatarColumn;
+  const _SearchPostCardSkeleton({
+    required this.spec,
+    required this.avatarColumn,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return TopicSkeletonBody(
+      avatarColumn: avatarColumn,
+      authorWidth: spec.authorWidth,
+      categoryWidth: spec.categoryWidth,
       children: [
         // 标题满宽两行(次行错落宽度)
         const SkeletonBox(width: double.infinity, height: 15, borderRadius: 5),
@@ -117,44 +132,6 @@ class _SearchPostCardSkeleton extends StatelessWidget {
           child: const SkeletonBox(width: double.infinity, height: 12),
         ),
         const SizedBox(height: 10),
-        // 署名块:头像 32 跨两行,右侧用户名/时间、分类/统计
-        Row(
-          children: [
-            const SkeletonCircle(size: 32),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: SkeletonBox(width: spec.authorWidth, height: 11),
-                      ),
-                      const SizedBox(width: 8),
-                      const SkeletonBox(width: 44, height: 11),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: SkeletonBox(
-                          width: spec.categoryWidth,
-                          height: 11,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const SkeletonBox(width: 32, height: 11),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ],
     );
   }

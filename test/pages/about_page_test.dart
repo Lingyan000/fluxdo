@@ -530,6 +530,10 @@ void main() {
     );
     expect(items, findsNWidgets(3));
     expect(tester.getRect(items.first).left, tester.getRect(panel).left);
+    expect(
+      tester.widget<FluxListItem>(items.at(1)).dividerInsets.start,
+      firstRect.left - tester.getRect(items.at(1)).left,
+    );
     final link = find.descendant(of: panel, matching: find.text('GitHub'));
     expect(tester.getTopLeft(link).dx, firstRect.left);
     expect(firstRect.bottom, lessThanOrEqualTo(lastRect.top));

@@ -167,6 +167,9 @@ Widget buildTopicItem({
       TopicCardAppearance.of(
         theme,
         messageStyle: messageStyle,
+        leadingWidth: TopicCardAppearance.avatarIndent(
+          currentStyle.avatarLayout,
+        ),
         continuous: !compact && continuous,
       );
   final anchorColor = highlightColor ?? appearance.background(context);
@@ -238,7 +241,7 @@ Widget buildTopicItem({
   );
 
   if (!compact && continuous) {
-    child = withTopicRowDivider(context, child, first: firstInList);
+    child = appearance.withDivider(context, child, first: firstInList);
   }
   if (!isMobile && availableWidth == null) {
     return Center(

@@ -20,9 +20,10 @@ class GroupMemberColumns extends StatelessWidget {
   const GroupMemberColumns({
     super.key,
     required this.children,
-    this.cellPadding = const EdgeInsets.symmetric(horizontal: 8),
+    this.cellPadding = defaultCellPadding,
   }) : assert(children.length == 4);
 
+  static const defaultCellPadding = EdgeInsets.symmetric(horizontal: 8);
   final List<Widget> children;
   final EdgeInsetsGeometry cellPadding;
 
@@ -52,6 +53,12 @@ class GroupMemberTile extends StatelessWidget {
     this.joinedAt,
   });
 
+  static const _avatarSize = 40.0;
+  static const _gap = 12.0;
+  static const _padding = EdgeInsets.symmetric(
+    horizontal: FluxSpacing.medium,
+    vertical: 12,
+  );
   final ({int index, int count}) position;
   final User user;
   final bool owner;
@@ -77,12 +84,12 @@ class GroupMemberTile extends StatelessWidget {
       children: [
         SmartAvatar(
           imageUrl: user.getAvatarUrl(size: 96),
-          radius: 20,
+          radius: _avatarSize / 2,
           fallbackText: user.username,
           backgroundColor: theme.colorScheme.surfaceContainerHighest,
           foregroundColor: theme.colorScheme.onSurfaceVariant,
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: _gap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -115,75 +122,91 @@ class GroupMemberTile extends StatelessWidget {
           ),
       ],
     );
-    return FluxListAction(
-      onTap: () => EmbeddedStackScope.openProfile(context, user.username),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = GroupMemberColumns.isWide(
-              context,
-              constraints.maxWidth,
-            );
-            if (wide) {
-              return GroupMemberColumns(
-                children: [
-                  identity,
-                  for (final (_, _, date) in dates)
-                    date == null
-                        ? Text(
-                            context.l10n.common_unknown,
-                            style: theme.textTheme.bodySmall,
-                          )
-                        : RelativeTimeText(
-                            dateTime: date,
-                            style: theme.textTheme.bodySmall,
-                          ),
-                ],
-              );
-            }
-            final metadata = [
-              for (final (icon, label, date) in dates)
-                if (date != null)
-                  FluxTooltip(
-                    message: label,
-                    child: Semantics(
-                      label: label,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AppIcon(
-                            icon,
-                            size: 14,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: RelativeTimeText(
-                              dateTime: date,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
+    Widget content(bool wide) {
+      if (wide) {
+        return GroupMemberColumns(
+          children: [
+            identity,
+            for (final (_, _, date) in dates)
+              date == null
+                  ? Text(
+                      context.l10n.common_unknown,
+                      style: theme.textTheme.bodySmall,
+                    )
+                  : RelativeTimeText(
+                      dateTime: date,
+                      style: theme.textTheme.bodySmall,
+                    ),
+          ],
+        );
+      }
+      final metadata = [
+        for (final (icon, label, date) in dates)
+          if (date != null)
+            FluxTooltip(
+              message: label,
+              child: Semantics(
+                label: label,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppIcon(
+                      icon,
+                      size: 14,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: RelativeTimeText(
+                        dateTime: date,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
-            ];
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                identity,
-                if (metadata.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Wrap(spacing: 16, runSpacing: 8, children: metadata),
-                ],
-              ],
-            );
-          },
-        ),
-      ),
+                  ],
+                ),
+              ),
+            ),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          identity,
+          if (metadata.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 16, runSpacing: 8, children: metadata),
+          ],
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = GroupMemberColumns.isWide(
+          context,
+          constraints.maxWidth - _padding.horizontal,
+        );
+        // 窄屏的时间信息另起一行占满正文宽度，分隔线保留同样的起点。
+        final fullWidthDates = !wide && dates.any((entry) => entry.$3 != null);
+        return FluxListItem(
+          index: position.index,
+          count: position.count,
+          gap: FluxListGroup.defaultGap,
+          dividerInsets: fullWidthDates
+              ? FluxListGroup.defaultDividerInsets
+              : FluxListGroup.dividerAfterLeading(
+                  _avatarSize,
+                  gap: _gap,
+                  start: _padding.left +
+                      (wide ? GroupMemberColumns.defaultCellPadding.left : 0),
+                ),
+          child: FluxListAction(
+            onTap: () => EmbeddedStackScope.openProfile(context, user.username),
+            child: Padding(padding: _padding, child: content(wide)),
+          ),
+        );
+      },
     );
   }
 }

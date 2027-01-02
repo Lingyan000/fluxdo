@@ -995,16 +995,11 @@ class _GroupPageState extends ConsumerState<GroupPage>
         SliverToBoxAdapter(child: _buildMemberColumns()),
         SliverList.builder(
           itemCount: _members.length,
-          itemBuilder: (context, index) => FluxListItem(
-            index: index,
-            count: _members.length,
-            gap: FluxListGroup.defaultGap,
-            child: GroupMemberTile(
-              position: (index: index, count: _members.length),
-              user: _members[index],
-              owner: _ownerIds.contains(_members[index].id),
-              joinedAt: _joinedAt[_members[index].id],
-            ),
+          itemBuilder: (context, index) => GroupMemberTile(
+            position: (index: index, count: _members.length),
+            user: _members[index],
+            owner: _ownerIds.contains(_members[index].id),
+            joinedAt: _joinedAt[_members[index].id],
           ),
         ),
         SliverToBoxAdapter(

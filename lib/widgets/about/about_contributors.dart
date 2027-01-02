@@ -92,6 +92,9 @@ class AboutContributors extends StatelessWidget {
                 index: index,
                 count: count,
                 gap: FluxListGroup.defaultGap,
+                dividerInsets: FluxListGroup.dividerAfterLeading(
+                  ContributorAvatar.size,
+                ),
                 child: FluxListRow(
                   title: Text(name ?? 'GitHub'),
                   leading: name == null

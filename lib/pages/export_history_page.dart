@@ -313,6 +313,9 @@ class _FilterMenu extends StatelessWidget {
 }
 
 class _ExportEntryCard extends StatelessWidget {
+  static const _iconSize = 40.0;
+  static const _iconGap = 12.0;
+
   const _ExportEntryCard({
     required this.entry,
     required this.first,
@@ -344,6 +347,7 @@ class _ExportEntryCard extends StatelessWidget {
         : entry.sourceTitle;
     return FeedCardFrame(
       first: first,
+      leadingWidth: _iconSize + _iconGap,
       inset: false,
       // 侧滑操作和长按预览只覆盖卡身，间距与平铺主题的分隔线保持静止。
       interactive: (face) => ClipRSuperellipse(
@@ -389,7 +393,7 @@ class _ExportEntryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _formatIcon(context),
-          const SizedBox(width: 12),
+          const SizedBox(width: _iconGap),
           // 中间内容
           Expanded(
             child: Column(
@@ -459,8 +463,8 @@ class _ExportEntryCard extends StatelessWidget {
   }
 
   Widget _formatIcon(BuildContext context) => Container(
-    width: 40,
-    height: 40,
+    width: _iconSize,
+    height: _iconSize,
     decoration: ShapeDecoration(
       color: _accentColor.withValues(alpha: 0.12),
       shape: RoundedSuperellipseBorder(

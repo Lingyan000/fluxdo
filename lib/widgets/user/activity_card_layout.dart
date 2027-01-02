@@ -33,6 +33,7 @@ class ActivityCardFrame extends StatelessWidget {
     super.key,
     required this.position,
     required this.child,
+    this.leadingWidth = 0,
     this.inset = true,
     this.highlighted = false,
     this.onTap,
@@ -41,6 +42,7 @@ class ActivityCardFrame extends StatelessWidget {
   });
 
   final ({int index, int count}) position;
+  final double leadingWidth;
   final bool inset;
   final Widget child;
   final bool highlighted;
@@ -54,6 +56,7 @@ class ActivityCardFrame extends StatelessWidget {
     final content = Padding(padding: appearance.padding, child: child);
     return FeedCardFrame(
       first: position.index == 0,
+      leadingWidth: leadingWidth,
       inset: inset,
       padded: false,
       selected: highlighted,

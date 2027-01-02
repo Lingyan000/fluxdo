@@ -162,6 +162,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
   }
 
   Widget _buildUsers(double topInset, String? selectedUser) {
+    const avatarSize = 36.0;
     final users = _users;
     final count = users?.length ?? 10;
     return ListView.builder(
@@ -177,18 +178,21 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
           index: index,
           count: count,
           gap: FluxListGroup.defaultGap,
+          dividerInsets: FluxListGroup.dividerAfterLeading(avatarSize),
           selected: selected,
           child: FluxListRow(
             dense: true,
             selected: selected,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: FluxSpacing.medium,
+            ),
             leading: user == null
-                ? const SkeletonCircle(size: 36)
+                ? const SkeletonCircle(size: avatarSize)
                 : SmartAvatar(
                     imageUrl: user.avatarTemplate != null
                         ? user.getAvatarUrl(size: 96)
                         : null,
-                    radius: 18,
+                    radius: avatarSize / 2,
                     fallbackText: user.username,
                   ),
             title: user == null

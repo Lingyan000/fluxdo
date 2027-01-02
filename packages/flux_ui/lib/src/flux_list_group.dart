@@ -33,6 +33,16 @@ class FluxListGroup extends StatefulWidget {
     horizontal: FluxSpacing.medium,
   );
 
+  /// 头像或图标独占一列时，分隔线从正文起笔，末端仍与同组其他行对齐。
+  static EdgeInsetsDirectional dividerAfterLeading(
+    double leadingWidth, {
+    double gap = FluxSpacing.medium,
+    double start = FluxSpacing.medium,
+  }) => EdgeInsetsDirectional.only(
+    start: start + leadingWidth + gap,
+    end: defaultDividerInsets.end,
+  );
+
   final List<Widget> children;
   final double gap;
 

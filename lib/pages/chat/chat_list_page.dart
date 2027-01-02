@@ -360,6 +360,24 @@ class _TabLabel extends StatelessWidget {
   }
 }
 
+/// 会话、浏览频道与加载占位共用头像列，分隔线从正文起点开始。
+abstract final class ChatChannelRowLayout {
+  static const padding = EdgeInsets.symmetric(horizontal: 14, vertical: 12);
+  static const avatarGap = 12.0;
+
+  static EdgeInsetsDirectional dividerInsets(double radius) =>
+      FluxListGroup.dividerAfterLeading(
+        radius * 2,
+        gap: avatarGap,
+        start: padding.left,
+      );
+}
+
+const _channelAvatarRadius = 24.0;
+final _channelDividerInsets = ChatChannelRowLayout.dividerInsets(
+  _channelAvatarRadius,
+);
+
 /// 单 tab 频道列表(分段卡)
 class _ChannelListView extends StatelessWidget {
   final bool direct;
@@ -409,6 +427,7 @@ class _ChannelListView extends StatelessWidget {
           index: index,
           count: channels.length,
           gap: FluxListGroup.defaultGap,
+          dividerInsets: _channelDividerInsets,
           child: _ChatChannelTile(
             channel: channel,
             tracking: tracking[channel.id] ?? const ChatChannelTracking(),
@@ -468,11 +487,11 @@ class _ChatChannelTile extends StatelessWidget {
         onLongPress: () => onMenu(null),
         onSecondaryTapUp: (event) => onMenu(event.globalPosition),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: ChatChannelRowLayout.padding,
           child: Row(
             children: [
-              ChatChannelAvatar(channel: channel, radius: 24),
-              const SizedBox(width: 12),
+              ChatChannelAvatar(channel: channel, radius: _channelAvatarRadius),
+              const SizedBox(width: ChatChannelRowLayout.avatarGap),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -764,12 +783,13 @@ class _ChatListSkeleton extends StatelessWidget {
           index: index,
           count: 8,
           gap: FluxListGroup.defaultGap,
+          dividerInsets: _channelDividerInsets,
           child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            padding: ChatChannelRowLayout.padding,
             child: Row(
               children: [
-                SkeletonCircle(size: 48),
-                SizedBox(width: 12),
+                SkeletonCircle(size: _channelAvatarRadius * 2),
+                SizedBox(width: ChatChannelRowLayout.avatarGap),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
