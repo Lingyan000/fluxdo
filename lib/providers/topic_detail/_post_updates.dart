@@ -901,8 +901,13 @@ extension PostUpdateMethods on TopicDetailNotifier {
   void applyLocalBoostCreated(int postId, Boost boost) {
     _updatePostById(postId, (post) {
       final currentBoosts = List<Boost>.from(post.boosts ?? []);
-      if (currentBoosts.any((b) => b.id == boost.id)) return post;
-      currentBoosts.add(boost);
+      // 广播可能先到。创建响应带有当前用户的权限，按原位置补齐同一条 Boost。
+      final index = currentBoosts.indexWhere((b) => b.id == boost.id);
+      if (index == -1) {
+        currentBoosts.add(boost);
+      } else {
+        currentBoosts[index] = boost;
+      }
       // 自己发的必然消耗本地 boost 权限
       return post.copyWith(boosts: currentBoosts, canBoost: false);
     });

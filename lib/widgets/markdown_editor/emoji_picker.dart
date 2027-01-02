@@ -70,6 +70,9 @@ class EmojiPicker extends ConsumerStatefulWidget {
   /// 组合面板统一从底栏搜索，独立选择器保留顶部入口。
   final bool showSearchButton;
 
+  /// 固定在分类栏末端的操作，不随分类横向滚动。
+  final Widget? categoryTrailing;
+
   /// 非空则挂载后自动弹出搜索面板并预填该词(编辑器 `:` 浮层的
   /// 「更多」入口)。
   final String? initialSearch;
@@ -82,6 +85,7 @@ class EmojiPicker extends ConsumerStatefulWidget {
     this.inlineSearch = false,
     this.compact = false,
     this.showSearchButton = true,
+    this.categoryTrailing,
     this.initialSearch,
   });
 
@@ -278,7 +282,7 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
         child: (() {
           final emojis = emojisAsync.value;
           if (emojis != null) return _buildContent(emojis);
-          return emojisAsync.when(
+          final fallback = emojisAsync.when(
             data: _buildContent,
             loading: () => const Center(child: FluxSpinner()),
             error: (err, stack) => Center(
@@ -307,8 +311,28 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
               ),
             ),
           );
+          return _withoutCategories(fallback);
         })(),
       ),
+    );
+  }
+
+  EdgeInsets get _tabPadding =>
+      widget.compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(4, 5, 4, 3);
+
+  // 表情还未加载或加载失败时，仍可对输入框里的文字执行退格。
+  Widget _withoutCategories(Widget content) {
+    final trailing = widget.categoryTrailing;
+    if (trailing == null) return content;
+    return Stack(
+      children: [
+        content,
+        PositionedDirectional(
+          top: _tabPadding.top,
+          end: _tabPadding.right,
+          child: trailing,
+        ),
+      ],
     );
   }
 
@@ -318,12 +342,14 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
         if (entry.value.isNotEmpty) entry.key,
     ];
     if (groupKeys.isEmpty) {
-      return Padding(
-        padding: EdgeInsets.only(bottom: widget.bottomPadding),
-        child: AppEmptyState.compact(
-          icon: AppIcons.smile,
-          title: S.current.emoji_notFound,
-          animate: false,
+      return _withoutCategories(
+        Padding(
+          padding: EdgeInsets.only(bottom: widget.bottomPadding),
+          child: AppEmptyState.compact(
+            icon: AppIcons.smile,
+            title: S.current.emoji_notFound,
+            animate: false,
+          ),
         ),
       );
     }
@@ -405,16 +431,13 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
     List<String> groupKeys,
     bool hasRecent,
   ) {
-    final colors = FluxTheme.of(context).colorScheme;
     final compact = widget.compact;
     final count = (hasRecent ? 1 : 0) + groupKeys.length;
     final indicatorWidth = compact ? 30.0 : 34.0;
 
     return RepaintBoundary(
       child: Padding(
-        padding: compact
-            ? EdgeInsets.zero
-            : const EdgeInsets.fromLTRB(4, 5, 4, 3),
+        padding: _tabPadding,
         child: Row(
           children: [
             if (widget.showSearchButton) ...[
@@ -424,7 +447,7 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
                 onPressed: openSearch,
                 label: S.current.emoji_searchTooltip,
               ),
-              Container(height: 20, width: 1, color: colors.outlineVariant),
+              const SizedBox(height: 20, child: FluxDivider.vertical(width: 1)),
             ],
             Expanded(
               child: LayoutBuilder(
@@ -471,6 +494,7 @@ class EmojiPickerState extends ConsumerState<EmojiPicker>
                 },
               ),
             ),
+            ?widget.categoryTrailing,
           ],
         ),
       ),

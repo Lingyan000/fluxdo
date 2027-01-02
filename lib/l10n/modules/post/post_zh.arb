@@ -1,5 +1,7 @@
 {
   "@@locale": "zh",
+  "boost_convertToReply": "转为回复",
+  "boost_inputHint": "发个 Boost…",
   "post_deleteActivity": "删除这条记录？",
   "post_deleteActivityConfirm": "删除后可以在提示里撤销。",
   "post_deleteActivityPermanent": "删除后无法恢复。",

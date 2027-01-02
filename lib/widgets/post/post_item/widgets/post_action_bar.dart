@@ -101,10 +101,8 @@ class _PostActionBarState extends State<PostActionBar>
   /// 第一次长按前解码进内存,面板弹出时不会看到空槽位再逐个跳出来
   static final Set<String> _warmedEmojiUrls = {};
 
-  /// 触摸端按下预反馈:长按要等 350ms 才有动静,这段空白由按钮本身填。
-  /// onTapDown 由竞技场在 100ms 后裁决触发,按钮缩小压暗;长按胜出、
-  /// 抬手或滚动接管都会走 onTapCancel/onTapUp 复原。
-  bool _pressed = false;
+  // 计数和爱心共享一个按压轮廓，各自的点击与长按识别器继续处理操作。
+  late final _reactionPress = FluxPressController(this);
 
   /// 选中的表情飞抵按钮时按钮弹跳一下,表达"落进去了"
   late final AnimationController _bounce;
@@ -175,6 +173,9 @@ class _PostActionBarState extends State<PostActionBar>
   @override
   void didUpdateWidget(PostActionBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id || widget.isGuest) {
+      _reactionPress.cancel();
+    }
     // 请求回滚、取消或复用到其他帖子时，不把上次的回弹带给新状态。
     if (_bounce.isAnimating &&
         (oldWidget.post.id != widget.post.id ||
@@ -186,6 +187,7 @@ class _PostActionBarState extends State<PostActionBar>
   @override
   void dispose() {
     _hoverTimer?.cancel();
+    _reactionPress.dispose();
     _bounce.dispose();
     _pickerController.dispose();
     super.dispose();
@@ -221,16 +223,11 @@ class _PostActionBarState extends State<PostActionBar>
     return true;
   }
 
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
   /// 移动端长按:手势在竞技场胜出(按住 [kReactionPickerLongPressDuration]
   /// 且位移未超 slop)才打开 picker,按下阶段不做任何事,滚动列表时
   /// picker 不会闪出来。打开即可拖动选择。
   void _handleLongPressStart(LongPressStartDetails details) {
-    _setPressed(false);
+    _reactionPress.cancel();
     if (!_openPicker(ReactionPickerMode.touch)) return;
     HapticFeedback.mediumImpact();
     _pickerController.updateHighlight(details.globalPosition);
@@ -248,11 +245,9 @@ class _PostActionBarState extends State<PostActionBar>
               context,
             );
             instance.onTap = onTap;
-            if (!PlatformUtils.isDesktop) {
-              instance.onTapDown = (_) => _setPressed(true);
-              instance.onTapUp = (_) => _setPressed(false);
-              instance.onTapCancel = () => _setPressed(false);
-            }
+            instance.onTapDown = (_) => _reactionPress.down(context);
+            instance.onTapUp = (_) => _reactionPress.up();
+            instance.onTapCancel = _reactionPress.cancel;
           },
         ),
     if (!PlatformUtils.isDesktop)
@@ -347,7 +342,9 @@ class _PostActionBarState extends State<PostActionBar>
         return ValueListenableBuilder<bool>(
           valueListenable: widget.showRepliesNotifier,
           builder: (context, showReplies, _) {
-            return GestureDetector(
+            return FluxPressable(
+              pressStyle: FluxPressStyle.icon,
+              borderRadius: context.shapes.borderRadius(18),
               onTap: isLoadingReplies ? null : widget.onToggleReplies,
               child: Container(
                 height: 36,
@@ -438,7 +435,7 @@ class _PostActionBarState extends State<PostActionBar>
         actions.add(
           _iconCircle(
             theme,
-            tooltip: 'Boost',
+            tooltip: context.l10n.notification_typeBoost,
             icon: AppIcons.boost,
             onTap: widget.onAddBoost == null
                 ? null
@@ -495,42 +492,27 @@ class _PostActionBarState extends State<PostActionBar>
             color: color,
           )
         : AppIcon(icon, size: size, color: color, fill: 0);
-    Widget child;
-    if (widget.compact) {
-      // 视觉上保持无底色的轻量小图标，但触控热区在移动端保持 36×36（+4dp 间距 = 40dp 中心距），
-      // 避免拇指误触邻近按钮；桌面端用 30×30 更紧凑。
-      final hitSize = PlatformUtils.isDesktop ? 30.0 : 36.0;
-      final shape = RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(9999),
-      );
-      child = FluxSurface(
-        kind: FluxSurfaceKind.clear,
-        child: FluxPressable(
-          onTap: onTap,
-          shape: shape,
-          child: SizedBox(height: hitSize, width: hitSize, child: glyph),
-        ),
-      );
-    } else {
-      final circle = Container(
-        height: 36,
-        width: 36,
-        decoration: ShapeDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(
-            alpha: 0.3,
-          ),
-          shape: context.shapes.circle(),
-        ),
+    final hitSize = widget.compact && PlatformUtils.isDesktop ? 30.0 : 36.0;
+    final shape = context.shapes.circle();
+    Widget child = FluxPressable(
+      onTap: onTap,
+      semanticLabel: tooltip,
+      pressStyle: FluxPressStyle.icon,
+      shape: shape,
+      child: Container(
+        height: hitSize,
+        width: hitSize,
+        decoration: widget.compact
+            ? null
+            : ShapeDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: .3,
+                ),
+                shape: shape,
+              ),
         child: glyph,
-      );
-      child = PlatformUtils.isDesktop && icon == AppIcons.moreHoriz
-          ? FluxPressable(
-              onTap: onTap,
-              shape: context.shapes.circle(),
-              child: circle,
-            )
-          : GestureDetector(onTap: onTap, child: circle);
-    }
+      ),
+    );
     // Tooltip(OverlayPortal + 手势 + MouseRegion)单个构建 ~0.8ms,
     // 且触摸端长按气泡几乎不可达(这些按钮是即时 tap 动作),只在
     // 桌面端保留(hover 提示有真实价值)。楼层挂载路径上每省一点
@@ -626,6 +608,9 @@ class _PostActionBarState extends State<PostActionBar>
       reactionStack = widget.isOwnPost
           ? GestureDetector(
               onTap: () => widget.onShowReactionUsers(null),
+              onTapDown: (_) => _reactionPress.down(context),
+              onTapUp: (_) => _reactionPress.up(),
+              onTapCancel: _reactionPress.cancel,
               behavior: HitTestBehavior.opaque,
               child: reactionStackContent,
             )
@@ -713,29 +698,20 @@ class _PostActionBarState extends State<PostActionBar>
       ),
     );
 
-    // 按下预反馈(缩小压暗)与选中落地弹跳。key 挂在变换之外:
-    // RenderTransform 自身的尺寸/位置不受其 transform 影响,
-    // 按下态下测出的锚点 Rect 仍是按钮的真实布局矩形。
-    if (!widget.isOwnPost) {
-      area = KeyedSubtree(
-        key: widget.likeButtonKey,
-        child: ScaleTransition(
-          scale: _bounceScale,
-          child: AnimatedScale(
-            scale: _pressed ? 0.96 : 1.0,
-            duration: Duration(milliseconds: _pressed ? 100 : 160),
-            curve: Curves.easeOutCubic,
-            child: AnimatedOpacity(
-              opacity: _pressed ? 0.82 : 1.0,
-              duration: const Duration(milliseconds: 120),
-              child: area,
-            ),
-          ),
+    // 反馈不改变选择器锚点。表情落入时的弹跳只表达已经提交的操作。
+    area = KeyedSubtree(
+      key: widget.likeButtonKey,
+      child: FluxPressFeedback(
+        controller: _reactionPress,
+        style: FluxPressStyle.icon,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(compact ? 14 : 18),
         ),
-      );
-    } else {
-      area = KeyedSubtree(key: widget.likeButtonKey, child: area);
-    }
+        child: widget.isOwnPost
+            ? area
+            : ScaleTransition(scale: _bounceScale, child: area),
+      ),
+    );
 
     // 桌面端：hover 延迟触发表情选择器
     if (PlatformUtils.isDesktop && !widget.isOwnPost) {

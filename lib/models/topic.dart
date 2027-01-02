@@ -1568,12 +1568,35 @@ class Boost {
     );
   }
 
+  // Post 用列表相等性判断是否刷新，同一条 Boost 的正文和权限也可能变化。
   @override
   bool operator ==(Object other) =>
-      identical(this, other) || other is Boost && id == other.id;
+      identical(this, other) ||
+      other is Boost &&
+          id == other.id &&
+          cooked == other.cooked &&
+          user.id == other.user.id &&
+          user.username == other.user.username &&
+          user.name == other.user.name &&
+          user.avatarTemplate == other.user.avatarTemplate &&
+          canDelete == other.canDelete &&
+          canFlag == other.canFlag &&
+          userFlagStatus == other.userFlagStatus &&
+          listEquals(availableFlags, other.availableFlags);
 
   @override
-  int get hashCode => id.hashCode;
+  int get hashCode => Object.hash(
+    id,
+    cooked,
+    user.id,
+    user.username,
+    user.name,
+    user.avatarTemplate,
+    canDelete,
+    canFlag,
+    userFlagStatus,
+    availableFlags == null ? null : Object.hashAll(availableFlags!),
+  );
 }
 
 /// Boost 用户信息

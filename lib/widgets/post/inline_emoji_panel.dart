@@ -3,6 +3,7 @@ import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
+import '../../l10n/s.dart';
 import '../../models/emoji.dart';
 import '../../utils/platform_utils.dart';
 import '../markdown_editor/emoji_backspace_repeat.dart';
@@ -15,17 +16,40 @@ class InlineEmojiPanel extends StatelessWidget {
     required this.height,
     required this.onEmojiSelected,
     required this.onDelete,
+    this.deleteInHeader = false,
   });
 
   final double height;
   final ValueChanged<Emoji> onEmojiSelected;
   final VoidCallback? onDelete;
+  final bool deleteInHeader;
 
   @override
   Widget build(BuildContext context) {
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
-    final colors = FluxTheme.of(context).colorScheme;
     final mobile = PlatformUtils.isMobile;
+    if (mobile && deleteInHeader) {
+      // 退格不再悬浮，手势区留在滚动网格外，避免系统横条压住表情。
+      return SizedBox(
+        height: height,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: safeBottom),
+          child: EmojiPicker(
+            onEmojiSelected: onEmojiSelected,
+            categoryTrailing: EmojiBackspaceRepeat(
+              onDelete: onDelete,
+              child: FluxIconButton(
+                icon: AppIcon(AppIcons.backspace, size: 20),
+                label: context.l10n.common_delete,
+                tooltipTriggerMode: TooltipTriggerMode.manual,
+                onPressed: onDelete,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final colors = FluxTheme.of(context).colorScheme;
     final shape = context.shapes.circle();
     return SizedBox(
       height: height,

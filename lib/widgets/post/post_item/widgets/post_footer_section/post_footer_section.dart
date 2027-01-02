@@ -308,7 +308,10 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
       );
 
   Future<void> _openBoostInput() async {
-    final result = await showBoostInputSheet(context);
+    final result = await showBoostInputSheet(
+      context,
+      canReply: widget.onReply != null && !widget.topicClosed,
+    );
     if (result == null || !mounted) return;
 
     final raw = result.raw;

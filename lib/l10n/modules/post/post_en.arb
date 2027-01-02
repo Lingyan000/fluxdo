@@ -1,5 +1,7 @@
 {
   "@@locale": "en",
+  "boost_convertToReply": "Move to reply",
+  "boost_inputHint": "Send a Boost…",
   "post_deleteActivity": "Delete this activity?",
   "post_deleteActivityConfirm": "You can undo this from the notification.",
   "post_deleteActivityPermanent": "This can’t be undone.",

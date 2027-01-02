@@ -351,7 +351,9 @@ class _BoostListState extends State<BoostList>
     final theme = FluxTheme.of(context);
     return FluxTooltip(
       message: 'Boost',
-      child: GestureDetector(
+      child: FluxPressable(
+        pressStyle: FluxPressStyle.icon,
+        shape: context.shapes.circle(),
         onTap: widget.onAddBoost == null
             ? null
             : () {
@@ -554,7 +556,9 @@ class _InlineControlChip extends StatelessWidget {
     return Semantics(
       button: true,
       label: icon == AppIcons.chevronLeft ? '收起' : '展开',
-      child: GestureDetector(
+      child: FluxPressable(
+        pressStyle: FluxPressStyle.icon,
+        borderRadius: context.shapes.borderRadius(16),
         onTap: onTap,
         child: Container(
           width: _BoostListState._controlChipWidth,

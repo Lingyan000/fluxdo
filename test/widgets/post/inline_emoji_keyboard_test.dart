@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:chat_bottom_container/constants.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
@@ -21,6 +22,7 @@ import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_message_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/emoji_picker.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
+import 'package:fluxdo/widgets/post/inline_emoji_panel.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
 import 'package:fluxdo/widgets/post/post_item/post_voting_comment_sheet.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
@@ -29,7 +31,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../helpers/app_icon_finder.dart';
 import '../../helpers/memory_draft_store.dart';
 
-Future<void> _pumpHost(WidgetTester tester, Widget home) async {
+Future<void> _pumpHost(
+  WidgetTester tester,
+  Widget home, {
+  Map<String, Object> preferences = const {},
+}) async {
   PlatformUtils.debugDesktopOverride = false;
   addTearDown(() => PlatformUtils.debugDesktopOverride = null);
   tester.view.devicePixelRatio = 1;
@@ -37,7 +43,7 @@ Future<void> _pumpHost(WidgetTester tester, Widget home) async {
   tester.view.viewPadding = const FakeViewPadding(bottom: 24);
   tester.view.padding = const FakeViewPadding(bottom: 24);
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(preferences);
   final prefs = await SharedPreferences.getInstance();
   await tester.pumpWidget(
     ProviderScope(
@@ -76,12 +82,15 @@ Future<void> _keyboardFrame(WidgetTester tester, double height) async {
   await tester.pump();
 }
 
-Future<void> _checkKeyboardDismiss(WidgetTester tester) async {
+Future<void> _checkKeyboardDismiss(
+  WidgetTester tester, {
+  double safeBottomOutsideGrid = 0,
+}) async {
   final picker = find.byType(EmojiPicker);
   expect(find.byTooltip(':smile:'), findsOneWidget);
   final panelRect = tester.getRect(picker);
   final inputRect = tester.getRect(find.byType(FluxTextField));
-  expect(panelRect.height, 320);
+  expect(panelRect.height + safeBottomOutsideGrid, 320);
   var pickerBuilds = 0;
   final previous = debugOnRebuildDirtyWidget;
   debugOnRebuildDirtyWidget = (element, builtOnce) {
@@ -454,6 +463,56 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Boost 首次展开按方向复用键盘高度，过滤浮动键盘和过渡帧', (tester) async {
+    const portrait = ChatBottomContainerPrefKey.keyboardHeightPortrait;
+    const landscape = ChatBottomContainerPrefKey.keyboardHeightLandscape;
+    await _pumpHost(
+      tester,
+      FluxScaffold(
+        body: Builder(
+          builder: (context) => FluxButton(
+            onPressed: () => showBoostInputSheet(context),
+            child: const Text('Boost'),
+          ),
+        ),
+      ),
+      preferences: {portrait: 352.0, landscape: 80.0},
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await tester.tap(find.text('Boost'));
+    await tester.pumpAndSettle();
+    final panel = find.byType(InlineEmojiPanel);
+    expect(tester.getSize(panel).height, 352);
+    tester.view.physicalSize = const Size(840, 400);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(panel).height, 280 + 24);
+    tester.view.physicalSize = const Size(400, 840);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(panel).height, 352);
+
+    final input = find.byType(FluxInputShell);
+    final start = tester.getRect(input);
+    await tester.tap(findAppIcon(AppIcons.keyboard));
+    await tester.pump();
+    for (final h in [60.0, 214.0, 310.0]) {
+      await _keyboardFrame(tester, h);
+      expect(tester.getRect(input), start);
+      expect(prefs.getDouble(portrait), 352);
+    }
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(prefs.getDouble(portrait), 310);
+    expect(prefs.getDouble(landscape), 80);
+    final settled = tester.getRect(input);
+    expect(settled.top, start.top + 42);
+    await tester.tap(findAppIcon(AppIcons.smile));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(panel).height, 310);
+    expect(tester.getRect(input), settled);
+    await _keyboardFrame(tester, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Boost 点输入框可切换键盘，收键盘时不重建表情网格且切回键盘不塌底', (tester) async {
     tester.view.display.devicePixelRatio = 1;
     tester.view.display.size = const Size(400, 840);
@@ -481,7 +540,7 @@ void main() {
     await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
-    await _checkKeyboardDismiss(tester);
+    await _checkKeyboardDismiss(tester, safeBottomOutsideGrid: 24);
 
     // 表情 → 键盘：键盘未升起前及升起中途输入栏稳稳停在 320 位不塌底。
     await tester.tap(findAppIcon(AppIcons.keyboard));
@@ -512,8 +571,11 @@ void main() {
       expect(surface.right, 400);
       expect(surface.bottom, 840 - height);
       expect(shell.center.dy, (surface.top + 840 - height.clamp(24, 320)) / 2);
-      expect(tester.getTopLeft(editor).dx - shell.left, 16);
-      expect(shell.right - tester.getTopRight(find.text('3/16')).dx, 16);
+      final toggle = tester.getRect(findAppIcon(AppIcons.smile));
+      expect(shell.contains(toggle.center), isTrue);
+      expect(tester.getTopLeft(editor).dx - shell.left, 46);
+      expect(shell.right - tester.getTopRight(editor).dx, 14);
+      expect(find.text('3/16'), findsNothing);
     }
     expect(state.widget.controller.text, 'abc');
     await tester.pumpWidget(const SizedBox());

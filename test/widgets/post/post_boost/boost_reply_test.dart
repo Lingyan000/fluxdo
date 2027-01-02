@@ -1,4 +1,3 @@
-import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,17 +100,13 @@ void main() {
     tester.widget<PostActionBar>(find.byType(PostActionBar)).onReply!();
     tester.widget<BoostList>(find.byType(BoostList)).onAddBoost!();
     await tester.pumpAndSettle();
+    // 触屏先点输入框收起表情面板，解除只读后再输入。
+    await tester.tap(find.byType(FluxTextField));
+    await tester.pumpAndSettle();
     const text = '12345678901234567';
     await tester.enterText(find.byType(FluxTextField), text);
     await tester.pump();
-    await tester.tap(
-      find.ancestor(
-        of: find.byWidgetPredicate(
-          (w) => w is AppIcon && w.icon == AppIcons.reply,
-        ),
-        matching: find.byType(FluxIconButton),
-      ),
-    );
+    await tester.tap(find.text(S.current.boost_convertToReply));
     await tester.pumpAndSettle();
     expect(calls, [(post, null, false), (post, '$text\n\n', true)]);
   });

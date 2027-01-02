@@ -313,12 +313,7 @@ class _BoostAuthorPopoverCard extends StatelessWidget {
                 ),
               ),
               if (actions.isNotEmpty) ...[
-                FluxDivider(
-                  height: 1,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.5,
-                  ),
-                ),
+                const FluxDivider.group(),
                 Padding(
                   padding: const EdgeInsets.all(6),
                   child: Row(
