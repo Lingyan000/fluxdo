@@ -5,6 +5,7 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/chat/chat_list_page.dart';
 import 'package:fluxdo/pages/private_messages_page.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bottom_bar.dart';
@@ -19,6 +20,8 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
 import 'package:fluxdo/widgets/layout/adaptive_scaffold.dart';
+import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _phone = Size(390, 844);
@@ -26,6 +29,7 @@ const _phone = Size(390, 844);
 Future<void> _pumpPage(
   WidgetTester tester, {
   required Widget page,
+  List<Topic> inbox = const [],
   bool embedded = true,
   bool hideBottomNavigation = false,
   bool floating = true,
@@ -52,7 +56,7 @@ Future<void> _pumpPage(
         chatChannelsProvider.overrideWithBuild(
           (_, _) async => const ChatChannelsState(),
         ),
-        pmInboxProvider.overrideWithBuild((_, _) async => []),
+        pmInboxProvider.overrideWithBuild((_, _) async => inbox),
         pmSentProvider.overrideWithBuild((_, _) async => []),
         pmArchiveProvider.overrideWithBuild((_, _) async => []),
         pmTrackingProvider.overrideWithBuild((_, _) => const PmIncomingState()),
@@ -191,6 +195,57 @@ void main() {
     _expectClearance(tester);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final desktop in [false, true]) {
+    testWidgets('私信连续排列保留发件人和主题的顺序及底部空间，桌面=$desktop', (tester) async {
+      PlatformUtils.debugDesktopOverride = desktop;
+      await _pumpPage(
+        tester,
+        page: const PrivateMessagesPage(),
+        embedded: !desktop,
+        size: desktop ? const Size(1440, 900) : _phone,
+        inbox: [
+          for (var id = 1; id <= 2; id++)
+            Topic(
+              id: id,
+              title: '私信 $id',
+              slug: 'message-$id',
+              categoryId: '1',
+              postsCount: 2,
+              replyCount: 1,
+              likeCount: 1,
+              views: 5,
+            ),
+        ],
+      );
+      final rows = find.byType(PaintedTopicCard);
+      expect(rows, findsNWidgets(2));
+      final first = tester.widget<PaintedTopicCard>(rows.first).layout;
+      expect(first.appearance.continuous, isTrue);
+      expect(first.titleOffset.dy, greaterThan(first.authorOffset.dy));
+      expect(first.statsIcons, isEmpty);
+      final line = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.foregroundPainter is TopicDividerPainter,
+      );
+      expect(find.ancestor(of: rows.first, matching: line), findsNothing);
+      expect(find.ancestor(of: rows.last, matching: line), findsOneWidget);
+      final list = find.ancestor(
+        of: rows.first,
+        matching: find.byType(ListView),
+      );
+      final padding = tester
+          .widget<ListView>(list)
+          .padding!
+          .resolve(TextDirection.ltr);
+      expect(
+        padding.bottom,
+        desktop ? greaterThanOrEqualTo(12) : greaterThan(36),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   for (final entry in [
     (name: '聊天', page: const ChatListPage()),

@@ -94,6 +94,8 @@
   "common_login": "登錄",
   "common_logout": "退出登錄",
   "common_more": "更多",
+  "common_multiSelect": "多選",
+  "common_selectedCount": "已選 {count} 項",
   "common_collapse": "收起",
   "common_name": "名稱",
   "common_networkDisconnected": "網絡連接已斷開",

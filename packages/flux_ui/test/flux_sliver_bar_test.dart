@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -77,18 +78,26 @@ void main() {
   testWidgets('Android 触底时只拉伸正文，吸顶标题和工具栏保持原位', (tester) async {
     final controller = ScrollController();
     addTearDown(controller.dispose);
+    const view = ValueKey('view');
     await tester.pumpWidget(
       _host(
-        CustomScrollView(
-          controller: controller,
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: const [
-            FluxSliverBar.large(title: Text('徽章')),
-            SliverToBoxAdapter(child: SizedBox(height: 1800)),
-            SliverToBoxAdapter(
-              child: SizedBox(key: ValueKey('tail'), height: 60),
-            ),
-          ],
+        RepaintBoundary(
+          key: view,
+          child: CustomScrollView(
+            controller: controller,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: const [
+              FluxSliverBar.large(title: Text('徽章')),
+              SliverToBoxAdapter(child: SizedBox(height: 1800)),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  key: ValueKey('tail'),
+                  height: 60,
+                  child: ColoredBox(color: Color(0xff336699)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -102,6 +111,27 @@ void main() {
     final label = tester.getCenter(title);
     final tail = find.byKey(const ValueKey('tail'));
     final end = tester.getRect(tail);
+    // 着色器拉伸只改变像素，不改变 getRect。检查末行原上沿的前一行像素。
+    Future<void> expectStretch(bool stretched) async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(view),
+      );
+      final y = (end.top - tester.getTopLeft(find.byKey(view)).dy).round() - 1;
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final data = (await image.toByteData())!;
+          final alpha = data.getUint8(
+            (y * image.width + image.width ~/ 2) * 4 + 3,
+          );
+          expect(alpha, stretched ? greaterThan(128) : 0);
+        } finally {
+          image.dispose();
+        }
+      });
+    }
+
+    await expectStretch(false);
     final drag = await tester.startGesture(const Offset(320, 500));
     await drag.moveBy(const Offset(0, -48));
     await drag.moveBy(const Offset(0, -180));
@@ -110,11 +140,12 @@ void main() {
     expect(tester.getRect(bar), before);
     expect(tester.getCenter(title), label);
     expect(tester.getRect(back), button);
-    expect(tester.getRect(tail).top, lessThan(end.top));
+    await expectStretch(true);
     await drag.up();
     await tester.pumpAndSettle();
     expect(tester.getRect(bar), before);
     expect(tester.getRect(tail), end);
+    await expectStretch(false);
   });
 
   testWidgets('在展开区起手可折叠和刷新，吸顶后返回按钮仍可点击', (tester) async {

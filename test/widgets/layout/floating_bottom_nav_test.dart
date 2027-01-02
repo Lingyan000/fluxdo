@@ -112,13 +112,13 @@ void main() {
     expect(action, findsNothing);
   });
 
-  testWidgets('带字态胶囊高 56，贴屏底 8 / 距左右 12', (tester) async {
+  testWidgets('带字态五项总宽受限，居中且避开底部安全区', (tester) async {
     await pumpBar(tester);
     final box = capsuleOf(tester);
     expect(find.textContaining('标签'), findsNWidgets(5));
-    expect(box.size.height, 56, reason: '带字时与贴底共用图文高度');
+    expect(box.size, const Size(344, 54));
     final topLeft = box.localToGlobal(Offset.zero);
-    expect(topLeft.dx, 12, reason: '带字五项留出最小外边距');
+    expect(topLeft.dx, (screen.width - box.size.width) / 2);
     expect(
       screen.height - (topLeft.dy + box.size.height),
       safeBottom + 8,

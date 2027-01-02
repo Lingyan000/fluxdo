@@ -8,6 +8,8 @@ import 'bar_menu_anchor.dart';
 import 'bar_region.dart';
 import 'bar_toolbar.dart';
 import 'bar_variable_blur.dart' show BarTint;
+import 'flux_bar_actions.dart';
+import 'flux_bar_theme.dart';
 import 'flux_bar_transition.dart';
 import 'flux_button.dart';
 import 'flux_button_style.dart';
@@ -23,11 +25,25 @@ import 'motion.dart';
 
 export 'bar_action_dock.dart' show FluxBarActionDock, FluxBarDockFrame;
 
+/// 组合顶栏将自身的背景模式提供给页面布局，避免包装后丢失正文遮挡规则。
+abstract interface class FluxBarWithBackground implements PreferredSizeWidget {
+  FluxBarBackground? get backgroundMode;
+}
+
 /// 工具栏对背后内容的处理，与按钮分组、标题和导航行为无关。
 enum FluxBarBackground {
   solid,
   blur,
-  translucent;
+  translucent,
+
+  /// 只让底色在栏下缘逐渐透明，保留背景细节，不取样正文。
+  gradient;
+
+  /// 这两种背景由整条栏统一衔接正文，不能在末端再叠加分隔线。
+  bool get hasFadingEdge => this == blur || this == gradient;
+
+  bool usesFadingEdge(BuildContext context) =>
+      hasFadingEdge && showsContentBehind(context);
 
   /// 有效模糊自行衔接正文。关闭模糊或高对比度下仍允许实色栏显示分隔线。
   bool usesBlur(BuildContext context) =>
@@ -36,7 +52,7 @@ enum FluxBarBackground {
   /// 绘制范围与实际使用的材质一致，实色回退时无需额外绘制栏下的列表。
   bool showsContentBehind(BuildContext context) {
     if (this == solid || MediaQuery.highContrastOf(context)) return false;
-    return this == translucent ||
+    return this != blur ||
         BlurSettingsScope.of(context).allowsBlur(highContrast: false);
   }
 }
@@ -45,7 +61,8 @@ enum FluxBarBackground {
 class FluxBarSurface extends StatelessWidget {
   const FluxBarSurface({
     super.key,
-    required this.mode,
+    required FluxBarBackground? mode,
+    this.scrolledUnder = true,
     this.backdropRadius,
     this.fadeBottom = false,
     this.highlightActions = false,
@@ -54,10 +71,17 @@ class FluxBarSurface extends StatelessWidget {
     this.shadowColor,
     this.surfaceTintColor,
     required this.child,
-  });
+  }) : _mode = mode;
+
+  /// 回顶时渐隐区随背景淡出，前景与命中范围始终保留。
+  final bool scrolledUnder;
+  final FluxBarBackground? _mode;
 
   /// 由宿主统一绘制底色（如折叠大标题）时传空值，只保留前景。
-  final FluxBarBackground? mode;
+  FluxBarBackground? get mode => switch (_mode) {
+    null || FluxBarBackground.gradient => _mode,
+    _ => scrolledUnder ? _mode : FluxBarBackground.solid,
+  };
 
   /// 磨砂采样的局部轮廓，随宿主边缘变化。前景和操作热区不参与裁切。
   final BorderRadiusGeometry? backdropRadius;
@@ -73,6 +97,10 @@ class FluxBarSurface extends StatelessWidget {
   final Color? surfaceTintColor;
 
   final Widget child;
+
+  /// 栏内的标签行把下边界交给外层栏面，避免滚动时叠线或盖住渐变。
+  static bool containsBar(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_BarMaterial>() != null;
 
   /// 子控件跟随外层的实际材质，避免重新判断滚动位置或叠加模糊。
   static bool blurActiveOf(BuildContext context) =>
@@ -115,7 +143,24 @@ class FluxBarSurface extends StatelessWidget {
       color ?? theme.colors.surface,
       theme.colors.surface,
     );
-    if (mode!.showsContentBehind(context)) {
+    final fadeBlur = fadeBottom && (_mode?.usesBlur(context) ?? false);
+    if (fadeBlur || mode!.showsContentBehind(context)) {
+      if (mode == FluxBarBackground.gradient) {
+        return TweenAnimationBuilder<double>(
+          tween: Tween(end: scrolledUnder ? 1.0 : 0.0),
+          duration: isReducedMotionEnabled(context)
+              ? Duration.zero
+              : FluxMotion.controlDuration,
+          curve: FluxMotion.controlCurve,
+          builder: (context, opacity, _) {
+            if (opacity == 0) return const AbsorbPointer();
+            return BarGradientBackdrop.mask(
+              tint: fill.withValues(alpha: opacity),
+              radius: backdropRadius,
+            );
+          },
+        );
+      }
       if (mode == FluxBarBackground.translucent) {
         // 单层遮色保留底图的细节，正文滚到标题下方时也有足够对比度。
         return ColoredBox(
@@ -132,7 +177,7 @@ class FluxBarSurface extends StatelessWidget {
             14.0,
           );
       final radius = backdropRadius;
-      final host = radius == null ? BarBlurScope.maybeOf(context) : null;
+      final host = BarBlurScope.maybeOf(context);
       final filter = ui.ImageFilter.blur(
         sigmaX: sigma,
         sigmaY: sigma,
@@ -141,8 +186,42 @@ class FluxBarSurface extends StatelessWidget {
             : ui.TileMode.mirror,
       );
       final tint = BarTint.colorFor(theme);
-      if (fadeBottom && host == null) {
-        return BarGradientBackdrop(filter: filter, tint: tint, radius: radius);
+      if (fadeBlur) {
+        // 直接调节背景的覆盖度。外包 Opacity 会隔离其背后的列表，
+        // 在部分渲染后端读到透明底，回顶时出现一帧空白。
+        return TweenAnimationBuilder<double>(
+          tween: Tween(end: scrolledUnder ? 1.0 : 0.0),
+          duration: isReducedMotionEnabled(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 100),
+          builder: (context, progress, _) {
+            if (!scrolledUnder && progress == 0) return ColoredBox(color: fill);
+            // 倒序列表首屏就可能铺满栏后。实色在滤镜上方渐隐，
+            // 避免从零强度的模糊直接透出清晰正文，回顶反向交接。
+            return Stack(
+              fit: StackFit.expand,
+              clipBehavior: Clip.none,
+              children: [
+                BarBackdrop(
+                  program: host?.program,
+                  filter: filter,
+                  tint: tint,
+                  radius: radius,
+                  opacity: progress,
+                ),
+                if (progress < 1)
+                  DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: fill.withValues(alpha: 1 - progress),
+                      shape: radius == null
+                          ? const RoundedRectangleBorder()
+                          : RoundedSuperellipseBorder(borderRadius: radius),
+                    ),
+                  ),
+              ],
+            );
+          },
+        );
       }
       final backdrop = BackdropFilter(
         filter: filter,
@@ -237,6 +316,20 @@ class FluxBarActionGroup extends StatelessWidget {
   static double iconSizeFor(double target) =>
       target >= FluxSpacing.touchTarget ? 22 : 20;
 
+  /// 带进度等自定义内容的文字操作也沿用顶栏的字号和留白。
+  static FluxButtonStyle textButtonStyleOf(
+    BuildContext context, {
+    double? extent,
+  }) {
+    final theme = FluxTheme.of(context);
+    final size = extent ?? theme.density.minTarget;
+    return FluxButtonStyle.fixed(
+      minimumSize: Size(size * 1.5, size),
+      padding: EdgeInsets.symmetric(horizontal: size / 3),
+      textStyle: theme.text.rowTitle.copyWith(fontWeight: FontWeight.normal),
+    );
+  }
+
   /// 与邻近的固定高度控件对齐时使用，例如首页可折叠的搜索入口。
   final double? extent;
   final Animation<FluxBarDockFrame>? dock;
@@ -261,15 +354,10 @@ class FluxBarActionGroup extends StatelessWidget {
     // 单独的文字操作为短标签留出两侧空间，长标签按内容自然加宽。
     final plain = switch (child) {
       FluxButton(variant: FluxButtonVariant.plain, icon: null, child: Text()) =>
-        FluxButtonStyle.fixed(
-          minimumSize: Size(size * 1.5, size),
-          padding: EdgeInsets.symmetric(horizontal: size / 3),
-          textStyle: theme.text.rowTitle.copyWith(
-            fontWeight: FontWeight.normal,
-          ),
-          foregroundColor: theme.colors.foreground,
-          shape: shape,
-        ).merge(theme.buttons.plain).merge(local?.plain),
+        textButtonStyleOf(context, extent: size)
+            .copyWith(shape: WidgetStatePropertyAll(shape))
+            .merge(theme.buttons.plain)
+            .merge(local?.plain),
       _ => (local?.plain ?? const FluxButtonStyle()).copyWith(
         minimumSize: WidgetStatePropertyAll(Size.square(size)),
         padding: const WidgetStatePropertyAll(
@@ -306,11 +394,25 @@ class FluxBarActionGroup extends StatelessWidget {
       outlined: actionStyle(FluxButtonVariant.outlined, local?.outlined),
       child: BarButtonScope(child: Center(widthFactor: 1, child: child)),
     );
+    final bar = FluxBarTheme.of(context);
     final fill = color ?? backgroundOf(context);
     final mode = BarModeMotion.of(context);
-    final icons = standalone ? content : mode?.icons(content) ?? content;
-    final face = standalone
+    final foreground =
+        bar.titleTextStyle?.color ??
+        bar.foregroundColor ??
+        theme.colors.foreground;
+    final actions = FluxBarActions.maybeForegroundOf(context) != null
         ? content
+        : FluxBarActions(
+            foregroundColor: foreground,
+            child: IconTheme.merge(
+              data: IconThemeData(color: foreground),
+              child: content,
+            ),
+          );
+    final icons = standalone ? actions : mode?.icons(actions) ?? actions;
+    final face = standalone
+        ? icons
         : Builder(
             builder: (context) => BarMenuAnchor(
               color: fill,

@@ -329,7 +329,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
         children: [
           if (showRail) ...[
             _buildRail(context),
-            const FluxDivider.vertical(thickness: 1, width: 1),
+            const FluxDivider.region(axis: Axis.vertical),
           ],
           Expanded(
             child: DirectionalPageView(

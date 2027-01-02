@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'flux_input_tracker.dart';
 import 'flux_theme.dart';
+import 'press_feedback.dart';
 
 /// 按钮、列表项和单选行共用的反馈层。始终占据同一块命中区域。
 class FluxStateLayer extends StatelessWidget {
@@ -87,7 +88,8 @@ class FluxActionSurface extends StatefulWidget {
     this.selected,
     this.semanticLabel,
     this.feedbackBuilder,
-  });
+    this.pressBuilder,
+  }) : assert(feedbackBuilder == null || pressBuilder == null);
 
   final VoidCallback? onTap;
   final Widget child;
@@ -110,12 +112,20 @@ class FluxActionSurface extends StatefulWidget {
 
   /// 有形变的按钮自行安排反馈层，行控件默认在原位叠加反馈。
   final Widget Function(Set<WidgetState> states, Widget child)? feedbackBuilder;
+  final Widget Function(
+    Set<WidgetState> states,
+    FluxPressController press,
+    Widget child,
+  )?
+  pressBuilder;
 
   @override
   State<FluxActionSurface> createState() => _FluxActionSurfaceState();
 }
 
-class _FluxActionSurfaceState extends State<FluxActionSurface> {
+class _FluxActionSurfaceState extends State<FluxActionSurface>
+    with SingleTickerProviderStateMixin {
+  FluxPressController? _press;
   final _states = <WidgetState>{};
   FocusManager? _focusManager;
   ValueListenable<bool>? _focusVisibility;
@@ -162,6 +172,7 @@ class _FluxActionSurfaceState extends State<FluxActionSurface> {
   @override
   void dispose() {
     _detachFocus();
+    _press?.dispose();
     super.dispose();
   }
 
@@ -196,6 +207,7 @@ class _FluxActionSurfaceState extends State<FluxActionSurface> {
   @override
   void didUpdateWidget(FluxActionSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!_enabled || widget.pressBuilder == null) _press?.cancel();
     if (!_enabled || widget.statesController != oldWidget.statesController) {
       for (final state in _states) {
         oldWidget.statesController?.update(state, false);
@@ -217,41 +229,65 @@ class _FluxActionSurfaceState extends State<FluxActionSurface> {
       (true, true) => {..._states, WidgetState.selected},
       _ => _states,
     };
-    final detector = MouseRegion(
-      cursor:
-          widget.mouseCursor ??
-          (enabled ? SystemMouseCursors.click : SystemMouseCursors.basic),
-      onEnter: (_) => _onHover(true),
-      onExit: (_) => _onHover(false),
-      child: Shortcuts(
-        shortcuts: enabled ? _shortcuts : const {},
-        child: Actions(
-          actions: enabled ? _actions : const {},
-          child: Focus(
-            canRequestFocus: enabled && widget.canRequestFocus,
-            focusNode: widget.focusNode,
-            autofocus: widget.autofocus,
-            onFocusChange: _onFocus,
-            child: GestureDetector(
-              excludeFromSemantics: true,
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onTap,
-              onLongPress: widget.onLongPress,
-              onSecondaryTap: widget.onSecondaryTap,
-              onSecondaryTapDown: widget.onSecondaryTapDown,
-              onSecondaryTapUp: widget.onSecondaryTapUp,
-              onTapDown: enabled
-                  ? (_) => _update(WidgetState.pressed, true)
-                  : null,
-              onTapUp: enabled
-                  ? (_) => _update(WidgetState.pressed, false)
-                  : null,
-              onTapCancel: enabled
-                  ? () => _update(WidgetState.pressed, false)
-                  : null,
-              child:
-                  widget.feedbackBuilder?.call(states, widget.child) ??
-                  FluxStateLayer(states: states, child: widget.child),
+    final detector = FluxPressFeedback.markAction(
+      context,
+      MouseRegion(
+        cursor:
+            widget.mouseCursor ??
+            (enabled ? SystemMouseCursors.click : SystemMouseCursors.basic),
+        onEnter: (_) => _onHover(true),
+        onExit: (_) => _onHover(false),
+        child: Shortcuts(
+          shortcuts: enabled ? _shortcuts : const {},
+          child: Actions(
+            actions: enabled ? _actions : const {},
+            child: Focus(
+              canRequestFocus: enabled && widget.canRequestFocus,
+              focusNode: widget.focusNode,
+              autofocus: widget.autofocus,
+              onFocusChange: _onFocus,
+              child: GestureDetector(
+                excludeFromSemantics: true,
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTap,
+                onLongPress: widget.onLongPress == null
+                    ? null
+                    : () {
+                        if (_press?.childActive != true) {
+                          widget.onLongPress?.call();
+                        }
+                      },
+                onSecondaryTap: widget.onSecondaryTap,
+                onSecondaryTapDown: widget.onSecondaryTapDown,
+                onSecondaryTapUp: widget.onSecondaryTapUp,
+                onTapDown: enabled
+                    ? (_) {
+                        if (_press?.childActive == true) return;
+                        _press?.down(context);
+                        _update(WidgetState.pressed, true);
+                      }
+                    : null,
+                onTapUp: enabled
+                    ? (_) {
+                        _press?.up();
+                        _update(WidgetState.pressed, false);
+                      }
+                    : null,
+                onTapCancel: enabled
+                    ? () {
+                        _press?.cancel();
+                        _update(WidgetState.pressed, false);
+                      }
+                    : null,
+                child:
+                    widget.pressBuilder?.call(
+                      states,
+                      _press ??= FluxPressController(this),
+                      widget.child,
+                    ) ??
+                    widget.feedbackBuilder?.call(states, widget.child) ??
+                    FluxStateLayer(states: states, child: widget.child),
+              ),
             ),
           ),
         ),

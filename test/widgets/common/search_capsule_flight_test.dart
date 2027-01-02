@@ -139,6 +139,11 @@ void main() {
           closeTo(capsule.dockProgress * (1 - t), .001),
         );
         expect(icon, findsOneWidget);
+        final colors = FluxTheme.of(tester.element(icon)).colors;
+        expect(
+          tester.widget<AppIcon>(icon).color,
+          Color.lerp(colors.foreground, colors.secondary, editing.editProgress),
+        );
         final visibleHint = find.descendant(
           of: field,
           matching: find.byType(Text),

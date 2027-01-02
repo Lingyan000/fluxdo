@@ -5,6 +5,7 @@ import 'flux_motion.dart';
 import 'flux_shapes.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
+import 'press_feedback.dart';
 
 /// 普通行和分段行共用的轮廓。位置只决定静止时哪些角朝向组外。
 @immutable
@@ -154,6 +155,7 @@ class FluxListFeedback extends StatefulWidget {
     required this.states,
     required this.child,
     this.selection,
+    this.press,
   });
 
   final Set<WidgetState> states;
@@ -161,6 +163,7 @@ class FluxListFeedback extends StatefulWidget {
 
   /// 整行选中底色的进度。无外层分组时也要沿本行轮廓绘制。
   final Animation<double>? selection;
+  final FluxPressController? press;
 
   @override
   State<FluxListFeedback> createState() => _FluxListFeedbackState();
@@ -208,7 +211,11 @@ class _FluxListFeedbackState extends State<FluxListFeedback>
       radius = surface.radius;
       surface._apply(states);
     }
-    final feedback = FluxStateLayer.resolve(context, states);
+    final press = enabled ? widget.press : null;
+    final idle = press != null && states.contains(WidgetState.pressed)
+        ? ({...states}..remove(WidgetState.pressed))
+        : states;
+    final feedback = FluxStateLayer.resolve(context, idle);
     final selection = widget.selection;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -228,8 +235,14 @@ class _FluxListFeedbackState extends State<FluxListFeedback>
           radius,
           feedback.side,
           fill: feedback.fill,
+          press: press,
+          pressedColor: press == null
+              ? null
+              : FluxPressFeedback.colorOf(context),
         ),
-        child: FluxListItemSurface.independent(child: widget.child),
+        child: FluxListItemSurface.independent(
+          child: widget.press?.withChildActions(widget.child) ?? widget.child,
+        ),
       ),
     );
   }
@@ -289,20 +302,33 @@ class _ListClip extends CustomClipper<RSuperellipse> {
 }
 
 class _ListOutline extends CustomPainter {
-  _ListOutline(this.radius, this.side, {this.fill, this.opacity})
-    : super(
-        repaint: opacity == null ? radius : Listenable.merge([radius, opacity]),
-      );
+  _ListOutline(
+    this.radius,
+    this.side, {
+    this.fill,
+    this.opacity,
+    this.press,
+    this.pressedColor,
+  }) : super(
+         repaint: opacity == null && press == null
+             ? radius
+             : Listenable.merge([radius, opacity, press]),
+       );
   final _ListRadius radius;
   final BorderSide side;
   final Color? fill;
   final Animation<double>? opacity;
+  final FluxPressController? press;
+  final Color? pressedColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final corners = radius.value;
-    final color = fill;
+    final progress = press?.value ?? 0;
+    final color = progress == 0
+        ? fill
+        : Color.lerp(fill, pressedColor, progress);
     final alpha = opacity?.value ?? 1.0;
     if (color != null && color.a > 0 && alpha > 0) {
       canvas.drawRSuperellipse(
@@ -326,5 +352,7 @@ class _ListOutline extends CustomPainter {
       radius != oldDelegate.radius ||
       side != oldDelegate.side ||
       fill != oldDelegate.fill ||
+      press != oldDelegate.press ||
+      pressedColor != oldDelegate.pressedColor ||
       opacity != oldDelegate.opacity;
 }

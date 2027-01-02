@@ -37,7 +37,7 @@ typedef FluxColors = ({
   Color disabled,
 });
 
-/// 控件的禁用态优先于选中态。顶栏的普通操作使用入口色。
+/// 控件的禁用态优先于选中态。只有需要强调的入口使用强调色。
 extension FluxIconColors on FluxColors {
   Color iconColor(Set<WidgetState> states, {bool prominent = false}) {
     if (states.contains(WidgetState.disabled)) return disabled;

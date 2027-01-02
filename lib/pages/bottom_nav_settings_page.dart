@@ -387,11 +387,13 @@ class _PreviewBar extends ConsumerWidget {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 // 在窄窗中打开来自宽屏的配置时保留全部入口和触控宽度。
-                final width =
-                    entries.length * FluxSpacing.touchTarget +
-                    (floating
-                        ? FluxNavigationBar.floatingMargin.horizontal + 12
-                        : 0);
+                final width = floating
+                    ? FluxNavigationBar.minimumFloatingWidth(
+                            entries.length,
+                            labelMode,
+                          ) +
+                          FluxNavigationBar.floatingMargin.horizontal
+                    : entries.length * FluxSpacing.touchTarget;
                 if (width <= constraints.maxWidth) return bar();
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,

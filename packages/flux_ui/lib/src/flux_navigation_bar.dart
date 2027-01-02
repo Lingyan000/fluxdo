@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble, SemanticsRole;
 import 'package:flutter/widgets.dart';
 
 import 'choice_drag.dart';
+import 'floating_bar_metrics.dart';
 import 'flux_bar_surface.dart';
 import 'flux_edge_border.dart';
 import 'flux_motion.dart';
@@ -192,9 +193,18 @@ class FluxNavigationBar extends StatelessWidget {
 
   static const compactHeight = 52.0;
   static const floatingMargin = EdgeInsets.fromLTRB(12, 0, 12, 8);
-  static const _floatingInset = 6.0;
+  static const _compactInset = 6.0;
 
-  /// 与上方的操作按钮共享尺寸，随文字缩放。
+  static double _inset(FluxNavigationLabelMode mode) =>
+      mode == FluxNavigationLabelMode.never
+      ? _compactInset
+      : FloatingBarMetrics.inset;
+
+  /// 编辑预览在空间不足时横向滚动，仍给每个入口留出完整热区。
+  static double minimumFloatingWidth(int count, FluxNavigationLabelMode mode) =>
+      FluxSpacing.touchTarget * count + 2 * _inset(mode);
+
+  /// 与上方的操作按钮共享单行基础尺寸，长标签额外增加的高度只留给导航。
   static double extentOf(
     BuildContext context, {
     required bool floating,
@@ -204,6 +214,9 @@ class FluxNavigationBar extends StatelessWidget {
     if (labelMode == FluxNavigationLabelMode.never) {
       return height ?? (floating ? compactHeight : 56);
     }
+    if (floating) {
+      return math.max(height ?? 0, FloatingBarMetrics.height(context));
+    }
     return math.max(
       height ?? 56,
       40 + MediaQuery.textScalerOf(context).scale(12) * 1.33,
@@ -211,8 +224,12 @@ class FluxNavigationBar extends StatelessWidget {
   }
 
   static double floatingWidth(int count, FluxNavigationLabelMode labelMode) =>
-      (labelMode == FluxNavigationLabelMode.never ? 60.0 : 76.0) * count +
-      2 * _floatingInset;
+      labelMode == FluxNavigationLabelMode.never
+      ? 60.0 * count + 2 * _compactInset
+      : math.max(
+          minimumFloatingWidth(count, labelMode),
+          FloatingBarMetrics.width(count),
+        );
 
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
@@ -229,6 +246,42 @@ class FluxNavigationBar extends StatelessWidget {
   final Widget Function(BuildContext context, List<Widget> items)?
   destinationLayoutBuilder;
 
+  // 以实际分格和选中字重预留两行，避免仅显示选中项时来回切换改变栏高。
+  double _labelExtent(BuildContext context, double width, double minimum) {
+    final style = DefaultTextStyle.of(
+      context,
+    ).style.merge(_Destination.labelFor(context, floating: true, active: true));
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 2,
+      ellipsis: '\u2026',
+    );
+    final labelWidth = math.max(
+      0.0,
+      width / destinations.length - 2 * FloatingBarMetrics.overhang,
+    );
+    final labelStyle = MediaQuery.boldTextOf(context)
+        ? style.copyWith(fontWeight: FontWeight.bold)
+        : style;
+    var extent = minimum;
+    try {
+      for (final item in destinations) {
+        painter.text = TextSpan(text: item.label, style: labelStyle);
+        painter.layout(maxWidth: labelWidth);
+        extent = math.max(
+          extent,
+          FloatingBarMetrics.iconSize +
+              2 * FloatingBarMetrics.verticalPadding +
+              painter.height.ceil(),
+        );
+      }
+      return extent;
+    } finally {
+      painter.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (destinations.isEmpty) return const SizedBox.shrink();
@@ -238,7 +291,11 @@ class FluxNavigationBar extends StatelessWidget {
     // 只显示选中项时也预留完整行高，切换入口不会改变页面的安全区。
     final showLabels = labelMode != FluxNavigationLabelMode.never;
     final bare = floating && !showLabels;
-    final iconSize = bare ? 28.0 : 26.0;
+    final iconSize = bare
+        ? 28.0
+        : floating
+        ? FloatingBarMetrics.iconSize
+        : 26.0;
     final extent = extentOf(
       context,
       floating: floating,
@@ -252,72 +309,78 @@ class FluxNavigationBar extends StatelessWidget {
           item: d,
           selected: i == selectedIndex,
           labelMode: labelMode,
+          floating: floating,
           iconSize: iconSize,
           onTap: () => onDestinationSelected(i),
         ),
     ];
     final editing = destinationLayoutBuilder != null;
-    final row = SizedBox(
-      height: extent,
-      child: ChoiceDrag(
-        values: [for (final d in destinations) d.id ?? d.label],
-        selectedIndex: selectedIndex,
-        onSelected: editing || minItemWidth != null
-            ? null
-            : onDestinationSelected,
-        previewOnDown: true,
-        builder: (context, position, child) {
-          // 贴底栏直接用图文明暗响应手指，只有显式设置的主题标记参与绘制。
-          if (!floating &&
-              minItemWidth == null &&
-              style.indicatorColor == null) {
-            return _PressedDestination(index: position?.round(), child: child);
-          }
-          final reduced = isReducedMotionEnabled(context);
-          final indicator = showIndicator
-              ? IgnorePointer(
-                  child: _NavigationIndicator(
-                    count: destinations.length,
-                    index: selectedIndex,
-                    preview: position,
-                    floating: floating,
-                    reduced: reduced,
-                  ),
-                )
-              : null;
-          return Stack(
-            fit: StackFit.expand,
-            clipBehavior: Clip.none,
-            children: [
-              // 编辑时选中底色和提起的入口共用一条曲线，落位前不叠两层实色。
-              if (editing && !reduced)
-                AnimatedSwitcher(
-                  duration: FluxMotion.controlDuration,
-                  switchInCurve: FluxMotion.controlCurve,
-                  switchOutCurve: FluxMotion.controlCurve.flipped,
-                  child: indicator == null
-                      ? null
-                      : SizedBox.expand(child: indicator),
-                )
-              else
-                ?indicator,
+    final choices = ChoiceDrag(
+      values: [for (final d in destinations) d.id ?? d.label],
+      selectedIndex: selectedIndex,
+      onSelected: editing || minItemWidth != null
+          ? null
+          : onDestinationSelected,
+      builder: (context, position, pressedIndex, _, child) {
+        // 贴底栏直接用图文明暗响应手指，只有显式设置的主题标记参与绘制。
+        if (!floating && minItemWidth == null && style.indicatorColor == null) {
+          return _PressedDestination(index: pressedIndex, child: child);
+        }
+        final reduced = isReducedMotionEnabled(context);
+        final indicator = showIndicator
+            ? IgnorePointer(
+                child: _NavigationIndicator(
+                  count: destinations.length,
+                  index: selectedIndex,
+                  preview: position,
+                  floatingInset: floating ? _inset(labelMode) : null,
+                  reduced: reduced,
+                ),
+              )
+            : null;
+        return Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: [
+            // 编辑时选中底色和提起的入口共用一条曲线，落位前不叠两层实色。
+            if (editing && !reduced)
+              AnimatedSwitcher(
+                duration: FluxMotion.controlDuration,
+                switchInCurve: FluxMotion.controlCurve,
+                switchOutCurve: FluxMotion.controlCurve.flipped,
+                child: indicator == null
+                    ? null
+                    : SizedBox.expand(child: indicator),
+              )
+            else
+              ?indicator,
+            if (floating)
+              _PressedDestination(index: pressedIndex, child: child)
+            else
               child,
-            ],
-          );
-        },
-        child:
-            destinationLayoutBuilder?.call(context, items) ??
-            Semantics(
-              role: SemanticsRole.tabBar,
-              container: true,
-              explicitChildNodes: true,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final item in items) Expanded(child: item)],
-              ),
+          ],
+        );
+      },
+      child:
+          destinationLayoutBuilder?.call(context, items) ??
+          Semantics(
+            role: SemanticsRole.tabBar,
+            container: true,
+            explicitChildNodes: true,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final item in items) Expanded(child: item)],
             ),
-      ),
+          ),
     );
+    final row = floating && showLabels
+        ? LayoutBuilder(
+            builder: (context, bounds) => SizedBox(
+              height: _labelExtent(context, bounds.maxWidth, extent),
+              child: choices,
+            ),
+          )
+        : SizedBox(height: extent, child: choices);
 
     if (minItemWidth != null) {
       return _NavigationStrip(
@@ -348,7 +411,7 @@ class FluxNavigationBar extends StatelessWidget {
     final shape = RoundedSuperellipseBorder(borderRadius: radius);
     final surface = theme.colorScheme.surfaceContainerHigh;
     final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: _floatingInset),
+      padding: EdgeInsets.symmetric(horizontal: _inset(labelMode)),
       child: row,
     );
     final shell = ClipRSuperellipse(
@@ -491,14 +554,14 @@ class _NavigationIndicator extends StatefulWidget {
     required this.count,
     required this.index,
     required this.preview,
-    required this.floating,
+    required this.floatingInset,
     required this.reduced,
   });
 
   final int count;
   final int index;
   final double? preview;
-  final bool floating;
+  final double? floatingInset;
   final bool reduced;
 
   @override
@@ -533,8 +596,8 @@ class _NavigationIndicatorState extends State<_NavigationIndicator>
     if (pressed != (oldWidget.preview != null)) {
       _press.animateTo(
         pressed ? 1 : 0,
-        duration: Duration(milliseconds: pressed ? 90 : 160),
-        curve: Curves.easeOutCubic,
+        duration: FloatingBarMetrics.scaleDuration(pressed),
+        curve: FloatingBarMetrics.scaleCurve,
       );
     }
     if (target == (oldWidget.preview ?? oldWidget.index.toDouble())) return;
@@ -570,10 +633,10 @@ class _NavigationIndicatorState extends State<_NavigationIndicator>
         end: _end,
         press: _press,
         count: widget.count,
-        floating: widget.floating,
+        floatingInset: widget.floatingInset,
         direction: Directionality.of(context),
         color: custom ?? tint.withValues(alpha: dark ? .12 : .06),
-        pressedColor: custom ?? tint.withValues(alpha: dark ? .26 : .16),
+        pressedColor: custom ?? FloatingBarMetrics.pressedColor(theme),
         shape:
             style.indicatorShape ??
             RoundedSuperellipseBorder(
@@ -591,7 +654,7 @@ class _NavigationIndicatorPainter extends CustomPainter {
     required this.end,
     required this.press,
     required this.count,
-    required this.floating,
+    required this.floatingInset,
     required this.direction,
     required this.color,
     required this.pressedColor,
@@ -600,32 +663,33 @@ class _NavigationIndicatorPainter extends CustomPainter {
 
   final Animation<double> start, end, press;
   final int count;
-  final bool floating;
+  final double? floatingInset;
   final TextDirection direction;
   final Color color, pressedColor;
   final ShapeBorder shape;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 || size.height <= 6) return;
+    const inset = FloatingBarMetrics.indicatorInset;
+    if (size.width <= 0 || size.height <= 2 * inset) return;
     final slot = size.width / count;
     final first = start.value.clamp(0.0, count - 1.0);
     final last = end.value.clamp(0.0, count - 1.0);
     final center = (first + last + 1) * slot / 2;
     // 悬浮栏的两侧内缩与上下保持一致。宽屏贴底时限制单项宽度。
-    final resting = floating
-        ? slot + 2 * (FluxNavigationBar._floatingInset - 3)
-        : math.min(82.0, slot - 6);
+    final resting = floatingInset != null
+        ? slot + 2 * (floatingInset! - inset)
+        : math.min(82.0, slot - 2 * inset);
     final width = resting + (last - first) * slot;
     if (width <= 0) return;
-    final scale = 1 - .1 * press.value;
+    final scale = 1 - (1 - FloatingBarMetrics.pressedScale) * press.value;
     final rect = Rect.fromCenter(
       center: Offset(
         direction == TextDirection.ltr ? center : size.width - center,
         size.height / 2,
       ),
       width: width * scale,
-      height: (size.height - 6) * scale,
+      height: (size.height - 2 * inset) * scale,
     );
     final paint = Paint()
       ..color = Color.lerp(color, pressedColor, press.value)!;
@@ -646,14 +710,14 @@ class _NavigationIndicatorPainter extends CustomPainter {
       end != old.end ||
       press != old.press ||
       count != old.count ||
-      floating != old.floating ||
+      floatingInset != old.floatingInset ||
       direction != old.direction ||
       color != old.color ||
       pressedColor != old.pressedColor ||
       shape != old.shape;
 }
 
-/// 只在手指跨过入口时更新贴底栏的按压反馈。提交前不切换图标、标签和读屏状态。
+/// 只在手指跨过入口时更新按压反馈。提交前不切换图标、标签和读屏状态。
 class _PressedDestination extends InheritedWidget {
   const _PressedDestination({required this.index, required super.child});
 
@@ -670,6 +734,7 @@ class _Destination extends StatelessWidget {
     required this.item,
     required this.selected,
     required this.labelMode,
+    required this.floating,
     required this.iconSize,
     required this.onTap,
   });
@@ -677,6 +742,7 @@ class _Destination extends StatelessWidget {
   final FluxDestination item;
   final bool selected;
   final FluxNavigationLabelMode labelMode;
+  final bool floating;
   final double iconSize;
   final VoidCallback onTap;
 
@@ -688,25 +754,15 @@ class _Destination extends StatelessWidget {
       size: iconSize,
       color: active ? theme.colors.selected : theme.colors.secondary,
     ).merge(style.iconTheme?.resolve({if (active) WidgetState.selected}));
-    TextStyle labelFor(bool active) =>
-        (theme.textTheme.labelMedium ?? theme.text.detail)
-            .copyWith(
-              fontSize: 12,
-              height: 1.33,
-              color: active ? theme.colors.selected : theme.colors.secondary,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-            )
-            .merge(
-              style.labelTextStyle?.resolve({if (active) WidgetState.selected}),
-            );
-
     final idle = iconFor(false);
     final active = iconFor(true);
     final showLabel = labelMode != FluxNavigationLabelMode.never;
     final selectedOnly = labelMode == FluxNavigationLabelMode.selected;
-    final activeLabel = showLabel ? labelFor(true) : null;
+    final activeLabel = showLabel
+        ? labelFor(context, floating: floating, active: true)
+        : null;
     final idleLabel = showLabel && !selectedOnly
-        ? labelFor(false)
+        ? labelFor(context, floating: floating, active: false)
         : activeLabel;
     final icon = selected ? item.selectedIcon ?? item.icon : item.icon;
     final target = selected ? 1.0 : 0.0;
@@ -739,8 +795,8 @@ class _Destination extends StatelessWidget {
         ? content(context, target, icon)
         : TweenAnimationBuilder<double>(
             tween: Tween(end: target),
-            duration: const Duration(milliseconds: 150),
-            curve: const Cubic(.33, 0, .67, 1),
+            duration: FloatingBarMetrics.contentDuration,
+            curve: FloatingBarMetrics.contentCurve,
             builder: content,
             child: icon,
           );
@@ -761,10 +817,21 @@ class _Destination extends StatelessWidget {
           child: pressed == null
               ? face
               : AnimatedOpacity(
-                  opacity: pressed.index == index ? (selected ? .5 : .6) : 1,
+                  opacity: pressed.index != index
+                      ? 1
+                      : floating
+                      ? FloatingBarMetrics.pressedOpacity
+                      : selected
+                      ? .5
+                      : .6,
                   duration: reduced
                       ? Duration.zero
+                      : floating
+                      ? FloatingBarMetrics.contentDuration
                       : const Duration(milliseconds: 100),
+                  curve: floating
+                      ? FloatingBarMetrics.contentCurve
+                      : Curves.linear,
                   child: face,
                 ),
         ),
@@ -772,13 +839,42 @@ class _Destination extends StatelessWidget {
     );
   }
 
+  static TextStyle labelFor(
+    BuildContext context, {
+    required bool floating,
+    required bool active,
+  }) {
+    final theme = FluxTheme.of(context);
+    return (floating
+            ? FloatingBarMetrics.labelStyle(context)
+            : (theme.textTheme.labelMedium ?? theme.text.detail).copyWith(
+                fontSize: 12,
+                height: 1.33,
+              ))
+        .copyWith(
+          color: active ? theme.colors.selected : theme.colors.secondary,
+          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+        )
+        .merge(
+          theme.navigationBarTheme.labelTextStyle?.resolve({
+            if (active) WidgetState.selected,
+          }),
+        );
+  }
+
   Widget _label(TextStyle style, double progress) {
     final text = ExcludeSemantics(
       child: Padding(
-        padding: const EdgeInsets.only(top: 1),
+        padding: floating
+            ? const EdgeInsets.symmetric(
+                horizontal: FloatingBarMetrics.overhang,
+              )
+            : const EdgeInsets.only(top: 1),
         child: Text(
           item.label,
-          maxLines: 1,
+          textScaler: floating ? TextScaler.noScaling : null,
+          maxLines: floating ? 2 : 1,
+          textAlign: TextAlign.center,
           overflow: TextOverflow.ellipsis,
           style: style,
         ),

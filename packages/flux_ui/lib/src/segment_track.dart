@@ -1,7 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
+import 'action_surface.dart';
 import 'choice_drag.dart';
+import 'floating_bar_metrics.dart';
 import 'flux_bar_surface.dart';
 import 'flux_edge_border.dart';
 import 'flux_motion.dart';
@@ -16,6 +18,7 @@ class _SegmentSlide extends StatefulWidget {
     required this.selectedIndex,
     required this.count,
     required this.preview,
+    required this.dragging,
     required this.reduced,
     required this.builder,
     this.tabs,
@@ -24,21 +27,31 @@ class _SegmentSlide extends StatefulWidget {
   final int selectedIndex;
   final int count;
   final double? preview;
+  final bool dragging;
   final bool reduced;
   final FluxTabController? tabs;
-  final Widget Function(Animation<double> position) builder;
+  final Widget Function(
+    Animation<double> position,
+    Animation<double> press,
+    Animation<double> squeeze,
+  )
+  builder;
 
   @override
   State<_SegmentSlide> createState() => _SegmentSlideState();
 }
 
 class _SegmentSlideState extends State<_SegmentSlide>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final _position = AnimationController.unbounded(
     vsync: this,
     value: widget.tabs?.animation?.value ?? widget.selectedIndex.toDouble(),
   );
   bool _waitingForPage = false;
+  late final _press = AnimationController(vsync: this);
+  late final _squeeze = AnimationController(vsync: this);
+  static const _down = FluxSpring(dampingRatio: .99, stiffness: 1754.6);
+  static const _up = FluxSpring(dampingRatio: .99, stiffness: 438.65);
 
   @override
   void initState() {
@@ -71,8 +84,25 @@ class _SegmentSlideState extends State<_SegmentSlide>
       tabs?.animation?.addListener(_followPage);
     }
     final target = widget.selectedIndex.toDouble();
+    final pressed = widget.preview != null;
+    if (widget.reduced) {
+      _press.value = pressed ? 1 : 0;
+      _squeeze.value = 0;
+    } else if (pressed != (oldWidget.preview != null) || oldWidget.reduced) {
+      (pressed ? FloatingBarMetrics.pressEnter : FloatingBarMetrics.pressExit)
+          .animateTo(_press, pressed ? 1 : 0);
+      (pressed ? _down : _up).animateTo(_squeeze, pressed ? 1 : 0);
+    }
     if (widget.preview case final preview?) {
-      _position.value = preview;
+      if (widget.reduced || widget.dragging) {
+        _position.value = preview;
+      } else if (oldWidget.preview != preview) {
+        _position.animateTo(
+          preview,
+          duration: FluxMotion.controlDuration,
+          curve: FluxMotion.controlCurve,
+        );
+      }
     } else if (widget.count != oldWidget.count || oldWidget.tabs != tabs) {
       _position.value = tabs?.animation?.value ?? target;
     } else if (widget.reduced) {
@@ -97,19 +127,29 @@ class _SegmentSlideState extends State<_SegmentSlide>
     widget.tabs?.animation?.removeListener(_followPage);
     widget.tabs?.removeListener(_releasePage);
     _position.dispose();
+    _press.dispose();
+    _squeeze.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => _SegmentPreview(
     notifier: widget.preview != null || _waitingForPage ? _position : null,
-    child: widget.builder(_position),
+    child: widget.builder(_position, _press, _squeeze),
   );
 }
 
 /// 只在试选时覆盖标签的视觉进度，读屏和点击仍使用已提交的选中项。
 class _SegmentPreview extends InheritedNotifier<Animation<double>> {
   const _SegmentPreview({required super.notifier, required super.child});
+}
+
+/// 按下、横拖时只让命中的项变淡，选择语义仍以宿主为准。
+class _SegmentPress extends InheritedWidget {
+  const _SegmentPress({required this.index, required super.child});
+  final int? index;
+  @override
+  bool updateShouldNotify(_SegmentPress oldWidget) => index != oldWidget.index;
 }
 
 /// 分段选择和分页共用轨道与滑块。两者分别由已确认的值和分页位置驱动。
@@ -124,6 +164,8 @@ class SegmentTrack extends StatelessWidget {
     required this.child,
     this.edges,
     this.viewport,
+    this.press,
+    this.squeeze,
   });
 
   static const inset = EdgeInsets.symmetric(horizontal: 3, vertical: 7);
@@ -133,6 +175,8 @@ class SegmentTrack extends StatelessWidget {
   final BorderRadiusGeometry radius;
   final Color selectedColor;
   final Widget child;
+  final Animation<double>? press;
+  final Animation<double>? squeeze;
 
   /// 非等宽分段沿阅读方向的边界，同时用于横拖和滑块插值。
   final List<double>? edges;
@@ -146,6 +190,41 @@ class SegmentTrack extends StatelessWidget {
     final value = preview?.notifier?.value;
     return value == null ? null : (1 - (value - index).abs()).clamp(0.0, 1.0);
   }
+
+  static Widget pressContent(BuildContext context, int index, Widget child) {
+    final press = context.dependOnInheritedWidgetOfExactType<_SegmentPress>();
+    if (press == null) return child;
+    return AnimatedOpacity(
+      opacity: press.index == index ? FloatingBarMetrics.pressedOpacity : 1,
+      duration: isReducedMotionEnabled(context)
+          ? Duration.zero
+          : FloatingBarMetrics.contentDuration,
+      curve: FloatingBarMetrics.contentCurve,
+      child: child,
+    );
+  }
+
+  // 可横滚的分段没有试选滑块，仍由各项自己画按压底色。
+  static Widget feedback(
+    Set<WidgetState> states,
+    BorderRadiusGeometry radius,
+    Widget child,
+  ) => Padding(
+    padding: inset,
+    child: Builder(
+      builder: (context) {
+        final press = context
+            .dependOnInheritedWidgetOfExactType<_SegmentPress>();
+        return FluxStateLayer(
+          shape: RoundedSuperellipseBorder(borderRadius: radius),
+          states: press?.index != null && states.contains(WidgetState.pressed)
+              ? states.difference(const {WidgetState.pressed})
+              : states,
+          child: child,
+        );
+      },
+    ),
+  );
 
   static Widget draggable({
     required List<Object> values,
@@ -164,20 +243,23 @@ class SegmentTrack extends StatelessWidget {
     selectedIndex: selectedIndex,
     onSelected: onSelected,
     enabled: enabled,
-    builder: (context, preview, child) => _SegmentSlide(
+    builder: (context, preview, index, dragging, child) => _SegmentSlide(
       selectedIndex: selectedIndex,
       count: values.length,
       preview: preview,
+      dragging: dragging,
       reduced: isReducedMotionEnabled(context),
       tabs: tabs,
-      builder: (position) => SegmentTrack(
+      builder: (position, press, squeeze) => SegmentTrack(
         count: values.length,
         edges: edges,
         position: position,
+        press: press,
+        squeeze: squeeze,
         height: height,
         radius: radius,
         selectedColor: selectedColor,
-        child: child,
+        child: _SegmentPress(index: index, child: child),
       ),
     ),
     child: child,
@@ -192,6 +274,11 @@ class SegmentTrack extends StatelessWidget {
         count: count,
         edges: edges,
         position: position,
+        press: press,
+        squeeze: squeeze,
+        pressedColor: scheme.onSurface.withValues(
+          alpha: theme.brightness == Brightness.dark ? .26 : .14,
+        ),
         direction: Directionality.of(context),
         color: theme.brightness == Brightness.dark
             ? scheme.surfaceContainerHighest
@@ -246,8 +333,11 @@ class SegmentIndicatorPainter extends CustomPainter {
     required this.direction,
     required this.color,
     required this.shape,
+    this.press,
+    this.squeeze,
+    this.pressedColor,
     this.inset = SegmentTrack.inset,
-  }) : super(repaint: position);
+  }) : super(repaint: Listenable.merge([position, press, squeeze]));
 
   final int count;
   final List<double>? edges;
@@ -256,6 +346,9 @@ class SegmentIndicatorPainter extends CustomPainter {
   final Color color;
   final RoundedSuperellipseBorder shape;
   final EdgeInsets inset;
+  final Animation<double>? press;
+  final Animation<double>? squeeze;
+  final Color? pressedColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -272,14 +365,27 @@ class SegmentIndicatorPainter extends CustomPainter {
     final start = edge(0);
     final end = edge(1);
     final left = direction == TextDirection.ltr ? start : size.width - end;
-    final rect = inset.deflateRect(
+    final slot = inset.deflateRect(
       Rect.fromLTWH(left, 0, end - start, size.height),
     );
-    if (rect.isEmpty) return;
+    if (slot.isEmpty) return;
+    final scale = 1 - .1 * (squeeze?.value ?? 0);
+    final rect = Rect.fromCenter(
+      center: slot.center,
+      width: slot.width * scale,
+      height: slot.height * scale,
+    );
+    final tint = pressedColor;
+    final fill = tint == null
+        ? color
+        : Color.alphaBlend(
+            tint.withValues(alpha: tint.a * (press?.value ?? 0)),
+            color,
+          );
     shape.paintInterior(
       canvas,
       rect,
-      Paint()..color = color,
+      Paint()..color = fill,
       textDirection: direction,
     );
     shape.paint(canvas, rect, textDirection: direction);
@@ -289,6 +395,9 @@ class SegmentIndicatorPainter extends CustomPainter {
   bool shouldRepaint(SegmentIndicatorPainter old) =>
       inset != old.inset ||
       position != old.position ||
+      press != old.press ||
+      squeeze != old.squeeze ||
+      pressedColor != old.pressedColor ||
       !listEquals(edges, old.edges) ||
       count != old.count ||
       color != old.color ||

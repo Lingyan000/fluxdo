@@ -46,6 +46,97 @@ List<ShapeDecoration> _groups(WidgetTester tester) => tester
     .toList();
 
 void main() {
+  testWidgets('页面、面板和弹层中的常规图标、菜单与文字跟随标题，保留操作状态色', (tester) async {
+    final colors = testTheme.colors;
+    const title = Text('已选 2 项');
+    Widget glyph(String name) =>
+        SizedBox.square(key: ValueKey(name), dimension: 16);
+    final actions = [
+      FluxIconButton(icon: glyph('全选'), onPressed: () {}),
+      FluxMenuButton<int>(icon: glyph('菜单'), itemBuilder: (_) => const []),
+      FluxIconButton(icon: glyph('筛选'), selected: true, onPressed: () {}),
+      FluxIconButton(icon: glyph('禁用'), selected: true, onPressed: null),
+      FluxIconButton(icon: glyph('删除'), color: colors.danger, onPressed: () {}),
+      FluxButton(
+        variant: FluxButtonVariant.plain,
+        onPressed: () {},
+        child: const Text('编辑'),
+      ),
+      FluxButton(
+        variant: FluxButtonVariant.plain,
+        style: FluxButtonStyle.fixed(density: FluxDensity.compact),
+        onPressed: () {},
+        child: const Text('完成'),
+      ),
+      const FluxButton(
+        variant: FluxButtonVariant.plain,
+        onPressed: null,
+        child: Text('保存'),
+      ),
+    ];
+    Color? ink(String name) =>
+        IconTheme.of(tester.element(find.byKey(ValueKey(name)))).color;
+    Color? text(String name) =>
+        DefaultTextStyle.of(tester.element(find.text(name))).style.color;
+    for (final bar in [
+      FluxPageBar(title: title, actions: actions),
+      FluxPageBar(title: title, actions: actions, groupActions: false),
+      FluxAppBar(title: title, actions: actions),
+      FluxSheetHeader(
+        title: title,
+        actions: actions,
+        showCloseButton: true,
+        showDragHandle: true,
+      ),
+    ]) {
+      await tester.pumpWidget(progressHost(bar));
+      expect(text('已选 2 项'), colors.foreground);
+      expect(ink('全选'), colors.foreground);
+      expect(ink('菜单'), colors.foreground);
+      expect(text('编辑'), colors.foreground);
+      expect(ink('筛选'), colors.selected);
+      expect(ink('禁用'), colors.disabled);
+      expect(ink('删除'), colors.danger);
+      expect(text('完成'), colors.foreground);
+      expect(text('保存'), colors.disabled);
+    }
+  });
+
+  testWidgets('局部顶栏前景优先，实底操作和正文保留自己的前景色', (tester) async {
+    final colors = testTheme.colors;
+    const glyph = SizedBox.square(dimension: 20, key: ValueKey('返回'));
+    await tester.pumpWidget(
+      progressHost(
+        FluxBarTheme(
+          data: FluxBarStyle(iconTheme: IconThemeData(color: colors.accent)),
+          child: Column(
+            children: [
+              FluxPageBar(
+                foregroundColor: colors.inverseSurface,
+                leading: FluxIconButton(icon: glyph, onPressed: () {}),
+                actions: [
+                  FluxButton(onPressed: () {}, child: const Text('提交')),
+                ],
+              ),
+              FluxIconButton(
+                icon: const SizedBox.square(dimension: 20, key: ValueKey('正文')),
+                onPressed: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    Color? ink(String name) =>
+        IconTheme.of(tester.element(find.byKey(ValueKey(name)))).color;
+    expect(ink('返回'), colors.inverseSurface);
+    expect(ink('正文'), colors.secondary);
+    expect(
+      DefaultTextStyle.of(tester.element(find.text('提交'))).style.color,
+      colors.onAccent,
+    );
+  });
+
   for (final direction in TextDirection.values) {
     test('操作组可逆地连接移动按钮，间距过大时不拉出长线 $direction', () {
       const group = Rect.fromLTWH(2, 2, 92, 44);
@@ -132,7 +223,14 @@ void main() {
       );
       final decoration =
           (surface.child as DecoratedBox).decoration as BoxDecoration;
-      expect(decoration.border != null, line);
+      expect(
+        decoration.border?.bottom,
+        line
+            ? FluxDivider.regionSideOf(
+                tester.element(find.byType(FluxBarSurface)),
+              )
+            : null,
+      );
       expect(find.byType(BackdropFilter), blur ? findsOneWidget : findsNothing);
     }
   });
@@ -673,7 +771,7 @@ void main() {
     expect(style().fontWeight, FontWeight.bold);
     await show([button(), _back]);
     expect(style().fontSize, testTheme.text.label.fontSize);
-    expect(style().color, testTheme.colors.accent);
+    expect(style().color, testTheme.colors.foreground);
     expect(tester.takeException(), isNull);
   });
 
@@ -733,7 +831,7 @@ void main() {
               scrolledUnder: scrolled,
               leading: _back,
               title: field,
-              actions: const [SizedBox.square(dimension: 48)],
+              actions: const [SizedBox.square(key: _key, dimension: 48)],
             ),
             highContrast: contrast,
           ),
@@ -805,7 +903,7 @@ void main() {
         key: _key,
         behavior: HitTestBehavior.opaque,
         onTap: () => count++,
-        child: const SizedBox.square(dimension: 48),
+        child: const SizedBox.square(key: ValueKey('操作内容'), dimension: 48),
       );
       Future<void> show(FluxPageBarMode mode) => tester.pumpWidget(
         _host(

@@ -27,6 +27,7 @@ class BarBlurHost extends StatefulWidget {
   static Widget wrap(
     BuildContext context, {
     required bool enabled,
+    bool measure = true,
     required Widget child,
   }) {
     if (context.dependOnInheritedWidgetOfExactType<BarBlurScope>() != null) {
@@ -37,7 +38,7 @@ class BarBlurHost extends StatefulWidget {
       enabled: available,
       // 下层路由的时钟可能早于画面暂停。只停止计时与预热，
       // 保留已有背景，避免返回时短暂退回矩形裁切。
-      measure: available && TickerMode.valuesOf(context).enabled,
+      measure: available && measure && TickerMode.valuesOf(context).enabled,
       child: child,
     );
   }

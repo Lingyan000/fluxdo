@@ -2,6 +2,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/widgets.dart';
 
+import 'fab_press.dart';
 import 'flux_edge_border.dart';
 import 'flux_pressable.dart';
 import 'flux_shapes.dart';
@@ -9,6 +10,7 @@ import 'flux_surface.dart';
 import 'flux_theme.dart';
 import 'flux_tooltip.dart';
 import 'flux_theme_extension.dart';
+import 'motion.dart';
 
 @immutable
 class FluxFloatingButtonStyle
@@ -116,6 +118,7 @@ class FluxFloatingButton extends StatelessWidget {
           surface: background,
         );
     Widget button = FluxPressable(
+      quiet: !isReducedMotionEnabled(context),
       semanticLabel: tooltip,
       onTap: onPressed,
       shape: shape,
@@ -140,6 +143,7 @@ class FluxFloatingButton extends StatelessWidget {
         ),
       ),
     );
+    button = FabPress(enabled: onPressed != null, child: button);
     if (tooltip case final label?) {
       button = FluxTooltip(
         message: label,

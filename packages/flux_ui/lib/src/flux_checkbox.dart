@@ -11,6 +11,7 @@ import 'flux_motion.dart';
 import 'flux_swatch.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
+import 'press_feedback.dart';
 import 'selection_check.dart';
 
 /// 受控复选框。仅在外层接受新值时更新标记。
@@ -58,7 +59,7 @@ class FluxCheckbox extends StatelessWidget {
       onChanged: change,
       semanticLabel: semanticLabel,
       focusNode: focusNode,
-      feedbackBuilder: (states, content) => FluxStateLayer(
+      feedbackBuilder: (states, _, content) => FluxStateLayer(
         shape: theme.shapes.circle() as OutlinedBorder,
         states: states,
         child: content,
@@ -124,8 +125,8 @@ class FluxCheckboxRow extends StatelessWidget {
       ),
       onChanged: change,
       focusNode: focusNode,
-      feedbackBuilder: (states, child) =>
-          FluxListFeedback(states: states, child: child),
+      feedbackBuilder: (states, press, child) =>
+          FluxListFeedback(states: states, press: press, child: child),
       layout: (indicator) {
         final mark = SizedBox.square(
           dimension: 40,
@@ -162,7 +163,8 @@ class _CheckboxAction extends StatefulWidget {
   final FluxCheckboxIndicator indicator;
   final ValueChanged<bool>? onChanged;
   final Widget Function(Widget) layout;
-  final Widget Function(Set<WidgetState>, Widget) feedbackBuilder;
+  final Widget Function(Set<WidgetState>, FluxPressController, Widget)
+  feedbackBuilder;
   final FocusNode? focusNode;
   final String? semanticLabel;
 
@@ -214,7 +216,7 @@ class _CheckboxActionState extends State<_CheckboxAction>
         focusNode: widget.focusNode,
         checked: !mark.mixed && mark.value,
         mixed: mark.mixed,
-        feedbackBuilder: widget.feedbackBuilder,
+        pressBuilder: widget.feedbackBuilder,
         child: widget.layout(ScaleTransition(scale: _scale, child: mark)),
       ),
     );

@@ -1,7 +1,7 @@
 import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show ImageFilterLayer, RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -342,8 +342,8 @@ void main() {
       tester.getCenter(find.text('未设置').last).dy,
       closeTo(icon.center.dy, 1),
     );
-    // 60 ms 时，15% 起始尺寸随弹簧展开到约 45%。文字按同一比例缩放。
-    expect(entering.width / active.width, closeTo(.445, .01));
+    // 从面板宽度的 69% 起步，60 ms 时约为 79%，文字按同一比例缩放。
+    expect(entering.width / active.width, closeTo(.79, .01));
     expect(
       entering.height / active.height,
       closeTo(entering.width / active.width, .001),
@@ -396,6 +396,7 @@ void main() {
       await tester.tap(find.text('状态'), kind: kind);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.layers.whereType<ImageFilterLayer>(), isEmpty);
       expect(tester.widget<FadeTransition>(handoff).opacity.value, 0);
       final label = find.text('处理');
       final entering = tester.getRect(label);
@@ -408,21 +409,27 @@ void main() {
       final target = tester.getRect(label);
       final edge = direction == TextDirection.ltr ? pivot.right : pivot.left;
       final scale = entering.width / target.width;
-      expect(scale, closeTo(.576, .01));
+      expect(scale, closeTo(.837, .01));
+      // 中心比轮廓尺寸更早靠近目标，不能退化为固定一角的等比缩放。
+      final pinned = edge + (target.center.dx - edge) * scale;
       expect(
-        entering.center.dx,
-        closeTo(edge + (target.center.dx - edge) * scale, 1),
+        (entering.center.dx - pinned) *
+            (direction == TextDirection.ltr ? 1 : -1),
+        lessThan(-1),
       );
+      expect(tester.layers.whereType<ImageFilterLayer>(), isEmpty);
       await tester.tap(find.text('结束'), kind: kind);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       expect(changes, [2]);
-      expect(tester.getRect(label).width / target.width, closeTo(.574, .01));
+      expect(tester.getRect(label).width / target.width, closeTo(.765, .01));
+      expect(tester.layers.whereType<ImageFilterLayer>(), hasLength(1));
       expect(tester.widget<FadeTransition>(handoff).opacity.value, 0);
-      await tester.pump(const Duration(milliseconds: 75));
+      await tester.pump(const Duration(milliseconds: 125));
       await tester.pump();
       expect(label, findsNothing);
       expect(handoff, findsNothing);
+      expect(tester.layers.whereType<ImageFilterLayer>(), isEmpty);
       expect(find.text('原值').hitTestable(), findsOneWidget);
       expect(changes, [2]);
     }

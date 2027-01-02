@@ -31,12 +31,15 @@ class SearchCapsule extends StatelessWidget {
     );
   }
 
-  static Color backgroundOf(FluxThemeData theme, double editProgress) =>
-      Color.lerp(
-        theme.colorScheme.surfaceContainerHighest.withValues(alpha: .5),
-        theme.colors.panel,
-        editProgress,
-      )!;
+  static Color backgroundOf(
+    FluxThemeData theme,
+    double editProgress, {
+    Color? editing,
+  }) => Color.lerp(
+    theme.colorScheme.surfaceContainerHighest.withValues(alpha: .5),
+    editing ?? theme.colors.panel,
+    editProgress,
+  )!;
 
   static const _iconInset = 16.0;
   static const _iconSize = 20.0;
@@ -80,17 +83,21 @@ class SearchCapsule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final foreground =
+        FluxBarActions.maybeForegroundOf(context) ??
+        FluxBarTheme.of(context).actionsIconTheme?.color ??
+        theme.colors.foreground;
     // 入组后由顶栏图标按钮区分热区和反馈轮廓，转场中的输入框仍沿原路径展开。
     if (isIcon && onOpen != null) {
       return FluxIconButton(
         label: context.l10n.common_search,
         icon: AppIcon(AppIcons.magnifier),
         iconSize: iconSize,
-        color: context.emphasis.accent,
+        color: foreground,
         onPressed: onOpen,
       );
     }
-    final theme = FluxTheme.of(context);
     final colors = theme.colorScheme;
     final content = Stack(
       fit: StackFit.expand,
@@ -107,7 +114,7 @@ class SearchCapsule extends StatelessWidget {
                 AppIcons.magnifier,
                 size: lerpDouble(iconSize, _iconSize, editProgress),
                 color: Color.lerp(
-                  context.emphasis.accent,
+                  foreground,
                   theme.colors.secondary,
                   editProgress,
                 ),
@@ -150,17 +157,19 @@ class SearchCapsule extends StatelessWidget {
     if (isIcon || dockProgress == 1) {
       return ClipRSuperellipse(borderRadius: radius, child: content);
     }
-    final fill = backgroundOf(theme, editProgress);
+    final softFocus = FluxSearchSurface.useFor(context);
+    final group = FluxBarActionGroup.backgroundOf(context);
+    final fill = backgroundOf(
+      theme,
+      editProgress,
+      editing: softFocus ? group : null,
+    );
     final color = dockProgress == 0
         ? fill.withValues(alpha: fill.a * backgroundOpacity)
-        : Color.lerp(
-            fill,
-            FluxBarActionGroup.backgroundOf(context),
-            dockProgress,
-          )!;
+        : Color.lerp(fill, group, dockProgress)!;
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.2,
-      child: FluxSearchSurface.useFor(context)
+      child: softFocus
           ? ClipRSuperellipse(
               borderRadius: radius,
               child: FluxSearchSurface(
@@ -201,7 +210,7 @@ class SearchCapsule extends StatelessWidget {
       color: color,
       fontSize: 16,
     );
-    if (t == 0 || t == 1) {
+    if (home == editing || t == 0 || t == 1) {
       return Text(text, maxLines: 1, overflow: overflow, style: style);
     }
     var start = 0;
@@ -217,7 +226,9 @@ class SearchCapsule extends StatelessWidget {
           TextSpan(
             text: text.substring(start),
             style: TextStyle(
-              color: color.withValues(alpha: color.a * (2 * t - 1).abs()),
+              color: color.withValues(
+                alpha: color.a * Curves.easeInOut.transform((2 * t - 1).abs()),
+              ),
             ),
           ),
         ],
@@ -300,6 +311,7 @@ class SearchCapsuleOrigin {
   final SearchCapsule capsule;
   final GlobalKey editorKey;
   Rect bounds;
+  double _returnFrom = 1;
 
   static Rect _measure(BuildContext context) {
     final box = context.findRenderObject()! as RenderBox;
@@ -310,7 +322,10 @@ class SearchCapsuleOrigin {
     );
   }
 
-  void refresh() {
+  void prepareReturn({double progress = 1}) {
+    // 飞行中已能输入。立即返回时从当前帧开始淡出文字，并保持原来的几何路径。
+    _returnFrom = progress > 0 ? progress : 1;
+    if (progress < 1) return;
     if (_source.mounted && _source.findRenderObject()?.attached == true) {
       bounds = _measure(_source);
     }
@@ -401,18 +416,22 @@ class SearchCapsuleEditor extends StatelessWidget {
     final clear = active
         ? ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller!,
-            builder: (context, value, _) => value.text.isEmpty
-                ? const SizedBox.shrink()
-                : FluxIconButton(
-                    label: context.l10n.common_clear,
-                    onPressed: onClear,
-                    icon: AppIcon(
-                      AppIcons.cancelCircle,
-                      color: theme.colorScheme.onSurfaceVariant,
-                      size: 20,
-                      fill: softFocus ? 1 : 0,
-                    ),
-                  ),
+            builder: (context, value, child) => FluxSearchClearAction(
+              visible: value.text.isNotEmpty,
+              child: child!,
+            ),
+            child: TextFieldTapRegion(
+              child: FluxIconButton(
+                label: context.l10n.common_clear,
+                onPressed: onClear,
+                icon: AppIcon(
+                  AppIcons.cancelCircle,
+                  color: theme.colorScheme.onSurfaceVariant,
+                  size: 20,
+                  fill: softFocus ? 1 : 0,
+                ),
+              ),
+            ),
           )
         : null;
     return AnimatedBuilder(
@@ -512,7 +531,9 @@ class SearchCapsuleField extends StatelessWidget {
                 progress.status == AnimationStatus.reverse ||
                 Navigator.of(context).userGestureInProgress;
             final showText = controller.text.isNotEmpty;
-            final textProgress = returning ? t : 1.0;
+            final textProgress = returning
+                ? (t / origin._returnFrom).clamp(0.0, 1.0)
+                : 1.0;
             final hint = showText
                 ? home.hintOpacity *
                       (1 - const Interval(0, 0.45).transform(textProgress))

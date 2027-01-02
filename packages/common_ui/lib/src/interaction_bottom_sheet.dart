@@ -1,3 +1,4 @@
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
@@ -182,8 +183,71 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
   final bool useSafeArea;
   final AnimationStyle? sheetAnimationStyle;
 
-  // 手指接管路由后，面板直接跟随实际拖动距离。
+  // 拖动和松手后的弹簧都直接表示可见比例，回到原位后恢复路由曲线。
   bool _linear = false;
+  double? _dismissVelocity;
+
+  bool get _useDragSpring =>
+      transitionAnimationController == null &&
+      sheetAnimationStyle == null &&
+      controller!.duration != Duration.zero;
+
+  void _startDrag(DragStartDetails details) {
+    if (!_linear && _useDragSpring) {
+      // 入场途中接管时把曲线进度换成实际高度，避免第一帧跳回。
+      final visible = 1 - sheetSlideOffset;
+      _linear = true;
+      controller!.value = visible.clamp(.001, 1.0);
+    } else {
+      _linear = true;
+    }
+  }
+
+  void _endDrag(double velocity, {required bool dismiss}) {
+    final control = controller!;
+    final close = dismiss && isCurrent;
+    if (close && !_blocksDragDismiss && !willHandlePopInternally) {
+      // 让路由启动唯一一次退场，避免先 reverse 再 pop 覆盖松手速度。
+      _dismissVelocity = velocity;
+      navigator!.pop<T>();
+      return;
+    }
+    final settle = _useDragSpring && !control.isCompleted
+        ? control.animateWith(
+            SpringSimulation(
+              SpringDescription.withDurationAndBounce(
+                duration: const Duration(milliseconds: 350),
+                bounce: .15,
+              ),
+              control.value,
+              1,
+              close ? 0 : velocity,
+              snapToEnd: true,
+            ),
+          )
+        : control.forward();
+    settle.then((_) => _linear = false);
+    if (close) navigator!.maybePop();
+  }
+
+  @override
+  Simulation? createSimulation({required bool forward}) {
+    final velocity = _dismissVelocity;
+    _dismissVelocity = null;
+    if (forward || velocity == null || !_useDragSpring) {
+      return super.createSimulation(forward: forward);
+    }
+    return SpringSimulation(
+      SpringDescription.withDurationAndBounce(
+        duration: const Duration(milliseconds: 380),
+        bounce: .1,
+      ),
+      controller!.value,
+      0,
+      velocity,
+      snapToEnd: true,
+    );
+  }
 
   /// 自定义入场可以在交接前暂停路由位移。
   @protected
@@ -235,6 +299,7 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
           control.duration != Duration.zero) {
         return;
       }
+      _linear = false;
       control.value = control.status == AnimationStatus.reverse ? 0 : 1;
     });
   }
@@ -294,7 +359,8 @@ class InteractionModalBottomSheetRoute<T> extends PopupRoute<T>
             clipBehavior: clipBehavior ?? Clip.none,
             shape: shape,
             constraints: bounds,
-            onDragStart: (_) => _linear = true,
+            onDragStart: _startDrag,
+            onDragEnd: _endDrag,
             onClosing: _close,
             builder: respectPopScopeOnDrag
                 ? (context) =>

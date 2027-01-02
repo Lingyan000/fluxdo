@@ -122,6 +122,11 @@
   "common_login": "登录",
   "common_logout": "退出登录",
   "common_more": "更多",
+  "common_multiSelect": "多选",
+  "common_selectedCount": "已选 {count} 项",
+  "@common_selectedCount": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "@common_more": { "context": "control" },
   "common_collapse": "收起",
   "@common_collapse": { "context": "control" },

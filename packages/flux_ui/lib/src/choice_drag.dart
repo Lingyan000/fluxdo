@@ -14,7 +14,6 @@ class ChoiceDrag extends StatefulWidget {
     required this.onSelected,
     this.edges,
     this.enabled,
-    this.previewOnDown = false,
     required this.builder,
     required this.child,
   });
@@ -27,9 +26,14 @@ class ChoiceDrag extends StatefulWidget {
   final List<double>? edges;
   final bool Function(int index)? enabled;
 
-  /// 导航可在按下时预览目标格，手势取消后仍以宿主的选中值为准。
-  final bool previewOnDown;
-  final Widget Function(BuildContext context, double? position, Widget child)
+  /// 按下时预览目标格，手势取消后仍以宿主的选中值为准。
+  final Widget Function(
+    BuildContext context,
+    double? position,
+    int? pressedIndex,
+    bool dragging,
+    Widget child,
+  )
   builder;
   final Widget child;
 
@@ -42,6 +46,8 @@ class _ChoiceDragState extends State<ChoiceDrag> {
   bool _rtl = false;
   double? _anchor;
   double? _position;
+  int? _pressedIndex;
+  bool _dragging = false;
 
   @override
   void didUpdateWidget(ChoiceDrag oldWidget) {
@@ -74,7 +80,10 @@ class _ChoiceDragState extends State<ChoiceDrag> {
     final index = _hit(start);
     if (!(widget.enabled?.call(index) ?? true)) return;
     _anchor = start - index;
-    if (widget.previewOnDown) setState(() => _position = index.toDouble());
+    setState(() {
+      _pressedIndex = index;
+      _position = index.toDouble();
+    });
   }
 
   void _move(double x) {
@@ -82,12 +91,22 @@ class _ChoiceDragState extends State<ChoiceDrag> {
     if (anchor == null) return;
     final slot = _slot(x);
     final position = (slot - anchor).clamp(0.0, widget.values.length - 1.0);
-    if (_position != position) setState(() => _position = position);
+    final index = _hit(slot);
+    final pressed = widget.enabled?.call(index) == false ? null : index;
+    if (!_dragging || _position != position || _pressedIndex != pressed) {
+      setState(() {
+        _dragging = true;
+        _pressedIndex = pressed;
+        _position = position;
+      });
+    }
   }
 
   void _reset() {
     _anchor = null;
     _position = null;
+    _pressedIndex = null;
+    _dragging = false;
   }
 
   void _cancel() {
@@ -128,7 +147,13 @@ class _ChoiceDragState extends State<ChoiceDrag> {
               ..onCancel = _cancel,
           ),
       },
-      child: widget.builder(context, _position, widget.child),
+      child: widget.builder(
+        context,
+        _position,
+        _pressedIndex,
+        _dragging,
+        widget.child,
+      ),
     );
   }
 }

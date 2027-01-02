@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'flux_theme.dart';
 import 'flux_blur_surface.dart';
 
-/// 全宽贴顶栏的背景，前景由宿主独立绘制。保留独立合成层的透明区域。
+/// 贴顶栏或局部合成面板的背景，前景由宿主独立绘制。
 ///
 /// 宿主负责判断着色器支持情况，并提供等于 [width]、[height] 的紧约束。
 /// 高度包含系统状态区，栏下需允许 [extensionBelow] 的绘制溢出。
@@ -18,6 +18,8 @@ class BarVariableBlur extends StatefulWidget {
     required this.program,
     this.applyTint = true,
     this.tint,
+    this.radius,
+    this.opacity = 1,
   }) : assert(height > 0 && width > 0);
 
   final double height;
@@ -29,6 +31,8 @@ class BarVariableBlur extends StatefulWidget {
 
   /// 宿主为固定核、可变核提供相同的遮色。独立渲染时从主题读取。
   final Color? tint;
+  final BorderRadiusGeometry? radius;
+  final double opacity;
 
   static const fadeAbove = 18.0;
   static const extensionBelow = 8.0;
@@ -122,6 +126,8 @@ class _BarVariableBlurState extends State<BarVariableBlur> {
       _release();
       _layers = null;
     } else if (oldWidget.applyTint != widget.applyTint ||
+        oldWidget.radius != widget.radius ||
+        oldWidget.opacity != widget.opacity ||
         oldWidget.tint != widget.tint ||
         oldWidget.width != widget.width ||
         oldWidget.height != widget.height) {
@@ -166,6 +172,7 @@ class _BarVariableBlurState extends State<BarVariableBlur> {
       width: width,
       curve: profile.curve,
       spans: spans,
+      opacity: widget.opacity,
     );
 
     final vertical = pass(_vertical ??= widget.program.fragmentShader(), 0);
@@ -192,6 +199,18 @@ class _BarVariableBlurState extends State<BarVariableBlur> {
         ),
       );
     }
+    final tint = widget.applyTint
+        ? widget.tint ?? BarTint.colorFor(FluxTheme.of(context))
+        : null;
+    final background = CustomPaint(
+      foregroundPainter: tint != null
+          ? BarTint(
+              tint.withValues(alpha: tint.a * widget.opacity),
+              widget.height,
+            )
+          : null,
+      child: result,
+    );
     return IgnorePointer(
       child: Stack(
         clipBehavior: Clip.none,
@@ -200,17 +219,12 @@ class _BarVariableBlurState extends State<BarVariableBlur> {
             bottom: -BarVariableBlur.extensionBelow,
             // 原生视图会把同一个顶栏裁成多个合成面。遮色只按顶栏的
             // 逻辑坐标画一次，不能按各个合成面的局部像素行重新起算。
-            child: ClipRect(
-              child: CustomPaint(
-                foregroundPainter: widget.applyTint
-                    ? BarTint(
-                        widget.tint ?? BarTint.colorFor(FluxTheme.of(context)),
-                        widget.height,
-                      )
-                    : null,
-                child: result,
-              ),
-            ),
+            child: widget.radius == null
+                ? ClipRect(child: background)
+                : ClipRSuperellipse(
+                    borderRadius: widget.radius!,
+                    child: background,
+                  ),
           ),
         ],
       ),
@@ -287,6 +301,7 @@ ui.ImageFilter _pass(
   required double width,
   required double curve,
   required (double, double, double) spans,
+  double opacity = 1,
 }) {
   // 引擎写入前两个值（输入纹理尺寸），其后按着色器声明顺序传参。
   shader
@@ -300,7 +315,8 @@ ui.ImageFilter _pass(
     ..setFloat(9, spans.$1)
     ..setFloat(10, spans.$2)
     ..setFloat(11, spans.$3)
-    ..setFloat(12, detailSpan);
+    ..setFloat(12, detailSpan)
+    ..setFloat(13, opacity);
   return ui.ImageFilter.shader(shader, filterQuality: FilterQuality.low);
 }
 

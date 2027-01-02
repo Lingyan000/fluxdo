@@ -196,7 +196,8 @@ class FluxChoiceRow extends StatelessWidget {
       onTap: interactive ? onTap : null,
       checked: selected,
       inMutuallyExclusiveGroup: true,
-      feedbackBuilder: (states, child) => FluxListFeedback(
+      pressBuilder: (states, press, child) => FluxListFeedback(
+        press: press,
         states: selected ? {...states, WidgetState.selected} : states,
         selection: interactive ? position : null,
         child: child,

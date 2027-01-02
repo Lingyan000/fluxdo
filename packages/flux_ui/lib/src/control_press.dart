@@ -8,16 +8,23 @@ class ControlPress {
   ControlPress(
     TickerProvider vsync, {
     this.spring = FluxMotion.fastSpatial,
+    this.releaseSpring,
     this.onStart,
     this.instant = false,
+    this.feedbackWhenReduced = false,
   }) : motion = AnimationController.unbounded(vsync: vsync) {
     motion.addListener(_checkRelease);
   }
 
   final FluxSpring spring;
+  final FluxSpring? releaseSpring;
+  bool get pressed => _pressed || _pending;
   final VoidCallback? onStart;
   // 色层落指即亮，只在抬起时淡出。减弱动态时仍保留静态按压反馈。
   final bool instant;
+
+  /// 只驱动颜色的控件可以在减少动态时切换静态按下态。
+  final bool feedbackWhenReduced;
   final AnimationController motion;
   PointerDownEvent? _down;
 
@@ -25,11 +32,18 @@ class ControlPress {
     BuildContext context, {
     required bool enabled,
     required Widget child,
+    bool Function()? acceptDown,
   }) {
-    final active = enabled && (instant || !_reduced);
+    final active = enabled && (instant || !_reduced || feedbackWhenReduced);
     if (!active) reset();
     return Listener(
-      onPointerDown: active ? _start : null,
+      onPointerDown: !active
+          ? null
+          : acceptDown == null
+          ? _start
+          : (event) {
+              if (acceptDown()) _start(event);
+            },
       onPointerMove: active ? (event) => _move(context, event) : null,
       onPointerUp: active ? _end : null,
       onPointerCancel: active ? _end : null,
@@ -81,26 +95,34 @@ class ControlPress {
   }
 
   void setPressed(bool down, {bool canceled = false}) {
-    if (down == _pressed || (_reduced && !instant)) return;
+    if (down == _pressed || (_reduced && !instant && !feedbackWhenReduced)) {
+      return;
+    }
     _pressed = down;
-    if (instant) {
+    if (instant || _reduced) {
       if (down || canceled || _reduced) {
         motion.value = down ? 1 : 0;
       } else {
-        spring.animateTo(motion, 0);
+        (releaseSpring ?? spring).animateTo(motion, 0);
       }
       return;
     }
     _pending = !down && !canceled && motion.isAnimating && motion.value < .75;
-    if (!_pending) spring.animateTo(motion, down ? 1 : 0);
+    if (!_pending) {
+      (down ? spring : releaseSpring ?? spring).animateTo(motion, down ? 1 : 0);
+    }
   }
 
   void _checkRelease() {
     if (_pending && motion.value >= .75) {
       _pending = false;
-      spring.animateTo(motion, 0);
+      (releaseSpring ?? spring).animateTo(motion, 0);
     }
   }
 
-  void dispose() => motion.dispose();
+  void dispose() {
+    // 按住时控件可能被移除，旧命中路径仍会收到本次指针的抬起或取消。
+    _down = null;
+    motion.dispose();
+  }
 }

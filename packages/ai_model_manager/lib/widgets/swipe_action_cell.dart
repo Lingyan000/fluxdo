@@ -194,10 +194,12 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
+    if (!_isDragging) return;
+    // 分栏或居中限宽时，操作区只能按条目本身的宽度展开。
+    final width = context.size?.width ?? MediaQuery.sizeOf(context).width;
     setState(() {
       _dragExtent += details.primaryDelta ?? 0;
-      _dragExtent =
-          _dragExtent.clamp(-MediaQuery.of(context).size.width * 0.8, 0.0);
+      _dragExtent = _dragExtent.clamp(-width * 0.8, 0.0);
     });
 
     final nowExpanded = _dragExtent.abs() > _totalActionWidth;
@@ -213,6 +215,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   }
 
   void _onDragEnd(DragEndDetails details) {
+    if (!_isDragging) return;
     _isDragging = false;
     final velocity = details.primaryVelocity ?? 0;
 
@@ -318,7 +321,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
                   },
                 );
               }),
-              const FluxDivider(height: 1, indent: 16, endIndent: 16),
+              const FluxDivider.group(),
               FluxListRow(
                 title: Text(
                   ControlLocalizations.of(ctx).cancelButtonLabel,
@@ -342,34 +345,33 @@ class _SwipeActionCellState extends State<SwipeActionCell>
 
     final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
 
-    return RawGestureDetector(
+    final cell = RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       gestures: {
         DirectionalHorizontalDragGestureRecognizer:
             GestureRecognizerFactoryWithHandlers<
-              DirectionalHorizontalDragGestureRecognizer
-            >(
-              () => DirectionalHorizontalDragGestureRecognizer(debugOwner: this),
-              (instance) {
-                instance
-                  ..gestureSettings = gestureSettings
-                  ..startDirection = hasReveal ? null : AxisDirection.left
-                  ..onStart = _onDragStart
-                  ..onUpdate = _onDragUpdate
-                  ..onEnd = _onDragEnd
-                  ..onCancel = _onDragCancel;
-              },
-            ),
+                DirectionalHorizontalDragGestureRecognizer>(
+          () => DirectionalHorizontalDragGestureRecognizer(debugOwner: this),
+          (instance) {
+            instance
+              ..gestureSettings = gestureSettings
+              ..startDirection = hasReveal ? null : AxisDirection.left
+              ..onStart = _onDragStart
+              ..onUpdate = _onDragUpdate
+              ..onEnd = _onDragEnd
+              ..onCancel = _onDragCancel;
+          },
+        ),
         if (widget.enableLongPressMenu)
           LongPressGestureRecognizer:
               GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-                () => LongPressGestureRecognizer(debugOwner: this),
-                (instance) {
-                  instance
-                    ..gestureSettings = gestureSettings
-                    ..onLongPress = _onLongPress;
-                },
-              ),
+            () => LongPressGestureRecognizer(debugOwner: this),
+            (instance) {
+              instance
+                ..gestureSettings = gestureSettings
+                ..onLongPress = _onLongPress;
+            },
+          ),
       },
       child: ClipRSuperellipse(
         borderRadius: widget.embedded
@@ -413,6 +415,8 @@ class _SwipeActionCellState extends State<SwipeActionCell>
         ),
       ),
     );
+    // 已接管的横滑在系统取消时也会收到 onEnd，先复位，避免误提交末项操作。
+    return Listener(onPointerCancel: (_) => _onDragCancel(), child: cell);
   }
 
   Color _actionBackgroundColor(double revealWidth) {

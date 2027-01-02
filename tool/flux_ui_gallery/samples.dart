@@ -6,6 +6,7 @@ enum _Sample {
   overview(''),
   comparison('FluxActionButtonGroup'),
   excerpt('FluxMultiButtonGroup · FluxFloatingToolbar · FluxSplitButton'),
+  selection('FluxPageBar · FluxCheckboxRow · FluxFloatingToolbar'),
   toggle('FluxSwitch', navigationItem: true),
   slider('FluxSlider', navigationItem: true),
   button('FluxButton · FluxIconButton'),
@@ -24,6 +25,7 @@ enum _Sample {
     overview => AppIcons.grid,
     comparison => AppIcons.compare,
     excerpt => AppIcons.quoteCard,
+    selection => AppIcons.checklist,
     toggle => AppIcons.notification,
     slider => AppIcons.tune,
     button => AppIcons.cursor,
@@ -39,6 +41,7 @@ enum _Sample {
     overview => l.gallery_overview,
     comparison => l.gallery_comparison,
     excerpt => l.gallery_excerpt,
+    selection => l.common_multiSelect,
     toggle => l.gallery_switch,
     slider => l.gallery_slider,
     button => l.gallery_button,
@@ -97,6 +100,12 @@ class _ExamplesState extends State<_Examples> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, area) {
+      if (widget.sample == _Sample.selection) {
+        return GallerySelection(
+          enabled: widget.mode == _Mode.normal,
+          loading: widget.mode == _Mode.loading,
+        );
+      }
       if (widget.sample == _Sample.excerpt) {
         return GalleryExcerpt(
           enabled: widget.mode == _Mode.normal,
@@ -119,6 +128,7 @@ class _ExamplesState extends State<_Examples> {
                   (s) =>
                       s != _Sample.overview &&
                       s != _Sample.comparison &&
+                      s != _Sample.selection &&
                       s != _Sample.excerpt,
                 )
                 .toList()
@@ -262,6 +272,7 @@ class _DemoState extends State<_Demo> {
 
   Widget _content(BuildContext context, Translations l, FluxThemeData theme) {
     switch (widget.sample) {
+      case _Sample.selection:
       case _Sample.excerpt:
       case _Sample.comparison:
       case _Sample.overview:

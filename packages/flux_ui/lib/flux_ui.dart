@@ -71,6 +71,8 @@ export 'src/flux_platform_view_clip.dart';
 export 'src/flux_popup_menu.dart';
 export 'src/flux_presentation.dart';
 export 'src/flux_pressable.dart';
+export 'src/flux_quick_action_group.dart';
+export 'src/press_feedback.dart';
 export 'src/flux_radio_row.dart';
 export 'src/flux_refresh_indicator.dart';
 export 'src/flux_scaffold.dart';

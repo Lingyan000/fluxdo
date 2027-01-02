@@ -238,7 +238,7 @@ void main() {
       expect(_iconFill(tester, home), 1);
       expect(tester.widget<MetaversePluginIcon>(icon).filled, isFalse);
       expect(IconTheme.of(tester.element(icon)).fill, 0);
-      expect(IconTheme.of(tester.element(icon)).size, 26);
+      expect(IconTheme.of(tester.element(icon)).size, floating ? 25 : 26);
       await tester.tap(_previewItem(id));
       await tester.pumpAndSettle();
       expect(find.byType(BottomNavSettingsPage), findsOneWidget);

@@ -99,18 +99,18 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
     final expanded = bar.large && open > (custom == null ? 40 : 0);
     final height = math.max(minExtent, remaining);
     final mode = bar.backgroundMode ?? FluxBarBackground.solid;
-    // 只让固定的工具行取样，展开区保持清晰。短列表回弹和回顶时释放滤镜。
-    final pinnedBlur = bar.pinned && mode == FluxBarBackground.blur;
-    final surfaceMode = pinnedBlur ? FluxBarBackground.solid : mode;
-    final blur =
-        pinnedBlur &&
+    // 只让固定的工具行衔接正文，展开区保持清晰。短列表回弹和回顶时释放滤镜。
+    final pinnedEdge = bar.pinned && mode.hasFadingEdge;
+    final surfaceMode = pinnedEdge ? FluxBarBackground.solid : mode;
+    final overlay =
+        pinnedEdge &&
         shrinkOffset > 0 &&
-        mode.usesBlur(context) &&
+        mode.showsContentBehind(context) &&
         _hasScrolledContent(context);
     // 紧凑标题出现后，摘要剩余部分仍在栏后连续滚出，避免滤镜的底图突然消失。
-    final summaryHeight = blur ? remaining : open;
+    final summaryHeight = overlay ? remaining : open;
     return FluxBarSurface(
-      mode: blur ? null : surfaceMode,
+      mode: overlay ? null : surfaceMode,
       color: bar.backgroundColor ?? theme.colors.surface,
       elevation: bar.elevation,
       child: Stack(
@@ -129,7 +129,7 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
             ),
           if (custom != null && summaryHeight > 0)
             Positioned(
-              top: blur ? 0 : minExtent,
+              top: overlay ? 0 : minExtent,
               height: summaryHeight,
               left: 0,
               right: 0,
@@ -174,8 +174,8 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
             child: FluxPageBar(
               toolbarHeight: bar.toolbarHeight,
               title: expanded ? null : bar.title,
-              backgroundMode: blur ? mode : null,
-              backgroundColor: blur
+              backgroundMode: overlay ? mode : null,
+              backgroundColor: overlay
                   ? bar.backgroundColor
                   : FluxSwatches.transparent,
               foregroundColor: bar.iconTheme?.color,

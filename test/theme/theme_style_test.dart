@@ -255,12 +255,16 @@ void main() {
   });
 
   group('强调 token', () {
-    test('Material 下入口图标与选中都是强调色', () {
+    test('Material 下强调与选中使用主题色，顶栏图标跟随标题', () {
       final theme = _build(ThemeStyle.material);
       final emphasis = FluxEmphasis.of(theme);
       expect(emphasis.accent, theme.colorScheme.primary);
       expect(emphasis.selected, theme.colorScheme.primary);
-      expect(theme.appBarTheme.iconTheme?.color, theme.colorScheme.primary);
+      expect(theme.appBarTheme.iconTheme?.color, theme.colors.foreground);
+      expect(
+        theme.appBarTheme.actionsIconTheme?.color,
+        theme.colors.foreground,
+      );
     });
 
     test('墨色控件的主题里换成墨色，链接色不变', () {
@@ -339,9 +343,8 @@ void main() {
         final theme = _build(style);
         final emphasis = FluxEmphasis.of(theme);
         final c = await colors(tester, style);
-        // 顶栏与顶栏区域：装饰强调；普通操作图标：次要色；选中：选中 token
-        expect(c['appbar'], emphasis.accent);
-        expect(c['topbar'], emphasis.accent);
+        expect(c['appbar'], theme.colors.foreground);
+        expect(c['topbar'], theme.colors.foreground);
         expect(c['plain'], theme.colorScheme.onSurfaceVariant);
         expect(c['selected'], emphasis.selected);
       });

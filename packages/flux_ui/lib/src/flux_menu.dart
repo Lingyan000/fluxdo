@@ -136,7 +136,7 @@ class _FluxMenuItemState<T> extends State<FluxMenuItem<T>> {
 }
 
 class FluxMenuDivider extends FluxMenuEntry<Never> {
-  const FluxMenuDivider({super.key, this.height = 10});
+  const FluxMenuDivider({super.key, this.height = FluxDivider.groupHeight});
 
   @override
   final double height;
@@ -149,11 +149,10 @@ class FluxMenuDivider extends FluxMenuEntry<Never> {
 
 class _DividerState extends State<FluxMenuDivider> {
   @override
-  Widget build(BuildContext context) => FluxDivider(
+  Widget build(BuildContext context) => FluxDivider.group(
     height: widget.height,
     indent: FluxMenuStyle.contentInset,
     endIndent: FluxMenuStyle.contentInset,
-    thickness: .5,
   );
 }
 

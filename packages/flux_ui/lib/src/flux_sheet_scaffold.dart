@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'bar_blur_host.dart';
+import 'bar_region.dart';
 import 'flux_app_bar.dart';
 import 'flux_bar_surface.dart';
 import 'flux_divider.dart';
@@ -123,7 +125,7 @@ class FluxSheetScaffold extends StatelessWidget {
           );
     final overlay = overlayHeader || topInset > 0;
     // 标题只承接面板的两个上角，下边与正文相接。展开、收起和切页共用外壳的半径。
-    final backdropRadius = overlay && headerBackground == FluxBarBackground.blur
+    final backdropRadius = overlay && headerBackground.hasFadingEdge
         ? (borderRadius ?? FluxSheetCorners.of(context).surface)
               .resolve(Directionality.of(context))
               .copyWith(bottomLeft: Radius.zero, bottomRight: Radius.zero)
@@ -185,14 +187,13 @@ class FluxSheetScaffold extends StatelessWidget {
             children: [
               FluxBarSurface(
                 // 非叠放时标题后方没有正文，滤镜只在实际滚动视口的上沿绘制。
-                mode: headerBackground == FluxBarBackground.blur
+                mode: headerBackground.hasFadingEdge
                     ? FluxBarBackground.solid
                     : headerBackground,
                 color: color,
                 child: heading,
               ),
-              if (_hasTitle && showTitleDivider)
-                const FluxDivider(height: 1, indent: 16, endIndent: 16),
+              if (_hasTitle && showTitleDivider) const FluxDivider.region(),
               ...page,
             ],
           );
@@ -237,29 +238,34 @@ class _OverlayHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ScrollNotificationObserver(
-    child: Stack(
-      // 标题不参与定高。短列表按正文收缩，可拖动面板仍由父级给定高度。
-      fit: StackFit.passthrough,
-      children: [
-        child,
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          child: FluxScrollDivider(
-            // 与页面顶栏共用分页状态，横滑期间覆盖两侧，停稳后跟随当前列表。
-            includePagedLists: true,
-            builder: (context, scrolled, header) => FluxBarSurface(
-              mode: scrolled ? mode : FluxBarBackground.solid,
-              backdropRadius: backdropRadius,
-              fadeBottom: true,
-              color: color,
-              child: header,
+    // 与页面顶栏共用分页状态，横滑期间覆盖两侧，停稳后跟随当前列表。
+    child: FluxScrollDivider(
+      includePagedLists: true,
+      builder: (context, scrolled, body) => BarBlurHost.wrap(
+        context,
+        enabled: color.a == 1 && mode.usesBlur(context),
+        measure: scrolled,
+        child: BarSheetStack(
+          color: color,
+          children: [
+            body,
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: FluxBarSurface(
+                mode: mode,
+                scrolledUnder: scrolled,
+                backdropRadius: backdropRadius,
+                fadeBottom: true,
+                color: color,
+                child: heading,
+              ),
             ),
-            child: heading,
-          ),
+          ],
         ),
-      ],
+      ),
+      child: child,
     ),
   );
 }

@@ -231,7 +231,10 @@ void main() {
     expect(_line(tester), isNull);
     main.jumpTo(24);
     await tester.pump();
-    expect(_line(tester), BorderSide(color: testTheme.colors.border, width: 0));
+    expect(
+      _line(tester),
+      FluxDivider.regionSideOf(tester.element(find.byWidget(bar))),
+    );
     expect(tester.getRect(find.byWidget(bar)), bounds);
     final previous = _divider(tester);
     main.jumpTo(40);

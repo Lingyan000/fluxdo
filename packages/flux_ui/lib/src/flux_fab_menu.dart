@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'adaptive_surface_colors.dart';
+import 'fab_press.dart';
 import 'flux_edge_border.dart';
 import 'flux_floating_button.dart';
 import 'flux_menu.dart';
@@ -134,6 +135,7 @@ class _FabMenuButtonState extends State<FluxFabMenuButton>
           elevation: elevation,
           clipBehavior: Clip.antiAlias,
           child: FluxPressable(
+            quiet: _animateMenu(context),
             shape: shape,
             focusNode: widget.focusNode,
             onTap: widget.onPressed,
@@ -173,12 +175,13 @@ class _FabMenuButtonState extends State<FluxFabMenuButton>
         );
       },
     );
+    final trigger = FabPress(child: button);
     return Semantics(
       button: true,
       expanded: widget.expanded,
       child: widget.tooltip == null
-          ? button
-          : FluxTooltip(message: widget.tooltip!, child: button),
+          ? trigger
+          : FluxTooltip(message: widget.tooltip!, child: trigger),
     );
   }
 }

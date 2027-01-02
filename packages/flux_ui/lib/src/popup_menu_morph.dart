@@ -148,7 +148,29 @@ class _MenuMorphMotion {
         ),
       );
 
-  // 选择菜单在锚点原处开合。位置固定，缩放和纵向展开共用一次弹簧采样。
+  // 原位选择先移向列表中心再展开，收起时先收窄再回到入口。
+  static final _arcPosition = _MenuSpring(
+    .22,
+    FluxMenuPanel.openDuration.inMilliseconds,
+  );
+  static final _arcCollapse = FlippedCurve(
+    _MenuSpring(.22, FluxMenuPanel.dropdownCloseDuration.inMilliseconds),
+  );
+  static final _arcReturn = FlippedCurve(
+    _MenuSpring(.35, FluxMenuPanel.dropdownCloseDuration.inMilliseconds),
+  );
+  _MenuMorphMotion.dropdown(Animation<double> parent)
+    : this(
+        parent,
+        moveIn: _arcPosition,
+        growIn: _kMenuOpenGrow,
+        fadeIn: Interval(0, 50 / FluxMenuPanel.openDuration.inMilliseconds),
+        moveOut: _arcReturn,
+        growOut: _arcCollapse,
+        fadeOut: Curves.linear,
+      );
+
+  // 固定角落的菜单留在原位，缩放和纵向展开共用一次弹簧采样。
   static final _openSelection = FluxMenuPanel.revealSpring.curveFor(
     FluxMenuPanel.openDuration,
   );
@@ -247,6 +269,7 @@ class FluxMenuPanel extends StatefulWidget {
   static const openDuration = _kMenuDuration;
   static const closeDuration = _kMenuCloseDuration;
   static const selectionCloseDuration = Duration(milliseconds: 150);
+  static const dropdownCloseDuration = Duration(milliseconds: 200);
 
   final Rect anchor;
   final Alignment? _origin;
@@ -262,9 +285,15 @@ class FluxMenuPanel extends StatefulWidget {
 }
 
 class _FluxMenuPanelState extends State<FluxMenuPanel> {
-  _MenuMorphMotion _createMotion() => widget.revealDirection == null
-      ? _MenuMorphMotion.selection(widget.animation)
-      : _MenuMorphMotion.menu(widget.animation);
+  _MenuMorphMotion _createMotion() {
+    if (widget.revealDirection != null) {
+      return _MenuMorphMotion.menu(widget.animation);
+    }
+    if (widget._origin != null) {
+      return _MenuMorphMotion.selection(widget.animation);
+    }
+    return _MenuMorphMotion.dropdown(widget.animation);
+  }
 
   late _MenuMorphMotion _motion = _createMotion();
 
@@ -272,6 +301,7 @@ class _FluxMenuPanelState extends State<FluxMenuPanel> {
   void didUpdateWidget(FluxMenuPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.animation != oldWidget.animation ||
+        (widget._origin == null) != (oldWidget._origin == null) ||
         (widget.revealDirection == null) !=
             (oldWidget.revealDirection == null)) {
       _motion.dispose();
@@ -413,11 +443,16 @@ class _RenderMenuMorph extends RenderProxyBox {
 
   double get _move => _configuration.motion.move.value.clamp(0.0, 1.0);
   double get _grow => _configuration.motion.grow.value.clamp(0.0, 1.0);
-  // 快捷按钮与子菜单的标题不在同一位置。按实际展开比例交接前景，
-  // 让开合中途反向时仍在同一个轮廓内看到同一份图标。
+  bool get _dropdown =>
+      _configuration.revealFromValue && _configuration.localOrigin == null;
   bool get _quickAction =>
       !_configuration.scaleContent && _configuration.barOrigin != null;
   double get _opacity {
+    if (_dropdown) {
+      // 入口尚未展开时平滑让位，中途返回也沿当前可见程度收起。
+      return _configuration.motion.opacity.value *
+          const Interval(0, .1, curve: Curves.easeIn).transform(_grow);
+    }
     if (_quickAction) return const Interval(.16, .6).transform(_grow);
     return _configuration.scaleContent
         ? _configuration.motion.opacity.value.clamp(0.0, 1.0)
@@ -460,6 +495,19 @@ class _RenderMenuMorph extends RenderProxyBox {
     }
     final source = _source;
     if (_confirmation) return source;
+    if (_dropdown) {
+      // 初始胶囊贴近当前值一侧，靠近屏幕边缘时仍留在面板可用范围内。
+      final width = size.width * .69;
+      final height = math.min(size.height, width * .2);
+      final left = source.center.dx <= size.width / 2
+          ? 0.0
+          : size.width - width;
+      final top = (source.center.dy - height / 2).clamp(
+        0.0,
+        size.height - height,
+      );
+      return Rect.fromLTWH(left, top, width, height);
+    }
     if (_configuration.revealFromValue) {
       // 锚点落在面板内时从当前项展开，受安全区挤压时沿实际相邻边开合。
       final x = source.left > 0 && source.right < size.width
@@ -490,6 +538,15 @@ class _RenderMenuMorph extends RenderProxyBox {
       return Rect.lerp(source, target, _configuration.motion.grow.value)!;
     }
     final progress = _grow;
+    if (_dropdown && !size.isEmpty) {
+      final width = source.width + (size.width - source.width) * progress;
+      final ratio = source.height / source.width;
+      return Rect.fromCenter(
+        center: Offset.lerp(source.center, target.center, _move)!,
+        width: width,
+        height: width * (ratio + (size.height / size.width - ratio) * progress),
+      );
+    }
     if (_configuration.revealFromValue) {
       // 内容按原比例缩放。仅外轮廓的可见高度随展开进度变化。
       final scale = _selectionScale;
@@ -527,7 +584,7 @@ class _RenderMenuMorph extends RenderProxyBox {
         _move,
       )!;
     }
-    if (_configuration.revealFromValue) {
+    if (_configuration.revealFromValue && !_dropdown) {
       return _configuration.shape.scale(_selectionScale);
     }
     if (_configuration.revealDirection != null ||
@@ -588,6 +645,14 @@ class _RenderMenuMorph extends RenderProxyBox {
         0,
       )..scaleByDouble(scale, scale, 1, 1);
     }
+    if (_dropdown && !size.isEmpty) {
+      // 列表按宽度等比缩放。将揭开的区域对准当前项，长列表不从第一行扫过。
+      final scale = frame.width / size.width;
+      final pivot = (source ?? _start).center.dy / size.height;
+      final top = frame.top + (frame.height - size.height * scale) * pivot;
+      return Matrix4.translationValues(frame.left, top, 0)
+        ..scaleByDouble(scale, scale, 1, 1);
+    }
     if (_configuration.revealFromValue) {
       final scale = _selectionScale;
       final top = (source ?? _start).top * (1 - scale);
@@ -647,7 +712,7 @@ class _RenderMenuMorph extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     if (child == null || size.isEmpty) return;
     // 背板先遮住原值，选项文字随后跟进。收起时沿相反顺序交接。
-    final opacity = _configuration.revealFromValue
+    final opacity = _configuration.revealFromValue && !_dropdown
         ? const Interval(0, .18, curve: Curves.easeOut).transform(_opacity)
         : _configuration.barOrigin == null
         ? _opacity
@@ -658,7 +723,26 @@ class _RenderMenuMorph extends RenderProxyBox {
       return;
     }
     // 外形、边框、阴影与内容一起淡入淡出，末帧不留下轮廓或切换到旧按钮截图。
-    context.pushOpacity(offset, (255 * opacity).round(), _paintFrame);
+    context.pushOpacity(offset, (255 * opacity).round(), _paintFadingFrame);
+  }
+
+  void _paintFadingFrame(PaintingContext context, Offset offset) {
+    // 只虚化离场中的菜单自身，避免采样底下的列表和正在恢复的原值。
+    if (_dropdown &&
+        _configuration.motion.grow.status == AnimationStatus.reverse) {
+      final sigma = 16 * (1 - _opacity);
+      if (sigma > .5) {
+        final blur = ImageFilterLayer()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: sigma,
+            sigmaY: sigma,
+            tileMode: ui.TileMode.decal,
+          );
+        context.pushLayer(blur, _paintFrame, offset);
+        return;
+      }
+    }
+    _paintFrame(context, offset);
   }
 
   void _paintFrame(PaintingContext context, Offset offset) {
@@ -743,7 +827,8 @@ class _RenderMenuMorph extends RenderProxyBox {
         context,
         offset,
       ) {
-        if ((bar != null || _configuration.revealFromValue) && _opacity < 1) {
+        if ((bar != null || (_configuration.revealFromValue && !_dropdown)) &&
+            _opacity < 1) {
           context.pushOpacity(offset, (255 * _opacity).round(), super.paint);
         } else {
           super.paint(context, offset);

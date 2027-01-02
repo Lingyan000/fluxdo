@@ -936,7 +936,7 @@ class _FluxDropdownRoute<T> extends PopupRoute<_DropdownResult<T>>
       ? Duration.zero
       : matchTriggerWidth
       ? FluxMenuPanel.closeDuration
-      : FluxMenuPanel.selectionCloseDuration;
+      : FluxMenuPanel.dropdownCloseDuration;
 
   @override
   Widget buildTransitions(

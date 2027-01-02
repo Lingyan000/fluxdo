@@ -285,9 +285,6 @@ class FluxListRow extends StatelessWidget {
   }
 }
 
-Widget _listFeedback(Set<WidgetState> states, Widget child) =>
-    FluxListFeedback(states: states, child: child);
-
 /// 文案和开关共用一次提交、一个焦点和一个读屏操作，滑动仍由开关处理。
 class FluxSwitchRow extends StatelessWidget {
   const FluxSwitchRow({
@@ -344,7 +341,8 @@ class FluxSwitchRow extends StatelessWidget {
       toggled: value,
       focusNode: focusNode,
       onTap: change == null ? null : () => change(!value),
-      feedbackBuilder: _listFeedback,
+      pressBuilder: (states, press, child) =>
+          FluxListFeedback(states: states, press: press, child: child),
       child: FluxListRow(
         excludeStateSemantics: true,
         title: title,

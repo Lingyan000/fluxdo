@@ -103,6 +103,46 @@ void main() {
     });
   }
 
+  testWidgets('按实际格宽为长标签预留两行，选中项变化不改变悬浮栏高度', (tester) async {
+    const label = '收藏夹页';
+    Widget host(int index, double width) => WidgetsApp(
+      color: theme.colors.surface,
+      builder: (_, _) => MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.6)),
+        child: FluxTheme(
+          data: theme,
+          child: Center(
+            child: SizedBox(
+              width: width,
+              child: FluxNavigationBar(
+                floating: true,
+                selectedIndex: index,
+                labelMode: FluxNavigationLabelMode.selected,
+                onDestinationSelected: calls.add,
+                destinations: [
+                  for (final text in ['首页', label, '我的'])
+                    FluxDestination(label: text, icon: const SizedBox()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(host(0, 250));
+    final slot = tester.getSize(buttons.first);
+    expect(slot.height, greaterThan(60));
+    await tester.pumpWidget(host(1, 250));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(buttons.first), slot);
+    expect(tester.getSize(find.text(label)).height, greaterThan(30));
+    await tester.pumpWidget(host(1, 360));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(buttons.first).height, 60);
+    expect(tester.getSize(find.text(label)).height, lessThan(30));
+    expect(tester.takeException(), isNull);
+  });
+
   for (final floating in [true, false]) {
     Widget host(
       int index, {
@@ -212,10 +252,29 @@ void main() {
       await tester.pumpWidget(host(0));
       final resting = painted.last;
       final bounds = tester.getRect(buttons.at(1));
+      if (floating) {
+        expect(bounds.size, const Size(82, 54));
+        expect(resting.size, const Size(92, 48));
+      }
       final touch = await tester.startGesture(bounds.center);
       await tester.pumpAndSettle();
       expect(painted.last.center.dx, closeTo(center(tester, 1), .01));
       expect(painted.last.height, lessThan(resting.height));
+      if (floating) {
+        expect(painted.last.width, closeTo(resting.width * .9, .001));
+        expect(painted.last.height, closeTo(resting.height * .9, .001));
+        expect(
+          tester
+              .widget<AnimatedOpacity>(
+                find.descendant(
+                  of: buttons.at(1),
+                  matching: find.byType(AnimatedOpacity),
+                ),
+              )
+              .opacity,
+          .6,
+        );
+      }
       expect(tester.getRect(buttons.at(1)), bounds);
       expect(calls, isEmpty);
       await touch.up();

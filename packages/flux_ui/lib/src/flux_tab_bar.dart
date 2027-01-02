@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 
 import 'action_surface.dart';
 import 'flux_adaptive.dart';
+import 'flux_bar_surface.dart';
+import 'flux_divider.dart';
 import 'flux_motion.dart';
 import 'flux_shapes.dart';
 import 'flux_swatch.dart';
@@ -155,8 +157,9 @@ class FluxTabBar extends StatefulWidget implements PreferredSizeWidget {
     this.indicator,
     this.indicatorSize,
     this.dividerColor,
-    this.dividerHeight = 1,
-  }) : _segmented = false,
+    double? dividerHeight,
+  }) : _dividerHeight = dividerHeight,
+       _segmented = false,
        _sliding = null,
        onReselect = null,
        minimumSegmentWidths = null,
@@ -188,7 +191,7 @@ class FluxTabBar extends StatefulWidget implements PreferredSizeWidget {
        indicator = null,
        indicatorSize = FluxTabIndicatorSize.tab,
        dividerColor = null,
-       dividerHeight = 0;
+       _dividerHeight = 0;
 
   /// 内容宽度不一的文字栏目。只画一块随分页滑动的底色，横拖留给栏目滚动。
   FluxTabBar.sliding({
@@ -224,7 +227,7 @@ class FluxTabBar extends StatefulWidget implements PreferredSizeWidget {
        indicator = null,
        indicatorSize = FluxTabIndicatorSize.tab,
        dividerColor = null,
-       dividerHeight = 0;
+       _dividerHeight = 0;
 
   static const slidingHeight = 40.0;
   static const _slidingInset = EdgeInsets.symmetric(vertical: 4);
@@ -257,7 +260,11 @@ class FluxTabBar extends StatefulWidget implements PreferredSizeWidget {
   final Decoration? indicator;
   final FluxTabIndicatorSize? indicatorSize;
   final Color? dividerColor;
-  final double dividerHeight;
+  final double? _dividerHeight;
+
+  /// 沿用默认的 1dp 分隔区。独立使用时绘制区域细线，嵌入顶栏时由顶栏负责。
+  /// 显式传入宽度时优先使用该值，传 0 隐藏。
+  double get dividerHeight => _dividerHeight ?? 1;
 
   @override
   Size get preferredSize => Size.fromHeight(
@@ -412,7 +419,9 @@ class _FluxTabBarState extends State<FluxTabBar> {
                   style: text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  child: child!,
+                  child: segmented
+                      ? SegmentTrack.pressContent(context, index, child!)
+                      : child!,
                 ),
               );
             },
@@ -435,6 +444,9 @@ class _FluxTabBarState extends State<FluxTabBar> {
               selected: active,
               onTap: () => activate(index),
               feedbackBuilder: (states, child) {
+                if (segmented) {
+                  return SegmentTrack.feedback(states, radius, child);
+                }
                 final layer = FluxStateLayer(
                   shape: RoundedSuperellipseBorder(borderRadius: radius),
                   states: states,
@@ -446,9 +458,7 @@ class _FluxTabBarState extends State<FluxTabBar> {
                     child: layer,
                   );
                 }
-                return segmented
-                    ? Padding(padding: SegmentTrack.inset, child: layer)
-                    : layer;
+                return layer;
               },
               child: content,
             );
@@ -622,19 +632,20 @@ class _FluxTabBarState extends State<FluxTabBar> {
       ),
       child: row(),
     );
+    final divider = FluxDivider.regionSideOf(context);
+    final width =
+        widget._dividerHeight ??
+        (FluxBarSurface.containsBar(context) ? 0.0 : divider.width);
     return SizedBox(
       height: height,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: widget.dividerHeight <= 0
+          border: width <= 0
               ? null
               : Border(
-                  bottom: BorderSide(
-                    color:
-                        widget.dividerColor ??
-                        defaults.dividerColor ??
-                        theme.colors.border,
-                    width: widget.dividerHeight,
+                  bottom: divider.copyWith(
+                    color: widget.dividerColor ?? defaults.dividerColor,
+                    width: width,
                   ),
                 ),
         ),

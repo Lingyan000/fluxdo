@@ -18,6 +18,7 @@ part 'samples.dart';
 part 'comparison.dart';
 part 'excerpt.dart';
 part 'excerpt_landscape.dart';
+part 'selection.dart';
 part 'comparison_paint.dart';
 part 'controls.dart';
 part 'spring_chart.dart';

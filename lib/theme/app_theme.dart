@@ -267,7 +267,6 @@ FluxThemeData buildAppTheme(
   );
   final navLabel = WidgetStateProperty.resolveWith(
     (s) => TextStyle(
-      fontSize: 12,
       color: s.contains(WidgetState.selected)
           ? scheme.onSurface
           : scheme.onSurfaceVariant,
@@ -319,7 +318,7 @@ FluxThemeData buildAppTheme(
               : FluxSwatches.transparent,
         )
       : scheme.surface;
-  final barIcons = appIconThemeDefaults.copyWith(color: emphasis.accent);
+  final barIcons = appIconThemeDefaults.copyWith(color: base.colors.foreground);
 
   return base.copyWith(
     textTheme: standard ? null : textTheme,
@@ -359,7 +358,6 @@ FluxThemeData buildAppTheme(
         iconTheme: barIcons,
         actionsIconTheme: barIcons,
       ),
-      if (!standard) FluxDividerStyle(color: hairline, thickness: .6, space: 1),
       FluxCardStyle(
         color: cardColor,
         elevation: 0,
@@ -508,7 +506,6 @@ FluxThemeData buildAppTheme(
           indicatorSize: FluxTabIndicatorSize.label,
           labelColor: scheme.onSurface,
           unselectedLabelColor: scheme.onSurfaceVariant,
-          dividerColor: hairline,
           labelStyle: const TextStyle(fontWeight: FontWeight.w600),
         ),
     ],

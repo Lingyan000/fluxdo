@@ -7,6 +7,7 @@ import 'flux_list_item.dart';
 import 'flux_motion.dart';
 import 'flux_swatch.dart';
 import 'motion.dart';
+import 'press_feedback.dart';
 
 /// 自定义布局的单个操作。按压反馈只绘制在内容上方，不依赖外部表面或水波控制器。
 class FluxPressable extends StatelessWidget {
@@ -31,6 +32,8 @@ class FluxPressable extends StatelessWidget {
     this.pressedColor,
     this.overlayColor,
     this.quiet = false,
+    this.pressStyle = FluxPressStyle.surface,
+    this.containsActions = false,
     this.cardPress = false,
     this.semanticLabel,
     this.minimumTarget,
@@ -55,6 +58,10 @@ class FluxPressable extends StatelessWidget {
   final Color? pressedColor;
   final WidgetStateProperty<Color?>? overlayColor;
   final bool quiet;
+  final FluxPressStyle pressStyle;
+
+  /// 内部按钮单独反馈，点击时不带动外层表面。
+  final bool containsActions;
 
   /// 整张卡片对应单一操作时使用。底色、预览和标签一起收缩，热区不变。
   final bool cardPress;
@@ -79,11 +86,12 @@ class FluxPressable extends StatelessWidget {
     mouseCursor: mouseCursor,
     statesController: statesController,
     excludeFromSemantics: excludeFromSemantics,
-    feedbackBuilder: (states, child) {
-      Widget face = _feedback(context, states, child);
+    pressBuilder: (states, press, child) {
+      Widget face = _feedback(context, states, press, child);
       if (cardPress) {
         face = _CardPress(
           enabled: !states.contains(WidgetState.disabled),
+          controller: press,
           child: face,
         );
       }
@@ -98,41 +106,48 @@ class FluxPressable extends StatelessWidget {
   Widget _feedback(
     BuildContext context,
     Set<WidgetState> states,
+    FluxPressController press,
     Widget child,
   ) {
+    final idle = states.contains(WidgetState.pressed)
+        ? ({...states}..remove(WidgetState.pressed))
+        : states;
+    final feedback = FluxStateLayer.resolve(context, idle);
     final color =
-        overlayColor?.resolve(states) ??
-        (states.contains(WidgetState.pressed)
-            ? pressedColor ?? (quiet ? FluxSwatches.transparent : null)
-            : states.contains(WidgetState.hovered)
-            ? hoverColor
-            : null);
+        overlayColor?.resolve(idle) ??
+        (idle.contains(WidgetState.hovered) ? hoverColor : null);
     final border =
         shape ??
         RoundedSuperellipseBorder(
           borderRadius: borderRadius ?? BorderRadius.zero,
         );
-    if (border is OutlinedBorder) {
-      return FluxStateLayer(
-        shape: border,
-        states: states,
-        overlay: color,
-        child: child,
-      );
-    }
-    final feedback = FluxStateLayer.resolve(context, states);
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: ShapeDecoration(shape: border, color: color ?? feedback.fill),
+    return FluxPressFeedback(
+      controller: press,
+      containsActions: containsActions || cardPress,
+      style: pressStyle,
+      shape: border is OutlinedBorder
+          ? border.copyWith(side: feedback.side)
+          : border,
+      enabled: !states.contains(WidgetState.disabled),
+      restColor: color ?? feedback.fill,
+      pressedColor:
+          overlayColor?.resolve({...states, WidgetState.pressed}) ??
+          pressedColor ??
+          (quiet ? FluxSwatches.transparent : null),
       child: child,
     );
   }
 }
 
 class _CardPress extends StatefulWidget {
-  const _CardPress({required this.enabled, required this.child});
+  const _CardPress({
+    required this.enabled,
+    required this.controller,
+    required this.child,
+  });
 
   final bool enabled;
+  final FluxPressController controller;
   final Widget child;
 
   @override
@@ -169,6 +184,7 @@ class _CardPressState extends State<_CardPress>
     return _press.listen(
       context,
       enabled: widget.enabled,
+      acceptDown: () => !widget.controller.childActive,
       child: AnimatedBuilder(
         animation: _press.motion,
         child: widget.child,
@@ -217,8 +233,8 @@ class FluxListAction extends StatelessWidget {
     autofocus: autofocus,
     selected: selected ? true : null,
     statesController: statesController,
-    feedbackBuilder: (states, content) =>
-        FluxListFeedback(states: states, child: content),
+    pressBuilder: (states, press, content) =>
+        FluxListFeedback(states: states, press: press, child: content),
     child: child,
   );
 }

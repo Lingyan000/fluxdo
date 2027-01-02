@@ -157,62 +157,18 @@ class _ActionSlot extends InheritedWidget {
     final end = delta(next);
     if (start == 0 && end == 0) return base;
     final rtl = direction == TextDirection.rtl;
-    return _ActionOutline(
-      base,
-      rtl ? end : start,
-      rtl ? start : end,
-      (rtl ? next : previous)?.limit ?? 0,
-      (rtl ? previous : next)?.limit ?? 0,
-      current.limit,
-    );
+    final leftLimit = (rtl ? next : previous)?.limit ?? 0.0;
+    final rightLimit = (rtl ? previous : next)?.limit ?? 0.0;
+    final limit = current.limit;
+    return ActionGroupOutline(base, (r) {
+      double offset(double fraction, double neighborLimit) =>
+          (r.width * .15 * fraction).clamp(-limit, neighborLimit);
+      return Rect.fromLTRB(
+        r.left - offset(rtl ? end : start, leftLimit),
+        r.top,
+        r.right + offset(rtl ? start : end, rightLimit),
+        r.bottom,
+      );
+    });
   }
-}
-
-/// 轮廓参与原按钮的底色、状态层、描边与裁剪，保留原来的布局尺寸。
-class _ActionOutline extends OutlinedBorder {
-  _ActionOutline(
-    this.base,
-    this.left,
-    this.right,
-    this.leftLimit,
-    this.rightLimit,
-    this.limit,
-  ) : super(side: base.side);
-  final OutlinedBorder base;
-  final double left, right, leftLimit, rightLimit, limit;
-  @override
-  EdgeInsetsGeometry get dimensions => base.dimensions;
-
-  Rect _bounds(Rect r) {
-    double offset(double fraction, double neighborLimit) =>
-        (r.width * .15 * fraction).clamp(-limit, neighborLimit);
-    return Rect.fromLTRB(
-      r.left - offset(left, leftLimit),
-      r.top,
-      r.right + offset(right, rightLimit),
-      r.bottom,
-    );
-  }
-
-  _ActionOutline _with(OutlinedBorder value) =>
-      _ActionOutline(value, left, right, leftLimit, rightLimit, limit);
-
-  @override
-  OutlinedBorder copyWith({BorderSide? side}) =>
-      _with(base.copyWith(side: side));
-
-  @override
-  ShapeBorder scale(double t) => _with(base.scale(t) as OutlinedBorder);
-
-  @override
-  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
-      base.getInnerPath(_bounds(rect), textDirection: textDirection);
-
-  @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
-      base.getOuterPath(_bounds(rect), textDirection: textDirection);
-
-  @override
-  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) =>
-      base.paint(canvas, _bounds(rect), textDirection: textDirection);
 }

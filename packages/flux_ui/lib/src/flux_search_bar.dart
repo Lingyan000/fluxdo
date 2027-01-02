@@ -6,12 +6,52 @@ import 'flux_bar_surface.dart';
 import 'flux_edge_border.dart';
 import 'flux_input_decoration.dart';
 import 'flux_input_shell.dart';
+import 'flux_motion.dart';
 import 'flux_text_field.dart';
 import 'flux_theme.dart';
 import 'motion.dart';
 
+/// 清空入口只在有文字时参与命中和读屏，收回时保留输入框的焦点与高度。
+class FluxSearchClearAction extends StatelessWidget {
+  const FluxSearchClearAction({
+    super.key,
+    required this.visible,
+    required this.child,
+  });
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween<double>(end: visible ? 1 : 0),
+    curve: FluxMotion.controlCurve,
+    duration: isReducedMotionEnabled(context)
+        ? Duration.zero
+        : FluxMotion.controlDuration,
+    child: child,
+    builder: (context, t, button) {
+      if (!visible && t == 0) return const SizedBox.shrink();
+      return ExcludeFocus(
+        excluding: !visible,
+        child: ExcludeSemantics(
+          excluding: !visible,
+          child: IgnorePointer(
+            ignoring: !visible,
+            child: Opacity(opacity: t, child: button),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// 关键字搜索独立于页面导航，复用表单焦点、键盘动作和边框。
 class FluxSearchBar extends StatelessWidget {
+  static const double _iconInset = 16;
+  static const double iconSize = 20;
+  static const double iconCenter = _iconInset + iconSize / 2;
+
   const FluxSearchBar({
     super.key,
     this.controller,
@@ -68,7 +108,7 @@ class FluxSearchBar extends StatelessWidget {
                     ? null
                     : Padding(
                         padding: const EdgeInsetsDirectional.only(
-                          start: 16,
+                          start: _iconInset,
                           end: 12,
                         ),
                         child: IconTheme(

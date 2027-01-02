@@ -87,6 +87,8 @@
   "common_login": "Log in",
   "common_logout": "Log out",
   "common_more": "More",
+  "common_multiSelect": "Select multiple",
+  "common_selectedCount": "{count} selected",
   "common_collapse": "Collapse",
   "common_name": "Name",
   "common_networkDisconnected": "Network disconnected",

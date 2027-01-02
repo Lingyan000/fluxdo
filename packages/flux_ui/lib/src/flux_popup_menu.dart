@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter, TileMode;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -10,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'bar_menu_anchor.dart';
+import 'flux_bar_actions.dart';
 import 'flux_button_style.dart';
 import 'flux_control_labels.dart';
 import 'flux_edge_border.dart';
@@ -2138,12 +2140,17 @@ class _FluxMenuButtonState<T> extends State<FluxMenuButton<T>> {
       );
     }
 
+    // 顶栏里的菜单交给按钮解析普通、激活与禁用色，避免拿环境色覆盖它。
+    final inBar = FluxBarActions.maybeForegroundOf(context) != null;
     return FluxIconButton(
       icon: widget.icon ?? const FluxGlyph(FluxGlyphKind.more),
       selected: _active && _highlightButton ? true : null,
       padding: widget.padding,
       iconSize: widget.iconSize ?? popupMenuTheme.iconSize ?? iconTheme.size,
-      color: widget.iconColor ?? popupMenuTheme.iconColor ?? iconTheme.color,
+      color:
+          widget.iconColor ??
+          popupMenuTheme.iconColor ??
+          (inBar ? null : iconTheme.color),
       label: widget.tooltip ?? FluxControlLabels.maybeOf(context)?.showMenu,
       onPressed: widget.enabled ? widget.onTap ?? showButtonMenu : null,
       enableFeedback: enableFeedback,

@@ -4,60 +4,38 @@ import 'package:flutter/widgets.dart';
 
 import 'adaptive_surface_colors.dart';
 import 'bar_blur_host.dart';
+import 'bar_search_transition.dart';
 import 'bar_toolbar.dart';
 import 'flux_app_bar.dart';
+import 'flux_bar_actions.dart';
 import 'flux_bar_transition.dart';
-import 'flux_button_style.dart';
 import 'flux_control_labels.dart';
+import 'flux_divider.dart';
 import 'flux_glyph.dart';
 import 'flux_icon_button.dart';
 import 'flux_bar_surface.dart';
+import 'flux_search_bar.dart';
 import 'flux_swatch.dart';
 import 'flux_theme.dart';
 import 'flux_bar_theme.dart';
 
+export 'bar_search_transition.dart'
+    show FluxSearchAnchor, FluxSearchResultsTransition;
 export 'bar_toolbar.dart' show FluxBarModeSwitcher;
+export 'flux_bar_actions.dart';
 export 'flux_bar_theme.dart';
 
 export 'flux_bar_transition.dart'
     show FluxPageBarTransition, FluxPageBarRoute, FluxBarTabTransition;
 
-/// 用于自绘顶栏的操作区。只改变按钮图标，不影响标题中的普通图形。
-class FluxBarActions extends StatelessWidget {
-  const FluxBarActions({super.key, this.foregroundColor, required this.child});
-
-  final Color? foregroundColor;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = FluxTheme.of(context).colors;
-    final base =
-        FluxButtonTheme.maybeOf(context)?.icon ?? const FluxButtonStyle();
-    return FluxButtonTheme(
-      icon: base.copyWith(
-        foregroundColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              !states.contains(WidgetState.disabled) &&
-                  !states.contains(WidgetState.selected) &&
-                  foregroundColor != null
-              ? foregroundColor
-              : colors.iconColor(states, prominent: true),
-        ),
-      ),
-      child: child,
-    );
-  }
-}
-
 /// 阅读页在正文标题可见时让导航与操作各自成组，滚动后并入固定顶栏。
 enum FluxPageBarMode { standard, floating, pinned, search }
 
-/// 页面顶栏承担状态栏留白、路由返回和安全区。面板内的工具行使用 [FluxAppBar]。
-class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
+class FluxPageBar extends StatelessWidget implements FluxBarWithBackground {
   const FluxPageBar({
     super.key,
     this.mode = FluxPageBarMode.standard,
+    this.searchInPlace = false,
     this.title,
     this.leading,
     this.leadingOpacity,
@@ -92,6 +70,9 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
       FluxTheme.of(context).density.minTarget +
       FluxSpacing.small;
   final FluxPageBarMode mode;
+
+  /// 搜索只过滤原列表时，沿用列表和横向分页的滚动状态。
+  final bool searchInPlace;
   final Widget? title;
   final Widget? leading;
 
@@ -104,6 +85,7 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
   final PreferredSizeWidget? bottom;
   final bool automaticallyImplyLeading;
   final bool primary;
+  @override
   final FluxBarBackground? backgroundMode;
 
   /// 即使背景为实色，也保留操作组的边缘高光。
@@ -193,16 +175,17 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
             : style.backgroundMode ??
                   (bg.a == 0 ? null : FluxBarBackground.solid));
     final foreground = foregroundColor ?? style.foregroundColor;
-    final titleColor = foreground ?? theme.colors.foreground;
+    final titleColor =
+        style.titleTextStyle?.color ?? foreground ?? theme.colors.foreground;
     // 宿主提供成对的实色背景和前景时，操作区跟随它们，避免深底浅图标遇到浅色胶囊。
     final groupColor = backgroundColor?.a == 1 && foregroundColor != null
         ? Color.alphaBlend(foregroundColor!.withValues(alpha: .07), bg)
         : null;
     final iconData = (style.iconTheme ?? const IconThemeData()).copyWith(
-      color: style.iconTheme?.color ?? foreground ?? theme.colors.accent,
+      color: foregroundColor ?? style.iconTheme?.color ?? titleColor,
     );
     final actionData = (style.actionsIconTheme ?? iconData).copyWith(
-      color: style.actionsIconTheme?.color ?? iconData.color,
+      color: foregroundColor ?? style.actionsIconTheme?.color ?? iconData.color,
     );
     final reading = mode != FluxPageBarMode.standard;
     final motion =
@@ -221,6 +204,12 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
     final end = actions ?? const [];
     final pad = actionsPadding ?? style.actionsPadding;
     final input = mode == FluxPageBarMode.search;
+    // 自带跨页转场的首页搜索和普通标题栏继续使用各自的布局。
+    final localSearch =
+        !desktopHost &&
+        (input
+            ? title is FluxSearchBar && start == null && end.length == 1
+            : end.any((action) => action is FluxSearchAnchor));
     final center = !input && (centerTitle ?? style.centerTitle ?? true);
     final target = theme.density.minTarget;
     const inset = FluxBarActionGroup.inset;
@@ -237,7 +226,9 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
             softWrap: false,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            child: title!,
+            child: input && localSearch
+                ? SearchToolbarField(inset: inset, child: title!)
+                : title!,
           );
     Widget navigation(Widget button) {
       final face = groupActions
@@ -255,6 +246,17 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
               ? face
               : FadeTransition(opacity: opacity, child: face),
         ),
+      );
+    }
+
+    Widget trailing() {
+      if (!groupActions) {
+        return Row(mainAxisSize: MainAxisSize.min, children: end);
+      }
+      return FluxBarActionGroup.actions(
+        end,
+        color: groupColor,
+        side: motion == null ? null : BarSide.trailing,
       );
     }
 
@@ -297,26 +299,20 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
               padding: pad ?? EdgeInsets.zero,
               child: end.isEmpty
                   ? const SizedBox.shrink()
-                  : _actionTransition(
-                      icons(
-                        actionData,
-                        groupActions
-                            ? FluxBarActionGroup.actions(
-                                end,
-                                color: groupColor,
-                                side: motion == null ? null : BarSide.trailing,
-                              )
-                            : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: end,
-                              ),
-                      ),
-                    ),
+                  : input && localSearch
+                  ? SearchToolbarClose(child: icons(actionData, trailing()))
+                  : _actionTransition(icons(actionData, trailing())),
             ),
       centerMiddle: center,
       middleSpacing: input ? 0 : spacing,
     );
-    final toolbar = toolbarBuilder?.call(context, line) ?? line;
+    final foregroundLine = toolbarBuilder?.call(context, line) ?? line;
+    final toolbar = localSearch
+        ? SearchToolbarTransition(
+            field: input ? title as FluxSearchBar : null,
+            child: foregroundLine,
+          )
+        : foregroundLine;
     final content = SafeArea(
       top: primary,
       bottom: false,
@@ -338,9 +334,9 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
       ),
     );
     // 普通列表只有正文进入栏后才需要采样。阅读模式由页面管理吸顶状态。
-    final blurOnScroll =
+    final edgeOnScroll =
         (input || (!reading && backgroundMode == null)) &&
-        material == FluxBarBackground.blur;
+        (material?.hasFadingEdge ?? false);
     final desktop = material == FluxBarBackground.solid && desktopHost;
     final flat = material != FluxBarBackground.solid || reading || desktop;
     final base = flat ? 0.0 : elevation ?? 0;
@@ -349,19 +345,20 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
         : scrolledUnderElevation ?? style.scrolledUnderElevation ?? 3;
     Widget surface(BuildContext context, bool scrolled, Widget child) {
       // 折叠栏与阅读页自行把正文画到栏后。只在实际取样时评估帧预算。
-      final background = blurOnScroll && !scrolled
-          ? FluxBarBackground.solid
-          : material;
-      final blur = background?.usesBlur(context) ?? false;
-      // 固定模糊与渐变模糊都不叠线，避免预热或回退时闪出一条硬边。
+      final active = !edgeOnScroll || scrolled;
+      final fading = active && (material?.usesFadingEdge(context) ?? false);
+      // 渐变遮罩和模糊都自行衔接正文。高对比度等实色回退仍显示分隔线。
       final divider = desktop
           ? scrolled
-          : mode == FluxPageBarMode.pinned && !blur;
+          : mode == FluxPageBarMode.pinned && !fading;
       return BarBlurHost.wrap(
         context,
-        enabled: primary && blur,
+        // 回顶时停止采集帧耗时，已预热的滤镜仍可完成退场。
+        enabled: primary && (material?.usesBlur(context) ?? false),
+        measure: active,
         child: FluxBarSurface(
-          mode: background,
+          mode: material,
+          scrolledUnder: active,
           highlightActions: highlightActions,
           fadeBottom: !desktopHost,
           color: bg,
@@ -371,19 +368,12 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
               surfaceTintColor ??
               style.surfaceTintColor ??
               (scrolled ? theme.colors.accent : null),
-          child: reading || desktop
+          child: reading || desktop || localSearch
               ? DecoratedBox(
                   position: DecorationPosition.foreground,
                   decoration: BoxDecoration(
                     border: divider
-                        ? Border(
-                            bottom: BorderSide(
-                              width: 0,
-                              color: desktop
-                                  ? theme.colors.border
-                                  : theme.colors.border.withValues(alpha: .52),
-                            ),
-                          )
+                        ? Border(bottom: FluxDivider.regionSideOf(context))
                         : null,
                   ),
                   child: child,
@@ -400,15 +390,20 @@ class FluxPageBar extends StatelessWidget implements PreferredSizeWidget {
           AdaptiveSurfaceColors.overlay(switch (material) {
             null => theme.colors.page,
             FluxBarBackground.blur => theme.colors.blurTint,
-            FluxBarBackground.solid || FluxBarBackground.translucent =>
-              Color.alphaBlend(bg, theme.colors.page),
+            FluxBarBackground.gradient ||
+            FluxBarBackground.solid ||
+            FluxBarBackground.translucent => Color.alphaBlend(
+              bg,
+              theme.colors.page,
+            ),
           }, theme.colors.page),
       child: FluxScrollDivider(
         enabled:
             scrolledUnder == null &&
-            (base != raised || blurOnScroll || desktop),
-        searching: input,
-        includePagedLists: (blurOnScroll || desktop) && !input,
+            (base != raised || edgeOnScroll || desktop),
+        searching: input && !searchInPlace,
+        includePagedLists:
+            (edgeOnScroll || desktop) && (!input || searchInPlace),
         builder: scrolledUnder == null
             ? surface
             : (context, _, child) => ValueListenableBuilder<bool>(

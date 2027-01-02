@@ -27,7 +27,7 @@ class FluxListGroupStyle extends FluxThemeExtension<FluxListGroupStyle> {
 
   final FluxListMode mode;
 
-  /// 组内分隔线颜色，缺省为 outlineVariant
+  /// 组内分隔线颜色，缺省沿用列表分隔线。
   final Color? dividerColor;
 
   /// 描边模式的外框颜色，缺省为 outlineVariant

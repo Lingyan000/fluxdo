@@ -134,14 +134,8 @@ class FluxMenuTabBar<T> extends StatelessWidget implements PreferredSizeWidget {
             triggerBuilder: (context, open, focusNode) => FluxActionSurface(
               focusNode: focusNode,
               onTap: selected ? open : activate,
-              feedbackBuilder: (states, child) => Padding(
-                padding: SegmentTrack.inset,
-                child: FluxStateLayer(
-                  shape: RoundedSuperellipseBorder(borderRadius: radius),
-                  states: states,
-                  child: child,
-                ),
-              ),
+              feedbackBuilder: (states, child) =>
+                  SegmentTrack.feedback(states, radius, child),
               child: child,
             ),
           );

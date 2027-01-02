@@ -26,8 +26,8 @@ class FluxDividerStyle extends FluxThemeExtension<FluxDividerStyle> {
       : FluxDividerStyle(
           color: Color.lerp(color, other.color, t),
           thickness: Tween<double>(
-            begin: thickness ?? 1,
-            end: other.thickness ?? 1,
+            begin: thickness ?? 0,
+            end: other.thickness ?? 0,
           ).transform(t),
           space: Tween<double>(
             begin: space ?? 16,
@@ -48,6 +48,9 @@ class FluxDividerStyle extends FluxThemeExtension<FluxDividerStyle> {
 }
 
 class FluxDivider extends StatelessWidget {
+  /// 普通操作组之间的总占位，菜单定位和实际绘制共用同一个值。
+  static const double groupHeight = 10;
+
   const FluxDivider({
     super.key,
     this.height,
@@ -55,7 +58,8 @@ class FluxDivider extends StatelessWidget {
     this.thickness,
     this.indent,
     this.endIndent,
-  }) : width = null,
+  }) : _region = false,
+       width = null,
        axis = Axis.horizontal;
 
   const FluxDivider.vertical({
@@ -65,9 +69,44 @@ class FluxDivider extends StatelessWidget {
     this.thickness,
     this.indent,
     this.endIndent,
-  }) : height = null,
+  }) : _region = false,
+       height = null,
        axis = Axis.vertical;
 
+  /// 连续内容之间的细线。占位与线宽分开，换屏时不改变行高。
+  const FluxDivider.list({
+    Key? key,
+    double height = 1,
+    double indent = 0,
+    double endIndent = 0,
+    Color? color,
+  }) : this(
+         key: key,
+         height: height,
+         indent: indent,
+         endIndent: endIndent,
+         color: color,
+       );
+
+  /// 相邻操作组之间留白，线段与组内内容对齐。
+  const FluxDivider.group({
+    Key? key,
+    double height = groupHeight,
+    double indent = FluxSpacing.medium,
+    double endIndent = FluxSpacing.medium,
+  }) : this(key: key, height: height, indent: indent, endIndent: endIndent);
+
+  /// 独立视口的边界。默认保留一个逻辑像素的布局空间。
+  const FluxDivider.region({super.key, this.axis = Axis.horizontal})
+    : _region = true,
+      width = axis == Axis.vertical ? 1 : null,
+      height = axis == Axis.horizontal ? 1 : null,
+      thickness = null,
+      color = null,
+      indent = null,
+      endIndent = null;
+
+  final bool _region;
   final Axis axis;
   final double? width;
   final double? height;
@@ -76,16 +115,58 @@ class FluxDivider extends StatelessWidget {
   final double? indent;
   final double? endIndent;
 
-  @override
-  Widget build(BuildContext context) {
+  /// 自绘列表和装饰边框共用相同的线宽、主题色和高对比度策略。
+  static BorderSide listSideOf(BuildContext context, {Color? color}) =>
+      _sideOf(context, region: false, color: color);
+
+  static BorderSide regionSideOf(BuildContext context) =>
+      _sideOf(context, region: true);
+
+  static double _pixel(BuildContext context) =>
+      1 / (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1);
+
+  static BorderSide _sideOf(
+    BuildContext context, {
+    required bool region,
+    double? thickness,
+    Color? color,
+  }) {
     final theme = FluxTheme.of(context);
     final style = theme.extension<FluxDividerStyle>();
-    final span = width ?? height ?? style?.space ?? 16;
-    final stroke = thickness ?? style?.thickness ?? 1;
-    final size = stroke == 0
-        ? 1 / MediaQuery.devicePixelRatioOf(context)
-        : stroke;
+    final stroke = thickness ?? style?.thickness ?? 0;
+    final border = theme.colors.border;
+    return BorderSide(
+      width: stroke == 0 ? _pixel(context) : stroke,
+      color:
+          color ??
+          style?.color ??
+          (MediaQuery.highContrastOf(context)
+              ? theme.colors.outline
+              : border.withValues(alpha: border.a * (region ? .8 : .65))),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final span =
+        width ??
+        height ??
+        FluxTheme.of(context).extension<FluxDividerStyle>()?.space ??
+        16;
+    final side = _sideOf(
+      context,
+      region: _region,
+      color: color,
+      thickness: thickness,
+    );
     final horizontal = axis == Axis.horizontal;
+    // 偶数像素的槽内居中一像素细线时，半像素起点会把线分摊到两行。
+    // 仅补齐起点需要的半个像素，父布局给出更多空间时仍在中央。
+    final pixel = _pixel(context);
+    final gap = (span - side.width) / pixel;
+    final bias = gap > 0 && gap.isFinite ? (gap / 2).round() * 2 - gap : 0.0;
+    final before = bias > 0 ? bias * pixel : 0.0;
+    final after = bias < 0 ? -bias * pixel : 0.0;
     return SizedBox(
       height: horizontal ? span : null,
       width: horizontal ? null : span,
@@ -95,14 +176,19 @@ class FluxDivider extends StatelessWidget {
               ? EdgeInsetsDirectional.only(
                   start: indent ?? 0,
                   end: endIndent ?? 0,
+                  top: before,
+                  bottom: after,
                 )
-              : EdgeInsets.only(top: indent ?? 0, bottom: endIndent ?? 0),
+              : EdgeInsets.only(
+                  top: indent ?? 0,
+                  bottom: endIndent ?? 0,
+                  left: before,
+                  right: after,
+                ),
           child: SizedBox(
-            height: horizontal ? size : double.infinity,
-            width: horizontal ? double.infinity : size,
-            child: ColoredBox(
-              color: color ?? style?.color ?? theme.colors.border,
-            ),
+            height: horizontal ? side.width : double.infinity,
+            width: horizontal ? double.infinity : side.width,
+            child: ColoredBox(color: side.color),
           ),
         ),
       ),

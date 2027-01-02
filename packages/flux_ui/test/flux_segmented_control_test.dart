@@ -237,6 +237,41 @@ void main() {
     expect(calls, isEmpty);
   });
 
+  testWidgets('按住另一项就预览，滚动取消后恢复，松手才请求确认', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final calls = <int>[];
+    await tester.pumpWidget(_host(scroll: scroll, onSelected: calls.add));
+    final last = find.text('紧凑');
+    final drag = await tester.startGesture(tester.getCenter(last));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(position(tester), inExclusiveRange(0, 2));
+    await tester.pumpAndSettle();
+    expect(position(tester), 2);
+    expect(tester.widget<SegmentTrack>(track).squeeze!.value, 1);
+    expect(calls, isEmpty);
+    await drag.moveBy(const Offset(0, -34));
+    await drag.moveBy(const Offset(0, -42));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+    expect(position(tester), 0);
+    expect(tester.widget<SegmentTrack>(track).squeeze!.value, 0);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    await tester.pumpWidget(_host(onSelected: calls.add, reduced: true));
+    final tap = await tester.startGesture(tester.getCenter(last));
+    await tester.pump();
+    expect(position(tester), 2);
+    expect(tester.widget<SegmentTrack>(track).squeeze!.value, 0);
+    expect(calls, isEmpty);
+    await tap.up();
+    await tester.pump();
+    expect(calls, [2]);
+    expect(position(tester), 0);
+  });
+
   testWidgets('纵向先越过设备阈值时由外层滚动，后续横移不切换', (tester) async {
     final scroll = ScrollController();
     addTearDown(scroll.dispose);

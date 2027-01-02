@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'flux_divider.dart';
 import 'flux_list_group_style.dart';
 import 'flux_list_item.dart';
 import 'flux_surface.dart';
@@ -18,6 +19,7 @@ class FluxListGroup extends StatefulWidget {
     super.key,
     required this.children,
     this.gap = defaultGap,
+    this.dividerInsets = defaultDividerInsets,
     this.color,
     this.outerRadius = FluxListItemShapes.defaultOuterRadius,
     this.innerRadius = FluxListItemShapes.defaultInnerRadius,
@@ -27,9 +29,15 @@ class FluxListGroup extends StatefulWidget {
   }) : assert(gap >= 0);
 
   static const double defaultGap = 2;
+  static const defaultDividerInsets = EdgeInsetsDirectional.symmetric(
+    horizontal: FluxSpacing.medium,
+  );
 
   final List<Widget> children;
   final double gap;
+
+  /// 平铺或描边模式下，组内线段与内容的起止位置对齐。
+  final EdgeInsetsDirectional dividerInsets;
   final double outerRadius;
   final double innerRadius;
   final Color? color;
@@ -156,16 +164,18 @@ class _FluxListGroupState extends State<FluxListGroup> {
         child: child,
       );
     } else {
-      final divider =
-          style.dividerColor ??
-          FluxTheme.of(context).colorScheme.outlineVariant;
-      item = DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          border: index > 0
-              ? Border(top: BorderSide(color: divider, width: 0.6))
-              : null,
-        ),
+      item = CustomPaint(
+        foregroundPainter: index == 0
+            ? null
+            : _LinedSegmentPainter(
+                divider: FluxDivider.listSideOf(
+                  context,
+                  color: style.dividerColor,
+                ),
+                insets: widget.dividerInsets.resolve(
+                  Directionality.of(context),
+                ),
+              ),
         child: FluxSurface(kind: FluxSurfaceKind.clear, child: child),
       );
     }
@@ -341,6 +351,9 @@ class FluxListItem extends StatelessWidget {
   /// 描边、平铺模式条目之间以细线分隔，不留缝（实际值见 [gapOf]）。
   final double gap;
 
+  /// 与 [FluxListGroup.dividerInsets] 一致。仅使用起止方向。
+  final EdgeInsetsDirectional dividerInsets;
+
   /// 叠在条目轮廓上的描边（例如选中态）
   final BorderSide side;
 
@@ -357,6 +370,7 @@ class FluxListItem extends StatelessWidget {
     this.innerRadius = FluxListItemShapes.defaultInnerRadius,
     this.color,
     this.gap = 0,
+    this.dividerInsets = FluxListGroup.defaultDividerInsets,
     this.side = BorderSide.none,
     this.selected = false,
     required this.child,
@@ -427,7 +441,10 @@ class FluxListItem extends StatelessWidget {
     );
     return CustomPaint(
       foregroundPainter: _LinedSegmentPainter(
-        divider: index > 0 ? style.dividerColor ?? scheme.outlineVariant : null,
+        divider: index > 0
+            ? FluxDivider.listSideOf(context, color: style.dividerColor)
+            : null,
+        insets: dividerInsets.resolve(Directionality.of(context)),
         outline: outlined ? style.borderColor ?? scheme.outlineVariant : null,
         first: index == 0,
         last: index == count - 1,
@@ -453,13 +470,15 @@ class FluxListItem extends StatelessWidget {
 class _LinedSegmentPainter extends CustomPainter {
   _LinedSegmentPainter({
     required this.divider,
-    required this.outline,
-    required this.first,
-    required this.last,
-    required this.radius,
+    required this.insets,
+    this.outline,
+    this.first = false,
+    this.last = false,
+    this.radius = Radius.zero,
   });
 
-  final Color? divider;
+  final BorderSide? divider;
+  final EdgeInsets insets;
   final Color? outline;
   final bool first;
   final bool last;
@@ -491,13 +510,12 @@ class _LinedSegmentPainter extends CustomPainter {
         ..restore();
     }
     final divider = this.divider;
-    if (divider != null) {
-      canvas.drawLine(
-        const Offset(0, 0.3),
-        Offset(size.width, 0.3),
+    if (divider != null && size.width > insets.horizontal && !size.isEmpty) {
+      canvas.drawRect(
+        Rect.fromLTRB(insets.left, 0, size.width - insets.right, divider.width),
         Paint()
-          ..color = divider
-          ..strokeWidth = 0.6,
+          ..color = divider.color
+          ..isAntiAlias = false,
       );
     }
   }
@@ -505,6 +523,7 @@ class _LinedSegmentPainter extends CustomPainter {
   @override
   bool shouldRepaint(_LinedSegmentPainter old) =>
       old.divider != divider ||
+      old.insets != insets ||
       old.outline != outline ||
       old.first != first ||
       old.last != last ||

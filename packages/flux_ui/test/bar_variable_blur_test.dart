@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -64,6 +65,194 @@ double _expectedTint(double fraction) {
 }
 
 void main() {
+  testWidgets('通知面板的标题与分段器共用一次局部取样，换到首屏分页后释放', (tester) async {
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      markTestSkipped('需要开启 Impeller 才能验证面板的局部合成');
+      return;
+    }
+    tester.view.devicePixelRatio = 2.625;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.reset);
+    final tabs = FluxTabController(length: 2, vsync: tester);
+    addTearDown(tabs.dispose);
+    final program = await tester.runAsync(_load);
+    late ScrollController first;
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xff111111),
+        builder: (context, _) => FluxTheme(
+          data: FluxThemeData.standard(brightness: Brightness.dark),
+          child: BarBlurScope(
+            program: program,
+            child: FluxResizableSheet.scrollable(
+              initialSize: 1,
+              title: const Text('通知'),
+              headerBottom: FluxTabBar.segmented(
+                controller: tabs,
+                tabs: const [
+                  FluxTab(text: '全部'),
+                  FluxTab(text: '回复'),
+                ],
+              ),
+              scrollBody: (context, scroll, topInset) {
+                first = scroll;
+                return DirectionalTabBarView(
+                  controller: tabs,
+                  children: [
+                    for (var i = 0; i < 2; i++)
+                      ListView(
+                        controller: i == 0 ? scroll : null,
+                        padding: EdgeInsets.only(top: topInset),
+                        children: const [SizedBox(height: 1600)],
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BarVariableBlur), findsNothing);
+    first.jumpTo(180);
+    await tester.pumpAndSettle();
+    expect(
+      tester.layers.whereType<BarRegionLayer>().single.variableSampled,
+      isTrue,
+    );
+    expect(
+      tester.getBottomLeft(find.byType(BarVariableBlur)).dy,
+      closeTo(tester.getBottomLeft(find.byType(FluxTabBar)).dy, .01),
+    );
+    tabs.animateTo(1);
+    await tester.pumpAndSettle();
+    expect(find.byType(BarVariableBlur), findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('内缩的圆角面板按自身原点取样，缩放时回退并在恢复后重新接管', (tester) async {
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      markTestSkipped('需要开启 Impeller 才能验证面板的局部合成');
+      return;
+    }
+    const dpr = 3.0;
+    tester.view.devicePixelRatio = dpr;
+    tester.view.physicalSize = const Size(390, 780) * dpr;
+    addTearDown(tester.view.reset);
+    final program = await tester.runAsync(_load);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final scale = ValueNotifier(1.0);
+    addTearDown(scale.dispose);
+    final frame = ValueNotifier(0);
+    addTearDown(frame.dispose);
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: MediaQueryData.fromView(tester.view),
+          child: FluxTheme(
+            data: FluxThemeData.standard(brightness: Brightness.dark),
+            child: BarBlurScope(
+              program: program,
+              child: RepaintBoundary(
+                key: key,
+                child: Align(
+                  alignment: Alignment.center,
+                  child: ValueListenableBuilder(
+                    valueListenable: scale,
+                    builder: (_, value, child) =>
+                        Transform.scale(scale: value, child: child),
+                    child: SizedBox(
+                      width: 330,
+                      height: 450,
+                      child: FluxSheetScaffold(
+                        title: '通知',
+                        expandToFill: true,
+                        showCloseButton: false,
+                        contentPadding: EdgeInsets.zero,
+                        scrollBuilder: (_, top) => ListView(
+                          controller: scroll,
+                          padding: EdgeInsets.only(top: top),
+                          children: [
+                            CustomPaint(
+                              painter: _ScrollingLines(dpr, frame),
+                              size: const Size(330, 1200),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    scroll.jumpTo(180);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    BarRegionLayer region() => tester.layers.whereType<BarRegionLayer>().single;
+    expect(region().variableSampled, isTrue);
+    final area = tester.getRect(find.byType(BarVariableBlur));
+    expect(area.left, greaterThan(0));
+    expect(area.top, greaterThan(0));
+    expect(area.width, lessThan(390));
+    expect(
+      find.descendant(
+        of: find.byType(BarVariableBlur),
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsOneWidget,
+    );
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(key),
+    );
+    Future<ByteData?> capture() => tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: dpr);
+      final bytes = await image.toByteData();
+      image.dispose();
+      return bytes!;
+    });
+    var data = (await capture())!;
+    final width = (boundary.size.width * dpr).round();
+    int pixel(double x, double y, int component) => data.getUint8(
+      ((y * dpr).floor() * width + (x * dpr).floor()) * 4 + component,
+    );
+    int contrast(double y) {
+      final values = [
+        for (var i = 0; i < 48; i++) pixel(area.left + 70 + i / dpr, y, 0),
+      ];
+      return values.reduce(math.max) - values.reduce(math.min);
+    }
+
+    expect(contrast(area.bottom - 20), inExclusiveRange(45, 210));
+    await tester.pumpAndSettle();
+    data = (await capture())!;
+    expect(pixel(area.left + 1, area.top + 1, 3), 0);
+    expect(pixel(area.left + 70, area.top + 20, 3), 255);
+    expect(contrast(area.bottom - 20), lessThan(30));
+    expect(contrast(area.bottom + 12), greaterThan(220));
+    scale.value = .95;
+    await tester.pump();
+    expect(region().sampled, isFalse);
+    expect(
+      tester.layers.whereType<BarBackdropLayer>().single.variable,
+      isFalse,
+    );
+    scale.value = 1;
+    await tester.pump();
+    expect(region().variableSampled, isTrue);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.byType(BarVariableBlur), findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   test('按可变半径缩短局部取样，覆盖矮栏、分数密度与每一行的完整采样核', () {
     for (final dpr in [1.0, 1.5, 2.0, 2.625, 2.75, 3.0, 3.5, 4.0, 5.0]) {
       for (final height in [20.0, 48.0, 56.0, 84.0, 91.25, 104.0, 162.0]) {

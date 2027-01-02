@@ -17,6 +17,7 @@ class FluxBottomSheet extends StatefulWidget {
     required this.builder,
     required this.onClosing,
     this.onDragStart,
+    this.onDragEnd,
     this.enableDrag = true,
     this.showDragHandle = false,
     this.backgroundColor,
@@ -30,6 +31,9 @@ class FluxBottomSheet extends StatefulWidget {
   final WidgetBuilder builder;
   final VoidCallback onClosing;
   final GestureDragStartCallback? onDragStart;
+
+  /// 路由接手松手后的运动。速度以面板高度每秒为单位，向上为正。
+  final void Function(double velocity, {required bool dismiss})? onDragEnd;
   final bool enableDrag;
   final bool showDragHandle;
   final Color? backgroundColor;
@@ -70,9 +74,14 @@ class _FluxBottomSheetState extends State<FluxBottomSheet> {
     final control = widget.animationController;
     if (control == null || control.status == AnimationStatus.reverse) return;
     final velocity = details?.primaryVelocity ?? 0;
-    if (details != null &&
+    final dismiss =
+        details != null &&
         (velocity > _dismissSpeed ||
-            (velocity >= -_dismissSpeed && control.value < .5))) {
+            (velocity >= -_dismissSpeed && control.value < .5));
+    if (widget.onDragEnd case final onDragEnd?) {
+      final height = context.size?.height ?? 0;
+      onDragEnd(height > 0 ? -velocity / height : 0, dismiss: dismiss);
+    } else if (dismiss) {
       _close();
     } else {
       control.forward();

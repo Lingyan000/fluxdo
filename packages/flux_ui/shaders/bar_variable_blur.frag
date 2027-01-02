@@ -8,6 +8,7 @@ uniform vec2 uSize;
 uniform vec4 uKernel; // 峰值标准差、渐变跨度、终点、阶段
 uniform vec3 uGrid; // 宽度、是否组合滤镜、半径曲线系数
 uniform vec4 uSpans; // 步长为 16、8、3 的完整行间隔数，以及细节恢复区高度
+uniform float uOpacity;
 uniform sampler2D uSource;
 out vec4 fragColor;
 
@@ -93,7 +94,9 @@ void main() {
     vec4 color = readSource(uv);
     // 小半径处逐渐补回背景高频细节，保持原生视图上方的透明度。
     float detail = smoothstep(uKernel.z - 0.25 * uSpans.w, uKernel.z, p.y);
-    fragColor = color * (1.0 - detail * detail);
+    // 标题区不能透出清晰原文。仅下沿随滚动进度恢复细节。
+    float body = smoothstep(1.25 * uSpans.w, 1.5 * uSpans.w, uKernel.z - p.y);
+    fragColor = color * ((1.0 - detail * detail) * mix(uOpacity, 1.0, body));
   } else {
     y += 15.0 * min(y, uSpans.x);
     y += 7.0 * clamp(y - h16 - 1.0, 0.0, uSpans.y);

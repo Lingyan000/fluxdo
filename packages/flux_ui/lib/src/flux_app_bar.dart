@@ -4,13 +4,14 @@ import 'bar_toolbar.dart';
 import 'flux_bar_surface.dart';
 import 'flux_bar_theme.dart';
 import 'flux_bar_transition.dart';
+import 'flux_divider.dart';
 import 'flux_scroll_metrics.dart';
 import 'flux_tab_controller.dart';
 import 'flux_theme.dart';
 
 /// 顶栏。宿主提供前导控件和操作，标题占用两者之间的剩余空间。
 /// 组合标题可用 [Row]，其中的长文本应放进 [Flexible] 或 [Expanded]。
-class FluxAppBar extends StatelessWidget implements PreferredSizeWidget {
+class FluxAppBar extends StatelessWidget implements FluxBarWithBackground {
   const FluxAppBar({
     super.key,
     required this.title,
@@ -40,10 +41,11 @@ class FluxAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// 主操作行高度，不含 [bottom]。
   final double height;
   final EdgeInsetsGeometry padding;
+  @override
   final FluxBarBackground? backgroundMode;
   final Color? backgroundColor;
 
-  /// 正文滚到顶栏下方时，在整条顶栏（含标签栏）底部绘制分隔线。模糊时不叠线。
+  /// 正文滚到顶栏下方时，在整条顶栏（含标签栏）底部绘制分隔线。渐变或模糊时不叠线。
   final bool dividerOnScroll;
 
   @override
@@ -114,12 +116,13 @@ class FluxAppBar extends StatelessWidget implements PreferredSizeWidget {
           SizedBox(height: strip.preferredSize.height, child: strip),
       ],
     );
-    final blur = mode?.usesBlur(context) ?? false;
-    if (blur && backgroundMode == null) {
+    final fading = mode?.usesFadingEdge(context) ?? false;
+    if (fading && backgroundMode == null) {
       return FluxScrollDivider(
         includePagedLists: true,
         builder: (context, scrolled, child) => FluxBarSurface(
-          mode: scrolled ? mode : FluxBarBackground.solid,
+          mode: mode,
+          scrolledUnder: scrolled,
           fadeBottom: true,
           color: backgroundColor,
           child: child,
@@ -129,7 +132,7 @@ class FluxAppBar extends StatelessWidget implements PreferredSizeWidget {
     }
     final bar = FluxBarSurface(
       mode: mode,
-      fadeBottom: blur,
+      fadeBottom: fading,
       color: backgroundColor,
       child: content,
     );
@@ -137,7 +140,7 @@ class FluxAppBar extends StatelessWidget implements PreferredSizeWidget {
         mode == FluxBarBackground.solid && FluxBarTheme.isDesktop(context);
     return dividerOnScroll || desktop
         ? FluxScrollDivider(
-            enabled: !blur,
+            enabled: !fading,
             includePagedLists: desktop || bottom != null,
             child: bar,
           )
@@ -297,12 +300,7 @@ class _FluxScrollDividerState extends State<FluxScrollDivider> {
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
         border: scrolled
-            ? Border(
-                bottom: BorderSide(
-                  color: FluxTheme.of(context).colors.border,
-                  width: 0,
-                ),
-              )
+            ? Border(bottom: FluxDivider.regionSideOf(context))
             : null,
       ),
       child: widget.child,

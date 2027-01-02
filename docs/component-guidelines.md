@@ -33,6 +33,10 @@ Flux UI 的组件以本规范和对应的行为测试为准。引入外部方案
 
 一次操作只突出一个变化。点设置行切换开关时，整行可以显示按压底色，滑块负责表达结果。底栏和等宽分段控件横拖时保持选项位置不变，滑块只预览落点，松手后才提交选择。滑回当前项或取消时不触发重复点击动作。图标自身的状态与动作见[图标动效层级](icon-guidelines.md#动效层级)。
 
+自定义点击区域用 [FluxPressable](../packages/flux_ui/lib/src/flux_pressable.dart)。连续列表行保持原位，图标操作用 `FluxPressStyle.icon` 让图标和底色一起响应，独立的阅读卡片可用 `FluxPressStyle.content` 让整张卡片轻微内收。卡片内的独立按钮只反馈自身。普通表面内嵌独立按钮时传入 `containsActions: true`，列表行和阅读卡片已处理这一层关系。
+
+已有专用手势的区域（如长按选择回应）用 [FluxPressFeedback](../packages/flux_ui/lib/src/press_feedback.dart) 绘制反馈，沿用原手势的按下、松开和取消事件。短点按立即执行，松手后允许反馈走完。滚动、拖选或预览接管时调用 `cancel()` 清除反馈。缩放只影响绘制，命中区域、弹出位置和邻项排版保持稳定。
+
 选择强调级前，先看标准反馈下是否容易看丢操作对象或错过结果。两种表现同样清楚时采用较轻的一种。滚动经过、鼠标划过、组件重建、页面恢复和后台同步都不触发强调动作。
 
 ### 同一操作在不同场景中的约定
@@ -180,7 +184,8 @@ Miuix 是社区实现，用于观察风格。需要确认系统行为时对照�
 - 需要并排比较的短文本单选设置用 [FluxSegmentedControl](../packages/flux_ui/lib/src/flux_segmented_control.dart)。在 2～4 项内按最宽标签、字号和可用宽度判断，放不下时改用下拉菜单。选中块跟随宿主确认的值，分页沿用 `FluxTabBar.segmented` 和分页进度。
 - 带图标、下载进度或独立预览的互斥选项可用 [FluxButtonGroup.connected](../packages/flux_ui/lib/src/flux_button_group.dart)，可以同时启用的选项用 `FluxMultiButtonGroup`。交互见[联排按钮](#联排按钮)。
 - 主操作另有相关选项时可用 [FluxSplitButton](../packages/flux_ui/lib/src/flux_split_button.dart)。点主按钮直接执行，点箭头只打开菜单，两侧分别处理焦点和禁用状态。
-- 随内容出现的一组工具可用 [FluxFloatingToolbar](../packages/flux_ui/lib/src/flux_floating_toolbar.dart)。`leading` 放常驻工具，其余 `actions` 按优先级排列。空间不足时 `FluxOverflowActions` 把末尾的操作移入菜单，保留名称、开关状态和禁用条件。
+- 随选择或编辑状态出现的一组操作用 [FluxFloatingToolbar](../packages/flux_ui/lib/src/flux_floating_toolbar.dart)。页面管理选择、计数和退出。用 `visible` 控制显隐，收起时立即停止响应，退场后释放占位。多选操作可用 `showLabels` 在图标下方显示名称，用 `blurred` 让整条工具栏共用一次采样。侧边可竖排，完全自定义的内容放入 `FluxFloatingToolbar.custom`。标准布局里 `leading` 放常驻工具，剩余 `actions` 按优先级排列。空间不足时 `FluxOverflowActions` 把末尾的操作移入菜单，保留名称、开关状态和禁用条件。
+- 把工具栏交给 [FluxScaffold](../packages/flux_ui/lib/src/flux_scaffold.dart) 的 `floatingToolbar` 槽位，由宿主避开安全区、键盘、上下栏和悬浮按钮。底部对齐时，列表可以在工具栏后滚动。使用默认内边距的列表自动留出末项空间。手动指定内边距时，从正文子树的 `MediaQuery.paddingOf(context).bottom` 读取实际遮挡，不重复叠加系统安全区。需要随文字方向改变侧边位置时，给 `floatingToolbarAlignment` 传 `AlignmentDirectional`。
 - 标准调节行用 [FluxSliderRow](../packages/flux_ui/lib/src/flux_slider_row.dart)。标题、数值由滑杆统一宣读，说明可单独阅读。含预览或自定义内容时复用 `FluxRowContent` 和 [FluxSlider](../packages/flux_ui/lib/src/flux_slider.dart)。连续值省略 `divisions`，整数逐格调节传正的 `max - min`。刻度过密时隐藏圆点，键盘和读屏仍按原步长调节。用同一个 `formatValue` 生成当前值、提示和读屏单位。
 - 复选项用 `FluxCheckboxRow`。整行已有点击、焦点和复选语义时，内部只放 `FluxCheckboxIndicator`。部分选中用 `mixed`，激活后请求全选。开关、单选和复选行的控件与标题共用一个读屏状态。禁用时仍要能读出当前值，旁边的帮助按钮保留自己的点击范围与名称。
 - 需要换行的短文本单选用 [FluxChoiceChipGroup](../packages/flux_ui/lib/src/flux_chip.dart)。按文字自然宽度排列，每行预留一次勾选空间。选中时勾、文字和相邻选项一起移动，切换不改变分行。
@@ -207,6 +212,10 @@ Miuix 是社区实现，用于观察风格。需要确认系统行为时对照�
 
 ### 列表与分段
 
+各页话题列表、搜索结果、书签、通知和资料动态共用信息卡片的外观，描边、平铺和自定义背景沿用主题设置。宽屏按实际分栏宽度限制阅读区，加载占位、正文和长按预览共用边界。首页的稍后阅读与置顶话题合为一组，组内用细线分隔，单独出现时各自保留完整外轮廓。有收藏分类时，更新入口固定在分类行末端，不随分类横向滚动。
+
+话题优先显示标题，书签名与提醒在标题上方共用一行小字，提醒靠右。通知和资料动态保留动作者、动作与内容来源。未读、选中和按压各有独立的提示。私信等连续列表仍用细线分隔。
+
 先确定整行能做什么，再决定是否分段。说明行只排版，动作行提供一次激活，单选行由选项组确认选中值。开关的开闭由开关表达，打开开关不会让整行持续处于选中轮廓。只有尾部按钮或滑杆可操作时，反馈留在对应控件。分组、搜索高亮和背景色都不自动赋予一行点击或选择语义。
 
 分段通过相邻的小圆角和间距表达内容归属。静止时首行上沿、末行下沿用外角，单项四角都用外角。悬停、聚焦或按下时，**只让当前行的四个角趋向同一半径**。因此首尾的外角在悬停时会稍微收小。聚焦和选中优先于悬停，键盘焦点另有描边。取消后按剩余状态恢复，禁用时保留值标记并撤去交互反馈。
@@ -220,6 +229,12 @@ Miuix 是社区实现，用于观察风格。需要确认系统行为时对照�
 Flux 保留分组的静态尺寸。自定义分段时，悬停取外角设计值的 3/4，激活取完整外角，再分别应用主题缩放和上限。描边、平铺模式保持整组边界。圆角用 `fastSpatial`，只更新裁剪和反馈绘制。热区、标题和相邻行保持原位，减少动态时直接显示目标轮廓。
 
 短列表用 [FluxListGroup](../packages/flux_ui/lib/src/flux_list_group.dart) 统一排布可见项、间距和增删动效，动态条目使用稳定且唯一的 key。长列表由滚动容器按需创建 `FluxListItem(index:, count:, gap:, child:)`，根据可见条目的位置确定首尾。分段、平铺和描边从 [FluxListGroupStyle](../packages/flux_ui/lib/src/flux_list_group_style.dart) 读取。
+
+[分隔线](../packages/flux_ui/lib/src/flux_divider.dart)的线宽跟随窗口像素比，布局占位与拖动热区保持稳定。相邻内容只由一侧画线，加载占位与正文沿用相同的起止位置。
+
+- 连续列表用 `FluxDivider.list`。平铺和描边组自动从第二行开始画线，通过 `dividerInsets` 对齐正文。头像独占一列时跳过头像，正文横跨整行时沿用正文边距。独立楼层可以通栏，分段卡片已有间隙，组内不加线。
+- 菜单只在操作组之间用 `FluxMenuDivider`，自定义面板用 `FluxDivider.group`。缩进按面板内已有的留白计算。
+- 独立视口之间用 `FluxDivider.region`。自绘边界从 `listSideOf` 或 `regionSideOf` 获取颜色和线宽，遇到高对比度或窗口切换显示器时随上下文更新。
 
 每个 [FluxListItemSurface](../packages/flux_ui/lib/src/flux_list_item.dart) 只连接一个整行操作。可操作的 `FluxListRow`、`FluxSwitchRow`、`FluxRadioRow` 和 `FluxCheckboxRow` 会自动提供交互状态。自定义整行布局使用 [FluxListAction](../packages/flux_ui/lib/src/flux_pressable.dart)，独立图标、帮助和菜单各自响应。嵌套分组用 `FluxListItemSurface.independent` 隔离外层状态。静态说明行不响应按压，拖动行内调节器时不触发整行操作。
 
@@ -274,7 +289,11 @@ Flux 保留分组的静态尺寸。自定义分段时，悬停取外角设计值
 页面、工具行和弹框的普通标题共用 [FluxBarTheme](../packages/flux_ui/lib/src/flux_bar_theme.dart)，默认字号 17、字重 600。普通页面、工具行和底部弹框标题都以整栏中心为准。先按两端操作组的实际占宽扣除间距，居中会碰到操作区时只向另一侧移动避让所需的距离，用尽净宽后才省略。底栏常驻栏目的名称、分类切换和筛选入口靠起始侧。私信会话的图标和名称作为一组，靠近返回键。展开的大标题、搜索输入框和编辑工具保留各自的布局。触控下操作组的可见高度为 44，单个图标按钮占 48 的点击区。紧凑布局沿用 40。菜单和页面转场按可见轮廓交接，命中区域保持稳定。核对[导航标题的可用宽度](https://developer.apple.com/documentation/uikit/uinavigationitem/titleview)和[按钮点击区域](https://developer.apple.com/design/human-interface-guidelines/buttons)时，分别测量内容、底色和热区。
 
 正文已有大标题时，页首单独显示返回键，相关操作共用一块底色。第一行滑入顶栏时进入吸顶状态，最后一行完全离开后才显示单行标题。直接进入中间楼层时显示单行标题。按钮底色始终保留，切换时保持栏高、按钮位置和点击范围不变。搜索在同一行提供输入、清空和退出入口，清空后保留焦点。折叠栏已有自定义摘要时，将内容交给 `FluxSliverBar.large.expandedContent`，背景只承载装饰。
-页面顶栏、底部弹框标题栏和工具行共用 [FluxBarSurface](../packages/flux_ui/lib/src/flux_bar_surface.dart)。`solid` 适合固定分区。桌面设置两栏各自使用纯色顶栏，正文滚到本栏下方时才显示该栏的分隔线。阅读页吸顶时可选 `blur`，背景由固定模糊或可变半径模糊衔接正文，前景文字和按钮保持清晰。两种模糊都不叠加分隔线，避免预热、滚动或性能回退时闪出硬边。关闭模糊或开启高对比度时回到纯色，吸顶分隔线随之恢复。`translucent` 以一层半透明主题底色保留背景细节，不采样模糊，高对比度时使用纯色。宿主已绘制封面或整块栏面时，内层工具行只绘制前景，避免重复叠色。额外绘制的内容不应占用命中区域或改变阅读位置。滚动面板为吸顶栏声明遮挡高度，自动聚焦和跳转后目标仍可见。
+页面顶栏、底部弹框标题栏和工具行共用 [FluxBarSurface](../packages/flux_ui/lib/src/flux_bar_surface.dart)。`solid` 适合固定分区。桌面设置两栏各自使用纯色顶栏，正文滚到本栏下方时才显示该栏的分隔线。阅读页吸顶时可选 `blur`，背景由固定模糊或可变半径模糊衔接正文，前景文字和按钮保持清晰。关闭模糊后该模式回到纯色。
+
+需要保留背景细节时，`translucent` 铺一层均匀的半透明底色，`gradient` 让底色在栏的下缘平滑淡出，两者都不采样正文。普通列表通过 `FluxBarTheme` 指定 `backgroundMode`，搭配 `FluxScaffold.scrollBody` 让渐变随滚动显隐。显式指定栏面的材质适合由页面控制吸顶时机的场景。弹框用 `headerBackground` 和 `scrollBuilder`。渐变和模糊均不叠加分隔线，高对比度下回到实色，吸顶分隔线随之恢复。
+
+宿主已绘制封面或整块栏面时，内层工具行只绘制前景，避免重复叠色。额外绘制的内容不应占用命中区域或改变阅读位置。滚动面板为吸顶栏声明遮挡高度，自动聚焦和跳转后目标仍可见。
 
 使用 [FluxScaffold.scrollBody](../packages/flux_ui/lib/src/flux_scaffold.dart) 时，列表顶部内边距和刷新起点都要加上实测的顶栏遮挡高度，空态、骨架和固定工具也要避让。普通列表默认在正文滚入顶栏后开启局部模糊。纯色、关闭背景模糊或高对比度时，正文从栏下开始，回调收到的遮挡高度为零。编辑器等自绘遮罩保留自己的滚动布局。
 

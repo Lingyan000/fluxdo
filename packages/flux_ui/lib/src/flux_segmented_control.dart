@@ -233,14 +233,8 @@ class _SegmentsState<T extends Object> extends State<_Segments<T>> {
           selected: selected,
           inMutuallyExclusiveGroup: true,
           onTap: enabled(i) ? () => activate(i) : null,
-          feedbackBuilder: (states, child) => Padding(
-            padding: SegmentTrack.inset,
-            child: FluxStateLayer(
-              states: states,
-              shape: RoundedSuperellipseBorder(borderRadius: radius),
-              child: child,
-            ),
-          ),
+          feedbackBuilder: (states, child) =>
+              SegmentTrack.feedback(states, radius, child),
           child: Center(
             child: Builder(
               builder: (context) {
@@ -257,11 +251,15 @@ class _SegmentsState<T extends Object> extends State<_Segments<T>> {
                       ? Duration.zero
                       : FluxMotion.controlDuration,
                   curve: FluxMotion.controlCurve,
-                  child: Text(
-                    item.label,
-                    key: item.key,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: SegmentTrack.pressContent(
+                    context,
+                    i,
+                    Text(
+                      item.label,
+                      key: item.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 );
               },
