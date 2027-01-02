@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:collection';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
@@ -12,6 +15,7 @@ Future<void> _openLogs(
   WidgetTester tester, {
   TargetPlatform platform = TargetPlatform.android,
   int count = 70,
+  AppLogsPage? page,
 }) async {
   tester.view.devicePixelRatio = 1;
   final desktop = platform == TargetPlatform.windows;
@@ -29,12 +33,14 @@ Future<void> _openLogs(
       child: AppWindow(
         navigatorKey: navigatorKey,
         theme: FluxThemeData.standard(platform: platform),
-        home: AppLogsPage(
-          readEntries: ({pluginId}) async => [
-            for (var i = 0; i < count; i++)
-              {'message': '日志 $i', 'level': 'info', 'type': 'lifecycle'},
-          ],
-        ),
+        home:
+            page ??
+            AppLogsPage(
+              readEntries: ({pluginId}) async => [
+                for (var i = 0; i < count; i++)
+                  {'message': '日志 $i', 'level': 'info', 'type': 'lifecycle'},
+              ],
+            ),
       ),
     ),
   );
@@ -48,6 +54,105 @@ void main() {
     matching: find.byType(FluxBarSurface),
   );
   final blur = find.descendant(of: bar, matching: find.byType(BackdropFilter));
+
+  testWidgets('万条插件日志首次展示只访问可见区域，搜索仍覆盖最旧记录', (tester) async {
+    const count = 10000;
+    final visited = <int>{};
+    final entries = UnmodifiableListView(
+      Iterable.generate(count, (index) {
+        visited.add(index);
+        return {
+          'message': '插件记录 $index',
+          'type': 'lifecycle',
+          'level': 'info',
+          'emitter': 'framework',
+          'traceId': 'trace-$index',
+        };
+      }),
+    );
+    await _openLogs(
+      tester,
+      page: AppLogsPage(
+        pluginId: 'test.plugin',
+        readEntries: ({pluginId}) async => entries,
+      ),
+    );
+    expect(find.text(S.current.appLogs_entryCount(count)), findsOneWidget);
+    expect(visited, contains(0));
+    expect(visited.length, lessThan(100));
+    await tester.tap(find.byTooltip(S.current.appLogs_search));
+    await tester.pumpAndSettle();
+    final field = find.byType(EditableText);
+    await tester.enterText(field, 'TRACE-9999');
+    await tester.pumpAndSettle();
+    expect(find.text('插件记录 9999'), findsOneWidget);
+    expect(find.text(S.current.appLogs_entryCount(1)), findsOneWidget);
+    await tester.enterText(field, '没有结果');
+    await tester.enterText(field, '');
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.appLogs_entryCount(count)), findsOneWidget);
+    expect(find.text('插件记录 0'), findsOneWidget);
+  });
+
+  testWidgets('预设类型和级别筛选后，时间列与跨天分隔按相邻可见记录计算', (tester) async {
+    await _openLogs(
+      tester,
+      page: AppLogsPage(
+        initialType: LogTypeFilter.lifecycle,
+        readEntries: ({pluginId}) async => [
+          {
+            'type': 'lifecycle',
+            'level': 'info',
+            'message': '新记录',
+            'timestamp': '2026-02-03T01:02:03',
+          },
+          {'type': 'general', 'message': '其他类型'},
+          {
+            'type': 'lifecycle',
+            'level': 'error',
+            'message': '旧记录',
+            'timestamp': '2026-02-02T23:59:59',
+          },
+        ],
+      ),
+    );
+    expect(find.text('01:02:03'), findsOneWidget);
+    expect(find.text('23:59:59'), findsOneWidget);
+    expect(find.text('其他类型'), findsNothing);
+    expect(find.text('2-2'), findsOneWidget);
+    await tester.tap(find.text(S.current.appLogs_error));
+    await tester.pumpAndSettle();
+    expect(find.text('2-2'), findsNothing);
+    expect(find.text('旧记录'), findsOneWidget);
+    expect(find.text('新记录'), findsNothing);
+  });
+
+  testWidgets('刷新结果乱序返回时保持最近一次读取的内容', (tester) async {
+    final slow = Completer<List<Map<String, dynamic>>>();
+    var reads = 0;
+    await _openLogs(
+      tester,
+      page: AppLogsPage(
+        readEntries: ({pluginId}) async {
+          if (++reads == 2) return slow.future;
+          return [
+            {'message': '读取 $reads', 'type': 'lifecycle'},
+          ];
+        },
+      ),
+    );
+    final refresh = tester
+        .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
+        .onRefresh;
+    final old = refresh();
+    await refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('读取 3'), findsOneWidget);
+    slow.complete([]);
+    await old;
+    await tester.pumpAndSettle();
+    expect(find.text('读取 3'), findsOneWidget);
+  });
 
   testWidgets('日志筛选随大标题收起，列表与刷新避让同一条顶栏，筛空后清掉模糊', (tester) async {
     await _openLogs(tester);

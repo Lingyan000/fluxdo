@@ -194,27 +194,55 @@ class LogPolicy {
     return prepared;
   }
 
+  /// 损坏行在列表中跳过，导出时仍需计入诊断摘要。
+  static Map<String, dynamic>? decodeLine(String line) {
+    try {
+      final row = jsonDecode(line);
+      return row is Map<String, dynamic> ? row : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// 默认导出仍在本地保留的历史；需要当前启动时显式传 fullHistory: false。
   static String export(
     String content, {
     bool fullHistory = true,
     Iterable<Map<String, dynamic>> headers = const [],
+  }) => exportRows(
+    LineSplitter.split(content).map(decodeLine),
+    currentSessionId: sessionId,
+    fullHistory: fullHistory,
+    headers: headers,
+  );
+
+  /// 后台导出复用排序时解析的记录，启动标识由写日志的 isolate 提供。
+  static String exportRows(
+    Iterable<Map<String, dynamic>?> rows, {
+    required String currentSessionId,
+    required bool fullHistory,
+    required Iterable<Map<String, dynamic>> headers,
   }) {
-    final rows = <Map<String, dynamic>>[];
-    var invalid = 0;
-    for (final line in const LineSplitter().convert(content)) {
-      try {
-        final row = jsonDecode(line) as Map<String, dynamic>;
-        if (fullHistory || row['sessionId'] == sessionId) {
-          rows.add(Map<String, dynamic>.from(sanitize(row) as Map));
-        }
-      } catch (_) {
-        invalid++;
-      }
-    }
+    final body = StringBuffer();
     final levels = <String, int>{};
     final events = <String, int>{};
-    for (final row in rows) {
+    var count = 0;
+    var invalid = 0;
+    for (final entry in rows) {
+      if (entry == null) {
+        invalid++;
+        continue;
+      }
+      if (!fullHistory && entry['sessionId'] != currentSessionId) continue;
+      final Map<String, dynamic> row;
+      try {
+        row = sanitize(entry) as Map<String, dynamic>;
+        body.writeln(jsonEncode(row));
+      } catch (_) {
+        invalid++;
+        continue;
+      }
+      count++;
       levels.update('${row['level']}', (n) => n + 1, ifAbsent: () => 1);
       events.update(
         '${row['event'] ?? row['type']}',
@@ -222,7 +250,19 @@ class LogPolicy {
         ifAbsent: () => 1,
       );
     }
-    final prefix = headers.map((header) => '${jsonEncode(sanitize(header))}\n').join();
-    return '$prefix${jsonEncode({'_header': 'diagnostic_summary', 'schemaVersion': 2, 'sessionId': sessionId, 'scope': fullHistory ? 'retained_history' : 'current_session', 'entries': rows.length, 'levels': levels, 'events': events, 'invalidLines': invalid})}\n${rows.map(jsonEncode).join('\n')}\n';
+    final prefix = headers
+        .map((header) => '${jsonEncode(sanitize(header))}\n')
+        .join();
+    final summary = jsonEncode({
+      '_header': 'diagnostic_summary',
+      'schemaVersion': 2,
+      'sessionId': currentSessionId,
+      'scope': fullHistory ? 'retained_history' : 'current_session',
+      'entries': count,
+      'levels': levels,
+      'events': events,
+      'invalidLines': invalid,
+    });
+    return '$prefix$summary\n${body.isEmpty ? '\n' : body}';
   }
 }

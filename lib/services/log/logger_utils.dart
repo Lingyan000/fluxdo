@@ -1,8 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../constants.dart';
@@ -14,7 +12,6 @@ import '../network/health/network_health_controller.dart';
 import '../network/proxy/proxy_settings_service.dart';
 import '../../l10n/s.dart';
 import 'log_writer.dart';
-import 'log_policy.dart';
 
 /// 日志文件管理工具
 class LoggerUtils {
@@ -28,18 +25,21 @@ class LoggerUtils {
     bool fullHistory = true,
     String? pluginId,
   }) async {
-    var stage = 'flushLogs';
+    var stage = 'networkSnapshot';
     String? sharePath;
     try {
       // 分享前补一条网络健康快照:用户反馈网络问题时,日志里往往只有"某请求
       // 失败"的结果,没有引擎/降级/盾态/凭证这些状态,归因只能靠猜。
       NetworkHealthController.instance.dumpToLog('log_share');
-      await LogWriter.instance.flushNow();
 
       stage = 'buildHeader';
       final header = await _buildShareHeader();
       stage = 'readLogs';
-      final logContent = await readLogContent(pluginId: pluginId);
+      final snapshot = await LogWriter.readSnapshot(pluginId: pluginId);
+      final bytes = await snapshot.exportBytes(
+        fullHistory: fullHistory,
+        headers: header,
+      );
 
       stage = 'resolveLogDirectory';
       final logFile = await getLogFile();
@@ -52,9 +52,7 @@ class LoggerUtils {
       final shareFile = File('${dir.path}/${name}_${scope}_share.jsonl');
       sharePath = shareFile.path;
       stage = 'writeExportFile';
-      await shareFile.writeAsString(
-        LogPolicy.export(logContent, fullHistory: fullHistory, headers: header),
-      );
+      await shareFile.writeAsBytes(bytes);
       return shareFile.path;
     } catch (error, stackTrace) {
       AppLogger.error(
@@ -282,44 +280,10 @@ class LoggerUtils {
     return map;
   }
 
-  /// 读取并解析 JSONL，逆序返回（最新在前）。
-  /// 解析放 isolate，避免数 MB JSONL 在主线程 jsonDecode 造成掉帧。
-  /// 对旧格式条目（无 level/type 字段）默认当作 error + general
-  static Future<List<Map<String, dynamic>>> readLogEntries({String? pluginId}) async {
-    final content = await readLogContent(pluginId: pluginId);
-    if (content.trim().isEmpty) return [];
-    return compute(_parseLogEntries, content);
-  }
-
-  /// isolate 入口：JSONL 文本 → 条目列表（最新在前）
-  static List<Map<String, dynamic>> _parseLogEntries(String content) {
-    final lines = content.split('\n');
-    final entries = <Map<String, dynamic>>[];
-
-    for (final line in lines) {
-      if (line.trim().isEmpty) continue;
-      try {
-        final json = jsonDecode(line) as Map<String, dynamic>;
-        // 兼容旧格式
-        json['level'] ??= 'error';
-        json['type'] ??= 'general';
-        // 旧格式的 message 在 customParameters.message 中
-        if (json['message'] == null) {
-          final customParams =
-              json['customParameters'] as Map<String, dynamic>?;
-          json['message'] =
-              customParams?['message']?.toString() ?? json['error']?.toString();
-          // 同时提升 tag
-          json['tag'] ??= customParams?['tag']?.toString();
-        }
-        entries.add(json);
-      } catch (_) {
-        // 跳过无法解析的行
-      }
-    }
-
-    return entries.reversed.toList();
-  }
+  /// 后台一次完成分区合并、旧格式兼容和倒序排列，最新记录在前。
+  static Future<List<Map<String, dynamic>>> readLogEntries({
+    String? pluginId,
+  }) async => (await LogWriter.readSnapshot(pluginId: pluginId)).entries();
 
   /// 读取原始文本（用于复制/分享）
   static Future<String> readLogContent({String? pluginId}) => pluginId == null

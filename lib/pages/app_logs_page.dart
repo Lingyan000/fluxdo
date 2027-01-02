@@ -21,6 +21,7 @@ import '../widgets/post/reply_sheet.dart';
 import '../l10n/s.dart';
 import '../widgets/settings/settings_presentation.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/time_utils.dart';
 import '../theme/app_colors.dart';
 
 /// 日志类型筛选（公开供调试工具等入口预设初始筛选）
@@ -110,6 +111,9 @@ class AppLogsPage extends StatefulWidget {
 class _AppLogsPageState extends State<AppLogsPage> {
   List<Map<String, dynamic>> _entries = [];
   List<Map<String, dynamic>> _filtered = [];
+  final _localTimes = Map<Map<String, dynamic>, DateTime?>.identity();
+  int _loadVersion = 0;
+  int _filterVersion = 0;
   bool _loading = true;
 
   late LogTypeFilter _typeFilter = widget.initialType;
@@ -132,31 +136,47 @@ class _AppLogsPageState extends State<AppLogsPage> {
   }
 
   Future<void> _loadLogs() async {
-    setState(() => _loading = true);
+    final version = ++_loadVersion;
+    if (!_loading && _entries.isEmpty) setState(() => _loading = true);
     final entries = await widget.readEntries(pluginId: widget.pluginId);
-    if (mounted) {
-      setState(() {
-        _entries = entries;
-        _loading = false;
-        _applyFilters();
-      });
-    }
+    if (!mounted || version != _loadVersion) return;
+    _entries = entries;
+    _localTimes.clear();
+    _loading = false;
+    await _applyFilters();
   }
 
-  /// 重算筛选结果（在 setState 内调用）
-  void _applyFilters() {
+  Future<void> _applyFilters() async {
+    final version = ++_filterVersion;
     final query = _searchController.text.trim().toLowerCase();
-    _filtered = _entries.where((e) {
-      final level = e['level']?.toString() ?? 'error';
-      final type = e['type']?.toString() ?? 'general';
-      if (!_levelFilter.matches(level)) return false;
-      if (!_typeFilter.matches(type)) return false;
-      if (_emitterFilter.isNotEmpty && e['emitter'] != _emitterFilter) {
-        return false;
+    final entries = _entries;
+    if (query.isEmpty &&
+        _levelFilter == _LogLevelFilter.all &&
+        _typeFilter == LogTypeFilter.all &&
+        _emitterFilter.isEmpty) {
+      setState(() => _filtered = entries);
+      return;
+    }
+
+    // 大量日志分段扫描，输入变化或刷新后放弃旧结果。小列表同步完成。
+    final slice = Stopwatch()..start();
+    final matches = <Map<String, dynamic>>[];
+    for (var i = 0; i < entries.length; i++) {
+      if (i % 64 == 0 && slice.elapsedMicroseconds >= 2000) {
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted || version != _filterVersion) return;
+        slice.reset();
       }
-      if (query.isNotEmpty && !_matchesQuery(e, query)) return false;
-      return true;
-    }).toList();
+      final entry = entries[i];
+      if (!_levelFilter.matches(entry['level']?.toString() ?? 'error')) continue;
+      if (!_typeFilter.matches(entry['type']?.toString() ?? 'general')) continue;
+      if (_emitterFilter.isNotEmpty && entry['emitter'] != _emitterFilter) {
+        continue;
+      }
+      if (query.isNotEmpty && !_matchesQuery(entry, query)) continue;
+      matches.add(entry);
+    }
+    setState(() => _filtered = matches);
   }
 
   static bool _matchesQuery(Map<String, dynamic> entry, String query) {
@@ -290,6 +310,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
     );
     if (confirmed == true) {
       await LoggerUtils.clearLogs(pluginId: widget.pluginId);
+      if (!mounted) return;
       await _loadLogs();
       ToastService.showSuccess(S.current.appLogs_logsCleared);
     }
@@ -795,25 +816,12 @@ class _AppLogsPageState extends State<AppLogsPage> {
     return getAdapterDisplayName(adapterType);
   }
 
-  /// 行内时间戳：HH:mm:ss（等宽对齐）
-  String _formatTime(String? timestamp) {
-    if (timestamp == null) return '';
-    final time = DateTime.tryParse(timestamp);
-    if (time == null) return '';
-    final local = time.toLocal();
-    return '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')}:'
-        '${local.second.toString().padLeft(2, '0')}';
-  }
-
-  /// 跨天分隔行的日期：M-d
-  String _formatDate(DateTime local) => '${local.month}-${local.day}';
-
-  static DateTime? _entryLocalTime(Map<String, dynamic> entry) {
-    final raw = entry['timestamp']?.toString();
-    if (raw == null) return null;
-    return DateTime.tryParse(raw)?.toLocal();
-  }
+  /// 只解析列表实际布局过的记录，时间列和跨天分隔共用结果。
+  DateTime? _entryLocalTime(Map<String, dynamic> entry) =>
+      _localTimes.putIfAbsent(
+        entry,
+        () => TimeUtils.parseUtcTime(entry['timestamp']?.toString()),
+      );
 
   static bool _sameDay(DateTime? a, DateTime? b) {
     if (a == null || b == null) return true;
@@ -848,11 +856,9 @@ class _AppLogsPageState extends State<AppLogsPage> {
   }
 
   void _stopSearch() {
-    setState(() {
-      _searching = false;
-      _searchController.clear();
-      _applyFilters();
-    });
+    setState(() => _searching = false);
+    _searchController.clear();
+    _applyFilters();
   }
 
   @override
@@ -865,7 +871,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
           controller: _searchController,
           hint: context.l10n.appLogs_search,
           onBack: _stopSearch,
-          onChanged: () => setState(_applyFilters),
+          onChanged: _applyFilters,
           bottom: filters,
         ),
         body: _buildBody(0),
@@ -994,7 +1000,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
                     itemBuilder: (context, index) {
                       final entry = _filtered[index];
                       final time = _entryLocalTime(entry);
-                      final row = _buildLogRow(entry);
+                      final row = _buildLogRow(entry, time);
                       if (time != null &&
                           index > 0 &&
                           !_sameDay(
@@ -1026,7 +1032,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
       color: theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.6),
       child: Text(
-        _formatDate(local),
+        TimeUtils.formatMonthDay(local),
         style: theme.textTheme.labelSmall?.copyWith(
           color: theme.colorScheme.outline,
           fontWeight: FontWeight.w600,
@@ -1036,12 +1042,12 @@ class _AppLogsPageState extends State<AppLogsPage> {
   }
 
   /// 紧凑控制台风日志行：左侧级别色条（仅错误/警告）+ 时间戳列 + 标题/副行
-  Widget _buildLogRow(Map<String, dynamic> entry) {
+  Widget _buildLogRow(Map<String, dynamic> entry, DateTime? local) {
     final theme = FluxTheme.of(context);
     final barColor = _levelBarColor(context, entry);
     final title = _getTitle(entry);
     final subtitle = _getSubtitle(entry);
-    final time = _formatTime(entry['timestamp']?.toString());
+    final time = TimeUtils.formatClockTimeWithSeconds(local);
 
     final timeStyle = theme.textTheme.labelSmall?.copyWith(
       color: theme.colorScheme.outline,
@@ -1054,53 +1060,41 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
     return FluxPressable(
       onTap: () => _showDetail(entry),
+      // 色条随内容高度绘制，无需预先测量整行文字。
       child: Container(
         decoration: BoxDecoration(
-          border: Border(
+          border: BorderDirectional(
+            start: BorderSide(width: 3, color: barColor),
             bottom: BorderSide(
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.15),
             ),
           ),
         ),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(11, 8, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 级别色条（普通行透明占位，保持文本列对齐）
-              Container(width: 3, color: barColor),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(11, 8, 16, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          SizedBox(
-                            width: 56,
-                            child: Text(time, style: timeStyle),
-                          ),
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: titleStyle,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (subtitle.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 56, top: 2),
-                          child: _buildSubtitle(entry, subtitle, subtitleStyle),
-                        ),
-                    ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  SizedBox(width: 56, child: Text(time, style: timeStyle)),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
                   ),
-                ),
+                ],
               ),
+              if (subtitle.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 56, top: 2),
+                  child: _buildSubtitle(entry, subtitle, subtitleStyle),
+                ),
             ],
           ),
         ),
@@ -1222,13 +1216,11 @@ class _AppLogsPageState extends State<AppLogsPage> {
                         label: _levelFilterLabel(filter),
                         selected: _levelFilter == filter,
                         onTap: () {
-                          setState(() {
-                            // 再点一次已选级别 = 取消级别筛选
-                            _levelFilter = _levelFilter == filter
-                                ? _LogLevelFilter.all
-                                : filter;
-                            _applyFilters();
-                          });
+                          // 再点一次已选级别 = 取消级别筛选
+                          _levelFilter = _levelFilter == filter
+                              ? _LogLevelFilter.all
+                              : filter;
+                          _applyFilters();
                         },
                       ),
                       const SizedBox(width: 8),
@@ -1256,9 +1248,9 @@ class _AppLogsPageState extends State<AppLogsPage> {
     );
   }
 
-  /// 类型筛选下拉：显示当前选中类型，激活非「全部」筛选时高亮
+  /// 只在打开菜单时收集插件日志的来源。
   Widget _buildEmitterDropdown() {
-    final emitters = _entries
+    late final emitters = _entries
         .map((entry) => entry['emitter'])
         .whereType<String>()
         .where((value) => value.isNotEmpty)
@@ -1274,10 +1266,10 @@ class _AppLogsPageState extends State<AppLogsPage> {
     return FluxMenuButton<String>(
       tooltip: context.l10n.metaverse_logAllEmitters,
       initialValue: _emitterFilter,
-      onSelected: (value) => setState(() {
+      onSelected: (value) {
         _emitterFilter = value;
         _applyFilters();
-      }),
+      },
       itemBuilder: (context) => [
         for (final value in ['', ...emitters])
           FluxCheckedMenuItem(
@@ -1309,10 +1301,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
       initialValue: _typeFilter,
       tooltip: S.current.appLogs_type,
       onSelected: (filter) {
-        setState(() {
-          _typeFilter = filter;
-          _applyFilters();
-        });
+        _typeFilter = filter;
+        _applyFilters();
       },
       itemBuilder: (context) => [
         for (final filter in LogTypeFilter.values)

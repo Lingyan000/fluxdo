@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'log_policy.dart';
+import 'log_snapshot.dart';
 import 'plugin_log_store.dart';
 
 import 'package:flutter/widgets.dart';
@@ -487,9 +488,8 @@ class LogWriter {
     return operation;
   }
 
-  static Future<String> readPluginContent(String pluginId) async {
-    return _readContent(pluginId: pluginId);
-  }
+  static Future<String> readPluginContent(String pluginId) async =>
+      (await readSnapshot(pluginId: pluginId)).content();
 
   /// 获取当前代日志文件（读取前请先 flushNow）
   static Future<File> getLogFile() async {
@@ -503,51 +503,30 @@ class LogWriter {
     return _rotatedFile!;
   }
 
-  /// 汇总应用和插件日志，读取与轮转、清理使用同一 IO 队列。
-  static Future<String> readAllContent() => _readContent();
+  static Future<String> readAllContent() async =>
+      (await readSnapshot()).content();
 
-  static Future<String> _readContent({String? pluginId}) async {
+  /// 读取与轮转、清理使用同一 IO 队列，释放队列后再处理快照，避免阻塞后续写入。
+  static Future<LogSnapshot> readSnapshot({String? pluginId}) async {
     await instance.flushNow();
     await _ensureFiles();
     final operation = instance._io.then((_) async {
-      final content = StringBuffer();
-      for (final file in [_rotatedFile, _file]) {
+      final files = [
+        _rotatedFile!,
+        _file!,
+        ...await instance._plugins.filesForReading(pluginId: pluginId),
+      ];
+      final parts = <Uint8List>[];
+      for (final file in files) {
         try {
-          if (file != null && await file.exists()) {
-            content.write(await readContentSafely(file));
-          }
+          if (!await file.exists()) continue;
+          final bytes = await file.readAsBytes();
+          if (bytes.isNotEmpty) parts.add(bytes);
         } on FileSystemException {
           // 某一代文件不可读时，继续读取其他分区。
         }
       }
-      content.write(await instance._plugins.read(pluginId: pluginId));
-      final rows = <({String line, Map row, int index})>[];
-      for (final line in const LineSplitter().convert(content.toString())) {
-        if (line.isEmpty) continue;
-        Map row = const {};
-        try {
-          final value = jsonDecode(line);
-          if (value is Map) row = value;
-        } on FormatException {
-          // 应用总日志保留损坏行，插件视图只保留归属可确认的记录。
-        }
-        if (pluginId == null || row['pluginId'] == pluginId) {
-          rows.add((line: line, row: row, index: rows.length));
-        }
-      }
-      rows.sort((a, b) {
-        var order = '${a.row['timestamp'] ?? ''}'.compareTo('${b.row['timestamp'] ?? ''}');
-        if (order == 0) {
-          order = '${a.row['sessionId'] ?? ''}'.compareTo('${b.row['sessionId'] ?? ''}');
-        }
-        if (order == 0) {
-          final aSeq = a.row['seq'] is int ? a.row['seq'] as int : 0;
-          final bSeq = b.row['seq'] is int ? b.row['seq'] as int : 0;
-          order = aSeq.compareTo(bSeq);
-        }
-        return order == 0 ? a.index.compareTo(b.index) : order;
-      });
-      return rows.isEmpty ? '' : '${rows.map((row) => row.line).join('\n')}\n';
+      return LogSnapshot(parts, pluginId: pluginId);
     });
     instance._io = operation.then<void>((_) {}).catchError((Object _) {});
     return operation;

@@ -308,4 +308,15 @@ class TimeUtils {
     if (time == null) return '';
     return DateFormat('HH:mm').format(time);
   }
+
+  /// 等宽时间列，精确到秒。
+  static String formatClockTimeWithSeconds(DateTime? time) {
+    if (time == null) return '';
+    return '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}:'
+        '${time.second.toString().padLeft(2, '0')}';
+  }
+
+  /// 日志跨天分隔的短日期。
+  static String formatMonthDay(DateTime time) => '${time.month}-${time.day}';
 }

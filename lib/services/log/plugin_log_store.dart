@@ -116,7 +116,7 @@ class PluginLogStore {
     String? pluginId,
     bool Function(String)? keep,
   }) async {
-    final files = await _files(pluginId);
+    final files = await filesForReading(pluginId: pluginId);
     for (final file in files) {
       if (keep == null) {
         await file.delete();
@@ -136,7 +136,8 @@ class PluginLogStore {
     }
   }
 
-  Future<List<File>> _files(String? pluginId) async {
+  /// 仅在 LogWriter 的 IO 队列中枚举和读取，避免与轮转交错。
+  Future<List<File>> filesForReading({String? pluginId}) async {
     final directory = _directory;
     if (directory == null || !await directory.exists()) return [];
     if (pluginId != null) {
@@ -153,7 +154,7 @@ class PluginLogStore {
 
   Future<String> read({String? pluginId}) async {
     final result = StringBuffer();
-    for (final file in await _files(pluginId)) {
+    for (final file in await filesForReading(pluginId: pluginId)) {
       try {
         result.write(await _read(file));
       } on FileSystemException {
