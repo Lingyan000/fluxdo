@@ -17,8 +17,11 @@ import 'package:fluxdo/widgets/search/search_post_card.dart';
 import 'package:fluxdo/widgets/common/morphing_dialog_anchor.dart';
 import 'package:fluxdo/widgets/common/morphing_dialog_shell.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/topic/topic_card_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/chat_reactions.dart';
 
 SearchPost _post() {
   return SearchPost(
@@ -44,6 +47,36 @@ SearchPost _post() {
 }
 
 void main() {
+  testWidgets('搜索结果及长按预览保留图片表情和高亮内部的完整短代码', (tester) async {
+    await cacheChatReactions(tester, ['smile']);
+    final post = SearchPost.fromJson(
+      {
+        'id': 38,
+        'topic_id': 12,
+        'username': 'tester',
+        'topic_title_headline':
+            '标题 :<span class="search-highlight">smile</span>:',
+        'blurb': '摘要<img class="emoji" alt=":smile:">结束',
+      },
+      {'id': 12, 'title': '标题 :smile:'},
+    );
+    await _pumpSourcePreview(tester, post: post);
+    final layout = tester
+        .widget<PaintedTopicCard>(find.byType(PaintedTopicCard))
+        .layout;
+    expect(layout.titleEmojis, hasLength(1));
+    expect(layout.excerptEmojis, hasLength(1));
+    await tester.longPress(find.byType(SearchPostCard));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('search-preview-root')),
+        matching: find.image(chatReactionImage('smile')),
+      ),
+      findsNWidgets(2),
+    );
+  });
+
   testWidgets('搜索命中与同一话题共用排版，保留命中摘要和楼层', (tester) async {
     await _pumpSourcePreview(tester);
     final post = SearchResult.fromJson({
@@ -96,6 +129,10 @@ void main() {
       textColor: 'FFFFFF',
     );
     for (final width in [600.0, 366.0, 200.0]) {
+      final statsWidth = TopicCardAppearance.metadataWidth(
+        width,
+        continuous: false,
+      );
       final regular = TopicCardLayout.obtain(
         identity: 'topic:12',
         topic: topic,
@@ -103,7 +140,7 @@ void main() {
         theme: theme,
         category: category,
         emojiUrlOf: topicCardEmojiUrlResolver,
-        statsAvailableWidth: width - 64,
+        statsAvailableWidth: statsWidth,
         excerptText: '高亮摘要',
       );
       final result = TopicCardLayout.obtainSearch(
@@ -113,7 +150,7 @@ void main() {
         theme: theme,
         category: category,
         emojiUrlOf: topicCardEmojiUrlResolver,
-        statsAvailableWidth: width - 64,
+        statsAvailableWidth: statsWidth,
       );
       expect(result.avatarRect, regular.avatarRect);
       expect(result.titleIcons.single.$1, regular.titleIcons.single.$1);
@@ -171,20 +208,19 @@ void main() {
     await _pumpSourcePreview(tester);
     final card = find.byType(PaintedTopicCard);
     final cardBounds = tester.getRect(card);
-    final expectedAnchor = Rect.fromLTRB(
-      cardBounds.left,
-      cardBounds.top,
-      cardBounds.right,
-      cardBounds.bottom - 6,
-    );
+    final appearance = tester.widget<PaintedTopicCard>(card).layout.appearance;
+    expect(appearance.gap, 6);
+    final visibleCard =
+        cardBounds.topLeft &
+        Size(cardBounds.width, cardBounds.height - appearance.gap);
     await tester.longPress(card);
     await tester.pump();
     final shell = tester.widget<MorphingDialogShell>(
       find.byType(MorphingDialogShell),
     );
     expect(shell.source, isNotNull);
-    expect(shell.source!.rect, expectedAnchor);
-    expect(shell.anchorRadius, 18);
+    expect(shell.source!.rect, visibleCard);
+    expect(shell.anchorRadius, appearance.radius);
     expect(_sourceOpacity(tester), 0);
     await tester.pumpAndSettle();
     navigatorKey.currentState!.pop();
@@ -197,7 +233,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       if (_sourceOpacity(tester) == 1) {
         overlap++;
-        expect(tester.getRect(surface), expectedAnchor);
+        expect(tester.getRect(surface), visibleCard);
       }
     }
     expect(overlap, greaterThan(1));
@@ -330,6 +366,7 @@ double _sourceOpacity(WidgetTester tester) => tester
 Future<void> _pumpSourcePreview(
   WidgetTester tester, {
   ValueNotifier<bool>? showSource,
+  SearchPost? post,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
@@ -369,11 +406,11 @@ Future<void> _pumpSourcePreview(
             body: Builder(
               builder: (context) {
                 final card = SearchPostCard(
-                  post: _post(),
+                  post: post ?? _post(),
                   onLongPress: (sourceContext) => SearchPreviewDialog.show(
                     context,
                     sourceContext: sourceContext,
-                    post: _post(),
+                    post: post ?? _post(),
                   ),
                 );
                 if (showSource == null) return card;

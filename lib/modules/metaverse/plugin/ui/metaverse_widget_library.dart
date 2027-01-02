@@ -475,7 +475,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     );
   },
 
-  'Divider': (context, source) => const FluxDivider(height: 1),
+  'Divider': (context, source) => const FluxDivider.list(),
 
   'Spinner': (context, source) =>
       FluxSpinner(size: _number(source, ['size']) ?? 32),

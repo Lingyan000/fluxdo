@@ -1,56 +1,39 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/responsive.dart';
 import '../topic/topic_card.dart' show TopicCardInteractiveSurface;
+import '../topic/topic_card_appearance.dart';
 
-/// 活动列表外壳，按列表栏宽统一决定卡片或平铺形态。卡片带底色，两侧
-/// 与栏边留出间距；平铺时正文自带内边距，贴边铺满。
+/// 活动列表与骨架按实际分栏宽度留白，滚动区域仍覆盖整栏。
 class ActivityCardList extends StatelessWidget {
   const ActivityCardList({super.key, required this.builder});
 
-  /// [padding] 为列表应使用的内边距，已含卡片形态下的两侧间距。
   final Widget Function(BuildContext context, EdgeInsets padding) builder;
-
-  static const double gutter = 16;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final compact = constraints.maxWidth < Breakpoints.mobile;
-      return _ActivityCardScope(
-        compact: compact,
-        child: Builder(
-          builder: (context) => builder(
-            context,
-            EdgeInsets.symmetric(
-              horizontal: compact ? 0 : gutter,
-              vertical: 12,
-            ),
-          ),
+      final extra = constraints.maxWidth - Breakpoints.maxContentWidth;
+      return builder(
+        context,
+        EdgeInsets.symmetric(
+          horizontal: constraints.hasBoundedWidth && extra > 0 ? extra / 2 : 0,
+          vertical: 12,
         ),
       );
     },
   );
 }
 
-class _ActivityCardScope extends InheritedWidget {
-  const _ActivityCardScope({required this.compact, required super.child});
-
-  final bool compact;
-
-  @override
-  bool updateShouldNotify(_ActivityCardScope oldWidget) =>
-      compact != oldWidget.compact;
-}
-
-/// 活动内容与骨架共用外壳，窄栏使用轻分隔并让正文占满阅读宽度。
-/// 位于 [ActivityCardList] 内时沿用列表的形态，否则按自身宽度判断。
+/// 通知、动态与加载占位共用卡面，整张卡响应点击与长按。
 class ActivityCardFrame extends StatelessWidget {
   const ActivityCardFrame({
     super.key,
     required this.position,
     required this.child,
+    this.inset = true,
     this.highlighted = false,
     this.onTap,
     this.onLongPress,
@@ -58,6 +41,7 @@ class ActivityCardFrame extends StatelessWidget {
   });
 
   final ({int index, int count}) position;
+  final bool inset;
   final Widget child;
   final bool highlighted;
   final VoidCallback? onTap;
@@ -65,67 +49,26 @@ class ActivityCardFrame extends StatelessWidget {
   final VoidCallback? onPreviewIntent;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final compact =
-          context
-              .dependOnInheritedWidgetOfExactType<_ActivityCardScope>()
-              ?.compact ??
-          constraints.maxWidth < Breakpoints.mobile;
-      final theme = FluxTheme.of(context);
-      final style = FluxListGroupStyle.of(context);
-      Widget buildCard(BuildContext context) {
-        final content = Padding(
-          padding: const EdgeInsets.all(16),
-          child: child,
-        );
-        final baseColor = compact
-            ? FluxSwatches.transparent
-            : PageBackgroundScope.contentColor(
-                context,
-                theme.cardTheme.color ??
-                    theme.colorScheme.surfaceContainerLow,
-              );
-        final cardColor = highlighted
-            ? Color.alphaBlend(
-                context.emphasis.selected.withValues(
-                  alpha: compact ? 0.055 : 0.07,
-                ),
-                baseColor,
-              )
-            : baseColor;
-        return FluxListItem(
-          index: position.index,
-          count: position.count,
-          gap: 4,
-          outerRadius: compact ? 0 : 20,
-          color: cardColor,
-          child: onTap == null
-              ? content
-              : TopicCardInteractiveSurface(
-                  onTap: onTap!,
-                  onLongPress: onLongPress,
-                  onPreviewIntent: onPreviewIntent,
-                  borderRadius: FluxListItem.borderRadiusOf(
-                    context,
-                    index: position.index,
-                    count: position.count,
-                    outerRadius: compact ? 0 : 20,
-                  ),
-                  child: content,
-                ),
-        );
-      }
-
-      if (compact && style.mode != FluxListMode.flat) {
-        return FluxListGroupStyleScope(
-          style: style.copyWith(mode: FluxListMode.flat),
-          child: Builder(builder: buildCard),
-        );
-      }
-      return buildCard(context);
-    },
-  );
+  Widget build(BuildContext context) {
+    final appearance = TopicCardAppearance.of(FluxTheme.of(context));
+    final content = Padding(padding: appearance.padding, child: child);
+    return FeedCardFrame(
+      first: position.index == 0,
+      inset: inset,
+      padded: false,
+      selected: highlighted,
+      interactive: onTap == null
+          ? null
+          : (face) => TopicCardInteractiveSurface(
+              onTap: onTap!,
+              onLongPress: onLongPress,
+              onPreviewIntent: onPreviewIntent,
+              borderRadius: context.shapes.borderRadius(appearance.radius),
+              child: face,
+            ),
+      child: content,
+    );
+  }
 }
 
 /// 头部按实际栏宽和字号排版，大字号下时间回到动作行自然换行。
@@ -148,7 +91,7 @@ class ActivityCardHeader extends StatelessWidget {
     builder: (context, constraints) {
       final inlineTime =
           constraints.maxWidth >=
-          MediaQuery.textScalerOf(context).scale(14) * 22;
+          MediaQuery.textScalerOf(context).scale(14) * 17;
       // 只有头像加单行动作时，时间与该行一起在头像高度内居中
       final centered = avatar != null && identity == null;
       return Row(
@@ -160,14 +103,16 @@ class ActivityCardHeader extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                if (avatar != null) ...[avatar!, const SizedBox(width: 8)],
+                // 36dp 头像左对齐于 44dp 触控区，补足到 12dp 视觉间距。
+                if (avatar != null) ...[avatar!, const SizedBox(width: 4)],
                 Expanded(
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (identity != null) ...[
                         identity!,
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 2),
                       ],
                       Wrap(
                         spacing: 8,
@@ -189,7 +134,7 @@ class ActivityCardHeader extends StatelessWidget {
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: constraints.maxWidth * .28),
               child: Padding(
-                padding: EdgeInsets.only(top: identity == null ? 0 : 4),
+                padding: EdgeInsets.only(top: identity == null ? 0 : 2),
                 child: timestamp!,
               ),
             ),

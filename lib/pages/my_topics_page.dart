@@ -3,6 +3,7 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../models/search_filter.dart';
 import '../models/topic.dart';
 import '../providers/discourse_providers.dart';
@@ -15,6 +16,7 @@ import '../widgets/layout/master_detail_pane_host.dart';
 import '../widgets/search/searchable_app_bar.dart';
 import '../widgets/search/user_content_search_view.dart';
 import '../widgets/topic/topic_card_prewarmer.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../providers/preferences_provider.dart';
@@ -88,7 +90,9 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
         : topic.lastReadPostNumber;
     // 宽屏进右栏,窄屏全屏 push——与草稿页同一套形态
     if (_canShowBothPanes) {
-      ref.read(selectedMyTopicsPaneProvider.notifier).select(
+      ref
+          .read(selectedMyTopicsPaneProvider.notifier)
+          .select(
             topicId: topic.id,
             initialTitle: topic.title,
             scrollToPostNumber: scrollToPostNumber,
@@ -188,7 +192,9 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
     required int? selectedTopicId,
     required bool enableLongPress,
   }) {
-    final listPadding = EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12);
+    const inset = TopicCardAppearance.listInset;
+    final listPadding = EdgeInsets.fromLTRB(inset, 12 + topInset, inset, 12);
+    final categoryMap = ref.watch(categoryMapProvider).value;
     return DesktopRefreshIndicator(
       onRefresh: _onRefresh,
       edgeOffset: topInset,
@@ -206,6 +212,8 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
 
           return TopicCardPrewarmScope(
             topics: topics,
+            categoryMap: categoryMap,
+            continuous: false,
             child: ListView.builder(
               controller: _scrollController,
               padding: listPadding,
@@ -225,6 +233,8 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
                 return buildTopicItem(
                   context: context,
                   topic: topic,
+                  categoryMap: categoryMap,
+                  continuous: false,
                   isSelected: _canShowBothPanes && topic.id == selectedTopicId,
                   onTap: () => _onItemTap(topic),
                   enableLongPress: enableLongPress,
@@ -233,7 +243,8 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
             ),
           );
         },
-        loading: () => TopicListSkeleton(padding: listPadding),
+        loading: () =>
+            TopicListSkeleton(continuous: false, padding: listPadding),
         error: (error, stack) => Padding(
           padding: EdgeInsets.only(top: topInset),
           child: ErrorView(

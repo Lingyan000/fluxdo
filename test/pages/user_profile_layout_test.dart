@@ -20,7 +20,7 @@ import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/widgets/user/user_profile_header.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/responsive.dart';
-import 'package:fluxdo/widgets/user/activity_card_layout.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/user_profile_skeleton.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/reaction_emoji.dart';
@@ -129,6 +129,7 @@ class _ProfileService implements DiscourseService {
   }) async {
     requestedFilters.add(filter);
     await pendingActions?.future;
+    final received = filter == '${UserActionType.wasLiked}';
     return UserActionResponse(
       actions: [
         for (var index = 0; index < 8; index++)
@@ -136,14 +137,15 @@ class _ProfileService implements DiscourseService {
             actionType: int.tryParse(filter ?? '') ?? 5,
             topicId: 100 + index,
             postNumber: index + 1,
-            username: user.username,
+            username: received ? 'liker' : user.username,
             author: TopicUser(
-              id: 2,
-              username: 'author',
-              name: '原帖作者',
+              id: received ? user.id : 2,
+              username: received ? user.username : 'author',
+              name: received ? user.name : '原帖作者',
               avatarTemplate: '',
             ),
             categoryId: 42,
+            tags: const [Tag(name: '应用')],
             title: index.isEven ? 'Flutter 桌面端的多窗口体验' : '分享最近整理的开发工具与使用心得',
             excerpt: index.isEven
                 ? '<p>把常用操作放在顺手的位置，页面切换时也能保持阅读进度。最近做了些调整，欢迎一起交流。</p>'
@@ -164,6 +166,7 @@ class _ProfileService implements DiscourseService {
     'post_number': 24,
     'url': '/t/activity/101/24',
     'category_id': 42,
+    'tags': ['应用'],
     'user_id': 2,
     'username': 'author',
     'name': '原帖作者',
@@ -1122,6 +1125,15 @@ void main() {
         expect(service.requestedFilters, contains('4'));
         expect(tester.widget<FluxTabBar>(find.byType(FluxTabBar)).controller!.index, 1);
         var selectedLabel = '话题';
+        if (variant.visitor && canSeeReceivedLikes) {
+          await tester.tap(find.byTooltip(selectedLabel));
+          await tester.pumpAndSettle();
+          await selectActivity('获赞');
+          await tester.pumpAndSettle();
+          selectedLabel = '获赞';
+          expect(find.text('赞了 ${user.name} 的话题'), findsOneWidget);
+          expect(find.text('赞了你的话题'), findsNothing);
+        }
         if (checkNavigation) {
           for (final label in [
             '赞',
@@ -1157,14 +1169,29 @@ void main() {
             selectedLabel = label;
             final cardFinder = find.byType(ActivityPostCard).first;
             final card = tester.widget<ActivityPostCard>(cardFinder);
-            expect(card.author?.username, 'author');
+            expect(
+              card.author?.username,
+              label == '获赞' ? user.username : 'author',
+            );
             expect(card.categoryId, 42);
+            expect(card.tags.single.name, '应用');
             final like = label == '赞' || label == '获赞';
             expect(card.postNumber, like ? 1 : 24);
-            expect(card.quoteExcerpt, label != '已解决' && label != 'Boost');
+            expect(card.quoteExcerpt, isFalse);
+            expect(card.bodyFirst, !like);
+            if (label == '赞' || label == 'Boost' || label == '回应') {
+              expect(card.actionBy?.username, user.username);
+              expect(card.actionActor, isNull);
+            }
+            if (label == '赞') {
+              expect(card.actionLabel, '赞了这个话题');
+              expect(find.text('赞了这条回复'), findsWidgets);
+            }
             if (label == '获赞') {
-              expect(card.actionActor?.username, user.username);
-              expect(card.actionLabel, '发布了话题');
+              expect(card.actionActor?.username, 'liker');
+              expect(card.actorVerb, '赞了你的话题');
+              expect(find.text('赞了你的回复'), findsWidgets);
+              expect(card.actionBy, isNull);
               expect(card.boostNote, isNull);
             }
             if (label == 'Boost') {
@@ -1174,7 +1201,7 @@ void main() {
             if (label == '回应') {
               expect(card.boostNote, isNull);
               expect(card.reactionId, 'heart');
-              expect(card.actionIcon, isNull);
+              expect(card.actionIcon, AppIcons.smile);
               expect(find.byType(ActivityBoostNote), findsNothing);
               expect(find.byType(ReactionEmoji), findsOneWidget);
             }
@@ -1215,7 +1242,10 @@ void main() {
           UserActivitySkeletonType.topic,
         );
         final skeletonRect = tester.getRect(
-          find.byType(FluxListItem).first,
+          find.descendant(
+            of: find.byType(FeedCardFrame).first,
+            matching: find.byType(DecoratedBox),
+          ).first,
         );
         await _capture(tester, captureDir, '${variant.name}-votes-skeleton');
         service.pendingVotes!.complete();
@@ -1234,26 +1264,24 @@ void main() {
             matching: find.byType(ActivityPostCard),
           ),
         );
-        // 卡片形态带底色，两侧与栏边留出间距；平铺形态贴边铺满。
-        final inset = listRect.width < Breakpoints.mobile
-            ? 0.0
-            : ActivityCardList.gutter;
+        final inset = TopicCardAppearance.listInset +
+            (listRect.width - Breakpoints.maxContentWidth).clamp(0.0, double.infinity) / 2;
         expect(cardRect.left, listRect.left + inset);
         expect(cardRect.right, listRect.right - inset);
         expect(cardRect.left, skeletonRect.left);
         expect(cardRect.right, skeletonRect.right);
-        final voteSegment = tester.widget<FluxListItem>(
+        final voteSegment = tester.widget<FeedCardFrame>(
           find.descendant(
             of: voteCard,
-            matching: find.byType(FluxListItem),
+            matching: find.byType(FeedCardFrame),
           ),
         );
-        expect(voteSegment.index, 0);
-        expect(voteSegment.count, 8);
-        expect(voteSegment.gap, 4);
+        expect(voteSegment.first, isTrue);
+        expect(voteSegment.inset, isFalse);
+        expect(voteContent.actionBy?.username, user.username);
         expect(voteContent.author?.username, 'author');
         expect(voteContent.categoryId, 42);
-        expect(voteContent.actionLabel, '投票');
+        expect(voteContent.actionLabel, '已投票');
         for (final label in ['24 条回复', '1200 浏览', '42 点赞']) {
           expect(
             find.descendant(of: voteCard, matching: find.byTooltip(label)),
@@ -1264,7 +1292,7 @@ void main() {
           of: voteCard,
           matching: find.text('原帖作者'),
         );
-        final action = find.descendant(of: voteCard, matching: find.text('投票'));
+        final action = find.descendant(of: voteCard, matching: find.text('已投票'));
         final title = find.descendant(
           of: voteCard,
           matching: find.text(voteContent.title),

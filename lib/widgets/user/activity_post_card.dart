@@ -34,6 +34,7 @@ class ActivityPostCard extends StatelessWidget {
     this.onPreviewIntent,
     this.actionIcon,
     this.author,
+    this.actionBy,
     this.actionActor,
     this.actorVerb,
     this.occurredAt,
@@ -45,9 +46,11 @@ class ActivityPostCard extends StatelessWidget {
     this.reactionId,
     this.boostNote,
     this.categoryId,
+    this.tags = const [],
     this.categories = const {},
     this.footer,
     this.highlighted = false,
+    this.inset = true,
   });
 
   final ({int index, int count}) position;
@@ -59,7 +62,11 @@ class ActivityPostCard extends StatelessWidget {
   final VoidCallback? onPreviewIntent;
   final Widget? footer;
   final bool highlighted;
+  final bool inset;
   final TopicUser? author;
+
+  /// 发出的点赞、回应等保留原帖作者，动作行标明操作人。
+  final TopicUser? actionBy;
 
   /// 发起动作的用户（点赞人、回复人等）。设置后首行改为「动作者 + [actorVerb]」，
   /// 不再显示 [author]；正文排在标题之前。
@@ -74,6 +81,7 @@ class ActivityPostCard extends StatelessWidget {
   final String? reactionId;
   final Widget? boostNote;
   final int? categoryId;
+  final List<Tag> tags;
   final Map<int, Category> categories;
 
   @override
@@ -89,33 +97,38 @@ class ActivityPostCard extends StatelessWidget {
     final body = excerpt?.trim();
     final actorFirst = actionActor != null;
     final showBodyFirst =
-        (bodyFirst || actorFirst) && body != null && body.isNotEmpty;
+        (bodyFirst || (actorFirst && postNumber != 1)) &&
+        body != null &&
+        body.isNotEmpty;
     final reaction = normalizeEmojiShortcodeName(reactionId ?? '');
     final metadata = Wrap(
-      spacing: 8,
+      spacing: 5,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Wrap(
-          spacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (actionIcon != null)
-              AppIcon(
-                actionIcon!,
-                size: 15,
-                color: accepted ? context.emphasis.selected : secondary,
-              ),
-            Text(actionLabel, style: metaStyle),
-          ],
-        ),
-        if (postNumber != null && postNumber! > 0)
+        if (actionIcon != null)
+          AppIcon(
+            actionIcon!,
+            size: 14,
+            color: accepted ? context.emphasis.selected : secondary,
+          ),
+        if (actionBy != null && actionBy!.username != author?.username)
+          Text(
+            actionBy!.displayName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: metaStyle,
+          ),
+        Text(actionLabel, style: metaStyle),
+        if (reaction.isNotEmpty) _InlineReaction(reaction),
+        if (postNumber != null && postNumber! > 1)
           Text('#$postNumber', style: metaStyle),
       ],
     );
     return ActivityCardFrame(
       position: position,
       highlighted: highlighted,
+      inset: inset,
       onTap: onTap,
       onLongPress: onLongPress,
       onPreviewIntent: onPreviewIntent,
@@ -161,7 +174,7 @@ class ActivityPostCard extends StatelessWidget {
                   : RelativeTimeText(dateTime: occurredAt, style: metaStyle),
             ),
           if (showBodyFirst) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             _ActivityExcerpt(
               html: body,
               quoted: quoteExcerpt,
@@ -170,12 +183,12 @@ class ActivityPostCard extends StatelessWidget {
             ),
           ],
           // 与帖子里一致，Boost 气泡挂在所 Boost 的正文下方
-          if (actorFirst && boostNote != null) ...[
-            const SizedBox(height: 10),
+          if (showBodyFirst && boostNote != null) ...[
+            const SizedBox(height: 8),
             boostNote!,
           ],
           if (title.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -209,49 +222,62 @@ class ActivityPostCard extends StatelessWidget {
               ],
             ),
           ],
-          if (reaction.isNotEmpty && !actorFirst) ...[
-            const SizedBox(height: 10),
-            Semantics(
-              image: true,
-              label: ':$reaction:',
-              child: ReactionEmoji(reactionId: reaction, size: 28),
-            ),
-          ],
           if (!showBodyFirst && body != null && body.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _ActivityExcerpt(html: body, quoted: quoteExcerpt),
           ],
-          if (boostNote != null && !actorFirst) ...[
-            const SizedBox(height: 10),
+          if (boostNote != null && !showBodyFirst) ...[
+            const SizedBox(height: 8),
             boostNote!,
           ],
-          if (category != null) ...[
+          if (category != null || tags.isNotEmpty) ...[
             const SizedBox(height: 4),
-            _ActivityLink(
-              onTap: () =>
-                  openCategoryPage(context, category.id, useWorkspace: false),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AppIcon(
-                    AppIcons.dot,
-                    size: 8,
-                    color: ColorUtils.category(category.color, theme),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      [
-                        if (parent != null) parent.name,
-                        category.name,
-                      ].join(' › '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: metaStyle,
+            Wrap(
+              spacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (category != null)
+                  _ActivityLink(
+                    minimumSize: const Size(44, 24),
+                    onTap: () => openCategoryPage(
+                      context,
+                      category.id,
+                      useWorkspace: false,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: ShapeDecoration(
+                            color: ColorUtils.readableOn(
+                              ColorUtils.category(category.color, theme),
+                              theme.brightness,
+                            ),
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            [
+                              if (parent != null) parent.name,
+                              category.name,
+                            ].join(' › '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: metaStyle,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                if (tags.isNotEmpty)
+                  CategoryTagsLine(tags: tags, metaColor: secondary),
+              ],
             ),
           ],
           if (footer != null) ...[const SizedBox(height: 4), footer!],
@@ -266,6 +292,9 @@ class ActivityTopicCard extends StatelessWidget {
   const ActivityTopicCard({
     super.key,
     required this.topic,
+    this.highlighted = false,
+    this.inset = true,
+    this.voter,
     required this.position,
     required this.onTap,
     this.categories = const {},
@@ -274,6 +303,9 @@ class ActivityTopicCard extends StatelessWidget {
   });
 
   final Topic topic;
+  final bool highlighted;
+  final bool inset;
+  final TopicUser? voter;
   final ({int index, int count}) position;
   final Map<int, Category> categories;
   final VoidCallback onTap;
@@ -291,82 +323,71 @@ class ActivityTopicCard extends StatelessWidget {
     final replies = math.max(0, topic.postsCount - 1);
     return ActivityPostCard(
       position: position,
+      inset: inset,
+      actionBy: voter,
       author: topic.posters.firstOrNull?.user,
+      highlighted: highlighted,
       title: topic.title,
-      actionLabel: context.l10n.userProfile_tabVotes,
+      actionLabel: context.l10n.vote_voted,
       actionIcon: AppIcons.poll,
       excerpt: topic.excerpt,
       categoryId: int.tryParse(topic.categoryId),
+      tags: topic.tags,
       categories: categories,
       onTap: onTap,
       onLongPress: onLongPress,
       onPreviewIntent: onPreviewIntent,
-      footer: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      footer: Wrap(
+        spacing: 16,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (topic.tags.isNotEmpty) ...[
-            CategoryTagsLine(tags: topic.tags, metaColor: color),
-            const SizedBox(height: 10),
-          ],
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (topic.closed)
-                AppIcon(AppIcons.topicClosed, size: 16, color: color),
-              if (topic.hasAcceptedAnswer || topic.canHaveAnswer)
-                AppIcon(
-                  topic.hasAcceptedAnswer
-                      ? AppIcons.solved
-                      : AppIcons.unanswered,
-                  size: 16,
-                  color: topic.hasAcceptedAnswer
-                      ? context.emphasis.selected
-                      : color,
-                ),
-              for (final (icon, count, label) in [
-                (
-                  AppIcons.comment,
-                  replies,
-                  context.l10n.topic_replyCount(replies),
-                ),
-                (
-                  AppIcons.preview,
-                  topic.views,
-                  context.l10n.topic_viewCount('${topic.views}'),
-                ),
-                (
-                  AppIcons.heart,
-                  topic.likeCount,
-                  context.l10n.topic_likeCount('${topic.likeCount}'),
-                ),
-              ])
-                FluxTooltip(
-                  message: label,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AppIcon(icon, size: 14, color: color),
-                      const SizedBox(width: 4),
-                      Text(NumberUtils.formatCount(count), style: style),
-                    ],
-                  ),
-                ),
-              if (topic.unread > 0)
-                FluxTooltip(
-                  message: context.l10n.topic_filterUnread,
-                  child: FluxBadge(label: Text('${topic.unread}')),
-                ),
-              if (topic.lastPostedAt != null)
-                RelativeTimeText(
-                  dateTime: topic.lastPostedAt,
-                  style: style,
-                  displayStyle: TimeDisplayStyle.prefixed,
-                  prefix: context.l10n.topic_lastReply,
-                ),
-            ],
-          ),
+          if (topic.closed)
+            AppIcon(AppIcons.topicClosed, size: 16, color: color),
+          if (topic.hasAcceptedAnswer || topic.canHaveAnswer)
+            AppIcon(
+              topic.hasAcceptedAnswer ? AppIcons.solved : AppIcons.unanswered,
+              size: 16,
+              color: topic.hasAcceptedAnswer
+                  ? context.emphasis.selected
+                  : color,
+            ),
+          for (final (icon, count, label) in [
+            (AppIcons.comment, replies, context.l10n.topic_replyCount(replies)),
+            (
+              AppIcons.preview,
+              topic.views,
+              context.l10n.topic_viewCount('${topic.views}'),
+            ),
+            (
+              AppIcons.heart,
+              topic.likeCount,
+              context.l10n.topic_likeCount('${topic.likeCount}'),
+            ),
+          ])
+            FluxTooltip(
+              message: label,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AppIcon(icon, size: 14, color: color),
+                  const SizedBox(width: 4),
+                  Text(NumberUtils.formatCount(count), style: style),
+                ],
+              ),
+            ),
+          if (topic.unread > 0)
+            FluxTooltip(
+              message: context.l10n.topic_filterUnread,
+              child: FluxBadge(label: Text('${topic.unread}')),
+            ),
+          if (topic.lastPostedAt != null)
+            RelativeTimeText(
+              dateTime: topic.lastPostedAt,
+              style: style,
+              displayStyle: TimeDisplayStyle.prefixed,
+              prefix: context.l10n.topic_lastReply,
+            ),
         ],
       ),
     );
@@ -431,13 +452,8 @@ class _ActivityActorHeader extends StatelessWidget {
             ),
           ),
           Text(verb, style: verbStyle),
-          if (reactionId.isNotEmpty)
-            Semantics(
-              image: true,
-              label: ':$reactionId:',
-              child: ReactionEmoji(reactionId: reactionId, size: 18),
-            ),
-          if (postNumber != null && postNumber! > 0)
+          if (reactionId.isNotEmpty) _InlineReaction(reactionId),
+          if (postNumber != null && postNumber! > 1)
             Text('#$postNumber', style: metaStyle),
         ],
       ),
@@ -446,6 +462,19 @@ class _ActivityActorHeader extends StatelessWidget {
           : RelativeTimeText(dateTime: occurredAt, style: metaStyle),
     );
   }
+}
+
+class _InlineReaction extends StatelessWidget {
+  const _InlineReaction(this.reactionId);
+
+  final String reactionId;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    image: true,
+    label: ':$reactionId:',
+    child: ReactionEmoji(reactionId: reactionId, size: 18),
+  );
 }
 
 class _ActivityAuthor extends StatelessWidget {
@@ -510,12 +539,12 @@ class _ActivityLink extends StatelessWidget {
   Widget build(BuildContext context) => FluxPressable(
     onTap: onTap,
     borderRadius: context.shapes.borderRadius(4),
-    quiet: true,
-    overlayColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.focused)
+    overlayColor: WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.pressed)) return null;
+      return states.contains(WidgetState.focused)
           ? FluxTheme.of(context).colors.foreground.withValues(alpha: .12)
-          : FluxSwatches.transparent,
-    ),
+          : FluxSwatches.transparent;
+    }),
     child: ConstrainedBox(
       constraints: BoxConstraints(
         minWidth: minimumSize.width,

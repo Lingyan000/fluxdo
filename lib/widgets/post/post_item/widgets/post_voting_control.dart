@@ -177,8 +177,9 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
       required bool active,
       required VoidCallback onTap,
     }) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      return FluxPressable(
+        pressStyle: FluxPressStyle.icon,
+        borderRadius: context.shapes.borderRadius(14),
         onTap: _isVoting ? null : onTap,
         child: Padding(
           padding: vertical
@@ -195,8 +196,8 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
       );
     }
 
-    final countText = GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final countText = FluxPressable(
+      borderRadius: context.shapes.borderRadius(6),
       onTap: _showVoters,
       child: Padding(
         padding: vertical

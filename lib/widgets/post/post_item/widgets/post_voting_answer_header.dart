@@ -60,15 +60,10 @@ class PostVotingAnswerHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
+    // 问题帖已画底线，原有顶部边框的占位并入内边距。
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
-      ),
+      color: FluxSwatches.transparent,
+      padding: const EdgeInsets.fromLTRB(16, 15, 12, 10),
       child: Row(
         children: [
           Expanded(

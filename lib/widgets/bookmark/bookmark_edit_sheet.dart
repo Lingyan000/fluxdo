@@ -568,7 +568,10 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    GestureDetector(
+                    FluxPressable(
+                      pressStyle: FluxPressStyle.icon,
+                      shape: context.shapes.circle(),
+                      semanticLabel: S.current.common_clear,
                       onTap: () {
                         setState(() {
                           _currentReminderAt = null;
@@ -635,7 +638,10 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      GestureDetector(
+                      FluxPressable(
+                        pressStyle: FluxPressStyle.icon,
+                        shape: context.shapes.circle(),
+                        semanticLabel: S.current.bookmark_setReminder,
                         onTap: _pickAndApplyCustomDateTime,
                         child: AppIcon(
                           AppIcons.compose,

@@ -10,17 +10,24 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/s.dart';
 import '../../models/cloud_bookmark.dart';
+import '../../models/topic.dart' show Tag;
 import '../../pages/bookmarks/bookmark_migration_page.dart';
 import '../../pages/cloud_bookmark_settings_page.dart';
 import '../../providers/cloud_bookmark_providers.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/notion_config_provider.dart';
+import '../../providers/preferences_provider.dart';
 import '../../services/bookmarks/bookmark_export_import_service.dart';
 import '../../services/toast_service.dart';
+import '../../theme/theme_style.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/platform_utils.dart';
 import '../../utils/time_utils.dart';
 import '../common/app_bottom_sheet.dart';
+import '../common/category_tags_line.dart';
+import '../common/smart_avatar.dart';
+import '../topic/topic_card.dart' show TopicCardInteractiveSurface;
+import '../topic/topic_card_appearance.dart';
 import 'bookmark_undo_delete.dart';
 import 'cloud_bookmark_edit_sheet.dart';
 
@@ -89,7 +96,13 @@ Future<bool> pushBookmarkItemToNotion({
 
 /// 本地收藏主视图（0 配置开箱即用，支持分类、多标签、备注、离线正文及可选 WebDAV / Notion 同步）。
 class CloudBookmarksView extends ConsumerStatefulWidget {
-  const CloudBookmarksView({super.key, required this.onOpenTopic});
+  const CloudBookmarksView({
+    super.key,
+    required this.onOpenTopic,
+    this.topInset = 0,
+  });
+
+  final double topInset;
 
   final void Function({
     required int topicId,
@@ -356,6 +369,15 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
     final filter = ref.watch(cloudBookmarkFilterProvider);
     final facets = ref.watch(cloudBookmarkFacetsProvider);
     final items = ref.watch(filteredCloudBookmarksProvider);
+    final titleStyle = topicHeadline(
+      theme,
+      editorial: context.themeStyle.detail == DetailStyle.editorial,
+      read: false,
+      fontSize: ref.watch(
+        preferencesProvider.select((p) => p.topicCardStyle.titleFontSize),
+      ),
+      color: theme.colorScheme.onSurface,
+    );
     final notionReady = ref.watch(
       notionConfigProvider.select((c) => c.isComplete),
     );
@@ -388,46 +410,39 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
         ),
     ];
 
-    Widget emptyState() {
-      final empty = FluxEmptyState(
-        icon: filter.hasActiveFilters
-            ? AppEmptyIcon(AppIcons.searchEmpty)
-            : AppEmptyIcon.bookmarks(),
-        title: filter.hasActiveFilters
-            ? context.l10n.cloudBookmark_emptyFiltered
-            : context.l10n.bookmarkSync_localEmpty,
-        message: filter.hasActiveFilters
-            ? null
-            : context.l10n.bookmarkSync_localEmptyDesc,
-        action: filter.hasActiveFilters
-            ? FluxButton(
-                variant: FluxButtonVariant.outlined,
-                onPressed: () {
-                  ref.read(cloudBookmarkFilterProvider.notifier).reset();
-                },
-                child: Text(context.l10n.cloudBookmark_filterReset),
-              )
-            : FluxButton(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    InteractionPageRoute(
-                      builder: (_) => const BookmarkMigrationPage(),
-                    ),
-                  );
-                },
-                icon: AppIcon(AppIcons.inbox, size: 18),
-                child: Text(context.l10n.bookmarkSync_importFromForum),
-              ),
-      );
-      // 桌面让空状态占满剩余空间，高度不足时由组件内部滚动。
-      if (PlatformUtils.isDesktop) return empty;
-      return CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [SliverFillRemaining(hasScrollBody: false, child: empty)],
-      );
-    }
+    Widget emptyState() => FluxEmptyState(
+      icon: filter.hasActiveFilters
+          ? AppEmptyIcon(AppIcons.searchEmpty)
+          : AppEmptyIcon.bookmarks(),
+      title: filter.hasActiveFilters
+          ? context.l10n.cloudBookmark_emptyFiltered
+          : context.l10n.bookmarkSync_localEmpty,
+      message: filter.hasActiveFilters
+          ? null
+          : context.l10n.bookmarkSync_localEmptyDesc,
+      action: filter.hasActiveFilters
+          ? FluxButton(
+              variant: FluxButtonVariant.outlined,
+              onPressed: () {
+                ref.read(cloudBookmarkFilterProvider.notifier).reset();
+              },
+              child: Text(context.l10n.cloudBookmark_filterReset),
+            )
+          : FluxButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  InteractionPageRoute(
+                    builder: (_) => const BookmarkMigrationPage(),
+                  ),
+                );
+              },
+              icon: AppIcon(AppIcons.inbox, size: 18),
+              child: Text(context.l10n.bookmarkSync_importFromForum),
+            ),
+    );
 
-    return Column(
+    final header = Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         // 轻量筛选工具行：分类下拉 + 快捷排序下拉 + 高级筛选入口
         if (facets.totalCount > 0)
@@ -706,79 +721,114 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
               ),
             ),
           ),
+      ],
+    );
 
-        Expanded(
-          child: FluxRefreshIndicator(
-            onRefresh: _onPullRefresh,
-            child: items.isEmpty
-                ? emptyState()
-                : ListView.separated(
+    // 手机上让筛选、同步提示和收藏共用一个滚动区域，顶栏才能采样实际内容。
+    final scrollHeader = !PlatformUtils.isDesktop;
+    final list = FluxRefreshIndicator(
+      edgeOffset: scrollHeader ? widget.topInset : 0,
+      onRefresh: _onPullRefresh,
+      child: !scrollHeader && items.isEmpty
+          ? emptyState()
+          : CustomScrollView(
+              physics: items.isEmpty
+                  ? const AlwaysScrollableScrollPhysics()
+                  : null,
+              slivers: [
+                if (scrollHeader)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: widget.topInset),
+                      child: header,
+                    ),
+                  ),
+                if (items.isEmpty)
+                  SliverFillRemaining(hasScrollBody: false, child: emptyState())
+                else
+                  SliverPadding(
                     padding: EdgeInsets.fromLTRB(
-                      12,
+                      TopicCardAppearance.listInset,
                       8,
-                      12,
+                      TopicCardAppearance.listInset,
                       16 + MediaQuery.paddingOf(context).bottom,
                     ),
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      final isBusy = _busyKeys.contains(item.dedupeKey);
-                      return _LocalBookmarkCard(
-                        item: item,
-                        isBusy: isBusy,
-                        notionReady: notionReady,
-                        onTap: () {
-                          unawaited(
-                            ref
-                                .read(cloudBookmarksProvider.notifier)
-                                .recordOpened(item),
-                          );
-                          if (item.topicId > 0) {
-                            widget.onOpenTopic(
-                              topicId: item.topicId,
-                              title: item.title,
-                              scrollToPostNumber: item.postNumber,
+                    sliver: SliverList.builder(
+                      itemCount: items.length,
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        final isBusy = _busyKeys.contains(item.dedupeKey);
+                        return _LocalBookmarkRow(
+                          item: item,
+                          titleStyle: titleStyle,
+                          first: index == 0,
+                          selected: false,
+                          isBusy: isBusy,
+                          notionReady: notionReady,
+                          onTap: () {
+                            unawaited(
+                              ref
+                                  .read(cloudBookmarksProvider.notifier)
+                                  .recordOpened(item),
                             );
-                          } else if (item.hasLocalArticle) {
-                            _viewOfflineContent(item);
-                          } else {
-                            _openNotionDoc(item);
-                          }
-                        },
-                        onTogglePin: () => _togglePin(item),
-                        onEdit: () => _editItem(item),
-                        onSaveOffline: () => _saveOfflineContent(item),
-                        onViewOffline: () => _viewOfflineContent(item),
-                        onSyncNotion: () => _pushToNotion(item),
-                        onOpenNotionDoc: () => _openNotionDoc(item),
-                        onDelete: () async {
-                          try {
-                            await deleteLocalBookmarkWithUndo(
-                              ref.read(cloudBookmarksProvider.notifier),
-                              item,
-                            );
-                          } catch (e) {
-                            if (mounted) {
-                              ToastService.showError(
-                                formatBookmarkErrorMessage(e),
+                            if (item.topicId > 0) {
+                              widget.onOpenTopic(
+                                topicId: item.topicId,
+                                title: item.title,
+                                scrollToPostNumber: item.postNumber,
                               );
+                            } else if (item.hasLocalArticle) {
+                              _viewOfflineContent(item);
+                            } else {
+                              _openNotionDoc(item);
                             }
-                          }
-                        },
-                      );
-                    },
+                          },
+                          onTogglePin: () => _togglePin(item),
+                          onEdit: () => _editItem(item),
+                          onSaveOffline: () => _saveOfflineContent(item),
+                          onViewOffline: () => _viewOfflineContent(item),
+                          onSyncNotion: () => _pushToNotion(item),
+                          onOpenNotionDoc: () => _openNotionDoc(item),
+                          onDelete: () async {
+                            try {
+                              await deleteLocalBookmarkWithUndo(
+                                ref.read(cloudBookmarksProvider.notifier),
+                                item,
+                              );
+                            } catch (e) {
+                              if (mounted) {
+                                ToastService.showError(
+                                  formatBookmarkErrorMessage(e),
+                                );
+                              }
+                            }
+                          },
+                        );
+                      },
+                    ),
                   ),
-          ),
-        ),
-      ],
+              ],
+            ),
+    );
+    if (scrollHeader) return list;
+    return Padding(
+      padding: EdgeInsets.only(top: widget.topInset),
+      child: Column(
+        children: [
+          header,
+          Expanded(child: list),
+        ],
+      ),
     );
   }
 }
 
-class _LocalBookmarkCard extends StatelessWidget {
-  const _LocalBookmarkCard({
+class _LocalBookmarkRow extends StatelessWidget {
+  const _LocalBookmarkRow({
     required this.item,
+    required this.titleStyle,
+    required this.first,
+    required this.selected,
     required this.isBusy,
     required this.notionReady,
     required this.onTap,
@@ -792,6 +842,9 @@ class _LocalBookmarkCard extends StatelessWidget {
   });
 
   final CloudBookmarkItem item;
+  final TextStyle titleStyle;
+  final bool first;
+  final bool selected;
   final bool isBusy;
   final bool notionReady;
   final VoidCallback onTap;
@@ -806,296 +859,279 @@ class _LocalBookmarkCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-    final hasAnyPill =
-        item.pinned ||
-        (item.category != null && item.category!.isNotEmpty) ||
-        item.tags.isNotEmpty ||
-        (item.siteCategory != null && item.siteCategory!.isNotEmpty) ||
-        item.hasLocalArticle ||
-        item.hasNotionBackup;
-
-    return FluxSurface(
-      color: theme.colorScheme.surfaceContainerLow,
-      borderRadius: context.shapes.borderRadius(14),
-      child: FluxPressable(
-        borderRadius: context.shapes.borderRadius(14),
+    final row = TopicCardAppearance.of(theme);
+    final radius = context.shapes.borderRadius(row.radius);
+    return FeedCardFrame(
+      inset: false,
+      padded: false,
+      first: first,
+      selected: selected,
+      interactive: (face) => TopicCardInteractiveSurface(
+        borderRadius: radius,
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                  if (isBusy)
-                    const Padding(
-                      padding: EdgeInsets.all(10),
-                      child: FluxSpinner(size: 16),
-                    )
-                  else
-                    FluxMenuButton<String>(
-                      icon: AppIcon(AppIcons.moreVert, size: 18),
-                      onSelected: (action) {
-                        switch (action) {
-                          case 'toggle_pin':
-                            onTogglePin();
-                          case 'edit':
-                            onEdit();
-                          case 'view_offline':
-                            onViewOffline();
-                          case 'save_offline':
-                            onSaveOffline();
-                          case 'sync_notion':
-                            onSyncNotion();
-                          case 'open_notion':
-                            onOpenNotionDoc();
-                          case 'delete':
-                            onDelete();
-                        }
-                      },
-                      itemBuilder: (ctx) => [
-                        FluxMenuItem(
-                          value: 'toggle_pin',
-                          child: Row(
-                            children: [
-                              AppIcon(
-                                item.pinned ? AppIcons.unpin : AppIcons.pin,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                item.pinned
-                                    ? ctx.l10n.bookmarks_unpin
-                                    : ctx.l10n.bookmarks_pin,
-                              ),
-                            ],
-                          ),
-                        ),
-                        FluxMenuItem(
-                          value: 'edit',
-                          child: Row(
-                            children: [
-                              AppIcon(AppIcons.compose, size: 18),
-                              const SizedBox(width: 8),
-                              Text(ctx.l10n.common_edit),
-                            ],
-                          ),
-                        ),
-                        if (item.hasLocalArticle)
-                          FluxMenuItem(
-                            value: 'view_offline',
-                            child: Row(
-                              children: [
-                                AppIcon(AppIcons.article, size: 18),
-                                const SizedBox(width: 8),
-                                Text(ctx.l10n.bookmarkSync_viewOfflineArticle),
-                              ],
-                            ),
-                          ),
-                        FluxMenuItem(
-                          value: 'save_offline',
-                          child: Row(
-                            children: [
-                              AppIcon(AppIcons.download, size: 18),
-                              const SizedBox(width: 8),
-                              Text(
-                                item.hasLocalArticle
-                                    ? ctx.l10n.bookmarkSync_updateOfflineArticle
-                                    : ctx.l10n.bookmarkSync_saveOfflineArticle,
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (notionReady)
-                          FluxMenuItem(
-                            value: 'sync_notion',
-                            child: Row(
-                              children: [
-                                AppIcon(AppIcons.cloudUpload, size: 18),
-                                const SizedBox(width: 8),
-                                Text(
-                                  item.contentSyncedAt != null
-                                      ? ctx
-                                            .l10n
-                                            .bookmarkSync_updateNotionContent
-                                      : ctx.l10n.bookmarkSync_pushToNotion,
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (item.effectiveDocumentUrl != null)
-                          FluxMenuItem(
-                            value: 'open_notion',
-                            child: Row(
-                              children: [
-                                AppIcon(AppIcons.openInNew, size: 18),
-                                const SizedBox(width: 8),
-                                Text(ctx.l10n.bookmarkSync_openInNotion),
-                              ],
-                            ),
-                          ),
-                        FluxMenuItem(
-                          value: 'delete',
-                          child: Row(
-                            children: [
-                              AppIcon(
-                                AppIcons.trash,
-                                size: 18,
-                                color: theme.colorScheme.error,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                ctx.l10n.common_delete,
-                                style: TextStyle(
-                                  color: theme.colorScheme.error,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-              if (item.note.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  item.note,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.4,
+        child: face,
+      ),
+      child: Padding(
+        padding: row.padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: titleStyle,
                   ),
                 ),
-              ],
-              if (hasAnyPill) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (item.pinned)
-                      _TagPill(
-                        icon: AppIcons.pin,
-                        label: context.l10n.bookmarks_pinned,
-                        bg: theme.colorScheme.tertiaryContainer,
-                        fg: theme.colorScheme.onTertiaryContainer,
+                if (isBusy)
+                  const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: FluxSpinner(size: 16),
+                  )
+                else
+                  FluxMenuButton<String>(
+                    icon: AppIcon(AppIcons.moreVert, size: 18),
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'toggle_pin':
+                          onTogglePin();
+                        case 'edit':
+                          onEdit();
+                        case 'view_offline':
+                          onViewOffline();
+                        case 'save_offline':
+                          onSaveOffline();
+                        case 'sync_notion':
+                          onSyncNotion();
+                        case 'open_notion':
+                          onOpenNotionDoc();
+                        case 'delete':
+                          onDelete();
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      FluxMenuItem(
+                        value: 'toggle_pin',
+                        child: Row(
+                          children: [
+                            AppIcon(
+                              item.pinned ? AppIcons.unpin : AppIcons.pin,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              item.pinned
+                                  ? ctx.l10n.bookmarks_unpin
+                                  : ctx.l10n.bookmarks_pin,
+                            ),
+                          ],
+                        ),
                       ),
-                    if (item.category != null && item.category!.isNotEmpty)
-                      _TagPill(
-                        icon: AppIcons.folder,
-                        label: item.category!,
-                        bg: theme.colorScheme.primaryContainer,
-                        fg: theme.colorScheme.onPrimaryContainer,
+                      FluxMenuItem(
+                        value: 'edit',
+                        child: Row(
+                          children: [
+                            AppIcon(AppIcons.compose, size: 18),
+                            const SizedBox(width: 8),
+                            Text(ctx.l10n.common_edit),
+                          ],
+                        ),
                       ),
-                    for (final tag in item.tags)
-                      _TagPill(
-                        icon: AppIcons.tag,
-                        label: tag,
-                        bg: theme.colorScheme.secondaryContainer,
-                        fg: theme.colorScheme.onSecondaryContainer,
+                      if (item.hasLocalArticle)
+                        FluxMenuItem(
+                          value: 'view_offline',
+                          child: Row(
+                            children: [
+                              AppIcon(AppIcons.article, size: 18),
+                              const SizedBox(width: 8),
+                              Text(ctx.l10n.bookmarkSync_viewOfflineArticle),
+                            ],
+                          ),
+                        ),
+                      FluxMenuItem(
+                        value: 'save_offline',
+                        child: Row(
+                          children: [
+                            AppIcon(AppIcons.download, size: 18),
+                            const SizedBox(width: 8),
+                            Text(
+                              item.hasLocalArticle
+                                  ? ctx.l10n.bookmarkSync_updateOfflineArticle
+                                  : ctx.l10n.bookmarkSync_saveOfflineArticle,
+                            ),
+                          ],
+                        ),
                       ),
-                    if (item.siteCategory != null &&
-                        item.siteCategory!.isNotEmpty)
-                      _TagPill(
-                        label: item.siteCategory!,
-                        bg: theme.colorScheme.surfaceContainerHigh,
-                        fg: theme.colorScheme.onSurfaceVariant,
+                      if (notionReady)
+                        FluxMenuItem(
+                          value: 'sync_notion',
+                          child: Row(
+                            children: [
+                              AppIcon(AppIcons.cloudUpload, size: 18),
+                              const SizedBox(width: 8),
+                              Text(
+                                item.contentSyncedAt != null
+                                    ? ctx.l10n.bookmarkSync_updateNotionContent
+                                    : ctx.l10n.bookmarkSync_pushToNotion,
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (item.effectiveDocumentUrl != null)
+                        FluxMenuItem(
+                          value: 'open_notion',
+                          child: Row(
+                            children: [
+                              AppIcon(AppIcons.openInNew, size: 18),
+                              const SizedBox(width: 8),
+                              Text(ctx.l10n.bookmarkSync_openInNotion),
+                            ],
+                          ),
+                        ),
+                      FluxMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            AppIcon(
+                              AppIcons.trash,
+                              size: 18,
+                              color: theme.colorScheme.error,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              ctx.l10n.common_delete,
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          ],
+                        ),
                       ),
-                    if (item.hasLocalArticle)
-                      _TagPill(
-                        icon: AppIcons.checkCircle,
-                        label: context.l10n.bookmarkSync_badgeOffline,
-                        bg: theme.colorScheme.tertiaryContainer,
-                        fg: theme.colorScheme.onTertiaryContainer,
-                      ),
-                    if (item.hasNotionBackup)
-                      _TagPill(
-                        icon: AppIcons.cloudDone,
-                        label: context.l10n.cloudBookmark_notionName,
-                        bg: theme.colorScheme.surfaceContainerHigh,
-                        fg: theme.colorScheme.onSurfaceVariant,
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  if (item.author.isNotEmpty) ...[
-                    Text(
-                      '@${item.author}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(
-                    TimeUtils.formatRelativeTime(item.bookmarkedAt),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                    ],
                   ),
-                ],
+              ],
+            ),
+            if (item.note.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                item.note,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  height: 1.4,
+                ),
               ),
             ],
-          ),
+            const SizedBox(height: 8),
+            _LocalBookmarkMetadata(item: item),
+          ],
         ),
       ),
     );
   }
 }
 
-class _TagPill extends StatelessWidget {
-  const _TagPill({
-    this.icon,
-    required this.label,
-    required this.bg,
-    required this.fg,
-  });
+/// 离线数据只存作者名。使用本地头像占位，保留收藏分类和同步状态。
+class _LocalBookmarkMetadata extends StatelessWidget {
+  const _LocalBookmarkMetadata({required this.item});
 
-  final AppIconSpec? icon;
-  final String label;
-  final Color bg;
-  final Color fg;
+  final CloudBookmarkItem item;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: context.shapes.borderRadius(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            AppIcon(icon!, size: 12, color: fg),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: FluxTheme.of(context).textTheme.labelSmall
-                ?.copyWith(color: fg, fontWeight: FontWeight.w500),
-          ),
+    final theme = FluxTheme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.bodySmall?.copyWith(color: color);
+    Widget label(AppIconSpec? icon, String value) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          AppIcon(icon, size: 13, color: color),
+          const SizedBox(width: 3),
         ],
-      ),
+        Flexible(
+          child: Text(
+            value,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+
+    // 自定义标签保留原图标，原帖标签沿用话题卡的 # 样式，同名只显示一次。
+    final seenTags = item.tags.map((tag) => tag.trim().toLowerCase()).toSet();
+    final siteTags = [
+      for (final name in item.siteTags.map((tag) => tag.trim()))
+        if (name.isNotEmpty && seenTags.add(name.toLowerCase()))
+          Tag(name: name),
+    ];
+    final details = [
+      if (item.pinned) label(AppIcons.pin, context.l10n.bookmarks_pinned),
+      if (item.category?.isNotEmpty == true)
+        label(AppIcons.folder, item.category!),
+      for (final tag in item.tags) label(AppIcons.tag, tag),
+      if (item.siteCategory?.isNotEmpty == true)
+        label(null, item.siteCategory!),
+      if (siteTags.isNotEmpty)
+        CategoryTagsLine(tags: siteTags, metaColor: color),
+      if (item.hasLocalArticle)
+        label(AppIcons.checkCircle, context.l10n.bookmarkSync_badgeOffline),
+      if (item.hasNotionBackup)
+        label(AppIcons.cloudDone, context.l10n.cloudBookmark_notionName),
+    ];
+    final time = Text(
+      TimeUtils.formatRelativeTime(item.bookmarkedAt),
+      style: style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return Row(
+      children: [
+        if (item.author.isNotEmpty) ...[
+          SmartAvatar(
+            imageUrl: item.authorAvatarUrl(size: 64),
+            radius: 16,
+            fallbackText: item.author,
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (item.author.isNotEmpty)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '@${item.author}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    time,
+                  ],
+                ),
+              if (details.isNotEmpty || item.author.isEmpty)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [...details, if (item.author.isEmpty) time],
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

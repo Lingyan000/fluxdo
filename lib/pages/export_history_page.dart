@@ -24,6 +24,9 @@ import '../utils/platform_utils.dart';
 import '../utils/share_utils.dart';
 import '../utils/time_utils.dart';
 import '../widgets/common/app_context_menu.dart';
+import '../widgets/layout/constrained_content.dart';
+import '../widgets/topic/topic_card.dart' show TopicCardInteractiveSurface;
+import '../widgets/topic/topic_card_appearance.dart';
 import '../theme/app_colors.dart';
 
 /// 导出历史页面：列出当前账号所有导出/同步记录。
@@ -55,6 +58,7 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
             ),
             FluxIconButton(
               icon: AppIcon(AppIcons.clearList),
+              color: FluxTheme.of(context).colors.danger,
               label: context.l10n.exportHistory_clearAll,
               onPressed: _confirmClear,
             ),
@@ -70,28 +74,20 @@ class _ExportHistoryPageState extends ConsumerState<ExportHistoryPage> {
               ),
             )
           : SwipeActionScope(
-              child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
+              child: ListView.builder(
+                padding: FeedCardFrame.listPadding(context, topInset),
                 itemCount: entries.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) {
                   final entry = entries[index];
-                  return SwipeActionCell(
+                  return ConstrainedContent(
                     key: ValueKey(entry.id),
-                    enableLongPressMenu: false,
-                    trailingActions: [
-                      SwipeAction(
-                        icon: AppIcons.trash,
-                        color: context.appColors.red,
-                        label: context.l10n.exportHistory_deleteRecord,
-                        onPressed: () => ref
-                            .read(exportHistoryProvider.notifier)
-                            .remove(entry.id),
-                      ),
-                    ],
                     child: _ExportEntryCard(
                       entry: entry,
+                      first: index == 0,
                       onTap: () => _handleTap(entry),
+                      onDelete: () => ref
+                          .read(exportHistoryProvider.notifier)
+                          .remove(entry.id),
                       actionsBuilder: () => _entryActions(entry),
                     ),
                   );
@@ -279,6 +275,7 @@ class _FilterMenu extends StatelessWidget {
     ];
     return FluxMenuButton<String>(
       tooltip: context.l10n.exportHistory_filterAll,
+      iconColor: active ? context.emphasis.selected : null,
       icon: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -318,12 +315,16 @@ class _FilterMenu extends StatelessWidget {
 class _ExportEntryCard extends StatelessWidget {
   const _ExportEntryCard({
     required this.entry,
+    required this.first,
     required this.onTap,
+    required this.onDelete,
     required this.actionsBuilder,
   });
 
   final ExportHistoryEntry entry;
+  final bool first;
   final VoidCallback onTap;
+  final VoidCallback onDelete;
   final Future<List<FluxContextMenuAction>> Function() actionsBuilder;
 
   static const _kFormatBlue = Color(0xFF3B82F6);
@@ -333,112 +334,126 @@ class _ExportEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
+    final appearance = TopicCardAppearance.of(theme);
+    final radius = context.shapes.borderRadius(appearance.radius);
     final accent = _accentColor;
     final failed = entry.status == ExportHistoryStatus.failed;
 
     final title = entry.sourceTitle.isEmpty
         ? '#${entry.sourceTopicId}'
         : entry.sourceTitle;
-    return AppContextMenuSource(
-      sourceRadius: 14,
-      actionsBuilder: actionsBuilder,
-      onPreviewTap: onTap,
-      previewBuilder: (context) => FluxContextMenuCard(
-        leading: _formatIcon(context),
-        title: title,
-        detail: [
-          _formatLabel,
-          if (failed) context.l10n.exportHistory_statusFailed,
-          if (entry.postCount != null)
-            context.l10n.exportHistory_postCount(entry.postCount!),
-          if (entry.size != null && entry.size! > 0) _formatSize(entry.size!),
-          TimeUtils.formatRelativeTime(entry.createdAt),
-        ].join(' · '),
-      ),
-      child: FluxSurface(
-        color: theme.colorScheme.surfaceContainerLow,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(14),
+    return FeedCardFrame(
+      first: first,
+      inset: false,
+      // 侧滑操作和长按预览只覆盖卡身，间距与平铺主题的分隔线保持静止。
+      interactive: (face) => ClipRSuperellipse(
+        borderRadius: radius,
+        child: SwipeActionCell(
+          key: ValueKey(entry.id),
+          embedded: true,
+          enableLongPressMenu: false,
+          trailingActions: [
+            SwipeAction(
+              icon: AppIcons.trash,
+              color: context.appColors.red,
+              label: context.l10n.exportHistory_deleteRecord,
+              onPressed: onDelete,
+            ),
+          ],
+          child: AppContextMenuSource(
+            sourceRadius: appearance.radius,
+            actionsBuilder: actionsBuilder,
+            onPreviewTap: onTap,
+            previewBuilder: (context) => FluxContextMenuCard(
+              leading: _formatIcon(context),
+              title: title,
+              detail: [
+                _formatLabel,
+                if (failed) context.l10n.exportHistory_statusFailed,
+                if (entry.postCount != null)
+                  context.l10n.exportHistory_postCount(entry.postCount!),
+                if (entry.size != null && entry.size! > 0)
+                  _formatSize(entry.size!),
+                TimeUtils.formatRelativeTime(entry.createdAt),
+              ].join(' · '),
+            ),
+            child: TopicCardInteractiveSurface(
+              borderRadius: radius,
+              onTap: onTap,
+              child: face,
+            ),
+          ),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: FluxPressable(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-            child: Row(
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _formatIcon(context),
+          const SizedBox(width: 12),
+          // 中间内容
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _formatIcon(context),
-                const SizedBox(width: 12),
-                // 中间内容
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                                height: 1.3,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          _FormatPill(label: _formatLabel, color: accent),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      DefaultTextStyle.merge(
-                        style: theme.textTheme.bodySmall!.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 11.5,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          height: 1.3,
                         ),
-                        child: Wrap(
-                          spacing: 10,
-                          runSpacing: 2,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(TimeUtils.formatRelativeTime(entry.createdAt)),
-                            if (entry.postCount != null)
-                              Text(
-                                context.l10n.exportHistory_postCount(
-                                  entry.postCount!,
-                                ),
-                              ),
-                            if (entry.size != null && entry.size! > 0)
-                              Text(_formatSize(entry.size!)),
-                            if (failed)
-                              Text(
-                                context.l10n.exportHistory_statusFailed,
-                                style: TextStyle(
-                                  color: theme.colorScheme.error,
-                                ),
-                              ),
-                          ],
-                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    _FormatPill(label: _formatLabel, color: accent),
+                  ],
                 ),
-                const SizedBox(width: 4),
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: AppIcon(
-                    _trailingIcon,
-                    color: theme.colorScheme.outline.withValues(alpha: 0.5),
-                    size: 18,
+                const SizedBox(height: 6),
+                DefaultTextStyle.merge(
+                  style: theme.textTheme.bodySmall!.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 11.5,
+                  ),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(TimeUtils.formatRelativeTime(entry.createdAt)),
+                      if (entry.postCount != null)
+                        Text(
+                          context.l10n.exportHistory_postCount(
+                            entry.postCount!,
+                          ),
+                        ),
+                      if (entry.size != null && entry.size! > 0)
+                        Text(_formatSize(entry.size!)),
+                      if (failed)
+                        Text(
+                          context.l10n.exportHistory_statusFailed,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        ),
+          const SizedBox(width: 4),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: AppIcon(
+              _trailingIcon,
+              color: theme.colorScheme.outline.withValues(alpha: 0.5),
+              size: 18,
+            ),
+          ),
+        ],
       ),
     );
   }

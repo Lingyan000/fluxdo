@@ -141,7 +141,7 @@ class _ComponentGalleryState extends State<_ComponentGallery> {
               itemBuilder: (context, index) => FluxListItem(
                 index: index,
                 count: examples.length,
-                gap: 3,
+                gap: FluxListGroup.defaultGap,
                 color: PageBackgroundScope.contentColor(
                   context,
                   FluxTheme.of(context).colorScheme.surfaceContainerLow,

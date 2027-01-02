@@ -65,7 +65,7 @@ void main() {
     (
       name: '助推输入',
       home: _sheetHost(showBoostInputSheet),
-      hint: (AppLocalizations s) => s.boost_placeholder,
+      hint: (AppLocalizations s) => s.boost_inputHint,
     ),
     (
       name: '投票评论输入',

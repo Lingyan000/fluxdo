@@ -6,6 +6,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
 import '../../../common/sliver_item_background.dart';
+import '../../post_list_surface.dart';
 
 class PostSegmentFrame extends StatelessWidget {
   final Post post;
@@ -53,7 +54,6 @@ class PostSegmentFrame extends StatelessWidget {
         theme.colorScheme.surface,
       ),
     );
-    final borderColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.5);
     // 正文透明时，日期标签仍需遮住穿过标签区域的楼层分隔线。
     final separatorColor = PageBackgroundScope.isActive(context)
         ? Color.alphaBlend(targetColor, theme.colorScheme.surface)
@@ -67,16 +67,10 @@ class PostSegmentFrame extends StatelessWidget {
     Widget body = Stack(
       clipBehavior: Clip.none,
       children: [
-        Container(
+        PostListSurface(
           constraints: constraints,
-          decoration: BoxDecoration(
-            color: paintInList ? null : targetColor,
-            border: Border(
-              bottom: showBottomBorder
-                  ? BorderSide(color: borderColor, width: 0.5)
-                  : BorderSide.none,
-            ),
-          ),
+          color: paintInList ? null : targetColor,
+          showDivider: showBottomBorder,
           child: Stack(
             clipBehavior: Clip.none,
             children: [

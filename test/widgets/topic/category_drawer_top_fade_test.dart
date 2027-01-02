@@ -20,6 +20,7 @@ import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/common/top_fade_scrim.dart';
 import 'package:fluxdo/widgets/topic/category_drawer.dart';
+import 'package:fluxdo/widgets/topic/category_tab_manager_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/input_field_shell.dart';
@@ -114,19 +115,37 @@ void main() {
     return tester.widget<TopFadeScrim>(find.byType(TopFadeScrim));
   }
 
-  testWidgets('分类有编辑入口时，加载标签、显示搜索框与切回分类都复用同一分段轨道', (tester) async {
+  final editButton = find.byWidgetPredicate(
+    (widget) =>
+        widget is FluxIconButton && widget.label == S.current.common_edit,
+  );
+
+  testWidgets('没有收藏也能从侧栏编辑并添加首个分类，移除后入口仍可用', (tester) async {
     await pumpDrawer(tester);
     final container = ProviderScope.containerOf(
       tester.element(find.byType(CategoryDrawer)),
       listen: false,
     );
-    container.read(pinnedCategoriesProvider.notifier).add(1);
+    expect(container.read(pinnedCategoriesProvider), isEmpty);
+    expect(editButton, findsOneWidget);
+    await tester.tap(editButton);
     await tester.pumpAndSettle();
+    expect(find.byType(PinnedCategoryEditPage), findsOneWidget);
 
-    final editButton = find.byWidgetPredicate(
-      (widget) =>
-          widget is FluxIconButton && widget.label == S.current.common_edit,
-    );
+    await tester.tap(find.text(sampleCategories.first.name));
+    await tester.pumpAndSettle();
+    expect(container.read(pinnedCategoriesProvider), [1]);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(editButton, findsOneWidget);
+
+    container.read(pinnedCategoriesProvider.notifier).remove(1);
+    await tester.pumpAndSettle();
+    expect(editButton.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('加载标签、显示搜索框与切回分类都复用同一分段轨道', (tester) async {
+    await pumpDrawer(tester);
     final control = find.byType(FluxSegmentedControl<bool>);
     final element = tester.element(control);
     final bounds = tester.getRect(control);

@@ -344,9 +344,10 @@ void main() {
             child: TopicListSkeleton(messageStyle: messageStyle),
           ),
         );
-        final top = tester.getTopLeft(find.byType(FluxCard).first);
+        expect(find.byType(FluxCard), findsNothing);
+        final top = tester.getTopLeft(find.byType(TopicListSkeleton));
         expect(
-          await _pixel(tester, pixels, Offset(200, top.dy + 4)),
+          await _pixel(tester, pixels, Offset(200, top.dy + 16)),
           _wallpaper,
         );
         expect(tester.takeException(), isNull);

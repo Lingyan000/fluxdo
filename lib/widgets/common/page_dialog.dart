@@ -163,11 +163,7 @@ extension on _PageDialogScaffoldState {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(width: widget.sidebarWidth, child: sidebar),
-        FluxDivider.vertical(
-          width: 1,
-          thickness: 1,
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
-        ),
+        const FluxDivider.region(axis: Axis.vertical),
         Expanded(child: content),
       ],
     );

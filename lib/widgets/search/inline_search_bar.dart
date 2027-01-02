@@ -31,6 +31,7 @@ abstract final class InlineSearchBar {
     Key? key,
     double height = FluxSpacing.touchTarget,
     bool showIcon = true,
+    Color? backgroundColor,
     required TextEditingController controller,
     FocusNode? focusNode,
     bool autofocus = false,
@@ -43,12 +44,13 @@ abstract final class InlineSearchBar {
     focusNode: focusNode,
     autofocus: autofocus,
     hintText: hintText,
+    backgroundColor: backgroundColor,
     constraints: BoxConstraints.tightFor(height: height),
     leading: !showIcon
         ? null
         : AppIcon(
             AppIcons.magnifier,
-            size: 20,
+            size: FluxSearchBar.iconSize,
             color: FluxTheme.of(context).colors.secondary,
           ),
     onSubmitted: onSubmitted,
@@ -56,19 +58,20 @@ abstract final class InlineSearchBar {
     trailing: [
       ValueListenableBuilder<TextEditingValue>(
         valueListenable: controller,
-        builder: (context, value, _) => value.text.isEmpty
-            ? const SizedBox.shrink()
-            : TextFieldTapRegion(
-                child: FluxIconButton(
-                  icon: AppIcon(AppIcons.cancelCircle, size: 20, fill: 1),
-                  label: context.l10n.common_clear,
-                  onPressed: () {
-                    controller.clear();
-                    (onChanged ?? onSubmitted!)('');
-                    focusNode?.requestFocus();
-                  },
-                ),
-              ),
+        builder: (context, value, _) => FluxSearchClearAction(
+          visible: value.text.isNotEmpty,
+          child: TextFieldTapRegion(
+            child: FluxIconButton(
+              icon: AppIcon(AppIcons.cancelCircle, size: 20, fill: 1),
+              label: context.l10n.common_clear,
+              onPressed: () {
+                controller.clear();
+                (onChanged ?? onSubmitted!)('');
+                focusNode?.requestFocus();
+              },
+            ),
+          ),
+        ),
       ),
     ],
   );
@@ -86,18 +89,23 @@ abstract final class InlineSearchBar {
     PreferredSizeWidget? bottom,
     Color? backgroundColor,
     bool scrollResults = false,
+    bool searchInPlace = false,
   }) {
     assert(onChanged != null || onSubmitted != null);
     return FluxPageBar(
       mode: FluxPageBarMode.search,
+      searchInPlace: searchInPlace,
       automaticallyImplyLeading: false,
-      backgroundMode: scrollResults
+      backgroundMode: scrollResults || searchInPlace
           ? FluxBarTheme.of(context).backgroundMode ?? FluxBarBackground.blur
           : FluxBarBackground.solid,
       backgroundColor: backgroundColor,
       bottom: bottom,
       title: field(
         context,
+        backgroundColor: FluxSearchSurface.useFor(context)
+            ? FluxBarActionGroup.backgroundOf(context)
+            : null,
         controller: controller,
         focusNode: focusNode,
         autofocus: autofocus,

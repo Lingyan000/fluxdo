@@ -36,12 +36,14 @@ class PreviewAction {
   final AppIconSpec icon;
   final String label;
   final Color? color;
+  final bool startsGroup;
   final VoidCallback onTap;
 
   const PreviewAction({
     required this.icon,
     required this.label,
     this.color,
+    this.startsGroup = false,
     required this.onTap,
   });
 }
@@ -507,7 +509,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
                   child: separator,
                 ),
                 Flexible(
-                  child: GestureDetector(
+                  child: FluxPressable(
+                    borderRadius: context.shapes.borderRadius(4),
                     onTap: () {
                       Navigator.of(context).pop();
                       Navigator.of(context).push(
@@ -599,7 +602,8 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       runSpacing: 4,
       children: [
         for (final tag in topic.tags)
-          GestureDetector(
+          FluxPressable(
+            borderRadius: context.shapes.borderRadius(4),
             onTap: () {
               Navigator.of(context).pop();
               Navigator.of(context).push(
@@ -683,14 +687,10 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
 
     return Container(
-      padding: EdgeInsets.fromLTRB(_canReadLater ? 12 : 20, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
+      padding: EdgeInsets.fromLTRB(_canReadLater ? 12 : 20, 9, 12, 8),
+      color: theme.colorScheme.surfaceContainerLow,
+      foregroundDecoration: BoxDecoration(
+        border: Border(top: FluxDivider.regionSideOf(context)),
       ),
       child: Row(
         children: [
@@ -746,14 +746,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (index > 0)
-                FluxDivider(
-                  height: 0.5,
-                  thickness: 0.5,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.4,
-                  ),
-                ),
+              if (index > 0 && action.startsGroup) const FluxDivider.group(),
               FluxPressable(
                 onTap: () {
                   Navigator.of(context).pop();

@@ -9,8 +9,14 @@ import 'package:fluxdo/models/notification.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/widgets/common/emoji_text.dart';
+import 'package:fluxdo/widgets/common/relative_time_text.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/notification/notification_card.dart';
 import 'package:fluxdo/widgets/notification/notification_item.dart';
+import 'package:fluxdo/widgets/notification/notification_list_skeleton.dart';
+import 'package:fluxdo/widgets/topic/topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
+import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 
 import '../../helpers/app_icon_finder.dart';
 
@@ -55,7 +61,7 @@ void main() {
     );
   }
 
-  testWidgets('未读与已读条目拉开主次层级，并按需渲染缩进细分隔线', (tester) async {
+  testWidgets('通知独立成卡，未读使用时间、角标和标题字重区分', (tester) async {
     final unread = buildNotification(
       id: 1,
       type: NotificationType.privateMessage,
@@ -73,10 +79,14 @@ void main() {
       wrap(
         Column(
           children: [
-            NotificationItem(notification: unread, onTap: () {}),
+            NotificationItem(
+              notification: unread,
+              position: (index: 0, count: 2),
+              onTap: () {},
+            ),
             NotificationItem(
               notification: read,
-              showTopDivider: true,
+              position: (index: 1, count: 2),
               onTap: () {},
             ),
           ],
@@ -85,21 +95,37 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final inks = tester.widgetList<ColoredBox>(
-      find.descendant(
-        of: find.byType(NotificationItem),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is ColoredBox && widget.child is FluxPressable,
-        ),
-      ),
-    ).toList();
-    expect(inks.length, 2);
     final context = tester.element(find.byType(NotificationItem).first);
+    final surfaces = find.byType(TopicCardInteractiveSurface);
+    expect(find.byType(FeedCardFrame), findsNWidgets(2));
+    expect(find.byType(FluxDivider), findsNothing);
+    final first = tester.getRect(surfaces.first);
+    final last = tester.getRect(surfaces.last);
     expect(
-      inks[0].color,
-      context.emphasis.selected.withValues(alpha: 0.055),
+      first.left - tester.getTopLeft(find.byType(NotificationItem).first).dx,
+      12,
     );
-    expect(inks[1].color, FluxSwatches.transparent);
+    expect(last.top - first.bottom, 6);
+    expect(
+      tester.widget<TopicCardInteractiveSurface>(surfaces.first).borderRadius,
+      context.shapes.borderRadius(16),
+    );
+    final avatar = tester.getRect(find.byType(NotificationAvatar).first);
+    expect(avatar.top - first.top, 11);
+    expect(avatar.left - first.left, 12);
+    expect(avatar.width, 36);
+    expect(
+      tester.getTopLeft(find.byType(EmojiText).first).dx - avatar.right,
+      12,
+    );
+    final times = tester.widgetList<RelativeTimeText>(
+      find.byType(RelativeTimeText),
+    );
+    expect(times.first.style?.color, context.emphasis.selected);
+    expect(
+      times.last.style?.color,
+      FluxTheme.of(context).colorScheme.onSurfaceVariant,
+    );
 
     // 角标统一走当前主题单色体系：未读取主题选中色，已读退回中性次要色，不引入杂色
     expect(find.textContaining('回应了你的帖子'), findsOneWidget);
@@ -108,7 +134,10 @@ void main() {
     expect(unreadBadgeIcon.fill, isNull);
     expect(unreadBadgeIcon.color, context.emphasis.selected);
     expect(readBadgeIcon.fill, isNull);
-    expect(readBadgeIcon.color, FluxTheme.of(context).colorScheme.onSurfaceVariant);
+    expect(
+      readBadgeIcon.color,
+      FluxTheme.of(context).colorScheme.onSurfaceVariant,
+    );
 
     // 话题标题在未读时采用中粗强调，已读退回常规字重
     final emojiTexts = tester
@@ -135,7 +164,7 @@ void main() {
     }
   });
 
-  testWidgets('通知列表页 NotificationCard 同步高亮未读状态', (tester) async {
+  testWidgets('未读状态不占用阅读栏当前选中卡片的高亮', (tester) async {
     final unread = buildNotification(
       id: 10,
       type: NotificationType.replied,
@@ -156,8 +185,9 @@ void main() {
               position: (index: 0, count: 2),
               onTap: () {},
             ),
-            NotificationCard(
+            NotificationItem(
               notification: read,
+              selected: true,
               position: (index: 1, count: 2),
               onTap: () {},
             ),
@@ -168,8 +198,64 @@ void main() {
     await tester.pumpAndSettle();
 
     final items = tester
-        .widgetList<FluxListItem>(find.byType(FluxListItem))
+        .widgetList<ActivityCardFrame>(find.byType(ActivityCardFrame))
         .toList();
-    expect(items[0].color, isNot(equals(items[1].color)));
+    expect(items.first.highlighted, isFalse);
+    expect(items.last.highlighted, isTrue);
+  });
+
+  testWidgets('单行关注通知居中，窄屏大字仍可点击整张卡片', (tester) async {
+    final notification = buildNotification(
+      id: 12,
+      type: NotificationType.following,
+      read: false,
+      username: 'Leo',
+      topicTitle: null,
+    );
+    var opened = 0;
+    for (final scale in [1.0, 1.8]) {
+      await tester.pumpWidget(
+        wrap(
+          Center(
+            child: SizedBox(
+              width: 360,
+              child: MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: NotificationItem(
+                  notification: notification,
+                  onTap: () => opened++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(EmojiText), findsNothing);
+      expect(
+        tester.getCenter(find.byType(ActivityCardHeader)).dy,
+        closeTo(tester.getCenter(find.byType(NotificationAvatar)).dy, .01),
+      );
+      await tester.tap(find.byType(NotificationAvatar));
+      await tester.pump();
+    }
+    expect(opened, 2);
+  });
+
+  testWidgets('通知历史和快捷面板骨架使用同一张卡片的头像起点', (tester) async {
+    for (final skeleton in const [
+      NotificationListSkeleton(topInset: 8),
+      NotificationCardListSkeleton(itemCount: 2),
+    ]) {
+      await tester.pumpWidget(wrap(SizedBox(width: 390, child: skeleton)));
+      final list = find.byType(ListView);
+      expect(find.byType(FeedCardFrame), findsWidgets);
+      expect(
+        tester.getTopLeft(find.byType(SkeletonCircle).first) -
+            tester.getTopLeft(list),
+        const Offset(24, 23),
+      );
+    }
   });
 }

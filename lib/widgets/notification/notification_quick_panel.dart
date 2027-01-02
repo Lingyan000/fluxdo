@@ -624,7 +624,7 @@ class _PanelNotificationListState extends ConsumerState<_PanelNotificationList>
                 return NotificationItem(
                   notification: notification,
                   systemAvatarTemplate: systemAvatarTemplate,
-                  showTopDivider: index > 0,
+                  position: (index: index, count: visibleNotifications.length),
                   onTap: () {
                     // 先派发跳转再处理面板:跳转在本帧同步读取
                     // context/provider。siblings = 当前可见列表,大屏弹窗

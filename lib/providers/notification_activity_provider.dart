@@ -18,6 +18,19 @@ enum NotificationActionStream {
   final List<int> types;
 }
 
+/// 刷新活动流后仍能对应到原事件。同一人可能多次编辑，插件的事件 ID 也可能重号。
+extension NotificationActionIdentity on UserAction {
+  Object get notificationKey => (dedupeKey, actingAt);
+}
+
+extension NotificationReactionIdentity on UserReaction {
+  Object get notificationKey => (UserReaction, id);
+}
+
+extension NotificationBoostIdentity on UserBoost {
+  Object get notificationKey => (UserBoost, id);
+}
+
 /// 当前用户某类活动流（被回复、被提及、获赞等），offset 分页每页 30
 class NotificationActionsNotifier extends AsyncNotifier<List<UserAction>>
     with PagedAsyncNotifierMixin<UserAction> {

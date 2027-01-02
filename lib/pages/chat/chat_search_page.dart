@@ -8,6 +8,7 @@ import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
+import '../../utils/emoji_shortcodes.dart';
 import '../../widgets/search/inline_search_bar.dart';
 import '../../models/chat/chat_message.dart';
 import '../../providers/discourse_providers.dart';
@@ -15,9 +16,21 @@ import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/paged_list_footer.dart';
 import '../../widgets/common/relative_time_text.dart';
+import '../../widgets/common/skeleton.dart';
 import '../../widgets/common/smart_avatar.dart';
+import '../../widgets/user/activity_card_layout.dart';
 import 'channel/chat_channel_page.dart';
 import 'chat_list_page.dart' show chatPreviewText;
+
+String _messagePreview(BuildContext context, ChatMessage message) =>
+    chatPreviewText(
+      context,
+      emojiImagesToShortcodes(
+        message.excerpt?.isNotEmpty == true
+            ? message.excerpt!
+            : message.message,
+      ),
+    );
 
 /// 聊天消息搜索:[channelId] 非空=会话内搜索,空=全部会话
 class ChatSearchPage extends ConsumerStatefulWidget {
@@ -153,7 +166,6 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
     return FluxScaffold(
       appBar: InlineSearchBar.pageBar(
         context,
@@ -170,17 +182,11 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
           if (query.isNotEmpty) _search(query);
         },
       ),
-      scrollBody: (topInset) => _buildBody(theme, topInset),
+      scrollBody: _buildBody,
     );
   }
 
-  Widget _buildBody(FluxThemeData theme, double topInset) {
-    if (_loading) {
-      return Padding(
-        padding: EdgeInsets.only(top: topInset),
-        child: const Center(child: FluxSpinner()),
-      );
-    }
+  Widget _buildBody(double topInset) {
     if (_error != null) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
@@ -190,7 +196,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
         ),
       );
     }
-    if (_activeQuery.isEmpty || _results.isEmpty) {
+    if (!_loading && (_activeQuery.isEmpty || _results.isEmpty)) {
       return Padding(
         padding: EdgeInsets.only(top: topInset),
         child: FluxEmptyState(
@@ -203,23 +209,34 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
         ),
       );
     }
-    return NotificationListener<ScrollNotification>(
-      onNotification: (n) {
-        if (n.depth == 0 && !_loadMoreFailed && n.metrics.extentAfter < 300) {
-          _loadMore();
-        }
-        return false;
-      },
-      child: ListView.builder(
-        padding: EdgeInsets.fromLTRB(
-          12,
-          8 + topInset,
-          12,
-          16 + MediaQuery.paddingOf(context).bottom,
+    return FluxLoadingSwitcher(
+      loading: _loading,
+      identity: (widget.channelId, _activeQuery),
+      loadingBuilder: (_) => Skeleton(child: _resultList(topInset, null)),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n.depth == 0 && !_loadMoreFailed && n.metrics.extentAfter < 300) {
+            _loadMore();
+          }
+          return false;
+        },
+        child: _resultList(topInset, _results),
+      ),
+    );
+  }
+
+  Widget _resultList(double topInset, List<ChatMessage>? messages) {
+    final count = messages?.length ?? 8;
+    return ActivityCardList(
+      builder: (context, padding) => ListView.builder(
+        physics: messages == null ? const NeverScrollableScrollPhysics() : null,
+        padding: padding.copyWith(
+          top: padding.top + topInset,
+          bottom: padding.bottom + MediaQuery.paddingOf(context).bottom,
         ),
-        itemCount: _results.length + 1,
+        itemCount: messages == null ? count : count + 1,
         itemBuilder: (context, index) {
-          if (index >= _results.length) {
+          if (index == count) {
             return PagedListFooter(
               hasMore: _hasMore,
               isLoadingMore: _loadingMore,
@@ -227,76 +244,81 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage> {
               onRetry: _loadMore,
             );
           }
-          final message = _results[index];
-          return FluxListItem(
-            index: index,
-            count: _results.length,
-            gap: 3,
-            child: FluxListAction(
-              onTap: () => _openResult(message),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SmartAvatar(
-                      imageUrl: message.user?.getAvatarUrl(size: 64),
-                      radius: 16,
-                      fallbackText: message.user?.username,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  message.user?.username ?? '',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              if (message.createdAt != null)
-                                RelativeTimeText(
-                                  dateTime: message.createdAt!,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.outline,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          EmojiText(
-                            chatPreviewText(
-                              context,
-                              message.excerpt?.isNotEmpty == true
-                                  ? message.excerpt!
-                                  : message.message,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          final message = messages?[index];
+          return ActivityCardFrame(
+            position: (index: index, count: count),
+            onTap: message == null ? null : () => _openResult(message),
+            child: _MessageSummary(message: message),
           );
         },
       ),
+    );
+  }
+}
+
+class _MessageSummary extends StatelessWidget {
+  const _MessageSummary({required this.message});
+
+  final ChatMessage? message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = FluxTheme.of(context);
+    final message = this.message;
+    final time = message?.createdAt;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (message == null)
+          const SkeletonCircle(size: 36)
+        else
+          SmartAvatar(
+            imageUrl: message.user?.getAvatarUrl(size: 64),
+            radius: 18,
+            fallbackText: message.user?.username,
+          ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ActivityCardHeader(
+                metadata: message == null
+                    ? const SkeletonBox(width: 100, height: 16)
+                    : Text(
+                        message.user?.username ?? context.l10n.common_unknown,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                timestamp: message == null
+                    ? const SkeletonBox(width: 50, height: 12)
+                    : time == null
+                    ? null
+                    : RelativeTimeText(
+                        dateTime: time,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 4),
+              if (message == null)
+                const SkeletonBox(height: 18)
+              else
+                EmojiText(
+                  _messagePreview(context, message),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

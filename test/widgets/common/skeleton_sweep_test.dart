@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/post/post_item_skeleton.dart';
+import 'package:fluxdo/widgets/post/post_list_surface.dart';
 
 Future<Map<String, int>> _pixels(
   WidgetTester tester,
@@ -14,7 +15,7 @@ Future<Map<String, int>> _pixels(
 ) async {
   final result = <String, int>{};
   await tester.runAsync(() async {
-    // 两倍采样使 0.5dp 的分隔线独占一个像素，避免将其误当作背景。
+    // 两倍采样可区分半点布局边界两侧的分隔线和背景。
     final image = await boundary.toImage(pixelRatio: 2);
     try {
       final data = (await image.toByteData(
@@ -33,6 +34,50 @@ Future<Map<String, int>> _pixels(
 }
 
 void main() {
+  testWidgets('话题骨架和楼层底线随像素比更新，长帖中段不留缝，滚动占位不变', (tester) async {
+    for (final ratio in [1.0, 1.5, 3.0]) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: MediaQueryData(devicePixelRatio: ratio),
+            child: FluxTheme(
+              data: FluxThemeData.standard(),
+              child: const Column(
+                children: [
+                  TopicDetailHeaderSkeleton(),
+                  PostItemSkeleton(),
+                  PostListSurface(
+                    showDivider: false,
+                    child: SizedBox(height: 40),
+                  ),
+                  PostListSurface(child: SizedBox(height: 40)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final rows = find.byType(PostListSurface);
+      expect(rows, findsNWidgets(4));
+      final sides = <BorderSide?>[];
+      for (var i = 0; i < 4; i++) {
+        final box = tester.widget<DecoratedBox>(
+          find
+              .descendant(of: rows.at(i), matching: find.byType(DecoratedBox))
+              .first,
+        );
+        sides.add(((box.decoration as BoxDecoration).border as Border?)?.bottom);
+      }
+      expect(sides.first!.width * ratio, closeTo(1, 0.001));
+      expect(sides, [sides.first, sides.first, null, sides.first]);
+      expect(
+        [for (var i = 0; i < 4; i++) tester.getSize(rows.at(i)).height],
+        [150.5, 201.0, 40.0, 40.5],
+      );
+    }
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('话题详情扫光只经过标题和头像占位，背景、间隙和分隔线保持静止 $brightness', (tester) async {
       final key = GlobalKey();

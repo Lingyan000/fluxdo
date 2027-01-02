@@ -104,8 +104,9 @@ class _DraggableDividerState extends State<DraggableDivider> {
       lineWidth = 2;
       lineColor = colorScheme.primary.withAlpha(140);
     } else if (widget.showIdleLine) {
-      lineWidth = 1;
-      lineColor = colorScheme.outlineVariant;
+      final divider = FluxDivider.regionSideOf(context);
+      lineWidth = divider.width;
+      lineColor = divider.color;
     } else {
       lineWidth = 0;
       lineColor = FluxSwatches.transparent;

@@ -22,6 +22,9 @@ import '../widgets/topic/topic_list_updates_mixin.dart';
 import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/topic_card_prewarmer.dart';
 import '../widgets/topic/topic_item_builder.dart';
+import '../widgets/topic/topic_card_appearance.dart';
+import '../widgets/topics/topic_list_create_fab.dart';
+import '../utils/platform_utils.dart';
 import '../widgets/topic/topic_notification_button.dart';
 import '../widgets/common/tag_selection_sheet.dart';
 import '../widgets/common/error_view.dart';
@@ -487,6 +490,9 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     // 高亮"正在右栏的那条":watch 本页自己的栈(旧代码误 watch 首页栈)。
     final selectedTopicId = ref.watch(_paneProvider).topicId;
     final isLoggedIn = ref.watch(currentUserProvider).value != null;
+    final createFab = isLoggedIn && !PlatformUtils.isDesktop
+        ? TopicListCreateFab(onPressed: _createTopic)
+        : null;
     final category = widget.category;
     final parent = ref
         .watch(categoryMapProvider)
@@ -536,7 +542,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
             ),
             label: context.l10n.common_search,
           ),
-          if (isLoggedIn)
+          if (isLoggedIn && PlatformUtils.isDesktop)
             FluxIconButton(
               icon: AppIcon(AppIcons.compose),
               label: context.l10n.categoryTopics_createPost,
@@ -558,20 +564,34 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
           onAddTag: _openTagSelection,
         ),
       ),
-      scrollBody: _buildScrollBody(selectedTopicId),
+      scrollBody: _buildScrollBody(
+        selectedTopicId,
+        createFab?.bottomInset(context) ?? 0,
+      ),
     );
 
-    return MasterDetailPaneHost(stackProvider: _paneProvider, master: list);
+    return MasterDetailPaneHost(
+      stackProvider: _paneProvider,
+      master: list,
+      masterFloatingActionButton: createFab,
+    );
   }
 
   // 在页面构建时订阅话题更新，布局回调只接收顶栏的实测高度。
-  Widget Function(double) _buildScrollBody(int? selectedTopicId) {
+  Widget Function(double) _buildScrollBody(
+    int? selectedTopicId,
+    double fabInset,
+  ) {
     watchTopicUpdates(_topicUpdatesQuery);
     final updateCount = topicUpdateSnapshot.length;
-    EdgeInsets listPadding(double top) =>
-        EdgeInsets.fromLTRB(12, top + 12, 12, 12);
+    // 自绘排版直读样式快照，字体与头像布局变化时需要重建列表。
+    ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
+    const inset = TopicCardAppearance.listInset;
+    EdgeInsets listPadding(double top, {double extraBottom = 0}) =>
+        EdgeInsets.fromLTRB(inset, top + 12, inset, 12 + extraBottom);
     if (_isLoading && !_keepListWhileLoading) {
-      return (top) => TopicListSkeleton(padding: listPadding(top));
+      return (top) =>
+          TopicListSkeleton(padding: listPadding(top), continuous: false);
     }
 
     if (_error case final error?) {
@@ -587,8 +607,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
     final showFilterHint = ref.watch(
       preferencesProvider.select((p) => p.showFilterHint),
     );
-    // 话题卡自定义样式:改设置触发 rebuild(自绘排版直读全局快照)
-    ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
     final (visible, hidden, hiddenByBlocked) = _pagination.watch(ref);
     final headers = <Widget>[
       if (updateCount > 0 || isLoadingTopicUpdates)
@@ -622,8 +640,11 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
       );
     }
 
+    final categoryMap = ref.watch(categoryMapProvider).value;
     return (top) => TopicCardPrewarmScope(
       topics: visible,
+      categoryMap: categoryMap,
+      continuous: false,
       compactPinned: true,
       child: DesktopRefreshIndicator(
         onRefresh: _loadTopics,
@@ -631,7 +652,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
         child: ListView.builder(
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: listPadding(top),
+          padding: listPadding(top, extraBottom: fabInset),
           itemCount: visible.length + headers.length + 1,
           itemBuilder: (context, index) {
             if (index < headers.length) return headers[index];
@@ -656,6 +677,8 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
             return buildTopicItem(
               context: context,
               topic: topic,
+              categoryMap: categoryMap,
+              continuous: false,
               style: topic.pinned
                   ? TopicItemStyle.compact
                   : TopicItemStyle.standard,

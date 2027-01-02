@@ -1,7 +1,9 @@
 import '../constants.dart';
 import '../models/topic.dart';
+import '../utils/avatar_url.dart';
 import '../utils/bookmark_name_utils.dart';
 import '../utils/time_utils.dart';
+import '../utils/url_helper.dart';
 
 /// 收藏数据来源 / 同步目标类型。
 enum CloudBookmarkBackendType {
@@ -59,6 +61,7 @@ class CloudBookmarkItem {
     required this.title,
     required this.url,
     this.author = '',
+    this.authorAvatarTemplate,
     this.siteCategory,
     this.siteTags = const [],
     this.category,
@@ -95,6 +98,32 @@ class CloudBookmarkItem {
   final String title;
   final String url;
   final String author;
+  final String? authorAvatarTemplate;
+
+  String? authorAvatarUrl({required int size}) {
+    final username = author.trim().toLowerCase();
+    if (username.isEmpty) return null;
+    final template = _normalizeOptionalString(authorAvatarTemplate);
+    if (template != null) {
+      final url = UrlHelper.resolveUrlWithCdn(
+        AvatarUrl.resolve(template, size: size),
+      );
+      // 收藏也能从外部文件导入，仅加载本站及其可信图片域名。
+      final uri = Uri.tryParse(url);
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          UrlHelper.isTrustedImageHost(uri)) {
+        return url;
+      }
+    }
+
+    // 旧收藏只有用户名。站点会把已失效的正数上传 ID 重定向到当前头像，
+    // 直接走头像图片缓存，无需为每条收藏查询用户资料。
+    final host = Uri.parse(AppConstants.baseUrl).host;
+    return UrlHelper.resolveUrlWithCdn(
+      '/user_avatar/$host/${Uri.encodeComponent(username)}/${AvatarUrl.selectSize(size)}/1.png',
+    );
+  }
 
   /// 原站分类与标签（收藏/导入时自动记录）。
   final String? siteCategory;
@@ -205,6 +234,7 @@ class CloudBookmarkItem {
     String? title,
     String? url,
     String? author,
+    String? authorAvatarTemplate,
     String? siteCategory,
     bool clearSiteCategory = false,
     List<String>? siteTags,
@@ -242,6 +272,11 @@ class CloudBookmarkItem {
       title: title ?? this.title,
       url: url ?? this.url,
       author: author ?? this.author,
+      authorAvatarTemplate:
+          authorAvatarTemplate ??
+          (author == null || author == this.author
+              ? this.authorAvatarTemplate
+              : null),
       siteCategory: clearSiteCategory
           ? null
           : (siteCategory ?? this.siteCategory),
@@ -281,6 +316,8 @@ class CloudBookmarkItem {
     'title': title,
     'url': url,
     'author': author,
+    if (authorAvatarTemplate != null)
+      'author_avatar_template': authorAvatarTemplate,
     if (siteCategory != null && siteCategory!.isNotEmpty)
       'site_category': siteCategory,
     'site_tags': siteTags,
@@ -338,6 +375,9 @@ class CloudBookmarkItem {
       title: json['title'] as String? ?? '',
       url: json['url'] as String? ?? '',
       author: json['author'] as String? ?? '',
+      authorAvatarTemplate: _normalizeOptionalString(
+        json['author_avatar_template'] as String?,
+      ),
       siteCategory: _normalizeOptionalString(json['site_category'] as String?),
       siteTags: _normalizeStringList(json['site_tags']),
       category: _normalizeOptionalString(json['category'] as String?),
@@ -375,9 +415,10 @@ class CloudBookmarkItem {
     String? remoteId,
   }) {
     final now = DateTime.now();
-    final firstPost = detail.postStream.posts.isNotEmpty
-        ? detail.postStream.posts.first
-        : null;
+    // 跳转到中间楼层时，已加载的第一条回复不一定是主楼。
+    final authorPost =
+        post ??
+        detail.postStream.posts.where((p) => p.postNumber == 1).firstOrNull;
     final targetPost = post;
     final isPost = targetPost != null;
     final title = isPost
@@ -386,9 +427,12 @@ class CloudBookmarkItem {
     final url = isPost
         ? '${AppConstants.baseUrl}/t/${detail.slug}/${detail.id}/${targetPost.postNumber}'
         : '${AppConstants.baseUrl}/t/${detail.slug}/${detail.id}';
-    final author = isPost
-        ? targetPost.username
-        : (firstPost?.username ?? '');
+    final author = authorPost?.username ?? detail.createdBy?.username ?? '';
+    final avatarTemplate =
+        _normalizeOptionalString(authorPost?.avatarTemplate) ??
+        (detail.createdBy?.username == author
+            ? _normalizeOptionalString(detail.createdBy?.avatarTemplate)
+            : null);
     final postId = isPost ? targetPost.id : null;
     return CloudBookmarkItem(
       remoteId: (remoteId != null && remoteId.isNotEmpty)
@@ -401,6 +445,7 @@ class CloudBookmarkItem {
       title: title,
       url: url,
       author: author,
+      authorAvatarTemplate: avatarTemplate,
       siteCategory: _normalizeOptionalString(siteCategoryName),
       siteTags: (detail.tags ?? const <Tag>[])
           .map((t) => t.name.trim())
@@ -434,7 +479,8 @@ class CloudBookmarkItem {
     final mappedCategory =
         _normalizeOptionalString(overrideCategory) ??
         normalizeBookmarkName(topic.bookmarkName);
-    final author = topic.lastPosterUsername ?? '';
+    final poster = topic.posters.firstOrNull?.user;
+    final posterName = _normalizeOptionalString(poster?.username);
     return CloudBookmarkItem(
       remoteId: buildDedupeKey(topic.id),
       backendType: backendType,
@@ -443,7 +489,10 @@ class CloudBookmarkItem {
       postNumber: postNumber,
       title: topic.title,
       url: url,
-      author: author,
+      author: posterName ?? topic.lastPosterUsername ?? '',
+      authorAvatarTemplate: posterName == null
+          ? null
+          : _normalizeOptionalString(poster?.avatarTemplate),
       siteCategory: _normalizeOptionalString(siteCategoryName),
       siteTags: topic.tags
           .map((t) => t.name.trim())
@@ -523,6 +572,9 @@ List<CloudBookmarkItem> mergeBookmarkLists(
     merged[incoming.dedupeKey] = winner.copyWith(
       remoteId: winner.dedupeKey,
       backendType: CloudBookmarkBackendType.local,
+      authorAvatarTemplate:
+          winner.authorAvatarTemplate ??
+          (winner.author == loser.author ? loser.authorAvatarTemplate : null),
       notionPageId: winner.effectiveNotionPageId ?? loser.effectiveNotionPageId,
       docUrl: winner.docUrl ?? loser.docUrl,
       remoteUrl: winner.remoteUrl ?? loser.remoteUrl,

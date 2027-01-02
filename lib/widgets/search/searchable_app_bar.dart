@@ -8,10 +8,12 @@ import 'inline_search_bar.dart';
 
 /// 可搜索的 AppBar
 /// 支持正常模式（显示标题）和搜索模式（显示输入框）之间的切换
-class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
+class SearchableAppBar extends StatefulWidget implements FluxBarWithBackground {
   /// 正常模式下显示的标题
   final String title;
   final bool? centerTitle;
+  @override
+  final FluxBarBackground? backgroundMode;
 
   /// 搜索模式下是否显示右侧提交搜索图标（即时过滤场景可关闭）。
   final bool showSubmitSearchButton;
@@ -24,6 +26,9 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
 
   /// 手机搜索已有结果列表，允许其滚入顶栏下方。
   final bool scrollResults;
+
+  /// 即时过滤同一个列表，进入和退出搜索时保留原来的滚动遮挡。
+  final bool searchInPlace;
 
   /// 点击搜索按钮时的回调
   final VoidCallback onSearchPressed;
@@ -62,10 +67,12 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
     super.key,
     required this.title,
     this.centerTitle,
+    this.backgroundMode,
     this.showSubmitSearchButton = true,
     this.bottom,
     required this.isSearchMode,
     this.scrollResults = false,
+    this.searchInPlace = false,
     required this.onSearchPressed,
     required this.onCloseSearch,
     required this.onSearch,
@@ -98,8 +105,11 @@ class _SearchableAppBarState extends State<SearchableAppBar> {
   @override
   void didUpdateWidget(SearchableAppBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isSearchMode && !widget.isSearchMode) {
-      _searchController.clear();
+    if (!oldWidget.isSearchMode && widget.isSearchMode) {
+      // 上一次的文字保留到退场结束。重新进入时取当前搜索范围的初始值。
+      _searchController.text = widget.initialSearchText ?? '';
+      _focusNode.requestFocus();
+    } else if (oldWidget.isSearchMode && !widget.isSearchMode) {
       _focusNode.unfocus();
     }
   }
@@ -141,13 +151,16 @@ class _SearchableAppBarState extends State<SearchableAppBar> {
         onChanged: widget.onSearchChanged,
         onClose: widget.onCloseSearch,
         scrollResults: widget.scrollResults,
+        searchInPlace: widget.searchInPlace,
       );
     }
     final theme = FluxTheme.of(context);
 
     return FluxPageBar(
       // 搜索结果从栏下开始，不能沿用原列表的模糊或滚动阴影。
-      backgroundMode: widget.isSearchMode ? FluxBarBackground.solid : null,
+      backgroundMode: widget.isSearchMode
+          ? FluxBarBackground.solid
+          : widget.backgroundMode,
       scrolledUnderElevation: widget.isSearchMode ? 0 : null,
       centerTitle: widget.isSearchMode ? false : widget.centerTitle,
       leading: widget.isSearchMode
@@ -209,10 +222,12 @@ class _SearchableAppBarState extends State<SearchableAppBar> {
             ]
           : [
               if (widget.showSearchButton)
-                FluxIconButton(
-                  icon: AppIcon(AppIcons.magnifier),
-                  onPressed: widget.onSearchPressed,
-                  label: context.l10n.common_search,
+                FluxSearchAnchor(
+                  child: FluxIconButton(
+                    icon: AppIcon(AppIcons.magnifier),
+                    onPressed: widget.onSearchPressed,
+                    label: context.l10n.common_search,
+                  ),
                 ),
               ...widget.trailingActions,
             ],
@@ -225,6 +240,7 @@ class _SearchableAppBarState extends State<SearchableAppBar> {
       children: [
         FluxIconButton(
           icon: AppIcon(AppIcons.tune, fill: widget.filterActive ? 1 : 0),
+          color: widget.filterActive ? theme.colors.selected : null,
           onPressed: widget.onFilterPressed,
           label: context.l10n.common_filter,
         ),

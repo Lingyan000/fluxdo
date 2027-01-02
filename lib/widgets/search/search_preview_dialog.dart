@@ -12,6 +12,7 @@ import '../../models/search_result.dart';
 import '../../providers/discourse_providers.dart';
 import '../../providers/preferences_provider.dart';
 import '../../utils/color_utils.dart';
+import '../../utils/emoji_shortcodes.dart';
 import '../../utils/share_utils.dart';
 import '../../utils/number_utils.dart';
 import '../common/emoji_text.dart';
@@ -339,7 +340,7 @@ class SearchPreviewDialog extends ConsumerWidget {
 
   Widget _buildBlurb(BuildContext context, FluxThemeData theme, WidgetRef ref) {
     // 清理 blurb 中的 HTML 标签
-    final cleanBlurb = post.blurb
+    final cleanBlurb = emojiImagesToShortcodes(post.blurb)
         .replaceAll(RegExp(r'<[^>]*>'), '')
         .replaceAll('&hellip;', '...')
         .replaceAll('&amp;', '&')
@@ -391,14 +392,10 @@ class SearchPreviewDialog extends ConsumerWidget {
     );
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
+      padding: const EdgeInsets.fromLTRB(20, 9, 12, 8),
+      color: theme.colorScheme.surfaceContainerLow,
+      foregroundDecoration: BoxDecoration(
+        border: Border(top: FluxDivider.regionSideOf(context)),
       ),
       child: Row(
         children: [

@@ -167,7 +167,7 @@ class _DailyViewList extends StatelessWidget {
           FluxListItem(
             index: i,
             count: stats.length,
-            gap: FluxListItem.gapOf(context, 3),
+            gap: FluxListGroup.defaultGap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(

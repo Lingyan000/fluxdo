@@ -10,6 +10,7 @@ import '../../models/topic.dart';
 import '../../providers/category_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../utils/responsive.dart';
+import '../../utils/search_text_runs.dart';
 import '../common/emoji_text.dart';
 import '../common/icon_glyph_span.dart';
 import '../common/morphing_dialog_anchor.dart';
@@ -21,9 +22,13 @@ import '../topic/topic_card_prewarmer.dart';
 import '../topic/topic_item_builder.dart'
     show kUsePaintedTopicCard, topicCardWidthFor;
 
-// 话题内和用户内容搜索列表的左右内边距各为 16。
-double _defaultCardWidth(BuildContext context) =>
-    topicCardWidthFor(context, horizontalPadding: 32);
+/// 只收窄搜索卡片。宽屏两侧的空白仍可滚动列表。
+Widget searchResultBody(
+  Widget child, {
+  double width = Breakpoints.maxContentWidth,
+}) => Center(
+  child: SizedBox(width: width, child: child),
+);
 
 /// 列表预热与挂载共用缓存标识、分类和排版宽度。
 TopicCardLayout obtainSearchPostLayout(
@@ -40,7 +45,10 @@ TopicCardLayout obtainSearchPostLayout(
     theme: FluxTheme.of(context),
     category: categoryId == null ? null : categoryMap?[categoryId],
     emojiUrlOf: topicCardEmojiUrlResolver,
-    statsAvailableWidth: width - 64,
+    statsAvailableWidth: TopicCardAppearance.metadataWidth(
+      width,
+      continuous: false,
+    ),
   );
 }
 
@@ -49,13 +57,11 @@ class SearchPostPrewarmScope extends ConsumerWidget {
   const SearchPostPrewarmScope({
     super.key,
     required this.posts,
-    required this.child,
-    this.availableWidth,
+    required this.builder,
   });
 
   final List<SearchPost> posts;
-  final double? availableWidth;
-  final Widget child;
+  final Widget Function(double width) builder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -63,19 +69,26 @@ class SearchPostPrewarmScope extends ConsumerWidget {
     final style = ref.watch(
       preferencesProvider.select((p) => p.topicCardStyle),
     );
-    final width = availableWidth ?? _defaultCardWidth(context);
-    return CardPrewarmScope<SearchPost>(
-      items: posts,
-      signature: (
-        identityHashCode(posts),
-        TopicCardLayout.themeSignature(FluxTheme.of(context)),
-        style,
-        width,
-        identityHashCode(categoryMap),
-      ),
-      warmItem: (context, post) =>
-          obtainSearchPostLayout(context, post, categoryMap, width: width),
-      child: child,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 结果可能位于可拖动的分栏中，预热和实卡都要用当前栏宽。
+        final width = (constraints.maxWidth - 2 * TopicCardAppearance.listInset)
+            .clamp(0.0, Breakpoints.maxContentWidth)
+            .toDouble();
+        return CardPrewarmScope<SearchPost>(
+          items: posts,
+          signature: (
+            identityHashCode(posts),
+            TopicCardLayout.themeSignature(FluxTheme.of(context)),
+            style,
+            width,
+            identityHashCode(categoryMap),
+          ),
+          warmItem: (context, post) =>
+              obtainSearchPostLayout(context, post, categoryMap, width: width),
+          child: builder(width),
+        );
+      },
     );
   }
 }
@@ -85,19 +98,21 @@ class SearchPostCard extends ConsumerWidget {
   const SearchPostCard({
     super.key,
     required this.post,
+    this.isSelected = false,
     this.availableWidth,
     this.onTap,
     this.onLongPress,
   });
 
   final SearchPost post;
+  final bool isSelected;
   final double? availableWidth;
   final VoidCallback? onTap;
   final ValueChanged<BuildContext>? onLongPress;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final width = availableWidth ?? _defaultCardWidth(context);
+    final width = availableWidth ?? topicCardWidthFor(context);
     final categoryMap = ref.watch(categoryMapProvider).value;
     ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
     final layout = kUsePaintedTopicCard
@@ -115,6 +130,7 @@ class SearchPostCard extends ConsumerWidget {
         if (layout != null) {
           return PaintedTopicCard(
             layout: layout,
+            isSelected: isSelected,
             onTap: onTap,
             onLongPress: longPress,
           );
@@ -122,10 +138,7 @@ class SearchPostCard extends ConsumerWidget {
         return _buildWidgetCard(context, categoryMap, width, longPress);
       },
     );
-    if (Responsive.isMobile(context)) return card;
-    return Center(
-      child: SizedBox(width: width, child: card),
-    );
+    return searchResultBody(card, width: width);
   }
 
   // 关闭自绘时仍由普通话题卡负责排版。署名、时间和点赞对应命中的帖子。
@@ -140,6 +153,7 @@ class SearchPostCard extends ConsumerWidget {
     final headline = post.topicTitleHeadline;
     final postsCount = hit?.postsCount ?? 0;
     return TopicCard(
+      isSelected: isSelected,
       topic: Topic(
         id: hit?.id ?? 0,
         title: hit?.title ?? '',
@@ -156,7 +170,10 @@ class SearchPostCard extends ConsumerWidget {
         tags: hit?.tags ?? const [],
       ),
       categoryMap: categoryMap,
-      statsAvailableWidth: width - 64,
+      statsAvailableWidth: TopicCardAppearance.metadataWidth(
+        width,
+        continuous: false,
+      ),
       onTap: onTap,
       onLongPress: longPress,
       authorAvatarUrl: post.avatarTemplate.isEmpty
@@ -216,7 +233,9 @@ class SearchPostCard extends ConsumerWidget {
       middleWidget: post.blurb.isEmpty
           ? null
           : Text.rich(
-              TextSpan(children: _highlightSpans(context, post.blurb)),
+              TextSpan(
+                children: _highlightSpans(context, post.blurb, inline: true),
+              ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
                 height: 1.4,
@@ -227,11 +246,18 @@ class SearchPostCard extends ConsumerWidget {
     );
   }
 
-  List<InlineSpan> _highlightSpans(BuildContext context, String html) {
+  List<InlineSpan> _highlightSpans(
+    BuildContext context,
+    String html, {
+    bool? inline,
+  }) {
     final colors = FluxTheme.of(context).colorScheme;
+    final runs = searchTextRuns('', html: html, inline: inline);
     return [
-      for (final (text, highlighted) in parseSearchHighlights(html))
-        if (highlighted)
+      for (final (text, highlighted, emoji) in runs)
+        if (emoji != null)
+          EmojiText.buildEmojiWidgetSpan(context, emoji, null)
+        else if (highlighted)
           TextSpan(
             text: text,
             style: TextStyle(
@@ -241,7 +267,7 @@ class SearchPostCard extends ConsumerWidget {
             ),
           )
         else
-          ...EmojiText.buildEmojiSpans(context, text, null),
+          TextSpan(text: text),
     ];
   }
 }

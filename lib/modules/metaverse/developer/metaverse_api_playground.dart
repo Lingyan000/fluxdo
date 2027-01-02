@@ -66,7 +66,7 @@ class _ApiGalleryState extends State<_ApiGallery> {
                     return FluxListItem(
                       index: index,
                       count: examples.length,
-                      gap: 3,
+                      gap: FluxListGroup.defaultGap,
                       color: PageBackgroundScope.contentColor(
                         context,
                         FluxTheme.of(context).colorScheme.surfaceContainerLow,

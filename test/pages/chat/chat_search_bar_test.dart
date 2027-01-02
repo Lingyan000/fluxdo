@@ -15,9 +15,18 @@ import 'package:fluxdo/pages/chat/chat_browse_channels_page.dart';
 import 'package:fluxdo/pages/chat/chat_channel_members_page.dart';
 import 'package:fluxdo/pages/chat/chat_search_page.dart';
 import 'package:fluxdo/providers/chat/chat_channels_provider.dart';
+import 'package:fluxdo/providers/message_bus_providers.dart'
+    show messageBusInitProvider;
 import 'package:fluxdo/widgets/common/paged_list_footer.dart';
+import 'package:fluxdo/widgets/common/relative_time_text.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
+import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/desktop_refresh_indicator.dart';
+import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/providers/core_providers.dart';
+import 'package:fluxdo/providers/theme_provider.dart'
+    show sharedPreferencesProvider;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
@@ -150,8 +159,10 @@ List<ChatChannelMember> _members(String name, int n, {int offset = 0}) => [
     ),
 ];
 
-Future<void> _toEnd(WidgetTester tester) async {
-  final scroll = Scrollable.of(tester.element(find.byType(FluxListItem).first));
+Future<void> _toEnd(WidgetTester tester, {Finder? row}) async {
+  final scroll = Scrollable.of(
+    tester.element((row ?? find.byType(FluxListItem)).first),
+  );
   scroll.position.jumpTo(scroll.position.maxScrollExtent);
   await tester.pump();
 }
@@ -162,9 +173,13 @@ Future<_Chat> _open(WidgetTester tester, Widget page, {_Chat? fake}) async {
   tester.view.padding = const FakeViewPadding(top: 24);
   addTearDown(tester.view.reset);
   final service = fake ?? _Chat();
+  SharedPreferences.setMockInitialValues({});
+  final preferences = await SharedPreferences.getInstance();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(preferences),
+        messageBusInitProvider.overrideWithBuild((_, _) {}),
         discourseServiceProvider.overrideWithValue(service),
         currentUserProvider.overrideWithBuild((_, _) => null),
       ],
@@ -482,6 +497,45 @@ void main() {
     expect(tester.getBottomLeft(title).dy, lessThanOrEqualTo(keyboardTop));
   });
 
+  testWidgets('聊天消息加载和摘要沿用同一信息流卡面，显示作者、时间和命中内容', (tester) async {
+    final api = await _open(tester, const ChatSearchPage());
+    await tester.enterText(find.byType(FluxSearchBar), '收到');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 420));
+    expect(find.byType(Skeleton), findsOneWidget);
+    final cards = find.byType(ActivityCardFrame);
+    final first = tester.getTopLeft(cards.first);
+    final avatar = tester.getRect(find.byType(SkeletonCircle).first);
+    expect(tester.widget<ActivityCardFrame>(cards.first).onTap, isNull);
+    api.searches.single.complete((
+      messages: [
+        ChatMessage(
+          id: 1,
+          channelId: 7,
+          user: const ChatUser(id: 2, username: 'bob'),
+          createdAt: DateTime.utc(2026),
+          message: '未截取的原文',
+          cooked: '',
+          excerpt: '<b>收到</b>',
+        ),
+      ],
+      hasMore: false,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(Skeleton), findsNothing);
+    expect(find.byType(FluxListItem), findsNothing);
+    expect(tester.getTopLeft(cards), first);
+    expect(tester.getRect(find.byType(SmartAvatar)), avatar);
+    expect(tester.widget<ActivityCardFrame>(cards).onTap, isNotNull);
+    expect(find.byType(RelativeTimeText), findsOneWidget);
+    expect(find.text('bob'), findsOneWidget);
+    expect(
+      find.descendant(of: cards, matching: find.text('收到')),
+      findsOneWidget,
+    );
+    expect(find.text('未截取的原文'), findsNothing);
+  });
+
   testWidgets('聊天消息翻页失败保留原列表，重试成功后继续显示', (tester) async {
     final api = await _open(tester, const ChatSearchPage(channelId: 7));
     await tester.enterText(find.byType(FluxSearchBar), 'test');
@@ -494,7 +548,7 @@ void main() {
       hasMore: true,
     ));
     await tester.pumpAndSettle();
-    await _toEnd(tester);
+    await _toEnd(tester, row: find.byType(ActivityCardFrame));
     expect(api.searches, hasLength(2));
     api.searches.last.completeError(StateError('offline'));
     await tester.pumpAndSettle();
@@ -552,8 +606,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新结果'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.byType(FluxListItem)).dy,
-      tester.getRect(bar).bottom + 8,
+      tester.getTopLeft(find.byType(ActivityCardFrame)).dy,
+      tester.getRect(bar).bottom + 12,
     );
     await tester.tap(findAppIconButton(AppIcons.close));
     await tester.pumpAndSettle();

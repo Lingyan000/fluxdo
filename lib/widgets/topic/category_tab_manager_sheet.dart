@@ -333,7 +333,8 @@ class _BrowseContent extends ConsumerWidget {
 
   /// 我的分类区域的快捷 Chip（切换到对应 Tab）
   Widget _buildQuickChip(BuildContext context, Category category, Color color) {
-    return GestureDetector(
+    return FluxPressable(
+      borderRadius: context.shapes.borderRadius(6),
       onTap: () {
         // 返回 category ID，TopicsPage 负责切换到对应 Tab
         Navigator.pop(context, category.id);
@@ -367,7 +368,7 @@ class _BrowseContent extends ConsumerWidget {
 // 网格项
 // ============================================================
 
-class _CategoryGridItem extends StatelessWidget {
+class _CategoryGridItem extends StatefulWidget {
   final String label;
   final Color color;
   final bool isSelected;
@@ -385,59 +386,94 @@ class _CategoryGridItem extends StatelessWidget {
   });
 
   @override
+  State<_CategoryGridItem> createState() => _CategoryGridItemState();
+}
+
+class _CategoryGridItemState extends State<_CategoryGridItem>
+    with SingleTickerProviderStateMixin {
+  late final _press = FluxPressController(this);
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colorScheme = FluxTheme.of(context).colorScheme;
-
+    final isSelected = widget.isSelected;
+    final color = widget.color;
+    final activate = widget.onTapUp;
+    // 子分类菜单按松手位置定位，保留原有的指针坐标。
     return GestureDetector(
-      onTapUp: onTapUp != null ? (details) => onTapUp!(details) : null,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // 圆形图标容器
-          Container(
-            width: 48,
-            height: 48,
-            decoration: ShapeDecoration(
-              color: isSelected
-                  ? color.withValues(alpha: 0.2)
-                  : colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-              shape: context.shapes.circle(
-                side: isSelected
-                    ? BorderSide(color: color, width: 2)
-                    : BorderSide.none,
+      behavior: HitTestBehavior.opaque,
+      onTapDown: activate == null ? null : (_) => _press.down(context),
+      onTapCancel: activate == null ? null : _press.cancel,
+      onTapUp: activate == null
+          ? null
+          : (details) {
+              _press.up();
+              activate(details);
+            },
+      child: FluxPressFeedback(
+        controller: _press,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(12),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // 圆形图标容器
+            Container(
+              width: 48,
+              height: 48,
+              decoration: ShapeDecoration(
+                color: isSelected
+                    ? color.withValues(alpha: 0.2)
+                    : colorScheme.surfaceContainerHighest.withValues(
+                        alpha: 0.6,
+                      ),
+                shape: context.shapes.circle(
+                  side: isSelected
+                      ? BorderSide(color: color, width: 2)
+                      : BorderSide.none,
+                ),
+              ),
+              child: Center(
+                child: widget.iconWidget ?? const SizedBox.shrink(),
               ),
             ),
-            child: Center(child: iconWidget ?? const SizedBox.shrink()),
-          ),
-          const SizedBox(height: 6),
-          // 名称 + 子分类箭头
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: isSelected
-                        ? FontWeight.w600
-                        : FontWeight.normal,
-                    color: isSelected ? color : colorScheme.onSurface,
+            const SizedBox(height: 6),
+            // 名称 + 子分类箭头
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: isSelected
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                      color: isSelected ? color : colorScheme.onSurface,
+                    ),
                   ),
                 ),
-              ),
-              if (hasSubs)
-                AppIcon(
-                  AppIcons.chevronDown,
-                  size: 14,
-                  color: colorScheme.outline,
-                ),
-            ],
-          ),
-        ],
+                if (widget.hasSubs)
+                  AppIcon(
+                    AppIcons.chevronDown,
+                    size: 14,
+                    color: colorScheme.outline,
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -595,7 +631,7 @@ class _EditContent extends ConsumerWidget {
           ),
 
         const SizedBox(height: 20),
-        const FluxDivider(height: 1),
+        const FluxDivider.list(),
         const SizedBox(height: 12),
 
         // ---- 可添加（网格） ----
@@ -772,7 +808,9 @@ class _PinnedCategoryTile extends StatelessWidget {
                 ],
               ),
             ),
-            GestureDetector(
+            FluxPressable(
+              pressStyle: FluxPressStyle.icon,
+              shape: context.shapes.circle(),
               onTap: onRemove,
               child: AppIcon(
                 AppIcons.minusCircle,

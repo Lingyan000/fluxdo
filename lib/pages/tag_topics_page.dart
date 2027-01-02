@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../models/topic.dart';
 import '../providers/discourse_providers.dart';
 import '../providers/selected_topic_provider.dart';
@@ -19,11 +20,17 @@ import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/tag_notification_button.dart';
 import '../widgets/topic/topic_card_prewarmer.dart';
 import '../widgets/topic/topic_item_builder.dart';
+import '../widgets/topic/topic_card_appearance.dart';
+import '../widgets/topics/topic_list_create_fab.dart';
+import '../utils/platform_utils.dart';
 import '../widgets/common/error_view.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'search_page.dart';
+import 'create_topic_page.dart';
 import '../models/search_filter.dart';
+
 import 'package:dio/dio.dart';
+
 import '../services/app_error_handler.dart';
 import '../l10n/s.dart';
 import '../widgets/desktop_refresh_indicator.dart';
@@ -316,6 +323,16 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
   SelectedTopicProvider get _paneProvider =>
       selectedTagPaneProvider(widget.tagName);
 
+  Future<void> _createTopic() async {
+    final topicId = await Navigator.push<int>(
+      context,
+      InteractionPageRoute(
+        builder: (_) => CreateTopicPage(initialTags: [widget.tagName]),
+      ),
+    );
+    if (topicId != null && mounted) await _loadTopics();
+  }
+
   Future<void> _openTopic(Topic topic) async {
     // 树形视图从完整话题开始，续读楼层只用于平铺视图。
     final scrollToPostNumber = ref.read(preferencesProvider).defaultNestedView
@@ -323,7 +340,9 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
         : topic.lastReadPostNumber;
     // 宽屏进右栏(本页自己是平行视界宿主),窄屏全屏 push。
     if (MasterDetailLayout.canShowBothPanesFor(context)) {
-      ref.read(_paneProvider.notifier).select(
+      ref
+          .read(_paneProvider.notifier)
+          .select(
             topicId: topic.id,
             initialTitle: topic.title,
             scrollToPostNumber: scrollToPostNumber,
@@ -353,6 +372,9 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     final selectedTopicId = ref.watch(_paneProvider).topicId;
     final currentUser = ref.watch(currentUserProvider).value;
     final isLoggedIn = currentUser != null;
+    final createFab = isLoggedIn && !PlatformUtils.isDesktop
+        ? TopicListCreateFab(onPressed: _createTopic)
+        : null;
 
     final list = FluxScaffold(
       appBar: FluxPageBar(
@@ -375,6 +397,12 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
             ),
             label: context.l10n.common_search,
           ),
+          if (isLoggedIn && PlatformUtils.isDesktop)
+            FluxIconButton(
+              icon: AppIcon(AppIcons.compose),
+              label: context.l10n.categoryTopics_createPost,
+              onPressed: _createTopic,
+            ),
         ],
         bottom: SortAndTagsBar(
           currentFilter: _currentFilter,
@@ -390,23 +418,33 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
           onTagRemoved: (_) {},
         ),
       ),
-      scrollBody: _buildScrollBody(selectedTopicId),
+      scrollBody: _buildScrollBody(
+        selectedTopicId,
+        createFab?.bottomInset(context) ?? 0,
+      ),
     );
 
     return MasterDetailPaneHost(
       stackProvider: _paneProvider,
       master: list,
+      masterFloatingActionButton: createFab,
     );
   }
 
   // 在页面构建时订阅话题更新，布局回调只接收顶栏的实测高度。
-  Widget Function(double) _buildScrollBody(int? selectedTopicId) {
+  Widget Function(double) _buildScrollBody(
+    int? selectedTopicId,
+    double fabInset,
+  ) {
     watchTopicUpdates(_topicUpdatesQuery);
     final updateCount = topicUpdateSnapshot.length;
-    EdgeInsets listPadding(double top) =>
-        EdgeInsets.fromLTRB(12, top + 12, 12, 12);
+    ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
+    const inset = TopicCardAppearance.listInset;
+    EdgeInsets listPadding(double top, {double extraBottom = 0}) =>
+        EdgeInsets.fromLTRB(inset, top + 12, inset, 12 + extraBottom);
     if (_isLoading) {
-      return (top) => TopicListSkeleton(padding: listPadding(top));
+      return (top) =>
+          TopicListSkeleton(continuous: false, padding: listPadding(top));
     }
 
     if (_error case final error?) {
@@ -422,8 +460,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
     final showFilterHint = ref.watch(
       preferencesProvider.select((p) => p.showFilterHint),
     );
-    // 话题卡自定义样式:改设置触发 rebuild(自绘排版直读全局快照)
-    ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
     final (visible, hidden, hiddenByBlocked) = _pagination.watch(ref);
     final headers = <Widget>[
       if (updateCount > 0 || isLoadingTopicUpdates)
@@ -457,49 +493,54 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
       );
     }
 
+    final categoryMap = ref.watch(categoryMapProvider).value;
     return (top) => TopicCardPrewarmScope(
       topics: visible,
+      categoryMap: categoryMap,
+      continuous: false,
       compactPinned: true,
       child: DesktopRefreshIndicator(
-      onRefresh: _loadTopics,
-      edgeOffset: top,
-      child: ListView.builder(
-        controller: _scrollController,
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: listPadding(top),
-        itemCount: visible.length + headers.length + 1,
-        itemBuilder: (context, index) {
-          if (index < headers.length) return headers[index];
-          final topicIndex = index - headers.length;
-          if (topicIndex >= visible.length) {
-            return PagedListFooter(
-              hasMore: _hasMore,
-              isLoadingMore: _isLoadingMore,
-              isLoadMoreFailed: _isLoadMoreFailed,
-              onLoadMore: _pagination.needsManualLoad
-                  ? _pagination.retry
-                  : null,
-              onRetry: () {
-                setState(() => _isLoadMoreFailed = false);
-                _pagination.retry();
-              },
+        onRefresh: _loadTopics,
+        edgeOffset: top,
+        child: ListView.builder(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: listPadding(top, extraBottom: fabInset),
+          itemCount: visible.length + headers.length + 1,
+          itemBuilder: (context, index) {
+            if (index < headers.length) return headers[index];
+            final topicIndex = index - headers.length;
+            if (topicIndex >= visible.length) {
+              return PagedListFooter(
+                hasMore: _hasMore,
+                isLoadingMore: _isLoadingMore,
+                isLoadMoreFailed: _isLoadMoreFailed,
+                onLoadMore: _pagination.needsManualLoad
+                    ? _pagination.retry
+                    : null,
+                onRetry: () {
+                  setState(() => _isLoadMoreFailed = false);
+                  _pagination.retry();
+                },
+              );
+            }
+
+            final topic = visible[topicIndex];
+
+            return buildTopicItem(
+              context: context,
+              topic: topic,
+              categoryMap: categoryMap,
+              continuous: false,
+              style: topic.pinned
+                  ? TopicItemStyle.compact
+                  : TopicItemStyle.standard,
+              isSelected: topic.id == selectedTopicId,
+              onTap: () => _openTopic(topic),
+              enableLongPress: enableLongPress,
             );
-          }
-
-          final topic = visible[topicIndex];
-
-          return buildTopicItem(
-            context: context,
-            topic: topic,
-            style: topic.pinned
-                ? TopicItemStyle.compact
-                : TopicItemStyle.standard,
-            isSelected: topic.id == selectedTopicId,
-            onTap: () => _openTopic(topic),
-            enableLongPress: enableLongPress,
-          );
-        },
-      ),
+          },
+        ),
       ),
     );
   }

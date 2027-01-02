@@ -44,6 +44,7 @@ import '../../../widgets/post/post_item/post_item.dart';
 import '../../../widgets/post/post_item/render_parse_cache.dart';
 import '../../../widgets/post/post_item/segmented_long_post.dart';
 import '../../../widgets/post/post_interaction_scope.dart';
+import '../../../widgets/post/post_list_surface.dart';
 import '../../../widgets/post/post_reply.dart';
 import '../../../widgets/post/post_typography.dart';
 import '../../../widgets/post/small_action_item.dart' show PostTypes;
@@ -1858,19 +1859,9 @@ class _GapIndicatorState extends State<_GapIndicator> {
               setState(() => _loading = true);
               widget.onTap?.call();
             },
-      child: Container(
+      child: PostListSurface(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(
-            alpha: 0.3,
-          ),
-          border: Border(
-            bottom: BorderSide(
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-              width: 0.5,
-            ),
-          ),
-        ),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

@@ -337,7 +337,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
                             strokeWidth: 2.2,
                             color: _menuOpen
                                 ? colorScheme.onSecondaryContainer
-                                : colorScheme.onSurfaceVariant,
+                                : FluxBarTheme.titleOf(context).color,
                           ),
                         ),
                       ],

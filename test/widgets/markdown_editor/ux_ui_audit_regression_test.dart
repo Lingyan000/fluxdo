@@ -370,6 +370,15 @@ SemanticNode _tableAndTailDoc() => SemanticNode(
   ],
 );
 
+void _expectToolDivider(WidgetTester tester, Axis axis) {
+  final divider = find.byType(FluxDivider);
+  final line = find.descendant(of: divider, matching: find.byType(ColoredBox));
+  final side = FluxDivider.listSideOf(tester.element(divider));
+  expect(tester.widget<ColoredBox>(line).color, side.color);
+  final size = tester.getSize(line);
+  expect(axis == Axis.vertical ? size.width : size.height, side.width);
+}
+
 void main() {
   group('宿主交互手感回归', () {
     testWidgets('#284 P0-1 表格单元格 Ctrl+V 粘贴 TSV 成功扩表并保留原表元数据', (
@@ -1187,17 +1196,15 @@ void main() {
       // 非溢出时外框宽度应紧贴按钮行实际宽度，不再留出 ~50px 突兀空白。
       expect((toolsScroll.width - toolsRow.width).abs(), lessThanOrEqualTo(2.0));
 
-      // 验证暗色下 ComposerToolbarDivider 对比度 >= 0.65。
+      // 暗色下也沿用主题的物理细线，横向槽位保持不变。
       await tester.pumpWidget(
         AppWindow(
           theme: FluxThemeData.standard(brightness: Brightness.dark),
           home: const FluxScaffold(body: Center(child: ComposerToolbarDivider())),
         ),
       );
-      final vDivider = tester.widget<FluxDivider>(
-        find.byType(FluxDivider),
-      );
-      expect(vDivider.color!.a, closeTo(0.7, 0.02));
+      _expectToolDivider(tester, Axis.vertical);
+      expect(tester.getSize(find.byType(ComposerToolbarDivider)).width, 5);
 
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
@@ -1357,7 +1364,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     });
 
-    testWidgets('#283 P2-14 & P2-15 移动端无 metaBar 收紧工具岛第一行且暗色分割线对比度增强', (
+    testWidgets('#283 P2-14 & P2-15 移动端无 metaBar 收紧工具岛第一行且暗色分割线跟随主题', (
       tester,
     ) async {
       await _pumpAuditHost(
@@ -1378,8 +1385,8 @@ void main() {
         find.byKey(const ValueKey('composer-context-row')),
       );
       expect(ctxRow.height, 32.0);
-      final divider = tester.widget<FluxDivider>(find.byType(FluxDivider));
-      expect(divider.color!.a, closeTo(0.54, 0.02));
+      _expectToolDivider(tester, Axis.horizontal);
+      expect(tester.getSize(find.byType(FluxDivider)).height, 1);
     });
   });
 }

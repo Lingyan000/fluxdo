@@ -816,7 +816,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
   Widget _buildAvatar(FluxThemeData theme, User? user) {
     // 与各调用方传入的 fallback 尺寸保持一致（144），保证 loading 前后 URL 相同、命中缓存不重载
     final avatarUrl = user?.getAvatarUrl(size: 144) ?? widget.avatarFallbackUrl;
-    return GestureDetector(
+    return FluxPressable(
+      shape: context.shapes.circle(),
       onTap: _openProfile,
       child: AvatarWithFlair(
         flairSize: 18,
@@ -857,7 +858,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          GestureDetector(
+          FluxPressable(
+            borderRadius: context.shapes.borderRadius(4),
             onTap: _openProfile,
             onLongPress: () => copyUsernameToClipboard(widget.username),
             child: Text(
@@ -874,8 +876,8 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
           Row(
             children: [
               Flexible(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                child: FluxPressable(
+                  borderRadius: context.shapes.borderRadius(4),
                   // 点击 @username 复制用户名
                   onTap: () => copyUsernameToClipboard(widget.username),
                   onLongPress: () => copyUsernameToClipboard(widget.username),

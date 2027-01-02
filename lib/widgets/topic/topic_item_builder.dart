@@ -20,7 +20,10 @@ import 'topic_preview_dialog.dart';
 import 'pinned_topics_header.dart';
 
 /// 卡片和预热层共用同一宽度，扣除列表两侧内边距后再限制桌面最大宽度。
-double topicCardWidthFor(BuildContext context, {double horizontalPadding = 24}) {
+double topicCardWidthFor(
+  BuildContext context, {
+  double horizontalPadding = TopicCardAppearance.listInset * 2,
+}) {
   final viewportWidth = MediaQuery.sizeOf(context).width - horizontalPadding;
   if (Responsive.isMobile(context)) return viewportWidth;
   return viewportWidth > Breakpoints.maxContentWidth
@@ -49,18 +52,26 @@ TopicCardLayout obtainTopicItemLayout({
   double? availableWidth,
   double? statsAvailableWidth,
   bool messageStyle = false,
+  bool continuous = true,
 }) {
   final cardWidth = availableWidth ?? topicCardWidthFor(context);
   final categoryId = int.tryParse(topic.categoryId);
   return TopicCardLayout.obtain(
-    identity: 'topic:${topic.id}',
+    identity: 'feed:${topic.id}',
     topic: topic,
     width: cardWidth,
     theme: FluxTheme.of(context),
     category: categoryMap?[categoryId],
     emojiUrlOf: topicCardEmojiUrlResolver,
-    statsAvailableWidth: statsAvailableWidth ?? (cardWidth - 64),
+    statsAvailableWidth:
+        statsAvailableWidth ??
+        TopicCardAppearance.metadataWidth(
+          cardWidth,
+          continuous: continuous,
+          avatarLayout: messageStyle ? TopicCardAvatarLayout.column : null,
+        ),
     messageStyle: messageStyle,
+    continuous: continuous,
   );
 }
 
@@ -85,6 +96,8 @@ Widget buildTopicItem({
   Widget? topWidget,
   Widget? middleWidget,
   bool messageStyle = false,
+  bool continuous = true,
+  bool firstInList = false,
   bool allowExcerptFetch = true,
   Map<int, Category>? categoryMap,
   double? availableWidth,
@@ -143,6 +156,7 @@ Widget buildTopicItem({
           availableWidth: availableWidth,
           statsAvailableWidth: statsAvailableWidth,
           messageStyle: messageStyle,
+          continuous: continuous,
         )
       : null;
 
@@ -150,17 +164,12 @@ Widget buildTopicItem({
   final theme = FluxTheme.of(context);
   final appearance =
       paintedLayout?.appearance ??
-      TopicCardAppearance.of(theme, messageStyle: messageStyle);
-  final anchorColor =
-      highlightColor ??
-      PageBackgroundScope.contentColor(
-        context,
-        grouped
-            ? theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow
-            : compact
-            ? theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.5)
-            : appearance.color,
+      TopicCardAppearance.of(
+        theme,
+        messageStyle: messageStyle,
+        continuous: !compact && continuous,
       );
+  final anchorColor = highlightColor ?? appearance.background(context);
 
   // 从实际卡身接管画面；桌面的居中约束留在来源外层。
   VoidCallback? longPressFor(BuildContext cardContext) => enableLongPress
@@ -172,20 +181,18 @@ Widget buildTopicItem({
           customActionPanelBuilder: previewCustomActionPanelBuilder,
           sourceContext: cardContext,
           anchorColor: anchorColor,
-          anchorRadius: compact ? 10 : appearance.radius,
+          anchorRadius: grouped ? 10 : appearance.radius,
         )
       : null;
 
   // 自绘路径:排版全局缓存 + 单渲染对象。宽度口径见
   // [topicCardWidthFor];分类表由调用方传入(未传时不查,分类行缺分
   // 类名 —— 各列表页均已传)
-  final Widget child = MorphingDialogAnchor(
+  Widget child = MorphingDialogAnchor(
     enabled: enableLongPress,
     bottomGap: grouped
-        ? (lastInGroup
-              ? PinnedTopicsGroup.trailingGap
-              : FluxListItem.gapOf(context, PinnedTopicsGroup.gap))
-        : (compact ? 6 : appearance.gap),
+        ? (lastInGroup ? PinnedTopicsGroup.trailingGap : 0)
+        : appearance.gap,
     builder: (cardContext) {
       if (compact) {
         return CompactTopicCard(
@@ -222,12 +229,17 @@ Widget buildTopicItem({
         topWidget: topWidget,
         middleWidget: effectiveMiddleWidget,
         messageStyle: messageStyle,
+        continuous: continuous,
+        bookmarkCaption: topWidget != null,
         categoryMap: categoryMap,
         statsAvailableWidth: statsAvailableWidth,
       );
     },
   );
 
+  if (!compact && continuous) {
+    child = withTopicRowDivider(context, child, first: firstInList);
+  }
   if (!isMobile && availableWidth == null) {
     return Center(
       child: ConstrainedBox(

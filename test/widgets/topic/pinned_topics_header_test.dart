@@ -69,7 +69,9 @@ void main() {
       await tester.pumpWidget(
         TranslationProvider(
           child: AppWindow(
-            theme: FluxThemeData.standard(extensions: [FluxListGroupStyle(mode: mode)]),
+            theme: FluxThemeData.standard(
+              extensions: [FluxListGroupStyle(mode: mode)],
+            ),
             home: FluxScaffold(
               body: PinnedTopicsHeader(
                 count: 3,
@@ -85,12 +87,10 @@ void main() {
       final item = find.byType(FluxListItem);
       expect(item, findsOneWidget);
       expect(
-        find.text(
-          tester.element(item).l10n.topics_pinnedCount(3),
-        ),
+        find.text(tester.element(item).l10n.topics_pinnedTitle),
         findsOneWidget,
-        reason: '标题行显示置顶话题数量，不是分段数',
       );
+      expect(find.text('3'), findsOneWidget);
       final material = tester.widget<FluxSurface>(
         find.descendant(of: item, matching: find.byType(FluxSurface)).first,
       );

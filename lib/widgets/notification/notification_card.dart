@@ -1,10 +1,9 @@
 import 'package:flutter/widgets.dart';
 
 import '../../models/notification.dart';
-import '../user/activity_card_layout.dart';
 import 'notification_item.dart';
 
-/// 历史通知页的通知卡，内容与面板列表项一致，外壳沿用活动卡
+/// 历史通知页使用日期分组内的位置，切换阅读栏时保持同一套通知布局。
 class NotificationCard extends StatelessWidget {
   const NotificationCard({
     super.key,
@@ -21,14 +20,11 @@ class NotificationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ActivityCardFrame(
+    return NotificationItem(
+      notification: notification,
       position: position,
-      highlighted: !notification.read,
+      systemAvatarTemplate: systemAvatarTemplate,
       onTap: onTap,
-      child: NotificationContent(
-        notification: notification,
-        systemAvatarTemplate: systemAvatarTemplate,
-      ),
     );
   }
 }

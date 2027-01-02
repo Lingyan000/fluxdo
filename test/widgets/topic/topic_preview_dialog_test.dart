@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
@@ -102,7 +103,7 @@ void main() {
     expect(previewSize.height, lessThanOrEqualTo(600 * 0.7));
   });
 
-  testWidgets('正文未加载完时底部自定义面板也能立即显示', (tester) async {
+  testWidgets('正文加载时显示自定义面板，操作只在新分组前画线', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final loader = Completer<String?>();
@@ -124,6 +125,20 @@ void main() {
               body: TopicPreviewDialog(
                 topic: _topic(),
                 firstPostLoader: () => loader.future,
+                actions: [
+                  PreviewAction(icon: AppIcons.pin, label: '置顶', onTap: () {}),
+                  PreviewAction(
+                    icon: AppIcons.compose,
+                    label: '编辑',
+                    onTap: () {},
+                  ),
+                  PreviewAction(
+                    icon: AppIcons.trash,
+                    label: '删除',
+                    startsGroup: true,
+                    onTap: () {},
+                  ),
+                ],
                 customActionPanelBuilder: (_) =>
                     const Text('quick-editor-ready'),
               ),
@@ -135,6 +150,12 @@ void main() {
 
     await tester.pump();
     expect(find.text('quick-editor-ready'), findsOneWidget);
+    final divider = find.byType(FluxDivider);
+    expect(divider, findsOneWidget);
+    expect(tester.getSize(divider).height, FluxDivider.groupHeight);
+    final lineY = tester.getCenter(divider).dy;
+    expect(lineY, greaterThan(tester.getCenter(find.text('编辑')).dy));
+    expect(lineY, lessThan(tester.getCenter(find.text('删除')).dy));
   });
 
   testWidgets('自定义编辑面板会放到预览卡顶部而不是卡片外侧', (tester) async {

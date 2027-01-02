@@ -321,6 +321,72 @@ void main() {
     expect(find.text('复制摘要'), findsNothing);
   });
 
+  testWidgets('宽屏设置预览使用首页卡片，忽略历史开关并可恢复其他默认样式', (tester) async {
+    await prefs.setString(
+      'pref_topic_card_style',
+      '{"continuousList":false,"showLikes":false}',
+    );
+    await tester.pumpWidget(
+      app(
+        const FluxAdaptiveScope(
+          platform: TargetPlatform.windows,
+          input: FluxInput.desktop,
+          child: SizedBox(height: 500, child: TopicCardStyleSettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final page = find.byType(TopicCardStyleSettingsPage);
+    final l10n = tester.element(page).l10n;
+    expect(find.text('连续列表'), findsNothing);
+    final preview = find.byType(PaintedTopicCard);
+    expect(tester.getSize(preview).width, 390 - 2 * 12);
+    expect(tester.getCenter(preview).dx, tester.getCenter(page).dx);
+    expect(tester.widget<PaintedTopicCard>(preview).layout.titleOffset.dx, 12);
+    expect(TopicCardStyleScope.current.showLikes, isFalse);
+
+    final reset = findFluxButton(
+      FluxButtonVariant.plain,
+      l10n.topicCardStyle_resetDefault,
+    );
+    await revealSetting(tester, reset);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(TopicCardStyleScope.current, TopicCardStyle.defaults);
+    expect(api.pending, isEmpty);
+  });
+
+  testWidgets('窄屏摘要预览按实际宽度预留头像列', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.reset);
+    const style = TopicCardStyle(
+      avatarLayout: TopicCardAvatarLayout.column,
+      showExcerpt: true,
+    );
+    await prefs.setString('pref_topic_card_style', style.toJsonString());
+    await tester.pumpWidget(
+      app(
+        const FluxAdaptiveScope(
+          platform: TargetPlatform.android,
+          input: FluxInput.touchOnly,
+          child: SizedBox(height: 760, child: TopicCardStyleSettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final preview = find.byType(TopicCard);
+    final width = tester.getSize(preview).width;
+    expect(width, 360 - 2 * 12);
+    expect(tester.widget<TopicCard>(preview).continuous, isFalse);
+    expect(
+      tester.widget<TopicCard>(preview).statsAvailableWidth,
+      width - 24 - 50,
+    );
+    expect(TopicCardStyleScope.current, style);
+    expect(api.pending, isEmpty);
+  });
+
   testWidgets('设置页三个开关始终可见且默认关闭', (tester) async {
     await tester.pumpWidget(
       app(const SizedBox(height: 500, child: TopicCardStyleSettingsPage())),

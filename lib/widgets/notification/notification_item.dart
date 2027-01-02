@@ -1,20 +1,23 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
-import 'package:app_icons/app_icons.dart';
 
+import '../../l10n/s.dart';
 import '../../models/notification.dart';
 import '../../utils/url_helper.dart';
 import '../common/emoji_text.dart';
-import '../common/smart_avatar.dart';
 import '../common/relative_time_text.dart';
+import '../common/smart_avatar.dart';
+import '../topic/topic_card_appearance.dart';
 import '../user/activity_card_layout.dart';
 
-/// 通知列表项：快捷面板和大屏通知弹窗的列表共用，内容与通知页卡片一致
+/// 通知历史、快捷面板和阅读栏共用卡片。未读由角标、时间和圆点表达，
+/// 整张卡片的选中反馈留给正在阅读的条目。
 class NotificationItem extends StatelessWidget {
   final DiscourseNotification notification;
   final String? systemAvatarTemplate;
   final VoidCallback onTap;
-  final bool showTopDivider;
+  final ({int index, int count}) position;
   final bool selected;
 
   const NotificationItem({
@@ -22,56 +25,28 @@ class NotificationItem extends StatelessWidget {
     required this.notification,
     this.systemAvatarTemplate,
     required this.onTap,
-    this.showTopDivider = false,
+    this.position = (index: 0, count: 1),
     this.selected = false,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = FluxTheme.of(context).colorScheme;
-    final selectedAccent = context.emphasis.selected;
-    final unread = !notification.read;
-    final backgroundColor = selected
-        ? selectedAccent.withValues(alpha: 0.12)
-        : unread
-        ? selectedAccent.withValues(alpha: 0.055)
-        : FluxSwatches.transparent;
-
-    return ColoredBox(
-      color: backgroundColor,
-      child: FluxPressable(
-        onTap: onTap,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showTopDivider)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 64, end: 16),
-                child: SizedBox(
-                  height: 0.6,
-                  width: double.infinity,
-                  child: ColoredBox(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.65),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: NotificationContent(
-                notification: notification,
-                systemAvatarTemplate: systemAvatarTemplate,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ActivityCardFrame(
+    position: position,
+    highlighted: selected,
+    onTap: onTap,
+    child: NotificationContent(
+      notification: notification,
+      systemAvatarTemplate: systemAvatarTemplate,
+    ),
+  );
 }
 
 /// 通知内容：有次行话题时首行为紧凑元信息、次行话题为主视觉；
 /// 单行通知则首行直接承载正文尺度。未读突出对比度与字重，已读退后。
 class NotificationContent extends StatelessWidget {
+  static const avatarRadius = 18.0;
+  static const avatarGap = 12.0;
+
   const NotificationContent({
     super.key,
     required this.notification,
@@ -86,11 +61,11 @@ class NotificationContent extends StatelessWidget {
     final theme = FluxTheme.of(context);
     final colorScheme = theme.colorScheme;
     final secondary = colorScheme.onSurfaceVariant;
+    final unread = !notification.read;
     final metaStyle = theme.textTheme.bodySmall?.copyWith(
-      color: secondary,
+      color: unread ? context.emphasis.selected : secondary,
       height: 1.4,
     );
-    final unread = !notification.read;
     final title = notification.title;
     final description = notification.description;
     // 描述只是类型名时（关注、徽章等），标题本身就是完整的一句话，
@@ -100,17 +75,19 @@ class NotificationContent extends StatelessWidget {
     final detail = labelOnly || title == description ? '' : title;
     final hasDetail = detail.isNotEmpty;
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: hasDetail
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
       children: [
         NotificationAvatar(
           notification: notification,
           systemAvatarTemplate: systemAvatarTemplate,
-          radius: 18,
+          radius: avatarRadius,
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: avatarGap),
         Expanded(
-          // 头像顶部与首行顶部对齐，行数多少都不改变头像位置
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ActivityCardHeader(
@@ -131,12 +108,15 @@ class NotificationContent extends StatelessWidget {
                     ),
                     if (unread) ...[
                       const SizedBox(width: 6),
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: context.emphasis.selected,
-                          shape: BoxShape.circle,
+                      Semantics(
+                        label: context.l10n.notification_filterUnread,
+                        child: Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: context.emphasis.selected,
+                            shape: BoxShape.circle,
+                          ),
                         ),
                       ),
                     ],
@@ -354,14 +334,17 @@ class NotificationAvatar extends StatelessWidget {
             ),
           ),
           Positioned(
-            bottom: -3,
-            right: -3,
+            bottom: -2,
+            right: -2,
             child: Container(
-              padding: const EdgeInsets.all(2.5),
+              padding: const EdgeInsets.all(1.5),
               decoration: BoxDecoration(
                 color: badgeBackground,
                 shape: BoxShape.circle,
-                border: Border.all(color: colorScheme.surface, width: 1.5),
+                border: Border.all(
+                  color: TopicCardAppearance.of(theme).color,
+                  width: 1.5,
+                ),
               ),
               child: AppIcon(
                 _getNotificationIcon(),

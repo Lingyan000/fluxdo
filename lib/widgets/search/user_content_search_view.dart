@@ -12,6 +12,7 @@ import '../../utils/dialog_utils.dart';
 import '../common/paged_list_footer.dart';
 import '../../pages/topic_detail_page/topic_detail_page.dart';
 import 'search_filter_panel.dart';
+import '../topic/topic_card_appearance.dart';
 import 'search_list_skeleton.dart';
 import 'search_no_results.dart';
 import 'search_post_card.dart';
@@ -252,18 +253,22 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     final tools = _buildTools(searchState, theme, phone);
     final scrollResults = phone && searchState.results.isNotEmpty;
     // 只有一个筛选操作时也放在底部尾端。提交、加载或清空时保持同一落点。
-    Widget layout(Widget content) => Column(
-      children: [
-        if (!scrollResults) SizedBox(height: widget.topInset),
-        if (!phone) ...tools,
-        Expanded(child: content),
-        if (phone)
-          SafeArea(
-            top: false,
-            child: Column(mainAxisSize: MainAxisSize.min, children: tools),
-          ),
-      ],
-    );
+    Widget layout(Widget content) {
+      final body = Column(
+        children: [
+          if (!scrollResults) SizedBox(height: widget.topInset),
+          if (!phone) ...tools,
+          Expanded(child: content),
+          if (phone)
+            SafeArea(
+              top: false,
+              child: Column(mainAxisSize: MainAxisSize.min, children: tools),
+            ),
+        ],
+      );
+
+      return phone ? FluxSearchResultsTransition(child: body) : body;
+    }
 
     // 未搜索状态
     if (searchState.query.isEmpty && searchState.results.isEmpty) {
@@ -275,11 +280,12 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       );
     }
 
+    const inset = TopicCardAppearance.listInset;
     // 加载中（首次搜索）
     if (searchState.isLoading && searchState.results.isEmpty) {
       return layout(
         const SearchListSkeleton(
-          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
         ),
       );
     }
@@ -322,16 +328,19 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     }
 
     // 搜索结果
+    final enableLongPress = ref.watch(
+      preferencesProvider.select((p) => p.longPressPreview),
+    );
     return layout(
       SearchPostPrewarmScope(
         posts: searchState.results,
-        child: ListView.builder(
+        builder: (width) => ListView.builder(
           controller: _scrollController,
           addAutomaticKeepAlives: false,
           padding: EdgeInsets.fromLTRB(
-            16,
+            inset,
             16 + (scrollResults ? widget.topInset : 0),
-            16,
+            inset,
             16,
           ),
           itemCount: searchState.results.length + 1,
@@ -347,12 +356,9 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
             }
 
             final post = searchState.results[index];
-            final enableLongPress = ref
-                .watch(preferencesProvider)
-                .longPressPreview;
-
             return SearchPostCard(
               post: post,
+              availableWidth: width,
               onTap: () {
                 final topic = post.topic;
                 if (topic != null) {

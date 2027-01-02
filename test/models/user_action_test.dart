@@ -14,6 +14,10 @@ void main() {
     'name': '原帖作者',
     'avatar_template': '/author/{size}.png',
     'category_id': 42,
+    'tags': [
+      'Flutter',
+      {'id': 7, 'name': '客户端'},
+    ],
     'excerpt': '<p>正文 &amp; 表情</p>',
     'created_at': '2026-11-11T08:00:00Z',
   };
@@ -29,6 +33,8 @@ void main() {
         'acting_avatar_template': '/liker/{size}.png',
       });
       expect(action.username, 'liker');
+      expect(action.actor?.displayName, 'liker');
+      expect(action.tags.map((tag) => tag.name), ['Flutter', '客户端']);
       expect(action.author?.username, 'author');
       expect(action.author?.id, 2);
       expect(action.author?.name, '原帖作者');
@@ -38,6 +44,31 @@ void main() {
         isTrue,
       );
     }
+  });
+
+  test('点赞人信息缺失时不显示原作者的头像或昵称', () {
+    final action = UserAction.fromJson({
+      ...post,
+      'action_type': UserActionType.wasLiked,
+    });
+    expect(action.author?.username, 'author');
+    expect(action.actor, isNull);
+  });
+
+  test('允许从话题读取标签，忽略缺失的标签名', () {
+    final action = UserAction.fromJson({
+      'topic_id': 8,
+      'topic': {
+        'tags': [
+          null,
+          '',
+          {},
+          {'name': '开发'},
+        ],
+      },
+    });
+    expect(action.tags.single.name, '开发');
+    expect(UserAction.fromJson({'topic_id': 9}).tags, isEmpty);
   });
 
   test('回应使用嵌套帖子的作者和分类，保留表情与楼层', () {
@@ -59,6 +90,7 @@ void main() {
     expect(reaction.author?.username, 'author');
     expect(reaction.author?.id, 2);
     expect(reaction.categoryId, 42);
+    expect(reaction.tags.last.id, 7);
     expect(reaction.postNumber, 12);
     expect(reaction.reactionValue, 'heart');
   });
@@ -71,12 +103,14 @@ void main() {
     });
     expect(boost.author?.username, 'author');
     expect(boost.categoryId, 42);
+    expect(boost.tags.last.id, 7);
     expect(boost.postNumber, 12);
     expect(boost.excerpt, post['excerpt']);
     expect(boost.cooked, '<p>我赞同这段内容</p>');
     final solved = SolvedPost.fromJson(post);
     expect(solved.author?.username, 'author');
     expect(solved.categoryId, 42);
+    expect(solved.tags.last.id, 7);
     expect(
       solved.createdAt?.isAtSameMomentAs(DateTime.utc(2026, 11, 11, 8)),
       isTrue,

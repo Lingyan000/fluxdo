@@ -10,6 +10,7 @@ import '../providers/following_feed_migration_provider.dart';
 import '../providers/selected_topic_provider.dart';
 import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
+import '../widgets/common/skeleton.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/layout/master_detail_pane_host.dart';
@@ -76,7 +77,6 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
     final ownFollowing =
         widget.isFollowing &&
         ref.watch(currentUserProvider).value?.username.toLowerCase() ==
@@ -85,6 +85,9 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
         ? ref.watch(followingFeedMigrationProvider).users
         : const <String>[];
     final hasUsers = _users?.isNotEmpty ?? false;
+    final selectedUser = ref.watch(
+      selectedFollowPaneProvider.select((state) => state.stack.firstOrNull?.username),
+    );
 
     final list = FluxScaffold(
       appBar: FluxPageBar(
@@ -98,7 +101,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
       ),
       scrollBody: (topInset) => Column(
         children: [
-          if (_isLoading || _error != null || !hasUsers)
+          if (!_isLoading && (_error != null || !hasUsers))
             SizedBox(height: topInset),
           if (legacyUsers.isNotEmpty)
             Padding(
@@ -115,15 +118,13 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
               ),
             ),
           Expanded(
-            child: _isLoading
-                ? const Center(child: FluxSpinner())
-                : _error != null
+            child: _error != null
                 ? ErrorView(
                     error: _error!,
                     stackTrace: _errorStack,
                     onRetry: _loadUsers,
                   )
-                : !hasUsers
+                : !_isLoading && !hasUsers
                 ? FluxRefreshIndicator(
                     onRefresh: _loadUsers,
                     child: EmptyListView(
@@ -133,65 +134,15 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                       ),
                     ),
                   )
-                : FluxRefreshIndicator(
-                    edgeOffset: topInset,
-                    onRefresh: _loadUsers,
-                    child: ListView.builder(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
-                      itemCount: _users!.length,
-                      itemBuilder: (context, index) {
-                        final user = _users![index];
-                        return FluxCard(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          clipBehavior: Clip.antiAlias,
-                          child: FluxListRow(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            leading: SmartAvatar(
-                              imageUrl: user.avatarTemplate != null
-                                  ? user.getAvatarUrl(size: 96)
-                                  : null,
-                              radius: 24,
-                              fallbackText: user.username,
-                            ),
-                            title: Text(
-                              user.name?.isNotEmpty == true
-                                  ? user.name!
-                                  : user.username,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            subtitle: Text(
-                              '@${user.username}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            onTap: () {
-                              // 宽屏进右栏,窄屏全屏 push。
-                              if (MasterDetailLayout.canShowBothPanesFor(
-                                context,
-                              )) {
-                                ref
-                                    .read(selectedFollowPaneProvider.notifier)
-                                    .selectProfile(user.username);
-                                return;
-                              }
-                              Navigator.push(
-                                context,
-                                InteractionPageRoute(
-                                  builder: (_) =>
-                                      UserProfilePage(username: user.username),
-                                ),
-                              );
-                            },
-                          ),
-                        );
-                      },
+                : FluxLoadingSwitcher(
+                    loading: _isLoading,
+                    identity: (widget.username, widget.isFollowing),
+                    loadingBuilder: (_) =>
+                        Skeleton(child: _buildUsers(topInset, selectedUser)),
+                    child: FluxRefreshIndicator(
+                      edgeOffset: topInset,
+                      onRefresh: _loadUsers,
+                      child: _buildUsers(topInset, selectedUser),
                     ),
                   ),
           ),
@@ -206,6 +157,70 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
       emptyDetail: MasterDetailEmptyState(
         icon: AppIcons.people,
         message: context.l10n.userCard_viewProfile,
+      ),
+    );
+  }
+
+  Widget _buildUsers(double topInset, String? selectedUser) {
+    final users = _users;
+    final count = users?.length ?? 10;
+    return ListView.builder(
+      physics: users == null
+          ? const NeverScrollableScrollPhysics()
+          : const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(16, 16 + topInset, 16, 16),
+      itemCount: count,
+      itemBuilder: (context, index) {
+        final user = users?[index];
+        final selected = user != null && selectedUser == user.username;
+        return FluxListItem(
+          index: index,
+          count: count,
+          gap: FluxListGroup.defaultGap,
+          selected: selected,
+          child: FluxListRow(
+            dense: true,
+            selected: selected,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            leading: user == null
+                ? const SkeletonCircle(size: 36)
+                : SmartAvatar(
+                    imageUrl: user.avatarTemplate != null
+                        ? user.getAvatarUrl(size: 96)
+                        : null,
+                    radius: 18,
+                    fallbackText: user.username,
+                  ),
+            title: user == null
+                ? const SkeletonBox(width: 120, height: 14)
+                : Text(
+                    user.name?.isNotEmpty == true ? user.name! : user.username,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+            subtitle: user == null
+                ? const SkeletonBox(width: 84, height: 12)
+                : Text(
+                    '@${user.username}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+            onTap: user == null ? null : () => _openUser(context, user),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openUser(BuildContext context, FollowUser user) {
+    if (MasterDetailLayout.canShowBothPanesFor(context)) {
+      ref.read(selectedFollowPaneProvider.notifier).selectProfile(user.username);
+      return;
+    }
+    Navigator.push(
+      context,
+      InteractionPageRoute(
+        builder: (_) => UserProfilePage(username: user.username),
       ),
     );
   }

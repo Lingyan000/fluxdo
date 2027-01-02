@@ -286,7 +286,6 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
         // master 背景形成色差断层;有自定义背景时铺对齐的背景副本,
         // 叠放的格子之间不会互相透出。格子身份 key 派生自内容 key(不
         // 直接复用——同 key 双挂载会让 find.byKey/语义查找命中两个)。
-        final theme = FluxTheme.of(context);
         final wrappedPanes = <Widget>[
           for (var i = 0; i < panes.length; i++)
             KeyedSubtree(
@@ -311,11 +310,8 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
           pinMaster: widget.pinMaster,
           viewportPanes: showBothPanes ? 2 : 1,
           masterWidth: showBothPanes ? masterWidth : totalWidth,
-          // 分隔线画在格子左缘(随带平移,动画期淡出结束淡入),样式
-          // 对齐项目竖线口径(page_dialog/profile 同款 outlineVariant
-          // 40%)——theme.dividerColor 更重,双栏接缝显突兀。
           dividerColor: showBothPanes && widget.showDivider
-              ? theme.colorScheme.outlineVariant.withValues(alpha: 0.4)
+              ? FluxDivider.regionSideOf(context).color
               : null,
           animate: widget.animatePanes,
           bandDrag: PaneProjectionBack.progress,

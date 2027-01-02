@@ -391,6 +391,9 @@ class _PaneFilmstripState extends State<PaneFilmstrip>
 
   @override
   Widget build(BuildContext context) {
+    final seamWidth = widget.dividerColor == null
+        ? 0.0
+        : FluxDivider.regionSideOf(context).width;
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
@@ -545,7 +548,7 @@ class _PaneFilmstripState extends State<PaneFilmstrip>
                     left: x - clipLeft,
                     top: 0,
                     bottom: 0,
-                    width: 1,
+                    width: seamWidth,
                     child: IgnorePointer(
                       child: ColoredBox(color: widget.dividerColor!),
                     ),

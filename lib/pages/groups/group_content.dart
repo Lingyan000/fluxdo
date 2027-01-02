@@ -205,6 +205,7 @@ class GroupPostTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ActivityPostCard(
     position: position,
+    inset: false,
     title: post.title,
     author: TopicUser(
       id: post.user.id,

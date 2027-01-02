@@ -10,6 +10,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/widgets/user/user_profile_skeleton.dart';
@@ -50,7 +51,7 @@ void main() {
                         child: UserActionListSkeleton(itemCount: 2, type: type),
                       ),
                       Expanded(
-                        // 与资料页一致，由列表外壳统一决定卡片形态和两侧间距。
+                        // 与资料页一致，由列表外壳统一决定两侧留白。
                         child: ActivityCardList(
                           builder: (context, padding) => ListView(
                             padding: padding,
@@ -158,21 +159,22 @@ void main() {
             closeTo(tester.getSize(content).height, 1),
           );
         }
-        final skeletonShell = tester.widget<FluxListItem>(
+        final skeletonShell = tester.widget<FeedCardFrame>(
           find
-              .ancestor(of: skeleton, matching: find.byType(FluxListItem))
+              .ancestor(of: skeleton, matching: find.byType(FeedCardFrame))
               .first,
         );
-        final actualShell = tester.widget<FluxListItem>(
-          find.descendant(of: actual, matching: find.byType(FluxListItem)),
+        final actualShell = tester.widget<FeedCardFrame>(
+          find.descendant(of: actual, matching: find.byType(FeedCardFrame)),
         );
-        expect(skeletonShell.color, actualShell.color);
-        expect(skeletonShell.gap, actualShell.gap);
-        expect(skeletonShell.index, actualShell.index);
-        expect(skeletonShell.count, actualShell.count);
+        expect(actualShell.inset, isTrue);
+        expect(actualShell.first, isTrue);
+        expect(skeletonShell.first, actualShell.first);
+        expect(skeletonShell.inset, actualShell.inset);
+        expect(skeletonShell.padded, actualShell.padded);
         final placeholders = tester.widgetList<SkeletonBox>(boxes);
         expect(
-          placeholders.where((box) => box.width == 28).length,
+          placeholders.where((box) => box.width == 18).length,
           type == UserActivitySkeletonType.reaction ? 1 : 0,
         );
         expect(
@@ -196,12 +198,14 @@ void main() {
     );
     expect(
       tester.widget<ListView>(find.byType(ListView)).padding,
-      const EdgeInsets.all(20),
+      const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
     );
     expect(find.byType(UserActionItemSkeleton), findsNothing);
     expect(find.byType(FluxListGroup), findsOneWidget);
     expect(find.byType(FluxListRow), findsNWidgets(4));
-    for (final tile in tester.widgetList<FluxListRow>(find.byType(FluxListRow))) {
+    for (final tile in tester.widgetList<FluxListRow>(
+      find.byType(FluxListRow),
+    )) {
       expect(
         tile.contentPadding,
         const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

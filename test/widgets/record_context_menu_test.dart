@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' show GestureSettings;
 
+import 'package:ai_model_manager/ai_model_manager.dart' show SwipeActionCell;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -11,15 +12,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/download_item.dart';
+import 'package:fluxdo/models/shortcut_binding.dart';
 import 'package:fluxdo/pages/download_list_page.dart';
 import 'package:fluxdo/pages/export_history_page.dart';
 import 'package:fluxdo/providers/download_provider.dart';
 import 'package:fluxdo/providers/export_history_provider.dart';
+import 'package:fluxdo/providers/shortcut_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/public_file_channel.dart';
 import 'package:fluxdo/storage/export_history_dao.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/utils/responsive.dart';
+import 'package:fluxdo/utils/share_utils.dart';
+import 'package:fluxdo/widgets/topic/topic_card.dart'
+    show TopicCardInteractiveSurface;
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Downloads extends DownloadNotifier {
@@ -28,6 +36,16 @@ class _Downloads extends DownloadNotifier {
   }
 
   final calls = <String>[];
+
+  void complete(String id) {
+    state = [
+      for (final item in state)
+        if (item.id == id)
+          item.copyWith(status: DownloadItemStatus.completed)
+        else
+          item,
+    ];
+  }
 
   @override
   void cancel(String id) => calls.add('cancel $id');
@@ -198,6 +216,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
+  Finder action(String label) =>
+      find.byWidgetPredicate((w) => w is FluxIconButton && w.label == label);
+
   for (final platform in [
     TargetPlatform.android,
     TargetPlatform.iOS,
@@ -216,6 +237,7 @@ void main() {
         if (platform != TargetPlatform.iOS) l.export_deliverSave,
         if (platform != TargetPlatform.windows) l.export_deliverSaveAs,
         if (!Platform.isLinux) l.common_share,
+        l.common_multiSelect,
         l.myBrowser_delete,
       ]);
       await tester.tap(find.text(l.myBrowser_delete));
@@ -233,6 +255,205 @@ void main() {
       expect(FluxContextMenu.activeSource.value, isNull);
     });
   }
+
+  testWidgets('从文件菜单多选，取消保留选择，确认只删除当时勾选的已完成文件', (tester) async {
+    final files = List.generate(4, (_) => _tempFile());
+    final downloads = _Downloads(await SharedPreferences.getInstance(), [
+      _download('first.md', files[0].path),
+      _download('second.md', files[1].path),
+      _download('third.md', files[2].path),
+      _download('last.md', files[3].path, DownloadItemStatus.failed),
+    ]);
+    await _pump(tester, downloads: downloads);
+    final l = S.current;
+    await tester.longPress(find.text('second.md'));
+    await _settleFileCheck(
+      tester,
+      () => FluxContextMenu.activeSource.value != null,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.common_multiSelect));
+    await tester.pumpAndSettle();
+    expect(find.text(l.common_selectedCount(1)), findsOneWidget);
+    expect(find.byType(FluxCheckboxRow), findsNWidgets(3));
+    expect(find.byType(FluxContextMenuSource), findsNothing);
+    await tester.tap(find.text('last.md'));
+    await tester.tap(find.text('third.md'));
+    await tester.pumpAndSettle();
+    expect(downloads.calls, isEmpty);
+    expect(find.text(l.common_selectedCount(2)), findsOneWidget);
+    expect(find.byType(FluxAlertDialog), findsNothing);
+    await tester.tap(action(l.common_delete));
+    await tester.pumpAndSettle();
+    expect(find.text(l.myBrowser_deleteSelectedConfirm(2)), findsOneWidget);
+    await tester.tap(find.text(l.common_cancel));
+    await tester.pumpAndSettle();
+    expect(find.text(l.common_selectedCount(2)), findsOneWidget);
+    expect(files.every((file) => file.existsSync()), isTrue);
+    await tester.tap(action(l.common_delete));
+    await tester.pumpAndSettle();
+    downloads.complete('last.md');
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(FluxAlertDialog),
+        matching: find.text(l.common_delete),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(files.map((file) => file.existsSync()), [true, false, false, true]);
+    expect(find.byType(FluxCheckboxRow), findsNothing);
+    expect(find.text(l.myBrowser_downloads), findsOneWidget);
+    expect(find.text('last.md'), findsOneWidget);
+  });
+
+  testWidgets('全选排除未完成任务，新增完成不自动勾选，返回和取消全选恢复原列表', (tester) async {
+    final downloads = _Downloads(await SharedPreferences.getInstance(), [
+      _download('first', ''),
+      _download('next', ''),
+      _download('later', '', DownloadItemStatus.cancelled),
+      _download('failed', '', DownloadItemStatus.failed),
+    ]);
+    await _pump(tester, downloads: downloads);
+    final l = S.current;
+    final top = tester.getTopLeft(find.text('next'));
+    await tester.tap(action(l.common_multiSelect));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FluxIconButton>(action(l.common_delete)).onPressed,
+      isNull,
+    );
+    expect(tester.getTopLeft(find.text('next')), top);
+    await tester.tap(action(l.webview_selectAll));
+    await tester.pumpAndSettle();
+    expect(find.text(l.common_selectedCount(2)), findsOneWidget);
+    expect(action(l.webview_deselectAll), findsOneWidget);
+    downloads.complete('later');
+    await tester.pumpAndSettle();
+    expect(find.text(l.common_selectedCount(2)), findsOneWidget);
+    expect(action(l.webview_selectAll), findsOneWidget);
+    await tester.tap(action(l.webview_selectAll));
+    await tester.pumpAndSettle();
+    expect(find.text(l.common_selectedCount(3)), findsOneWidget);
+    await tester.tap(action(l.webview_deselectAll));
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxCheckboxRow), findsNothing);
+    await tester.tap(action(l.common_multiSelect));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('first'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(l.myBrowser_downloads), findsOneWidget);
+    expect(find.byType(FluxCheckboxRow), findsNothing);
+    expect(downloads.calls, isEmpty);
+  });
+
+  testWidgets('下载多选分享只发送所选文件，系统取消后可继续，成功后退出', (tester) async {
+    final first = _tempFile();
+    final last = _tempFile();
+    final downloads = _Downloads(await SharedPreferences.getInstance(), [
+      _download('first', first.path),
+      _download('skip', _tempFile().path),
+      _download('last', last.path),
+    ]);
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    ShareUtils.debugPlatformOverride = TargetPlatform.iOS;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return calls.length == 1 ? '' : 'test.receiver';
+    });
+    addTearDown(() {
+      ShareUtils.debugPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    await _pump(tester, downloads: downloads, platform: TargetPlatform.iOS);
+    final l = S.current;
+    await tester.tap(action(l.common_multiSelect));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('first'));
+    await tester.pump();
+    await tester.tap(find.text('last'));
+    await tester.pumpAndSettle();
+    for (var i = 1; i <= 2; i++) {
+      await tester.tap(action(l.common_share));
+      await _settleFileCheck(tester, () => calls.length == i);
+      await tester.pumpAndSettle();
+      expect(calls.last.arguments['paths'], [first.path, last.path]);
+      expect(calls.last.arguments['originWidth'], greaterThan(0));
+      expect(
+        find.text(l.common_selectedCount(2)),
+        i == 1 ? findsOneWidget : findsNothing,
+      );
+    }
+    expect(calls, hasLength(2));
+    expect(find.text(l.myBrowser_downloads), findsOneWidget);
+  });
+
+  testWidgets('窄屏末项避开悬浮栏，单选取消后仍停在原列表位置', (tester) async {
+    final downloads = _Downloads(await SharedPreferences.getInstance(), [
+      for (var i = 0; i < 24; i++) _download('file-$i', ''),
+    ]);
+    await _pump(tester, downloads: downloads);
+    final l = S.current;
+    tester.view.physicalSize = const Size(320, 620);
+    await tester.pumpAndSettle();
+    final controller = tester
+        .widget<ListView>(find.byType(ListView))
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final offset = controller.offset;
+    await tester.tap(action(l.common_multiSelect));
+    await tester.pumpAndSettle();
+    expect(controller.offset, offset);
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final last = find.text('file-23');
+    expect(
+      tester.getBottomLeft(last).dy,
+      lessThan(tester.getTopLeft(find.byType(FluxFloatingToolbar)).dy),
+    );
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(action(l.common_multiSelect), findsOneWidget);
+    expect(controller.offset, closeTo(offset, 1));
+  });
+
+  testWidgets('桌面多选用空格切换，关闭快捷键只消费一次，Linux 不提供文件分享', (tester) async {
+    ShareUtils.debugPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => ShareUtils.debugPlatformOverride = null);
+    final downloads = _Downloads(await SharedPreferences.getInstance(), [
+      _download('one', ''),
+      _download('two', ''),
+    ]);
+    await _pump(tester, downloads: downloads, platform: TargetPlatform.windows);
+    final l = S.current;
+    final context = tester.element(find.byType(DownloadListPage));
+    final container = ProviderScope.containerOf(context, listen: false);
+    VoidCallback? closeAction() => resolveShortcutScopeCallbacks(
+      registry: container.read(shortcutScopeRegistryProvider),
+      scope: ShortcutScope.context,
+      route: ModalRoute.of(context),
+    )[ShortcutAction.closeOverlay];
+    await tester.tap(action(l.common_multiSelect));
+    await tester.pumpAndSettle();
+    expect(action(l.common_share), findsNothing);
+    Focus.of(tester.element(find.byType(FluxCheckboxIndicator).last))
+        .requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(find.text(l.common_selectedCount(1)), findsOneWidget);
+    closeAction()!();
+    await tester.pumpAndSettle();
+    expect(closeAction(), isNull);
+    expect(find.text(l.myBrowser_downloads), findsOneWidget);
+  });
 
   testWidgets('清理下载时说明数量，取消后记录与文件都保留', (tester) async {
     final file = _tempFile();
@@ -283,8 +504,6 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    Finder action(String label) =>
-        find.byWidgetPredicate((w) => w is FluxIconButton && w.label == label);
     await tester.tap(action(S.current.myBrowser_cancelDownload));
     await tester.tap(action(S.current.common_retry));
     await tester.pump(const Duration(milliseconds: 400));
@@ -313,6 +532,74 @@ void main() {
     expect(FluxContextMenu.activeSource.value, isNull);
     expect(downloads.calls, isEmpty);
   });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+    testWidgets('导出记录的按压、预览和侧滑均限于卡身，保留格式和失败状态 $platform', (tester) async {
+      final history = _History([
+        _entry('已分享', ExportHistoryTarget.shared, ''),
+        _entry(
+          '同步失败',
+          ExportHistoryTarget.notion,
+          '',
+        ).copyWith(status: ExportHistoryStatus.failed, postCount: 3),
+      ]);
+      await _pump(tester, history: history, platform: platform);
+      await tester.pumpAndSettle();
+      final sources = find.byType(FluxContextMenuSource);
+      final first = tester.getRect(sources.first);
+      final next = tester.getRect(sources.last);
+      final appearance = TopicCardAppearance.of(
+        FluxTheme.of(tester.element(sources.first)),
+      );
+      final width =
+          tester.view.physicalSize.width / tester.view.devicePixelRatio;
+      expect(
+        first.width,
+        platform == TargetPlatform.windows
+            ? Breakpoints.maxContentWidth
+            : width - 2 * TopicCardAppearance.listInset,
+      );
+      expect(first.center.dx, width / 2);
+      expect(next.top - first.bottom, closeTo(appearance.gap, .01));
+      expect(
+        tester.getRect(find.byType(TopicCardInteractiveSurface).first),
+        first,
+      );
+      expect(tester.getRect(find.byType(SwipeActionCell).first), first);
+      expect(find.text('MD'), findsOneWidget);
+      expect(find.text('Notion'), findsOneWidget);
+      expect(find.text(S.current.exportHistory_statusFailed), findsOneWidget);
+      expect(find.text(S.current.exportHistory_postCount(3)), findsOneWidget);
+
+      // 宽屏限宽后，手指继续向左拖也不能把操作区拉出卡片。
+      Future<TestGesture> fullSwipe() async {
+        final drag = await tester.startGesture(
+          first.centerRight - const Offset(8, 0),
+        );
+        await drag.moveBy(const Offset(-36, 0));
+        await tester.pump();
+        await drag.moveBy(Offset(-first.width, 0));
+        await tester.pump();
+        return drag;
+      }
+
+      final drag = await fullSwipe();
+      expect(
+        first.left - tester.getTopLeft(sources.first).dx,
+        closeTo(first.width * .8, .01),
+      );
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(sources.first), first);
+      expect(history.deleted, isEmpty);
+
+      final nextDrag = await fullSwipe();
+      await nextDrag.up();
+      await tester.pumpAndSettle();
+      expect(history.deleted, ['已分享']);
+      expect(find.text('同步失败'), findsOneWidget);
+    });
+  }
 
   testWidgets('导出按目标提供操作，失效和仅分享记录只能删除', (tester) async {
     final file = _tempFile();

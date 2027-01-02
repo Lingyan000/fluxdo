@@ -39,7 +39,6 @@ class StickerManageSheet extends ConsumerWidget {
 
   static const double _outerRadius = 16;
   static const double _innerRadius = 4;
-  static const double _gap = 2;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -226,7 +225,7 @@ class _ReorderableRow extends StatelessWidget {
       count: count,
       outerRadius: StickerManageSheet._outerRadius,
       innerRadius: StickerManageSheet._innerRadius,
-      gap: StickerManageSheet._gap,
+      gap: FluxListGroup.defaultGap,
       child: ReorderableDelayedDragStartListener(
         index: index,
         child: FluxListRow(
@@ -355,7 +354,7 @@ class _CategoryRow extends ConsumerWidget {
               count: count,
               outerRadius: StickerManageSheet._outerRadius,
               innerRadius: StickerManageSheet._innerRadius,
-              gap: StickerManageSheet._gap,
+              gap: FluxListGroup.defaultGap,
               child: editor,
             ),
     );

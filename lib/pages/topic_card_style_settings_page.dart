@@ -15,13 +15,13 @@ import '../providers/preferences_provider.dart';
 import '../utils/responsive.dart';
 import '../widgets/topic/painted_topic_card.dart';
 import '../widgets/topic/topic_card.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_card_layout.dart';
 import '../widgets/topic/topic_expandable_excerpt.dart';
 
 /// 话题卡片样式设置页
 ///
-/// 布局:顶部 = 实时预览卡片(假数据 + 真实自绘渲染,所见即所得),
-/// 下方 = 元信息字段开关 / 头像布局 / 动态头像配置。改动即存即预览。
+/// 用实际排版预览手机话题列表，布局、字号和内容选项改动即存。
 class TopicCardStyleSettingsPage extends ConsumerStatefulWidget {
   const TopicCardStyleSettingsPage({super.key});
 
@@ -128,11 +128,19 @@ class _TopicCardStyleSettingsPageState
     Widget buildList(double topInset) => ListView(
       padding: EdgeInsets.fromLTRB(inset, topInset + 12, inset, 12),
       children: [
-        Semantics(
-          label: l10n.topicCardStyle_preview,
-          child: LayoutBuilder(
-            builder: (context, bounds) =>
-                _buildPreviewCard(context, style, bounds.maxWidth),
+        Center(
+          child: ConstrainedBox(
+            // 模拟 390dp 宽的首页，列表两侧各留 12dp。较窄时沿用可用宽度。
+            constraints: const BoxConstraints(
+              maxWidth: 390 - 2 * TopicCardAppearance.listInset,
+            ),
+            child: Semantics(
+              label: l10n.topicCardStyle_preview,
+              child: LayoutBuilder(
+                builder: (context, bounds) =>
+                    _buildPreviewCard(context, style, bounds.maxWidth),
+              ),
+            ),
           ),
         ),
         SizedBox(height: gap),
@@ -271,7 +279,11 @@ class _TopicCardStyleSettingsPageState
       style.showImages,
     ));
 
-    // 内容预览关闭时保留原有自绘预览和统计展示方式。
+    final statsAvailableWidth = TopicCardAppearance.metadataWidth(
+      cardWidth,
+      continuous: false,
+      avatarLayout: style.avatarLayout,
+    );
     final Widget previewChild;
     if (!style.showExcerpt && !style.showImages) {
       final layout = TopicCardLayout.obtain(
@@ -281,7 +293,7 @@ class _TopicCardStyleSettingsPageState
         theme: FluxTheme.of(context),
         category: _previewCategory,
         emojiUrlOf: topicCardEmojiUrlResolver,
-        statsAvailableWidth: 9999,
+        statsAvailableWidth: statsAvailableWidth,
         style: style,
       );
       previewChild = IgnorePointer(
@@ -298,7 +310,7 @@ class _TopicCardStyleSettingsPageState
         child: TopicCard(
           topic: _previewTopic!,
           categoryMap: {1: _previewCategory!},
-          statsAvailableWidth: 9999,
+          statsAvailableWidth: statsAvailableWidth,
           middleWidget: (style.showExcerpt || style.showImages)
               ? TopicExpandableExcerpt(
                   topic: _previewTopic!,

@@ -531,15 +531,23 @@ void main() {
       );
       addTearDown(contextNotifier.dispose);
 
-      await _pumpApp(
-        tester,
-        ComposerTablePanel(
-          contextListenable: contextNotifier,
-          row: false,
-          target: contextNotifier.value!,
-          onClose: () => closed = true,
-        ),
+      Widget panel({required bool row}) => ComposerTablePanel(
+        contextListenable: contextNotifier,
+        row: row,
+        target: contextNotifier.value!,
+        onClose: () => closed = true,
       );
+      final dividers = find.descendant(
+        of: find.byType(ComposerTablePanel),
+        matching: find.byType(FluxDivider),
+      );
+      await _pumpApp(tester, panel(row: true));
+      expect(dividers, findsOneWidget);
+      expect(tester.getSize(dividers).height, 10);
+      await _pumpApp(tester, panel(row: false));
+      expect(dividers, findsNWidgets(2));
+      expect(tester.getSize(dividers.first).height, 10);
+      expect(tester.getSize(dividers.last).height, 10);
 
       expect(
         find.byKey(const ValueKey('table-action-alignLeft')),

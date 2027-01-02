@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
 import '../common/skeleton.dart';
+import 'badge_ui_utils.dart';
 
 /// 骨架沿用当前视图和可用列数，顶栏由页面保持可用。
 class MyBadgesSkeleton extends StatelessWidget {
@@ -17,7 +18,7 @@ class MyBadgesSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Skeleton(
     child: ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+      padding: BadgeUIUtils.myBadgesPadding,
       physics: const NeverScrollableScrollPhysics(),
       children: [
         const SkeletonBox(height: 85, borderRadius: 20),

@@ -17,6 +17,7 @@ import '../../../widgets/topic/topic_summary_widget.dart';
 import '../../../widgets/common/emoji_text.dart';
 import '../../../widgets/common/inline_icon_span.dart';
 import '../../../widgets/common/relative_time_text.dart';
+import '../../../widgets/post/post_list_surface.dart';
 import '../../../utils/number_utils.dart';
 import '../../../widgets/topic/topic_notification_button.dart';
 import '../../../widgets/layout/home_workspace_scope.dart';
@@ -83,19 +84,11 @@ class TopicDetailHeader extends ConsumerWidget {
       }
     }
 
-    return Container(
+    return PostListSurface(
       padding: EdgeInsets.fromLTRB(16, showTitle ? 20 : 12, 16, 16),
-      decoration: BoxDecoration(
-        color: PageBackgroundScope.contentColor(
-          context,
-          theme.colorScheme.surface,
-        ),
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-            width: 0.5,
-          ),
-        ),
+      color: PageBackgroundScope.contentColor(
+        context,
+        theme.colorScheme.surface,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

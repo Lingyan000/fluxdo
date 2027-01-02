@@ -178,7 +178,7 @@ class AdaptiveScaffold extends ConsumerWidget {
                       bottomLeading: railBottomLeading,
                     ),
                     if (!useAcrylicRail)
-                      const FluxDivider.vertical(thickness: 1, width: 1),
+                      const FluxDivider.region(axis: Axis.vertical),
                   ],
                   Expanded(
                     key: const ValueKey('adaptive-body'),
@@ -480,12 +480,7 @@ class _StyledBarEdge extends StatelessWidget {
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: FluxTheme.of(context).colorScheme.outlineVariant,
-            width: 0.6,
-          ),
-        ),
+        border: Border(top: FluxDivider.regionSideOf(context)),
       ),
       child: bar,
     );

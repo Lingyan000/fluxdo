@@ -278,7 +278,7 @@ extension _FilterActions on _TopicDetailPageState {
                 }
               },
             ),
-            const FluxDivider(height: 1, indent: 16, endIndent: 16),
+            const FluxDivider.group(),
             FluxListRow(
               leading: AppIcon(AppIcons.nestedView, fill: _isNestedView ? 1 : 0),
               title: Text(context.l10n.nested_title),
@@ -291,7 +291,7 @@ extension _FilterActions on _TopicDetailPageState {
               },
             ),
             if (hasActiveFilter) ...[
-              const FluxDivider(height: 1, indent: 16, endIndent: 16),
+              const FluxDivider.group(),
               FluxListRow(
                 leading: AppIcon(
                   AppIcons.filterOff,

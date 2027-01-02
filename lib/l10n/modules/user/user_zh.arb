@@ -450,6 +450,26 @@
   "userProfile_actionLike": "点赞",
   "userProfile_actionLiked": "被赞",
   "userProfile_likedThisPost": "赞了这条内容",
+  "userProfile_likedThisTopic": "赞了这个话题",
+  "userProfile_likedThisReply": "赞了这条回复",
+  "userProfile_likedYourTopic": "赞了你的话题",
+  "userProfile_likedYourReply": "赞了你的回复",
+  "userProfile_likedUserTopic": "赞了 {name} 的话题",
+  "@userProfile_likedUserTopic": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "userProfile_likedUserReply": "赞了 {name} 的回复",
+  "@userProfile_likedUserReply": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "userProfile_actionReplied": "回复了",
   "userProfile_bio": "个人简介",
   "userProfile_boosted": "Boost 了",

@@ -20,6 +20,7 @@ import '../widgets/layout/master_detail_pane_host.dart';
 import '../widgets/search/searchable_app_bar.dart';
 import '../widgets/search/user_content_search_view.dart';
 import '../widgets/topic/topic_card_prewarmer.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../providers/preferences_provider.dart';
@@ -112,7 +113,9 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
     final nested = ref.read(preferencesProvider).defaultNestedView;
     // 宽屏进右栏,窄屏全屏 push——与草稿页同一套形态
     if (_canShowBothPanes) {
-      ref.read(selectedHistoryPaneProvider.notifier).select(
+      ref
+          .read(selectedHistoryPaneProvider.notifier)
+          .select(
             topicId: topic.id,
             initialTitle: topic.title,
             scrollToPostNumber: nested ? null : topic.lastReadPostNumber,
@@ -201,7 +204,9 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
       child: FluxScaffold(
         appBar: SearchableAppBar(
           title: context.l10n.browsingHistory_title,
-          centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
+          centerTitle: NavigationActivityScope.isTabRoot(context)
+              ? false
+              : null,
           isSearchMode: searchState.isSearchMode,
           scrollResults: searchState.results.isNotEmpty,
           onSearchPressed: () => ref
@@ -264,6 +269,9 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
     required Set<String> blockedUsernames,
     required bool enableLongPress,
   }) {
+    final categoryMap = ref.watch(categoryMapProvider).value;
+    const inset = TopicCardAppearance.listInset;
+    final listPadding = EdgeInsets.fromLTRB(inset, 12 + topInset, inset, 12);
     return DesktopRefreshIndicator(
       onRefresh: _onRefresh,
       edgeOffset: topInset,
@@ -293,14 +301,14 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
 
           return TopicCardPrewarmScope(
             topics: visibleTopics,
+            categoryMap: categoryMap,
+            continuous: false,
             child: ListView.builder(
               controller: _scrollController,
               // 底部让出 extendBody 注入的底栏高度
-              padding: EdgeInsets.fromLTRB(
-                12,
-                12 + topInset,
-                12,
-                12 + MediaQuery.paddingOf(context).bottom,
+              padding: listPadding.copyWith(
+                bottom:
+                    listPadding.bottom + MediaQuery.paddingOf(context).bottom,
               ),
               itemCount: visibleTopics.length + 1,
               itemBuilder: (context, index) {
@@ -317,6 +325,8 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
                 return buildTopicItem(
                   context: context,
                   topic: topic,
+                  categoryMap: categoryMap,
+                  continuous: false,
                   isSelected: _canShowBothPanes && topic.id == selectedTopicId,
                   onTap: () => _onItemTap(topic),
                   enableLongPress: enableLongPress,
@@ -325,9 +335,8 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
             ),
           );
         },
-        loading: () => TopicListSkeleton(
-          padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
-        ),
+        loading: () =>
+            TopicListSkeleton(padding: listPadding, continuous: false),
         error: (error, stack) => Padding(
           padding: EdgeInsets.only(top: topInset),
           child: ErrorView(

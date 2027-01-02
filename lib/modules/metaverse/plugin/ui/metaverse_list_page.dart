@@ -68,7 +68,7 @@ class _PluginListPageState extends State<_PluginListPage> {
           child: FluxListItem(
             index: _hidden.contains(index) ? 0 : visibleIndex++,
             count: math.max(1, count),
-            gap: _hidden.contains(index) ? 0 : 3,
+            gap: _hidden.contains(index) ? 0 : FluxListGroup.defaultGap,
             color: PageBackgroundScope.contentColor(
               context,
               FluxTheme.of(context).colorScheme.surfaceContainerLow,

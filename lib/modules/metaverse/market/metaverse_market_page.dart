@@ -231,7 +231,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                       return FluxListItem(
                         index: index,
                         count: entries.length,
-                        gap: 3,
+                        gap: FluxListGroup.defaultGap,
                         color: PageBackgroundScope.contentColor(
                           context,
                           FluxTheme.of(context).colorScheme.surfaceContainerLow,
@@ -283,7 +283,7 @@ class _MarketLoadingList extends StatelessWidget {
       controller: controller, physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [for (var index = 0; index < 4; index++)
-        FluxListItem(index: index, count: 4, gap: 3,
+        FluxListItem(index: index, count: 4, gap: FluxListGroup.defaultGap,
           color: PageBackgroundScope.contentColor(context, FluxTheme.of(context).colorScheme.surfaceContainerLow),
           child: const Padding(padding: EdgeInsets.all(16), child: Row(children: [
             SkeletonBox(width: 40, height: 40, borderRadius: 12), SizedBox(width: 16),

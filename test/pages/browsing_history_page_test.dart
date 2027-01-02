@@ -25,6 +25,8 @@ import 'package:fluxdo/widgets/common/morphing_dialog_anchor.dart';
 import 'package:fluxdo/widgets/desktop_refresh_indicator.dart';
 import 'package:fluxdo/widgets/search/search_filter_panel.dart';
 import 'package:fluxdo/widgets/search/user_content_search_view.dart';
+import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
@@ -211,6 +213,12 @@ void main() {
       ListView current() => tester.widget<ListView>(list);
       expect(top, 28 + FluxPageBar.standardHeight);
       expect(tester.widget<DesktopRefreshIndicator>(refresh).edgeOffset, top);
+      expect(
+        tester
+            .widget<TopicListSkeleton>(find.byType(TopicListSkeleton))
+            .continuous,
+        isFalse,
+      );
       expect(current().padding!.resolve(TextDirection.ltr).top, top + 12);
       history.firstPage.complete([
         for (var i = 1; i <= 24; i++)
@@ -227,6 +235,10 @@ void main() {
       ]);
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(list).dy, 0);
+      final first = find.byType(PaintedTopicCard).first;
+      final layout = tester.widget<PaintedTopicCard>(first).layout;
+      expect(layout.appearance.continuous, isFalse);
+      expect(tester.getTopLeft(first).dx + layout.titleOffset.dx, 24);
       expect(current().padding!.resolve(TextDirection.ltr).top, top + 12);
       final position = current().controller!.position;
       final blur = find.descendant(
@@ -240,7 +252,19 @@ void main() {
       final search = container.read(
         userContentSearchProvider(SearchInType.seen).notifier,
       );
-      search.enterSearchMode();
+      final origin = tester.getCenter(findAppIconButton(AppIcons.magnifier));
+      await tester.tap(findAppIconButton(AppIcons.magnifier));
+      await tester.pump();
+      final field = find.byType(FluxSearchBar);
+      final input = tester.widget<FluxSearchBar>(field);
+      expect(
+        tester.getCenter(find.byWidget(input.leading!)).dx,
+        closeTo(origin.dx, .5),
+      );
+      expect(
+        input.backgroundColor,
+        FluxBarActionGroup.backgroundOf(tester.element(field)),
+      );
       await tester.pumpAndSettle();
       expect(
         tester
@@ -253,7 +277,6 @@ void main() {
         ),
       );
       expect(blur, findsNothing);
-      final field = find.byType(FluxSearchBar);
       expect(tester.widget<FluxSearchBar>(field).focusNode!.hasFocus, isTrue);
       expect(findAppIconButton(AppIcons.magnifier), findsNothing);
       final filter = find.text(S.current.common_filter);
@@ -281,7 +304,11 @@ void main() {
       expect(state.filter.status, SearchStatus.open);
       expect(state.isSearchMode, isTrue);
       expect(tester.widget<FluxSearchBar>(field).focusNode!.hasFocus, isTrue);
+      await tester.enterText(field, '退场保留文字');
       await tester.tap(findAppIconButton(AppIcons.close));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.widget<FluxSearchBar>(field).controller!.text, '退场保留文字');
       await tester.pumpAndSettle();
       expect(current().controller!.position, same(position));
       expect(position.pixels, 130);
@@ -290,6 +317,7 @@ void main() {
       await tester.pumpAndSettle();
       search.enterSearchMode();
       await tester.pumpAndSettle();
+      expect(tester.widget<FluxSearchBar>(field).controller!.text, isEmpty);
       tester.view.display.size = const Size(520, 365);
       tester.view.physicalSize = tester.view.display.size;
       await tester.pumpAndSettle();

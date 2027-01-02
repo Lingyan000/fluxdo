@@ -16,9 +16,6 @@ import '../../../widgets/common/smart_avatar.dart';
 ///
 /// 条目统一用 [FluxListItem]，跟随外观里的分段 / 描边 / 平铺设置。
 
-/// 分段模式下条目之间的间距
-const double _itemGap = 3;
-
 /// 列表与弹层左右边缘的距离
 const EdgeInsets _listPadding = EdgeInsets.symmetric(horizontal: 16);
 
@@ -157,7 +154,7 @@ class _ListItem extends StatelessWidget {
     return FluxListItem(
       index: index,
       count: count,
-      gap: FluxListItem.gapOf(context, _itemGap),
+      gap: FluxListGroup.defaultGap,
       child: FluxListAction(
         onTap: onTap,
         child: Padding(

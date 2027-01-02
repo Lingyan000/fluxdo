@@ -590,6 +590,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       return SearchableAppBar(
         title: context.l10n.bookmarkSync_localTab,
         isSearchMode: true,
+        searchInPlace: true,
         showSubmitSearchButton: false,
         initialSearchText: currentQuery,
         onSearchPressed: _enterLocalSearch,
@@ -604,9 +605,10 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       );
     }
 
-    // 开启工作区并不代表已经有其他标签。只有书签库时与普通模式共用顶栏。
+    // 手机的书签库保留自己的顶栏；只有桌面工作区和阅读页共用标签栏。
     if (!useWorkspace ||
-        (!useMobileWorkspace && _workspaceState.topicTabs.isEmpty)) {
+        useMobileWorkspace ||
+        _workspaceState.topicTabs.isEmpty) {
       return SearchableAppBar(
         title: context.l10n.bookmarks_title,
         centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
@@ -623,74 +625,9 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
             .read(userContentSearchProvider(SearchInType.bookmarks).notifier)
             .search(query),
         searchHint: context.l10n.bookmarks_searchHint,
-        trailingActions: _showCloudLibrary
-            ? _buildLocalAppBarActions()
-            : const [],
-      );
-    }
-
-    if (!useMobileWorkspace) {
-      return BookmarksWorkspaceTabBar(
-        activeTabId: _workspaceState.activeTabId,
-        topicTabs: _workspaceState.topicTabs,
-        bookmarksLabel: context.l10n.bookmarks_title,
-        onBack: Navigator.of(context).canPop()
-            ? () => Navigator.of(context).maybePop()
-            : null,
-        bottom: _workspaceState.activeTopicTab == null
-            ? _buildLibraryTabBar(context)
-            : null,
-        onSearchTap: _showCloudLibrary
-            ? _enterLocalSearch
-            : () => _onSearchPressed(true),
-        onBookmarksTap: _activateBookmarksTab,
-        onTopicTap: (topicId) {
-          setState(() {
-            _workspaceState = _workspaceState.activateTopicTab(topicId);
-          });
-        },
-        onTopicClose: (topicId) {
-          setState(() {
-            _workspaceState = _workspaceState.closeTopicTab(topicId);
-          });
-        },
-        trailing: _showCloudLibrary ? _buildLocalAppBarActions() : const [],
-      );
-    }
-
-    final activeTopic = _workspaceState.activeTopicTab;
-    final hasOpenedTopics = _workspaceState.topicTabs.isNotEmpty;
-
-    if (activeTopic != null) {
-      if (widget.workspaceTopicPageBuilder == null) {
-        return null;
-      }
-      return FluxPageBar(
-        backgroundMode: FluxBarBackground.solid,
-        automaticallyImplyLeading: false,
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            FluxIconButton(
-              key: const ValueKey('bookmark-workspace-mobile-back'),
-              label: ControlLocalizations.of(context).backButtonTooltip,
-              onPressed: _activateBookmarksTab,
-              icon: AppIcon(AppIcons.back),
-            ),
-            FluxIconButton(
-              key: const ValueKey('bookmark-workspace-mobile-close'),
-              label: context.l10n.common_close,
-              onPressed: _closeActiveWorkspaceTab,
-              icon: AppIcon(AppIcons.close),
-            ),
-            Expanded(
-              child: EmojiText(
-                activeTopic.title,
-                key: const ValueKey('bookmark-workspace-mobile-title-text'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+        trailingActions: [
+          if (_showCloudLibrary) ..._buildLocalAppBarActions(),
+          if (useMobileWorkspace && _workspaceState.topicTabs.isNotEmpty)
             MobileWorkspaceCountButton(
               key: const ValueKey('bookmark-workspace-mobile-count-button'),
               count: _workspaceState.topicTabs.length,
@@ -699,38 +636,73 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               ),
               onPressed: _showWorkspaceSwitcher,
             ),
-          ],
-        ),
+        ],
       );
     }
 
+    return BookmarksWorkspaceTabBar(
+      activeTabId: _workspaceState.activeTabId,
+      topicTabs: _workspaceState.topicTabs,
+      bookmarksLabel: context.l10n.bookmarks_title,
+      onBack: Navigator.of(context).canPop()
+          ? () => Navigator.of(context).maybePop()
+          : null,
+      bottom: _workspaceState.activeTopicTab == null
+          ? _buildLibraryTabBar(context)
+          : null,
+      onSearchTap: _showCloudLibrary
+          ? _enterLocalSearch
+          : () => _onSearchPressed(true),
+      onBookmarksTap: _activateBookmarksTab,
+      onTopicTap: (topicId) {
+        setState(() {
+          _workspaceState = _workspaceState.activateTopicTab(topicId);
+        });
+      },
+      onTopicClose: (topicId) {
+        setState(() {
+          _workspaceState = _workspaceState.closeTopicTab(topicId);
+        });
+      },
+      trailing: _showCloudLibrary ? _buildLocalAppBarActions() : const [],
+    );
+  }
+
+  FluxPageBar _customTopicBar(BookmarkWorkspaceTopicTab activeTopic) {
     return FluxPageBar(
       backgroundMode: FluxBarBackground.solid,
-      leading: null,
-      centerTitle: NavigationActivityScope.isTabRoot(context) ? false : null,
-      title: Text(
-        context.l10n.bookmarks_title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      bottom: _buildLibraryTabBar(context),
-      actions: [
-        FluxIconButton(
-          icon: AppIcon(AppIcons.magnifier),
-          onPressed: _showCloudLibrary
-              ? _enterLocalSearch
-              : () => _onSearchPressed(true),
-          label: context.l10n.common_search,
-        ),
-        if (_showCloudLibrary) ..._buildLocalAppBarActions(),
-        if (hasOpenedTopics)
+      automaticallyImplyLeading: false,
+      titleSpacing: 0,
+      title: Row(
+        children: [
+          FluxIconButton(
+            key: const ValueKey('bookmark-workspace-mobile-back'),
+            label: ControlLocalizations.of(context).backButtonTooltip,
+            onPressed: _activateBookmarksTab,
+            icon: AppIcon(AppIcons.back),
+          ),
+          FluxIconButton(
+            key: const ValueKey('bookmark-workspace-mobile-close'),
+            label: context.l10n.common_close,
+            onPressed: _closeActiveWorkspaceTab,
+            icon: AppIcon(AppIcons.close),
+          ),
+          Expanded(
+            child: EmojiText(
+              activeTopic.title,
+              key: const ValueKey('bookmark-workspace-mobile-title-text'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           MobileWorkspaceCountButton(
             key: const ValueKey('bookmark-workspace-mobile-count-button'),
             count: _workspaceState.topicTabs.length,
             tooltip: _workspaceSwitcherLabel(_workspaceState.topicTabs.length),
             onPressed: _showWorkspaceSwitcher,
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -821,7 +793,12 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
         widget.isActive && _workspaceState.activeTabId == tab.tabId;
     final customBuilder = widget.workspaceTopicPageBuilder;
     final Widget page = customBuilder != null
-        ? customBuilder(context, tab, parentActive)
+        ? showMobileWorkspaceChrome
+              ? FluxScaffold(
+                  appBar: _customTopicBar(tab),
+                  body: customBuilder(context, tab, parentActive),
+                )
+              : customBuilder(context, tab, parentActive)
         : TopicDetailPage(
             topicId: tab.topicId,
             initialTitle: tab.title,
@@ -943,8 +920,16 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       preferences,
       workspaceOpenEnabled: useWorkspace,
     );
-    Widget workspace(double topInset) =>
-        _buildWorkspaceBody(buildPane(topInset));
+    final library = FluxScaffold(
+      appBar: _buildAppBar(
+        context,
+        searchState,
+        useWorkspace,
+        useMobileWorkspace,
+      ),
+      body: desktopWorkspace ? _buildWorkspaceBody(buildPane(0)) : null,
+      scrollBody: desktopWorkspace ? null : buildPane,
+    );
     return PopScope(
       canPop:
           !searchState.isSearchMode &&
@@ -969,21 +954,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
           }
         }
       },
-      child: FluxScaffold(
-        appBar: _buildAppBar(
-          context,
-          searchState,
-          useWorkspace,
-          useMobileWorkspace,
-        ),
-        // 桌面工作区独立占位。手机工作区保留同一个分页树，仅搜索结果可滚入栏下。
-        body: desktopWorkspace ? workspace(0) : null,
-        scrollBody: desktopWorkspace
-            ? null
-            : useMobileWorkspace
-            ? workspace
-            : buildPane,
-      ),
+      child: useMobileWorkspace ? _buildWorkspaceBody(library) : library,
     );
   }
 
@@ -1056,42 +1027,34 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       onDeleteBookmark: _deleteBookmark,
     );
 
-    Widget localList(double topInset) {
-      final list = Padding(
-        padding: EdgeInsets.only(top: topInset),
-        child: CloudBookmarksView(
-          key: const PageStorageKey('local-bookmarks'),
-          onOpenTopic:
-              ({
-                required int topicId,
-                required String title,
-                int? scrollToPostNumber,
-              }) {
-                if (workspaceOpenEnabled) {
-                  _openWorkspaceTab(
+    Widget localList(double topInset) => CloudBookmarksView(
+      key: const PageStorageKey('local-bookmarks'),
+      topInset: topInset,
+      onOpenTopic:
+          ({
+            required int topicId,
+            required String title,
+            int? scrollToPostNumber,
+          }) {
+            if (workspaceOpenEnabled) {
+              _openWorkspaceTab(
+                topicId: topicId,
+                title: title,
+                scrollToPostNumber: scrollToPostNumber,
+              );
+            } else {
+              Navigator.of(context).push(
+                InteractionPageRoute(
+                  builder: (_) => TopicDetailPage(
                     topicId: topicId,
-                    title: title,
+                    initialTitle: title,
                     scrollToPostNumber: scrollToPostNumber,
-                  );
-                } else {
-                  Navigator.of(context).push(
-                    InteractionPageRoute(
-                      builder: (_) => TopicDetailPage(
-                        topicId: topicId,
-                        initialTitle: title,
-                        scrollToPostNumber: scrollToPostNumber,
-                      ),
-                    ),
-                  );
-                }
-              },
-        ),
-      );
-      // 桌面分隔线跟随本地列表滚动，手机的固定筛选区仍隔离纵向通知。
-      return PlatformUtils.isDesktop
-          ? list
-          : ScrollNotificationObserver(child: list);
-    }
+                  ),
+                ),
+              );
+            }
+          },
+    );
 
     Widget mainContent(double topInset) {
       final tabs = DirectionalTabBarView(

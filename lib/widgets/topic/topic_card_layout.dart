@@ -9,9 +9,9 @@ import '../../models/category.dart';
 import '../../models/search_result.dart';
 import '../../models/topic.dart';
 import '../../models/topic_card_style.dart';
-import '../../services/emoji_handler.dart';
 import '../../utils/color_utils.dart';
 import '../../utils/number_utils.dart';
+import '../../utils/search_text_runs.dart';
 import '../../utils/time_utils.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/style_decorations.dart';
@@ -51,7 +51,7 @@ class TopicCardLayout {
   final String key;
 
   // ── 排版成品(挂载帧直接 canvas.drawParagraph)─────────────────
-  ui.Paragraph? band; // 色带行(书签名/提醒),null = 无色带
+  ui.Paragraph? band; // 书签信息行，连续列表不绘制底色。
   ui.Paragraph? title; // 标题(普通卡)/ 主题行(私信卡)
   ui.Paragraph? excerpt; // 摘要/blurb,null = 无
   ui.Paragraph? author; // 署名(普通)/ 发件人(私信)
@@ -353,13 +353,15 @@ class TopicCardLayout {
   static TopicCardLayout obtain({
     required String identity,
     required Topic topic,
-    required double width, // 卡总宽(含 12px 内边距,不含页边距)
+    required double width, // 卡身总宽，含内容内边距，不含列表外边距
     required FluxThemeData theme,
     required Category? category,
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
     bool messageStyle = false,
+    bool continuous = false,
     String? excerptText,
+    bool bookmarkCaption = false,
     bool bandPinned = false,
     String? bandPinnedLabel,
     String? bandName,
@@ -378,8 +380,12 @@ class TopicCardLayout {
       themeSignature(theme),
       statsAvailableWidth,
       messageStyle,
+      continuous,
+      bookmarkCaption,
       bandPinned,
       bandPinnedLabel,
+      bandName,
+      bandReminder,
       bandExpired,
       identityHashCode(category),
       initialTimeStr, // 按实际时间文案失效:文案不变的旧帖跨分钟继续命中
@@ -394,7 +400,11 @@ class TopicCardLayout {
     }
     final layout = TopicCardLayout._(
       identity,
-      TopicCardAppearance.of(theme, messageStyle: messageStyle),
+      TopicCardAppearance.of(
+        theme,
+        messageStyle: messageStyle,
+        continuous: continuous,
+      ),
     ).._stamp = stamp;
     layout._resolveTimeStr = () =>
         TimeUtils.formatRelativeTime(topic.lastPostedAt);
@@ -406,7 +416,10 @@ class TopicCardLayout {
         ? (topic.posters.first.user?.displayName ?? '')
         : (topic.lastPosterUsername ?? '');
 
-    final titleSegments = [(topic.title, false)];
+    final titleSegments = searchTextRuns(topic.title);
+    final excerptSegments = excerptText == null || excerptText.isEmpty
+        ? null
+        : searchTextRuns(excerptText, inline: true);
     final titleIconSpecs = _titleIcons(
       theme,
       closed: topic.closed,
@@ -421,7 +434,6 @@ class TopicCardLayout {
       messageStyle: messageStyle,
       titleSegments: titleSegments,
       titleIconSpecs: titleIconSpecs,
-      parseEmoji: true,
       emojiUrlOf: emojiUrlOf,
       isUnread: isUnread,
       isFullyRead: isFullyRead,
@@ -431,7 +443,7 @@ class TopicCardLayout {
       authorBold: !isFullyRead,
       timeStr: layout._resolveTimeStr!(),
       timeHighlight: isUnread,
-      excerptText: excerptText,
+      excerptSegments: excerptSegments,
       category: category,
       tags: topic.tags,
       statsAvailableWidth: statsAvailableWidth,
@@ -439,6 +451,7 @@ class TopicCardLayout {
       likeCount: topic.likeCount,
       replies: (topic.postsCount - 1).clamp(0, 999999),
       heatColor: _replyHeatColor(topic),
+      bookmarkCaption: bookmarkCaption,
       bandPinned: bandPinned,
       bandPinnedLabel: bandPinnedLabel,
       bandName: bandName,
@@ -471,12 +484,14 @@ class TopicCardLayout {
     required Category? category,
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
+    bool continuous = false,
   }) {
     final style = TopicCardStyleScope.current;
     final initialTimeStr = TimeUtils.formatRelativeTime(post.createdAt);
     final stamp = (
       identityHashCode(post),
       style,
+      continuous,
       themeSignature(theme),
       statsAvailableWidth,
       identityHashCode(category),
@@ -489,8 +504,10 @@ class TopicCardLayout {
       _cache[identity] = cached;
       return cached;
     }
-    final layout = TopicCardLayout._(identity, TopicCardAppearance.of(theme))
-      .._stamp = stamp;
+    final layout = TopicCardLayout._(
+      identity,
+      TopicCardAppearance.of(theme, continuous: continuous),
+    ).._stamp = stamp;
     layout._resolveTimeStr = () => TimeUtils.formatRelativeTime(post.createdAt);
 
     final topic = post.topic;
@@ -501,13 +518,13 @@ class TopicCardLayout {
       archived: topic?.archived == true,
     );
 
-    // 标题分段:有 headline 用高亮解析,否则原题
-    final titleSegments = topic == null
-        ? [('', false)]
-        : (post.topicTitleHeadline != null &&
-                  post.topicTitleHeadline!.isNotEmpty
-              ? parseSearchHighlights(post.topicTitleHeadline!)
-              : [(topic.title, false)]);
+    final titleSegments = searchTextRuns(
+      topic?.title ?? '',
+      html: post.topicTitleHeadline,
+    );
+    final excerptSegments = post.blurb.isEmpty
+        ? null
+        : searchTextRuns('', html: post.blurb, inline: true);
 
     layout._doLayout = (w) => layout._layoutCore(
       width: w,
@@ -515,7 +532,6 @@ class TopicCardLayout {
       messageStyle: false,
       titleSegments: titleSegments,
       titleIconSpecs: titleIconSpecs,
-      parseEmoji: true,
       emojiUrlOf: emojiUrlOf,
       isUnread: false,
       isFullyRead: false,
@@ -525,10 +541,7 @@ class TopicCardLayout {
       authorBold: true,
       timeStr: layout._resolveTimeStr!(),
       timeHighlight: false,
-      excerptText: null,
-      excerptSegments: post.blurb.isNotEmpty
-          ? parseSearchHighlights(post.blurb)
-          : null,
+      excerptSegments: excerptSegments,
       category: category,
       tags: topic?.tags ?? const [],
       statsAvailableWidth: statsAvailableWidth,
@@ -631,9 +644,8 @@ class TopicCardLayout {
     required double width,
     required FluxThemeData theme,
     required bool messageStyle,
-    required List<(String, bool)> titleSegments,
+    required List<SearchTextRun> titleSegments,
     required List<(AppCustomIcon, Color)> titleIconSpecs,
-    required bool parseEmoji,
     required String Function(String name) emojiUrlOf,
     required bool isUnread,
     required bool isFullyRead,
@@ -643,8 +655,7 @@ class TopicCardLayout {
     required bool authorBold,
     required String timeStr,
     required bool timeHighlight,
-    required String? excerptText,
-    List<(String, bool)>? excerptSegments,
+    required List<SearchTextRun>? excerptSegments,
     required Category? category,
     required List<Tag> tags,
     required double statsAvailableWidth,
@@ -652,6 +663,7 @@ class TopicCardLayout {
     required int likeCount,
     required int replies,
     required Color? heatColor,
+    bool bookmarkCaption = false,
     required bool bandPinned,
     required String? bandPinnedLabel,
     required String? bandName,
@@ -670,7 +682,7 @@ class TopicCardLayout {
     final editorial = !messageStyle && detail == DetailStyle.editorial;
     final baseText = theme.textTheme.bodyMedium ?? const TextStyle();
     final labelSmall = theme.textTheme.labelSmall ?? const TextStyle();
-    const hPad = 12.0;
+    final hPad = appearance.horizontalPadding;
     final innerWidth = width - hPad * 2;
     layoutWidth = width;
 
@@ -693,26 +705,35 @@ class TopicCardLayout {
       alpha: isFullyRead ? 0.6 : 0.8,
     );
 
-    // ── 色带 ────────────────────────────────────────────────
+    // ── 书签信息 ────────────────────────────────────────────────
     band = null;
     bandHeight = 0;
-    hasBand = bandPinned || bandName != null || bandReminder != null;
-    if (hasBand) {
-      final (strip, fg) = bookmarkBandColors(theme, expired: bandExpired);
+    final hasBookmarkInfo =
+        bandPinned || bandName != null || bandReminder != null;
+    final caption = (appearance.continuous || bookmarkCaption) && !messageStyle;
+    hasBand = hasBookmarkInfo && !caption;
+    if (hasBookmarkInfo) {
+      final (strip, fg) = bookmarkBandColors(
+        theme,
+        expired: bandExpired,
+        continuous: caption,
+      );
       bandColor = strip;
-      final b = ui.ParagraphBuilder(
+      final lineWidth = caption ? contentW : innerWidth;
+      ui.ParagraphBuilder newLine() => ui.ParagraphBuilder(
         _pStyle(fontSize: 12, height: 1.3, maxLines: 1),
       )..pushStyle(_tStyle(baseText, color: fg, fontSize: 12, height: 1.3));
+      final b = newLine();
       final pendingIcons = <CustomPainter>[];
       void bandIcon(AppCustomIcon icon) {
         b.addPlaceholder(13, 13, ui.PlaceholderAlignment.middle);
         pendingIcons.add(_painter(icon, fg));
       }
 
-      void appendSeparator() {
-        b.pushStyle(ui.TextStyle(color: fg.withValues(alpha: 0.4)));
-        b.addText('  ·  ');
-        b.pop();
+      void appendSeparator(ui.ParagraphBuilder builder) {
+        builder.pushStyle(ui.TextStyle(color: fg.withValues(alpha: 0.4)));
+        builder.addText('  ·  ');
+        builder.pop();
       }
 
       var hasSegment = false;
@@ -724,25 +745,58 @@ class TopicCardLayout {
         hasSegment = true;
       }
       if (bandName != null) {
-        if (hasSegment) appendSeparator();
+        if (hasSegment) appendSeparator(b);
         bandIcon(AppIcons.bookmark);
         b.addText(' $bandName');
         hasSegment = true;
       }
-      if (bandReminder != null) {
-        if (hasSegment) appendSeparator();
+      // 提醒靠右，长名称仅在左侧剩余宽度内截断。
+      ui.Paragraph? reminder;
+      var available = lineWidth;
+      var reminderX = 0.0;
+      if (bandReminder != null && caption && hasSegment) {
+        final tail = newLine();
+        tail.addPlaceholder(13, 13, ui.PlaceholderAlignment.middle);
+        tail.addText(bandReminder);
+        final limit = TopicCardAppearance.bookmarkReminderMaxWidth(lineWidth);
+        reminder = tail.build()..layout(ui.ParagraphConstraints(width: limit));
+        reminderX = lineWidth - reminder.longestLine.clamp(0.0, limit);
+        available = (reminderX - TopicCardAppearance.reminderSpacing).clamp(
+          0.0,
+          lineWidth,
+        );
+      } else if (bandReminder != null) {
+        if (hasSegment) appendSeparator(b);
         bandIcon(AppIcons.reminder);
         b.addText(bandReminder);
       }
-      band = b.build()..layout(ui.ParagraphConstraints(width: innerWidth));
+      band = b.build()..layout(ui.ParagraphConstraints(width: available));
       final iconBoxes = band!.getBoxesForPlaceholders();
       for (var i = 0; i < pendingIcons.length; i++) {
         if (i < iconBoxes.length) {
           bandIcons.add((iconBoxes[i].toRect(), pendingIcons[i]));
         }
       }
-      bandHeight = band!.height + 10; // vertical 5×2
-      bandTextOffset = Offset(hPad, 5);
+      bandHeight =
+          band!.height +
+          (caption ? TopicCardAppearance.bookmarkCaptionGap : 10);
+      // 仅有提醒时直接使用这一段的行高，避免空段落影响垂直定位。
+      final shift = caption && !hasSegment
+          ? lineWidth - band!.longestLine.clamp(0.0, lineWidth)
+          : 0.0;
+      bandTextOffset = caption
+          ? Offset(contentX + shift, appearance.verticalPadding)
+          : Offset(hPad, 5);
+      if (reminder != null) {
+        final offset = Offset(reminderX, (band!.height - reminder.height) / 2);
+        extraTexts.add((bandTextOffset + offset, reminder));
+        for (final box in reminder.getBoxesForPlaceholders()) {
+          bandIcons.add((
+            box.toRect().shift(offset),
+            _painter(AppIcons.reminder, fg),
+          ));
+        }
+      }
     }
 
     // ── 未读槽位(徽章/蓝点)先测量,标题/发件人行给它留宽 ────────
@@ -852,8 +906,15 @@ class TopicCardLayout {
       pendingTitleIcons.add(_painter(icon, color));
     }
     final emojiNames = <String>[];
-    for (final (text, highlighted) in titleSegments) {
-      if (highlighted) {
+    for (final (text, highlighted, emoji) in titleSegments) {
+      if (emoji != null) {
+        emojiNames.add(emoji);
+        tb.addPlaceholder(
+          titleFontSize + 4,
+          titleFontSize + 4,
+          ui.PlaceholderAlignment.middle,
+        );
+      } else if (highlighted) {
         tb.pushStyle(
           _tStyle(
             titleStyle,
@@ -866,8 +927,6 @@ class TopicCardLayout {
         );
         tb.addText(text);
         tb.pop();
-      } else if (parseEmoji && text.contains(':')) {
-        emojiNames.addAll(_addTextWithEmoji(tb, text, titleFontSize));
       } else {
         tb.addText(text);
       }
@@ -895,12 +954,7 @@ class TopicCardLayout {
     // ── 摘要 / blurb ─────────────────────────────────────────
     excerpt = null;
     final excerptEmojiNames = <String>[];
-    final exSegments =
-        excerptSegments ??
-        (excerptText != null && excerptText.isNotEmpty
-            ? [(excerptText, false)]
-            : null);
-    if (exSegments != null) {
+    if (excerptSegments != null) {
       final ex =
           ui.ParagraphBuilder(_pStyle(fontSize: 12, height: 1.4, maxLines: 2))
             ..pushStyle(
@@ -911,8 +965,11 @@ class TopicCardLayout {
                 height: 1.4,
               ),
             );
-      for (final (text, highlighted) in exSegments) {
-        if (highlighted) {
+      for (final (text, highlighted, emoji) in excerptSegments) {
+        if (emoji != null) {
+          excerptEmojiNames.add(emoji);
+          ex.addPlaceholder(16, 16, ui.PlaceholderAlignment.middle);
+        } else if (highlighted) {
           ex.pushStyle(
             _tStyle(
               baseText,
@@ -925,11 +982,6 @@ class TopicCardLayout {
           );
           ex.addText(text);
           ex.pop();
-        } else if (parseEmoji && text.contains(':')) {
-          // 摘要/blurb 由 cooked 还原,短代码是 cooked 已判定的表情
-          excerptEmojiNames.addAll(
-            _addTextWithEmoji(ex, text, 12, inline: true),
-          );
         } else {
           ex.addText(text);
         }
@@ -1176,10 +1228,10 @@ class TopicCardLayout {
       if (hasMetaRow) y += 8;
       final double rowTop;
       if (avatarCol) {
-        // 头像独占左列:顶对齐标题首行(复刻私信卡观感)
+        // 头像与正文首行对齐，连续列表的书签信息也是正文的一部分。
         avatarRect = Rect.fromLTWH(
           hPad,
-          bandHeight + vPad,
+          caption ? vPad : bandHeight + vPad,
           colAvatarD,
           colAvatarD,
         );
@@ -1257,7 +1309,10 @@ class TopicCardLayout {
     avatarUrl = avatarUrlValue;
     animatedAvatarUrl = animatedAvatarUrlValue;
     semanticsLabel = [
-      for (final (t, _) in titleSegments) t,
+      for (final (t, _, _) in titleSegments) t,
+      if (bandPinned && bandPinnedLabel != null) bandPinnedLabel,
+      ?bandName,
+      if (bandReminder != null) bandReminder.trim(),
       if (author != null && authorName.isNotEmpty) authorName,
       if (time != null) timeStr,
     ].join(', ');
@@ -1339,29 +1394,6 @@ class TopicCardLayout {
     return rightX;
   }
 
-  /// 文本写入 builder:`:name:` 段转 emoji 占位;返回按序 emoji 名
-  List<String> _addTextWithEmoji(
-    ui.ParagraphBuilder b,
-    String text,
-    double fontSize, {
-    bool? inline,
-  }) {
-    final names = <String>[];
-    var last = 0;
-    for (final m in EmojiHandler.shortcodeMatches(text, inline: inline)) {
-      if (m.start > last) b.addText(text.substring(last, m.start));
-      names.add(m.group(1)!);
-      b.addPlaceholder(
-        fontSize + 4,
-        fontSize + 4,
-        ui.PlaceholderAlignment.middle,
-      );
-      last = m.end;
-    }
-    if (last < text.length) b.addText(text.substring(last));
-    return names;
-  }
-
   void _layoutStats(
     FluxThemeData theme,
     double availableWidth,
@@ -1376,7 +1408,13 @@ class TopicCardLayout {
     final scheme = theme.colorScheme;
     final labelSmall = theme.textTheme.labelSmall ?? const TextStyle();
     // 字段开关与响应式宽度条件取 AND
-    final showLikes = style.showLikes && availableWidth >= 300 && likeCount > 0;
+    final showLikes =
+        style.showLikes &&
+        availableWidth >=
+            TopicCardAppearance.likesMinWidth(
+              continuous: appearance.continuous,
+            ) &&
+        likeCount > 0;
     final showViews = style.showViews && availableWidth >= 460 && views > 0;
     final showReplies = style.showReplies && replies > 0;
     if (!showLikes && !showViews && !showReplies) return;

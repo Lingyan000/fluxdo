@@ -20,6 +20,7 @@ import '../widgets/common/paged_list_footer.dart';
 import '../widgets/layout/bottom_nav_clearance.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/layout/pane_projection_back_scope.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_card_prewarmer.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
@@ -423,9 +424,9 @@ class _PrivateMessageTabViewState extends ConsumerState<_PrivateMessageTabView>
               controller: _scrollController,
               // 底部让出 extendBody 注入的底栏高度
               padding: EdgeInsets.fromLTRB(
-                12,
+                TopicCardAppearance.listInset,
                 12 + topInset,
-                12,
+                TopicCardAppearance.listInset,
                 12 + MediaQuery.paddingOf(context).bottom +
                     BottomNavClearance.extraInset(context),
               ),
@@ -442,8 +443,9 @@ class _PrivateMessageTabViewState extends ConsumerState<_PrivateMessageTabView>
                   isSelected: selectedTopicId == topic.id,
                   onTap: () => _onItemTap(topic),
                   enableLongPress: enableLongPress,
-                  // 私信语义同邮件:发件人优先的 Gmail 式布局
+                  // 沿用发件人优先的阅读顺序。
                   messageStyle: true,
+                  firstInList: index == 0,
                 );
               },
             ),
@@ -451,7 +453,12 @@ class _PrivateMessageTabViewState extends ConsumerState<_PrivateMessageTabView>
         },
         loading: () => TopicListSkeleton(
           messageStyle: true,
-          padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
+          padding: EdgeInsets.fromLTRB(
+            TopicCardAppearance.listInset,
+            12 + topInset,
+            TopicCardAppearance.listInset,
+            12,
+          ),
         ),
         error: (error, stack) => Padding(
           padding: EdgeInsets.only(top: topInset),

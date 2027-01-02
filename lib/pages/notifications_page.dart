@@ -23,6 +23,7 @@ import '../widgets/notification/notification_card.dart';
 import '../widgets/notification/notification_list_skeleton.dart';
 import '../widgets/notification/notification_read_button.dart';
 import '../widgets/post/post_boost/boost_content.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/user/activity_card_layout.dart';
 import '../widgets/user/activity_post_card.dart';
 import '../widgets/user/user_profile_skeleton.dart';
@@ -768,8 +769,10 @@ class _DateHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
+    final card = TopicCardAppearance.of(theme);
+    final inset = TopicCardAppearance.listInset + card.horizontalPadding;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, first ? 4 : 20, 16, 8),
+      padding: EdgeInsets.fromLTRB(inset, first ? 4 : 20 - card.gap, inset, 8),
       child: Semantics(
         header: true,
         child: Text(

@@ -17,6 +17,8 @@ import '../widgets/common/paged_list_footer.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/layout/master_detail_pane_host.dart';
 import '../widgets/post/reply_sheet.dart';
+import '../widgets/topic/post_summary_frame.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../services/toast_service.dart';
 import '../widgets/common/relative_time_text.dart';
 import '../l10n/s.dart';
@@ -298,12 +300,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
             return ListView.builder(
               controller: _scrollController,
               // 底部让出 extendBody 注入的底栏高度
-              padding: EdgeInsets.fromLTRB(
-                12,
-                12 + topInset,
-                12,
-                12 + MediaQuery.paddingOf(context).bottom,
-              ),
+              padding: FeedCardFrame.listPadding(context, topInset),
               itemCount: drafts.length + (hasMore ? 1 : 0),
               itemBuilder: (context, index) {
                 if (index == drafts.length) {
@@ -315,16 +312,31 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                   );
                 }
                 final draft = drafts[index];
-                return _DraftCard(
-                  draft: draft,
+                return PostSummaryFrame(
+                  index: index,
                   selected: paneOpen && draft.draftKey == _selectedDraftKey,
                   onTap: () => _onDraftTap(draft),
-                  onDelete: () => _onDraftDelete(draft),
+                  child: _DraftContent(
+                    draft: draft,
+                    onDelete: () => _onDraftDelete(draft),
+                  ),
                 );
               },
             );
           },
-          loading: () => _DraftsListSkeleton(topInset: topInset),
+          loading: () => PostSummaryListSkeleton(
+            topInset: topInset,
+            itemCount: 5,
+            header: Row(
+              children: [
+                SkeletonBox(width: 60, height: 22, borderRadius: 6),
+                const SizedBox(width: 8),
+                SkeletonBox(width: 50, height: 14),
+                const Spacer(),
+                SkeletonBox(width: 24, height: 24, borderRadius: 12),
+              ],
+            ),
+          ),
           error: (error, stack) => Padding(
             padding: EdgeInsets.only(top: topInset),
             child: ErrorView(
@@ -500,19 +512,11 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
   }
 }
 
-/// 草稿卡片
-class _DraftCard extends StatelessWidget {
+class _DraftContent extends StatelessWidget {
   final Draft draft;
-  final bool selected;
-  final VoidCallback onTap;
   final VoidCallback onDelete;
 
-  const _DraftCard({
-    required this.draft,
-    this.selected = false,
-    required this.onTap,
-    required this.onDelete,
-  });
+  const _DraftContent({required this.draft, required this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -546,157 +550,86 @@ class _DraftCard extends StatelessWidget {
     final title = draft.displayTitle;
     final content = data.reply;
 
-    return FluxCard(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      // 双栏下标记"正在右栏处理的这条"。只有选中/未选中两档。
-      color: selected ? theme.colorScheme.surfaceContainerHighest : null,
-      child: FluxPressable(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 类型标签、时间和删除按钮
-              Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 类型标签、时间和删除按钮
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: ShapeDecoration(
+                color: theme.colorScheme.primaryContainer,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(6),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: ShapeDecoration(
-                      color: theme.colorScheme.primaryContainer,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(6),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AppIcon(
-                          typeIcon,
-                          size: 14,
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          typeLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
+                  AppIcon(
+                    typeIcon,
+                    size: 14,
+                    color: theme.colorScheme.onPrimaryContainer,
                   ),
-                  const SizedBox(width: 8),
-                  // 更新时间
-                  if (draft.updatedAt != null)
-                    RelativeTimeText(
-                      dateTime: draft.updatedAt,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                  const SizedBox(width: 4),
+                  Text(
+                    typeLabel,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w500,
                     ),
-                  const Spacer(),
-                  FluxIconButton(
-                    icon: AppIcon(
-                      AppIcons.trash,
-                      size: 20,
-                      color: theme.colorScheme.error,
-                    ),
-                    onPressed: onDelete,
-                    density: FluxDensity.compact,
-                    label: context.l10n.drafts_deleteDraft,
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-
-              // 标题
-              EmojiText(
-                title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-
-              // 内容预览
-              if (content != null && content.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  content,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 草稿列表骨架屏
-class _DraftsListSkeleton extends StatelessWidget {
-  const _DraftsListSkeleton({required this.topInset});
-
-  final double topInset;
-
-  @override
-  Widget build(BuildContext context) {
-    return Skeleton(
-      child: ListView.builder(
-        padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
-        itemCount: 5,
-        itemBuilder: (context, index) => const _DraftCardSkeleton(),
-      ),
-    );
-  }
-}
-
-/// 单个草稿卡片骨架屏
-class _DraftCardSkeleton extends StatelessWidget {
-  const _DraftCardSkeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    return FluxCard(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 类型标签和时间
-            Row(
-              children: [
-                SkeletonBox(width: 60, height: 22, borderRadius: 6),
-                const SizedBox(width: 8),
-                SkeletonBox(width: 50, height: 14),
-                const Spacer(),
-                SkeletonBox(width: 24, height: 24, borderRadius: 12),
-              ],
             ),
-            const SizedBox(height: 12),
-            // 标题
-            SkeletonBox(width: double.infinity, height: 18),
-            const SizedBox(height: 8),
-            // 内容预览
-            SkeletonBox(width: double.infinity, height: 14),
-            const SizedBox(height: 4),
-            SkeletonBox(width: 200, height: 14),
+            const SizedBox(width: 8),
+            // 更新时间
+            if (draft.updatedAt != null)
+              RelativeTimeText(
+                dateTime: draft.updatedAt,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            const Spacer(),
+            FluxIconButton(
+              icon: AppIcon(
+                AppIcons.trash,
+                size: 20,
+                color: theme.colorScheme.error,
+              ),
+              onPressed: onDelete,
+              density: FluxDensity.compact,
+              label: context.l10n.drafts_deleteDraft,
+            ),
           ],
         ),
-      ),
+        const SizedBox(height: 12),
+
+        // 标题
+        EmojiText(
+          title,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w500,
+          ),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+
+        // 内容预览
+        if (content != null && content.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            content,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
     );
   }
 }

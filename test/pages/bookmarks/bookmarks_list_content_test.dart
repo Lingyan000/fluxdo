@@ -14,11 +14,15 @@ import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/widgets/bookmark/bookmark_inline_edit_card.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
 import 'package:fluxdo/widgets/common/recent_items_list_view.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
+import 'package:fluxdo/widgets/topic/topic_card_prewarmer.dart';
 import 'package:fluxdo/widgets/topic/topic_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -250,7 +254,7 @@ void main() {
     final firstPlaceholder = find
         .descendant(
           of: find.byType(TopicListSkeleton),
-          matching: find.byType(FluxCard),
+          matching: find.byType(SkeletonBox),
         )
         .first;
     final top = tester.getTopLeft(firstPlaceholder).dy;
@@ -259,11 +263,141 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 90));
     expect(find.byType(TopicListSkeleton), findsOneWidget);
-    expect(tester.getTopLeft(_findBookmarkInList(1)).dy, closeTo(top, .1));
+    final row = _findBookmarkInList(1);
+    final titleOffset = tester.widget<PaintedTopicCard>(row).layout.titleOffset;
+    expect(tester.getTopLeft(row).dy + titleOffset.dy, closeTo(top, .1));
     await tester.pumpAndSettle();
     expect(find.byType(TopicListSkeleton), findsNothing);
     expect(_findBookmarkInList(1), findsOneWidget);
   });
+
+  for (final (device, width, desktop) in [
+    ('手机', 380.0, false),
+    ('平板', 940.0, false),
+    ('桌面', 1200.0, true),
+  ]) {
+    testWidgets('$device书签卡片间距与首页相同，骨架、备注和标题对齐', (tester) async {
+      PlatformUtils.debugDesktopOverride = desktop;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 812);
+      addTearDown(tester.view.reset);
+      final state = await emptyHost(tester);
+      state.updateSync(const AsyncValue.loading(), BookmarkSyncPhase.idle);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TopicListSkeleton), findsOneWidget);
+      final rowWidth = (width - 24).clamp(0.0, Breakpoints.maxContentWidth);
+      final contentLeft = (width - rowWidth) / 2 + 12;
+      expect(
+        tester.getTopLeft(find.byType(SkeletonCircle).first).dx,
+        contentLeft,
+      );
+
+      final items = [
+        _topic(id: 1, title: '普通书签'),
+        _topic(
+          id: 2,
+          bookmarkId: 22,
+          title: '有提醒',
+          bookmarkName: '备注',
+          reminderAt: DateTime.utc(2020),
+        ),
+        _topic(id: 3, title: '仅有书签名', bookmarkName: '回头细读'),
+        _topic(id: 4, title: '仅有提醒', reminderAt: DateTime.utc(2020)),
+      ];
+      state.updateSync(AsyncValue.data(items), BookmarkSyncPhase.idle);
+      await tester.pumpAndSettle();
+      final host = tester.element(find.byType(BookmarksListContent));
+      final lines = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.foregroundPainter is TopicDividerPainter,
+      );
+      final scope = tester.widget<CardPrewarmScope<Topic>>(
+        find.byType(CardPrewarmScope<Topic>),
+      );
+      expect(lines, findsNothing);
+      for (final item in items) {
+        final row = find.byKey(ValueKey(bookmarkTopicIdentity(item)));
+        final painted = tester.widget<PaintedTopicCard>(row);
+        final layout = painted.layout;
+        expect(painted.isSelected, isFalse);
+        expect(layout.appearance.continuous, isFalse);
+        expect(layout.appearance.gap, 6);
+        expect(layout.appearance.radius, 16);
+        expect(scope.warmItem(host, item), same(layout));
+        expect(tester.getSize(row).width, rowWidth);
+        expect(tester.getTopLeft(row).dx + layout.titleOffset.dx, contentLeft);
+        expect(tester.getSize(row).height, layout.contentHeight + 6);
+        expect(layout.hasBand, isFalse);
+        final name = item.bookmarkName;
+        final expired = item.bookmarkReminderAt != null;
+        final band = layout.band;
+        if (name == null && !expired) {
+          expect(band, isNull);
+          expect(layout.titleOffset.dy, layout.appearance.verticalPadding);
+          continue;
+        }
+        expect(band, isNotNull);
+        expect(layout.bandIcons, hasLength(name != null && expired ? 2 : 1));
+        if (name != null) {
+          expect(layout.bandTextOffset.dx, layout.titleOffset.dx);
+        }
+        expect(layout.bandColor, FluxSwatches.transparent);
+        expect(layout.bandTextOffset.dy, layout.appearance.verticalPadding);
+        expect(band!.computeLineMetrics(), hasLength(1));
+        expect(
+          layout.titleOffset.dy,
+          closeTo(layout.bandTextOffset.dy + band.height + 4, .01),
+        );
+        expect(layout.semanticsLabel, contains(item.title));
+        if (name != null) expect(layout.semanticsLabel, contains(name));
+        if (expired) {
+          // 没有名称时，提醒就是整行。两种排版的右边缘应一致。
+          final (offset, reminder) = name == null
+              ? (layout.bandTextOffset, band)
+              : layout.extraTexts.single;
+          expect(reminder.computeLineMetrics(), hasLength(1));
+          expect(
+            offset.dx + reminder.longestLine,
+            closeTo(rowWidth - layout.appearance.horizontalPadding, .01),
+          );
+          if (name != null) {
+            expect(
+              offset.dx - layout.bandTextOffset.dx - band.longestLine,
+              greaterThanOrEqualTo(TopicCardAppearance.reminderSpacing),
+            );
+          }
+          expect(
+            layout.semanticsLabel,
+            contains(host.l10n.bookmarks_expired.trim()),
+          );
+        }
+      }
+      final current = find.byType(BookmarkInlineEditCard);
+      if (desktop) {
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: tester.getCenter(current));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(of: current, matching: find.byType(FluxIconButton)),
+        );
+        await tester.pumpAndSettle();
+        final field = find.byType(EditableText);
+        expect(tester.widget<EditableText>(field).controller.text, '备注');
+        expect(tester.getTopLeft(find.text('有提醒')).dx, contentLeft);
+        expect(find.ancestor(of: field, matching: lines), findsNothing);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        expect(state.opens, 0);
+      }
+      await tester.tap(find.byKey(ValueKey(bookmarkTopicIdentity(items[1]))));
+      expect(state.opens, 1);
+    });
+  }
 
   testWidgets('书签同步失败可重试，确认没有数据后再显示空态', (tester) async {
     final state = await emptyHost(tester);
@@ -391,7 +525,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   });
 
-  testWidgets('置顶话题的书签使用普通卡片，并保留书签元信息', (tester) async {
+  testWidgets('置顶话题的书签使用普通列表行，并保留书签元信息', (tester) async {
     await _pumpList(
       tester,
       ProviderScope(
@@ -415,7 +549,7 @@ void main() {
     );
     expect(find.byType(CompactTopicCard), findsNothing);
     final card = tester.widget<PaintedTopicCard>(find.byType(PaintedTopicCard));
-    expect(card.layout.band, isNotNull, reason: '置顶话题也必须保留书签名称色带');
+    expect(card.layout.band, isNotNull, reason: '置顶话题也必须保留书签名称');
     expect(_findBookmarkInList(1), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

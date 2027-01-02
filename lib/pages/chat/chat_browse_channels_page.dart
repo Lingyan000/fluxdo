@@ -298,7 +298,7 @@ class _ChatBrowseChannelsPageState
           key: ValueKey(channel.id),
           index: index,
           count: channels.length,
-          gap: 3,
+          gap: FluxListGroup.defaultGap,
           child: FluxListAction(
             onTap: following ? () => _open(channel) : null,
             child: Padding(

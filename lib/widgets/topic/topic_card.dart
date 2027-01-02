@@ -33,6 +33,8 @@ import 'topic_item_builder.dart' show TopicGroupSlot;
 import 'topic_card_appearance.dart';
 import 'pinned_topics_header.dart';
 
+export 'topic_card_appearance.dart' show topicCardBorder;
+
 Widget _withDesktopTertiaryTap(Widget child, VoidCallback? onMiddleClick) {
   if (!PlatformUtils.isDesktop || onMiddleClick == null) return child;
   return GestureDetector(onTertiaryTapUp: (_) => onMiddleClick(), child: child);
@@ -51,77 +53,31 @@ Widget buildTopicCardFrame(
   VoidCallback? onMiddleClick,
   VoidCallback? onPreviewIntent,
 }) {
-  final theme = FluxTheme.of(context);
-  final surfaces = context.themeStyle.surfaces;
-  final radius = context.shapes.borderRadius(appearance.radius);
-  Widget card = DecoratedBox(
-    decoration: ShapeDecoration(
-      color: selected
-          ? theme.colorScheme.primaryContainer.withValues(alpha: .4)
-          : highlightColor ?? appearance.background(context),
-      shape: topicCardBorder(
-        theme,
-        radius,
-        selected: selected,
-        outlined: surfaces.hasOutline,
-      ),
-    ),
-    child: TopicCardInteractiveSurface(
-      borderRadius: radius,
+  return appearance.frame(
+    context,
+    selected: selected,
+    highlightColor: highlightColor,
+    clipBand: hasBand,
+    interactive: (face) => TopicCardInteractiveSurface(
+      borderRadius: context.shapes.borderRadius(appearance.radius),
+      standalone: !appearance.continuous,
       onTap: onTap,
       onLongPress: onLongPress,
       onMiddleClick: onMiddleClick,
       onPreviewIntent: onPreviewIntent,
-      child: child,
+      child: face,
     ),
+    child: child,
   );
-  if (hasBand) {
-    card = ClipRSuperellipse(borderRadius: radius, child: card);
-  }
-  card = Padding(
-    padding: EdgeInsets.only(bottom: appearance.gap),
-    child: card,
-  );
-  if (surfaces == SurfaceStyle.flat) {
-    card = CustomPaint(
-      foregroundPainter: TopicDividerPainter(theme.colorScheme.outlineVariant),
-      child: card,
-    );
-  }
-  return card;
 }
 
-/// 普通和自绘卡片共用选中描边。釉面和套印沿用主题边缘，圆角由列表决定。
-RoundedSuperellipseBorder topicCardBorder(
-  FluxThemeData theme,
-  BorderRadius radius, {
-  required bool selected,
-  bool outlined = false,
-}) {
-  final shape = theme.cardTheme.shape;
-  final style = theme.extension<ThemeStyle>() ?? ThemeStyle.material;
-  final overprint =
-      style.detail == DetailStyle.overprint && style.surfaces.hasOutline;
-  final border =
-      shape is RoundedSuperellipseBorder && (shape is GlazedBorder || overprint)
-      ? shape
-      : const RoundedSuperellipseBorder();
-  final side = selected
-      ? BorderSide(color: theme.colorScheme.primary.withValues(alpha: .5))
-      : outlined
-      ? BorderSide(color: theme.colorScheme.outlineVariant)
-      : border.side;
-  return border.copyWith(borderRadius: radius, side: side);
-}
-
-/// 话题卡交互面(公共):桌面 = Material + InkWell(hover/水波纹/右键/
-/// 中键),移动 = 灰底按压面。widget 卡与自绘卡(painted_bookmark_card)
-/// 共用同一实现,保证两种卡的交互观感逐像素一致。
+/// 话题、书签、通知与动态共用的卡片交互。连续行只改变底色。
 class TopicCardInteractiveSurface extends StatelessWidget {
   const TopicCardInteractiveSurface({
     super.key,
     required this.borderRadius,
     required this.child,
+    this.standalone = true,
     this.onTap,
     this.onLongPress,
     this.onMiddleClick,
@@ -130,6 +86,7 @@ class TopicCardInteractiveSurface extends StatelessWidget {
 
   final BorderRadius borderRadius;
   final Widget child;
+  final bool standalone;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onMiddleClick;
@@ -143,6 +100,8 @@ class TopicCardInteractiveSurface extends StatelessWidget {
     if (!PlatformUtils.isDesktop) {
       return _MobileTopicTapSurface(
         borderRadius: borderRadius,
+        standalone:
+            standalone && context.themeStyle.surfaces != SurfaceStyle.flat,
         onTap: onTap,
         onLongPress: onLongPress,
         onPreviewIntent: onPreviewIntent,
@@ -154,6 +113,7 @@ class TopicCardInteractiveSurface extends StatelessWidget {
       kind: FluxSurfaceKind.clear,
       child: _withDesktopTertiaryTap(
         FluxPressable(
+          containsActions: true,
           shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
           onTap: onTap,
           onLongPress: onLongPress,
@@ -173,6 +133,7 @@ class TopicCardInteractiveSurface extends StatelessWidget {
 class _MobileTopicTapSurface extends StatefulWidget {
   const _MobileTopicTapSurface({
     required this.borderRadius,
+    required this.standalone,
     required this.child,
     this.onTap,
     this.onLongPress,
@@ -180,6 +141,7 @@ class _MobileTopicTapSurface extends StatefulWidget {
   });
 
   final BorderRadius borderRadius;
+  final bool standalone;
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -189,8 +151,9 @@ class _MobileTopicTapSurface extends StatefulWidget {
   State<_MobileTopicTapSurface> createState() => _MobileTopicTapSurfaceState();
 }
 
-class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface> {
-  bool _pressed = false;
+class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface>
+    with SingleTickerProviderStateMixin {
+  late final _press = FluxPressController(this);
 
   /// 预览意图计时器:落指 250ms 未抬手/未被抢走即判定为长按意图,
   /// 提前触发预加载(长按判定要 ~500ms,弹窗打开再隔帧 —— 这
@@ -199,7 +162,7 @@ class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface> {
   Timer? _previewIntentTimer;
 
   void _armPreviewIntent() {
-    if (widget.onPreviewIntent == null) return;
+    if (widget.onPreviewIntent == null || widget.onLongPress == null) return;
     _previewIntentTimer?.cancel();
     _previewIntentTimer = Timer(
       const Duration(milliseconds: 250),
@@ -215,12 +178,13 @@ class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface> {
   @override
   void dispose() {
     _cancelPreviewIntent();
+    _press.dispose();
     super.dispose();
   }
 
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
+  void _cancel() {
+    _cancelPreviewIntent();
+    _press.cancel();
   }
 
   void _handleTap() {
@@ -229,58 +193,48 @@ class _MobileTopicTapSurfaceState extends State<_MobileTopicTapSurface> {
   }
 
   void _handleLongPress() {
+    if (_press.childActive) return;
     Feedback.forLongPress(context);
     // 菜单/预览即将接管交互反馈,高亮就地熄灭 —— 不等 onLongPressEnd:
     // 长按被接受后若后续是 PointerCancel(预览模态弹出、滚动仲裁抢走),
     // LongPressGestureRecognizer 不会回调 end(框架无 onLongPressCancel),
     // 灰底会永久残留
-    _setPressed(false);
+    _cancel();
     widget.onLongPress?.call();
   }
 
   @override
   Widget build(BuildContext context) {
-    final overlayColor = FluxTheme.of(context).colorScheme.onSurface
-        .withValues(alpha: 0.06);
+    if (widget.onTap == null && widget.onLongPress == null) return widget.child;
     return Semantics(
       onTap: widget.onTap == null ? null : _handleTap,
       onLongPress: widget.onLongPress == null ? null : _handleLongPress,
-      // 裸指针兜底:up/cancel 按**落指时**的命中路径派发,无视手势仲裁
-      // 结果与模态遮挡,保证任何路径下按压高亮都会熄灭(GestureDetector
-      // 的 tapCancel/longPressEnd 覆盖不了"接受后被 cancel"的组合)
+      // 弹窗或外部手势接管时，原命中路径仍能收到指针取消事件。
       child: Listener(
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
+        onPointerUp: (_) => _cancelPreviewIntent(),
+        onPointerCancel: (_) => _cancel(),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
           onTapDown: (_) {
-            _setPressed(true);
+            if (_press.childActive) return;
+            _press.down(context);
             _armPreviewIntent();
           },
-          onTapCancel: () {
-            _setPressed(false);
-            _cancelPreviewIntent();
-          },
+          onTapCancel: _cancel,
           onTapUp: (_) {
-            _setPressed(false);
+            _press.up();
             _cancelPreviewIntent();
           },
           onTap: widget.onTap == null ? null : _handleTap,
-          onLongPressStart: widget.onLongPress == null
-              ? null
-              : (_) => _setPressed(true),
           onLongPress: widget.onLongPress == null ? null : _handleLongPress,
-          onLongPressEnd: widget.onLongPress == null
-              ? null
-              : (_) => _setPressed(false),
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: _pressed ? overlayColor : FluxSwatches.transparent,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: widget.borderRadius,
-              ),
-            ),
+          child: FluxPressFeedback(
+            controller: _press,
+            containsActions: true,
+            style: widget.standalone
+                ? FluxPressStyle.content
+                : FluxPressStyle.surface,
+            shape: RoundedSuperellipseBorder(borderRadius: widget.borderRadius),
             child: widget.child,
           ),
         ),
@@ -327,6 +281,11 @@ class TopicCard extends ConsumerWidget {
   /// 头像右侧元信息区的可用宽度。首页预先计算后传入，可跳过
   /// Sliver 布局阶段的逐卡 LayoutBuilder 二次构建。
   final double? statsAvailableWidth;
+  final bool continuous;
+  final bool bookmarkCaption;
+
+  bool get _hasCaption =>
+      topWidget != null && !messageStyle && (continuous || bookmarkCaption);
 
   const TopicCard({
     super.key,
@@ -343,6 +302,8 @@ class TopicCard extends ConsumerWidget {
     this.titleTrailing,
     this.authorAvatarUrl,
     this.messageStyle = false,
+    this.continuous = false,
+    this.bookmarkCaption = false,
     this.categoryMap,
     this.statsAvailableWidth,
   });
@@ -399,14 +360,16 @@ class TopicCard extends ConsumerWidget {
     final appearance = TopicCardAppearance.of(
       theme,
       messageStyle: messageStyle,
+      continuous: continuous,
     );
+    final hasBand = topWidget != null && !_hasCaption;
     return PerfSpanBox(
       label: 'card#${topic.id}',
       child: buildTopicCardFrame(
         context,
         appearance: appearance,
         selected: isSelected,
-        hasBand: topWidget != null,
+        hasBand: hasBand,
         highlightColor: highlightColor,
         onTap: onTap,
         onLongPress: onLongPress,
@@ -416,10 +379,10 @@ class TopicCard extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             // 顶部附属区域（如书签元信息色带）
-            if (topWidget != null) ...[topWidget!],
+            if (hasBand) topWidget!,
             Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: 12,
+                horizontal: appearance.horizontalPadding,
                 vertical: appearance.verticalPadding,
               ),
               child: messageStyle
@@ -544,6 +507,7 @@ class TopicCard extends ConsumerWidget {
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_hasCaption) topWidget!,
         titleRow,
         // 详情摘要(如书签的帖子摘要):标题下、署名块上,
         // Gmail snippet 的位置，类 X/推特信息流正文展示
@@ -970,7 +934,10 @@ class TopicCard extends ConsumerWidget {
   }) {
     final theme = FluxTheme.of(context);
     final showLikes =
-        style.showLikes && availableWidth >= 300 && topic.likeCount > 0;
+        style.showLikes &&
+        availableWidth >=
+            TopicCardAppearance.likesMinWidth(continuous: continuous) &&
+        topic.likeCount > 0;
     final showViews =
         style.showViews && availableWidth >= 460 && topic.views > 0;
     final replies = (topic.postsCount - 1).clamp(0, 999999);
@@ -1165,10 +1132,10 @@ class CompactTopicCard extends ConsumerWidget {
       logoUrl = parent?.uploadedLogo;
     }
 
-    // 同 TopicCard:Card 壳换轻装(elevation=0 主题下视觉逐项等价),
-    // 砍每卡一套 AnimatedPhysicalModel 隐式动画基建。
+    // 分组内按行取圆角，单独展示的置顶话题沿用普通话题的卡面。
     final group = this.group;
     final grouped = group != null;
+    final appearance = TopicCardAppearance.of(theme);
     final cardRadius = group != null
         ? FluxListItem.borderRadiusOf(
             context,
@@ -1177,7 +1144,7 @@ class CompactTopicCard extends ConsumerWidget {
             outerRadius: PinnedTopicsGroup.outerRadius,
             innerRadius: PinnedTopicsGroup.innerRadius,
           )
-        : context.shapes.borderRadius(10);
+        : context.shapes.borderRadius(appearance.radius);
     final editorial =
         grouped && context.themeStyle.detail == DetailStyle.editorial;
     final compactTitleStyle =
@@ -1202,182 +1169,151 @@ class CompactTopicCard extends ConsumerWidget {
         topic.hasAcceptedAnswer ||
         topic.canHaveAnswer ||
         topic.title.contains(':');
-    final selectedColor = theme.colorScheme.primaryContainer.withValues(
-      alpha: 0.4,
-    );
-    final selectedSide = BorderSide(
-      color: theme.colorScheme.primary.withValues(alpha: 0.5),
-    );
     final surface = TopicCardInteractiveSurface(
-            borderRadius: cardRadius,
-            onTap: onTap,
-            onLongPress: onLongPress,
-            onPreviewIntent: onPreviewIntent,
-            onMiddleClick: onMiddleClick,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: grouped ? 52 : 0),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        // 3. 标题
-                        Expanded(
-                          child: needsRichTitle
-                              ? Text.rich(
-                                  TextSpan(
-                                    style: compactTitleStyle,
-                                    children: [
-                                      if (category != null)
-                                        WidgetSpan(
-                                          alignment:
-                                              PlaceholderAlignment.middle,
-                                          child: ExcludeSemantics(
-                                            child: Padding(
-                                              key: ValueKey(
-                                                'topic-category-inline-${topic.id}',
-                                              ),
-                                              padding:
-                                                  const EdgeInsetsDirectional.only(
-                                                    end: 8,
-                                                  ),
-                                              child: _buildCategoryIcon(
-                                                context,
-                                                category,
-                                                faIcon,
-                                                logoUrl,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      if (topic.closed)
-                                        iconGlyphSpan(
-                                          AppIcons.topicClosed,
-                                          size: 12,
-                                          color: isUnread
-                                              ? theme.colorScheme.onSurface
-                                              : theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                          gap: 3,
-                                        ),
-                                      if (topic.hasAcceptedAnswer)
-                                        iconGlyphSpan(
-                                          AppIcons.solved,
-                                          size: 12,
-                                          color: context.appColors.green,
-                                          gap: 3,
-                                        )
-                                      else if (topic.canHaveAnswer)
-                                        iconGlyphSpan(
-                                          AppIcons.unanswered,
-                                          size: 12,
-                                          color: theme.colorScheme.outline,
-                                          gap: 3,
-                                        ),
-                                      ...EmojiText.buildEmojiSpans(
-                                        context,
-                                        topic.title,
-                                        compactTitleStyle,
-                                      ),
-                                    ],
-                                  ),
-                                  maxLines: grouped ? 2 : 1,
-                                  overflow: TextOverflow.ellipsis,
-                                )
-                              : Text(
-                                  topic.title,
-                                  style: compactTitleStyle,
-                                  maxLines: grouped ? 2 : 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                        ),
-
-                        const SizedBox(width: 8),
-
-                        // 4. 未读数或简单状态
-                        if (topic.unread > 0)
-                          TopicUnreadCount(topic.unread, compact: true)
-                        else if (topic.postsCount > 1)
-                          Text.rich(
+      borderRadius: cardRadius,
+      standalone: false,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      onPreviewIntent: onPreviewIntent,
+      onMiddleClick: onMiddleClick,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: grouped ? 52 : 0),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  // 3. 标题
+                  Expanded(
+                    child: needsRichTitle
+                        ? Text.rich(
                             TextSpan(
+                              style: compactTitleStyle,
                               children: [
-                                iconGlyphSpan(
-                                  AppIcons.comment,
-                                  size: 12,
-                                  color: theme.colorScheme.outline.withValues(
-                                    alpha: 0.7,
-                                  ),
-                                  gap: 2,
-                                  textStyle: theme.textTheme.labelSmall
-                                      ?.copyWith(fontSize: 10),
-                                ),
-                                TextSpan(
-                                  text: '${topic.postsCount - 1}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.outline.withValues(
-                                      alpha: 0.7,
+                                if (category != null)
+                                  WidgetSpan(
+                                    alignment: PlaceholderAlignment.middle,
+                                    child: ExcludeSemantics(
+                                      child: Padding(
+                                        key: ValueKey(
+                                          'topic-category-inline-${topic.id}',
+                                        ),
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              end: 8,
+                                            ),
+                                        child: _buildCategoryIcon(
+                                          context,
+                                          category,
+                                          faIcon,
+                                          logoUrl,
+                                        ),
+                                      ),
                                     ),
-                                    fontSize: 10,
                                   ),
+                                if (topic.closed)
+                                  iconGlyphSpan(
+                                    AppIcons.topicClosed,
+                                    size: 12,
+                                    color: isUnread
+                                        ? theme.colorScheme.onSurface
+                                        : theme.colorScheme.onSurfaceVariant,
+                                    gap: 3,
+                                  ),
+                                if (topic.hasAcceptedAnswer)
+                                  iconGlyphSpan(
+                                    AppIcons.solved,
+                                    size: 12,
+                                    color: context.appColors.green,
+                                    gap: 3,
+                                  )
+                                else if (topic.canHaveAnswer)
+                                  iconGlyphSpan(
+                                    AppIcons.unanswered,
+                                    size: 12,
+                                    color: theme.colorScheme.outline,
+                                    gap: 3,
+                                  ),
+                                ...EmojiText.buildEmojiSpans(
+                                  context,
+                                  topic.title,
+                                  compactTitleStyle,
                                 ),
                               ],
                             ),
+                            maxLines: grouped ? 2 : 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : Text(
+                            topic.title,
+                            style: compactTitleStyle,
+                            maxLines: grouped ? 2 : 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                      ],
-                    ),
                   ),
-                ),
-              ],
-            ),
-          );
-    if (group != null) {
-      // 置顶分组：底色、圆角、分隔线与描边按分段卡片规则逐项绘制
-      return Padding(
-        padding: EdgeInsets.only(
-          bottom: group.index == group.count - 1
-              ? PinnedTopicsGroup.trailingGap
-              : 0,
-        ),
-        child: FluxListItem(
-          index: group.index,
-          count: group.count,
-          outerRadius: PinnedTopicsGroup.outerRadius,
-          innerRadius: PinnedTopicsGroup.innerRadius,
-          gap: PinnedTopicsGroup.gap,
-          color: isSelected
-              ? selectedColor
-              : highlightColor ??
-                    (PageBackgroundScope.isContentTransparent(context)
-                        ? FluxSwatches.transparent
-                        : null),
-          side: isSelected ? selectedSide : BorderSide.none,
-          child: surface,
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: isSelected
-              ? selectedColor
-              : highlightColor ??
-                    PageBackgroundScope.contentColor(
-                      context,
-                      theme.colorScheme.surfaceContainerLow.withValues(
-                        alpha: 0.5,
+
+                  const SizedBox(width: 8),
+
+                  // 4. 未读数或简单状态
+                  if (topic.unread > 0)
+                    TopicUnreadCount(topic.unread, compact: true)
+                  else if (topic.postsCount > 1)
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          iconGlyphSpan(
+                            AppIcons.comment,
+                            size: 12,
+                            color: theme.colorScheme.outline.withValues(
+                              alpha: 0.7,
+                            ),
+                            gap: 2,
+                            textStyle: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                            ),
+                          ),
+                          TextSpan(
+                            text: '${topic.postsCount - 1}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.outline.withValues(
+                                alpha: 0.7,
+                              ),
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-          shape: topicCardBorder(theme, cardRadius, selected: isSelected),
-        ),
-        child: surface,
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+    if (group != null) {
+      return PinnedTopicsGroup.item(
+        context,
+        index: group.index,
+        count: group.count,
+        color: isSelected
+            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
+            : highlightColor,
+        side: isSelected
+            ? BorderSide(
+                color: theme.colorScheme.primary.withValues(alpha: 0.5),
+              )
+            : BorderSide.none,
+        child: surface,
+      );
+    }
+    return appearance.frame(
+      context,
+      selected: isSelected,
+      highlightColor: highlightColor,
+      child: surface,
     );
   }
 

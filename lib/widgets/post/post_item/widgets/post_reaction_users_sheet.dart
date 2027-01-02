@@ -163,7 +163,7 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
       footer: hasData
           ? Column(
               mainAxisSize: MainAxisSize.min,
-              children: [const FluxDivider(height: 1), _buildTabBar(theme)],
+              children: [const FluxDivider.region(), _buildTabBar(theme)],
             )
           : null,
       scrollBuilder: placeholder == null
@@ -212,7 +212,8 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
   }) {
     return Padding(
       padding: const EdgeInsets.only(right: 6),
-      child: GestureDetector(
+      child: FluxPressable(
+        borderRadius: context.shapes.borderRadius(16),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

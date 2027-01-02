@@ -40,6 +40,8 @@ import 'package:fluxdo/widgets/common/search_capsule.dart';
 import 'package:fluxdo/widgets/read_later/read_later_feed_entry.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
 import 'package:fluxdo/widgets/topic/keyword_filter_hint_bar.dart';
+import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/topic/topic_list_update_banner.dart';
 import 'package:fluxdo/widgets/topic/pinned_topics_header.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
@@ -451,6 +453,68 @@ void main() {
     expect(opacity(prefix), 1);
   });
 
+  testWidgets('手机分类行右侧显示当前分类更新，更新到达和加载都不挤动首项', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    container.read(pinnedCategoriesProvider.notifier).add(2);
+    await mount(tester, size: const Size(390, 844));
+    final start = tester.getTopLeft(row(40));
+    final update = find.byType(TopicListUpdateButton);
+    container.read(topicListEventsProvider.notifier).publish(
+      const TopicListEvent(topicId: 200, type: 'latest', categoryId: 3),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TopicListUpdateBanner), findsNothing);
+    expect(find.text('1 条更新').hitTestable(), findsOneWidget);
+    expect(tester.getCenter(update).dy, tester.getCenter(category).dy);
+    expect(tester.getRect(update).left, greaterThan(tester.getRect(category).right));
+    expect(tester.getTopLeft(row(40)), start);
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    expect(update, findsNothing);
+    await tester.tap(find.descendant(of: band, matching: find.text('全部')));
+    await tester.pumpAndSettle();
+    expect(update.hitTestable(), findsOneWidget);
+    await tester.tap(update);
+    await tester.pumpAndSettle();
+    expect(update, findsNothing);
+    expect(tester.getTopLeft(row(200)), start);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('窄屏多分类横滑时更新按钮留在右边，大字号计数仍可操作', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    for (final id in categories.keys) {
+      container.read(pinnedCategoriesProvider.notifier).add(id);
+    }
+    const size = Size(320, 680);
+    await mount(
+      tester,
+      size: size,
+      page: const MediaQuery(
+        data: MediaQueryData(size: size, textScaler: TextScaler.linear(2)),
+        child: TopicsPage(),
+      ),
+    );
+    final events = container.read(topicListEventsProvider.notifier);
+    for (var id = 200; id < 212; id++) {
+      events.publish(TopicListEvent(topicId: id, type: 'latest', categoryId: 2));
+    }
+    await tester.pumpAndSettle();
+    final update = find.byType(TopicListUpdateButton);
+    final rect = tester.getRect(update);
+    expect(tester.widget<TopicListUpdateButton>(update).count, 12);
+    expect(find.descendant(of: update, matching: find.text('12')), findsOneWidget);
+    expect(rect.right, lessThanOrEqualTo(size.width));
+    final tabs = find.byType(FluxTabBar);
+    expect(tester.getRect(tabs).right, lessThanOrEqualTo(rect.left));
+    await tester.drag(tabs, const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(category.hitTestable(), findsNothing);
+    expect(tester.getRect(update), rect);
+    expect(update.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('分类栏滚到末尾后，横滑正文自动露出新选中的分类', (tester) async {
     PlatformUtils.debugDesktopOverride = false;
     for (final id in categories.keys) {
@@ -545,17 +609,16 @@ void main() {
       matching: find.byType(FluxBarActionGroup),
     );
     final theme = FluxTheme.of(tester.element(toolbar));
+    final side = FluxDivider.regionSideOf(tester.element(toolbar));
     final divider = find.descendant(
       of: toolbar,
       matching: find.byWidgetPredicate(
         (widget) => switch (widget) {
           DecoratedBox(
             position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(width: 0, :final color)),
-            ),
+            decoration: BoxDecoration(border: Border(:final bottom)),
           ) =>
-            color == theme.colors.border,
+            bottom == side,
           _ => false,
         },
       ),
@@ -1261,6 +1324,74 @@ void main() {
     await dispose(tester);
   });
 
+  testWidgets('再点首页回顶时搜索只展开一次，不提前脱离通知又缩回', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    user = User(id: 1, username: 'tester', trustLevel: 1);
+    container.read(pinnedCategoriesProvider.notifier).add(2);
+    await container.read(preferencesProvider.notifier).setHideBarOnScroll(true);
+    await mount(
+      tester,
+      size: const Size(390, 844),
+      withBottomNavigation: true,
+      page: const TopicsScreen(),
+    );
+    final search = find.byType(SearchCapsule);
+    final expanded = tester.getRect(search);
+    final scroll = list(tester).scrollController;
+    scroll.jumpTo(1600);
+    await tester.pumpAndSettle();
+    // 在列表深处反向滚动，露出底栏，此时搜索仍与通知合并。
+    scroll.jumpTo(1400);
+    await tester.pumpAndSettle();
+    final docked = tester.getRect(search);
+    expect(
+      docked.topRight,
+      tester.getTopLeft(find.byType(NotificationIconButton)),
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AdaptiveBottomNavigation),
+        matching: find.text('首页'),
+      ),
+    );
+
+    var previousY = docked.center.dy;
+    var moving = false;
+    for (var frame = 0; frame < 150; frame++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final bounds = tester.getRect(search);
+      if (scroll.offset > SearchCapsule.rowHeight) {
+        expect(bounds, docked, reason: '第 $frame 帧仍距顶 ${scroll.offset}');
+      }
+      expect(bounds.center.dy, greaterThanOrEqualTo(previousY - .01));
+      previousY = bounds.center.dy;
+      moving |= bounds.width > docked.width && bounds.width < expanded.width;
+      if (scroll.offset == 0 && bounds == expanded) break;
+    }
+    expect(moving, isTrue);
+    expect(scroll.offset, 0);
+    expect(tester.getRect(search), expanded);
+    await dispose(tester);
+  });
+
+  testWidgets('列表静默校正到顶部后再点回顶，没有滚动增量也能展开搜索', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    await mount(tester, size: const Size(390, 844));
+    final search = find.byType(SearchCapsule);
+    final expanded = tester.getRect(search);
+    final scroll = list(tester).scrollController;
+    scroll.jumpTo(600);
+    await tester.pumpAndSettle();
+    // 模拟视口在布局期间校正位置，不发送滚动通知。
+    scroll.position.correctBy(-scroll.offset);
+    expect(scroll.position.extentAboveViewport, 0);
+    expect(tester.getSize(search).width, lessThan(expanded.width));
+
+    container.read(scrollToTopProvider.notifier).trigger();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(search), expanded);
+  });
+
   for (final floating in [true, false]) {
     testWidgets('再点首页回顶，双击只刷新一次，遵循自定义手势 floating=$floating', (tester) async {
       PlatformUtils.debugDesktopOverride = false;
@@ -1513,6 +1644,101 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
     await dispose(tester);
   });
+
+  testWidgets('续读和置顶共用一组，收起和移除续读时保留正确的首尾圆角', (tester) async {
+    await container.read(preferencesProvider.notifier).setReadLaterInFeed(true);
+    saveForLater(301);
+    await mount(tester, size: const Size(390, 844));
+    topics.publish([
+      topic(40, title: '置顶一', pinned: true, unseen: true),
+      topic(41, title: '普通话题'),
+    ]);
+    await tester.pumpAndSettle();
+    final later = find.byType(ReadLaterFeedEntry);
+    final pinned = find.byType(PinnedTopicsHeader);
+    FluxListItem segment(Finder parent) => tester.widget<FluxListItem>(
+      find.descendant(of: parent, matching: find.byType(FluxListItem)),
+    );
+    expect(segment(later).index, 0);
+    expect(segment(later).count, 3);
+    expect(segment(later).color, segment(pinned).color);
+    expect(segment(pinned).index, 1);
+    expect(segment(pinned).count, 3);
+    expect(segment(row(40)).index, 2);
+    expect(tester.getBottomLeft(later).dy, tester.getTopLeft(pinned).dy);
+    await tester.tap(find.byKey(const ValueKey('pinned-topics-toggle')));
+    await tester.pumpAndSettle();
+    expect(segment(pinned).count, 2);
+    expect(segment(later).count, 2);
+    expect(row(40), findsNothing);
+    await container
+        .read(preferencesProvider.notifier)
+        .setReadLaterInFeed(false);
+    await tester.pumpAndSettle();
+    expect(later, findsNothing);
+    expect(segment(pinned).index, 0);
+    expect(segment(pinned).count, 1);
+    expect(row(41), findsOneWidget);
+    await dispose(tester);
+  });
+
+  testWidgets('手机首页的独立话题卡保留赞和回复，分页不插入分隔线', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    await mount(tester, size: const Size(380, 812));
+    final items = [
+      topic(40, title: '置顶', pinned: true, unseen: true),
+      topic(41, title: '普通话题'),
+    ];
+    topics.publish(items);
+    await tester.pumpAndSettle();
+    void checkLayout() {
+      final pinned = tester.widget<CompactTopicCard>(
+        find.descendant(of: row(40), matching: find.byType(CompactTopicCard)),
+      );
+      expect(pinned.group, (index: 1, count: 2));
+      final card = find.descendant(
+        of: row(41),
+        matching: find.byType(PaintedTopicCard),
+      );
+      final layout = tester.widget<PaintedTopicCard>(card).layout;
+      expect(layout.appearance.continuous, isFalse);
+      expect(layout.appearance.gap, 6);
+      expect(layout.appearance.radius, 16);
+      expect(
+        tester.getTopLeft(card).dx + layout.titleOffset.dx,
+        24,
+      );
+      // 宽度为 380 时元信息区宽 292，仍可同时显示赞和回复。
+      expect(layout.statsIcons, hasLength(2));
+    }
+
+    final dividers = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          widget.foregroundPainter is TopicDividerPainter,
+    );
+    Finder dividerOf(int id) =>
+        find.descendant(of: row(id), matching: dividers);
+
+    checkLayout();
+    expect(dividerOf(41), findsNothing);
+    topics.publish([...items, topic(42, title: '追加话题')]);
+    await tester.pumpAndSettle();
+    expect(dividerOf(41), findsNothing);
+    expect(dividerOf(42), findsNothing);
+    checkLayout();
+  });
+
+  testWidgets('窄桌面窗口同样使用独立卡片和标题留白', (tester) async {
+    await mount(tester, size: const Size(380, 812));
+    final card = tester.widget<PaintedTopicCard>(
+      find.descendant(of: row(40), matching: find.byType(PaintedTopicCard)),
+    );
+    expect(card.layout.appearance.continuous, isFalse);
+    expect(card.layout.appearance.gap, 6);
+    expect(card.layout.titleOffset.dx, 12);
+  });
+
   testWidgets('置顶折叠分组保持在新增普通话题前，已读后自动收起', (tester) async {
     await mount(tester);
     topics.publish([

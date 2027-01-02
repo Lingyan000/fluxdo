@@ -254,7 +254,7 @@ class MiniAppDetailsContent extends StatelessWidget {
           const SizedBox(height: 20),
           MiniAppDeveloper(app: app, showRole: true),
         ],
-        const FluxDivider(height: 32),
+        const FluxDivider.list(height: 32),
         MiniAppStatistics(app: app),
         if (app.description.trim().isNotEmpty)
           _section(context, l.miniApp_description, app.description),

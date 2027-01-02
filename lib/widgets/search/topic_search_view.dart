@@ -10,6 +10,7 @@ import '../../utils/load_more_coordinator.dart';
 import '../common/paged_list_footer.dart';
 import '../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../providers/selected_topic_provider.dart';
+import '../topic/topic_card_appearance.dart';
 import 'search_list_skeleton.dart';
 import 'search_no_results.dart';
 import 'search_post_card.dart';
@@ -101,10 +102,11 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
       );
     }
 
+    const inset = TopicCardAppearance.listInset;
     // 加载中（首次搜索）
     if (searchState.isLoading && searchState.results.isEmpty) {
-      return const SearchListSkeleton(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      return SearchListSkeleton(
+        padding: EdgeInsets.fromLTRB(inset, widget.topInset + 8, inset, 8),
       );
     }
 
@@ -139,37 +141,46 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
     }
 
     final scrollCount = widget.topInset > 0;
-    final count = Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: scrollCount ? 0 : 16,
-        vertical: 8,
-      ),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          context.l10n.search_resultCount(
-            searchState.results.length,
-            searchState.hasMore ? '+' : '',
-          ),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.outline,
+    final count = searchResultBody(
+      Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: TopicCardAppearance.of(theme).horizontalPadding,
+          vertical: 8,
+        ),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            context.l10n.search_resultCount(
+              searchState.results.length,
+              searchState.hasMore ? '+' : '',
+            ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
           ),
         ),
       ),
     );
+    final enableLongPress = ref.watch(
+      preferencesProvider.select((p) => p.longPressPreview),
+    );
     return Column(
       children: [
-        if (!scrollCount) count,
+        if (!scrollCount)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: inset),
+            child: count,
+          ),
         Expanded(
           child: SearchPostPrewarmScope(
             posts: searchState.results,
-            child: ListView.builder(
+            builder: (width) => ListView.builder(
               controller: _scrollController,
               addAutomaticKeepAlives: false,
               padding: EdgeInsets.fromLTRB(
-                16,
+                inset,
                 scrollCount ? widget.topInset : 16,
-                16,
+                inset,
                 16,
               ),
               itemCount: searchState.results.length + (scrollCount ? 2 : 1),
@@ -220,11 +231,9 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
                   }
                 }
 
-                final enableLongPress = ref
-                    .watch(preferencesProvider)
-                    .longPressPreview;
                 return SearchPostCard(
                   post: post,
+                  availableWidth: width,
                   onTap: openPost,
                   onLongPress: enableLongPress
                       ? (cardContext) => SearchPreviewDialog.show(

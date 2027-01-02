@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 
 import '../../utils/responsive.dart';
+import '../badge/badge_ui_utils.dart';
 import '../common/skeleton.dart';
 import 'activity_card_layout.dart';
 
@@ -158,7 +159,6 @@ class UserProfileSkeleton extends StatelessWidget {
 enum UserActivitySkeletonType {
   post,
   reply,
-  quoted,
 
   /// 动作者优先，引用自己的原文（获赞、收到的回应、被编辑）
   receivedLike,
@@ -190,10 +190,7 @@ class UserActionItemSkeleton extends StatelessWidget {
             .ceilToDouble();
     final titleHeight =
         scaler.scale(theme.textTheme.titleSmall!.fontSize!) * 1.4;
-    final quoted =
-        type == UserActivitySkeletonType.quoted ||
-        type == UserActivitySkeletonType.receivedLike ||
-        type == UserActivitySkeletonType.reaction;
+    final quoted = type == UserActivitySkeletonType.receivedLike;
     final bodyStyle = quoted
         ? theme.textTheme.bodyMedium!
         : theme.textTheme.bodyLarge!;
@@ -227,15 +224,23 @@ class UserActionItemSkeleton extends StatelessWidget {
           ActivityCardHeader(
             avatar: avatar,
             identity: SkeletonBox(width: 120, height: authorHeight),
-            metadata: SkeletonBox(
-              key: const ValueKey('activity-skeleton-metadata'),
-              width: 100,
-              height: metadataHeight,
+            metadata: Wrap(
+              spacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SkeletonBox(
+                  key: const ValueKey('activity-skeleton-metadata'),
+                  width: 100,
+                  height: metadataHeight,
+                ),
+                if (type == UserActivitySkeletonType.reaction)
+                  const SkeletonBox(width: 18, height: 18),
+              ],
             ),
             timestamp: SkeletonBox(width: 40, height: metadataHeight),
           ),
         if (bodyFirst) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           if (quoted)
             SkeletonBox(
               width: double.infinity,
@@ -245,7 +250,7 @@ class UserActionItemSkeleton extends StatelessWidget {
           else
             SkeletonBox(width: double.infinity, height: bodyHeight * 2),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         Padding(
           padding: EdgeInsets.only(left: bodyFirst ? 21 : 0),
           child: SkeletonBox(
@@ -256,28 +261,17 @@ class UserActionItemSkeleton extends StatelessWidget {
                 : titleHeight,
           ),
         ),
-        if (type == UserActivitySkeletonType.reaction) ...[
-          const SizedBox(height: 10),
-          const SkeletonBox(width: 28, height: 28),
-        ],
         if (!bodyFirst && type != UserActivitySkeletonType.topic) ...[
-          const SizedBox(height: 10),
-          if (quoted)
-            SkeletonBox(
-              width: double.infinity,
-              height: bodyHeight * 2 + 20,
-              borderRadius: 10,
-            )
-          else
-            SkeletonBox(width: double.infinity, height: bodyHeight * 2),
+          const SizedBox(height: 8),
+          SkeletonBox(width: double.infinity, height: bodyHeight * 2),
         ],
         if (type == UserActivitySkeletonType.boost) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           const SkeletonBox(width: 200, height: 26, borderRadius: 12),
         ],
         const SizedBox(height: 4),
         SizedBox(
-          height: math.max(44, metadataHeight + 8),
+          height: math.max(24, metadataHeight + 8),
           child: Align(
             alignment: Alignment.centerLeft,
             child: SkeletonBox(width: 120, height: metadataHeight),
@@ -335,7 +329,7 @@ class UserBadgeListSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Skeleton(
     child: ListView(
-      padding: const EdgeInsets.all(20),
+      padding: BadgeUIUtils.profileListPadding,
       children: [
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 8),

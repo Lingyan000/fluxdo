@@ -363,6 +363,7 @@
   "topics_topicId": "話題 ID",
   "topics_topicIdHint": "例如: 1095754",
   "topics_unreadTopics": "未讀話題",
+  "topics_updateCount": "{count} 則更新",
   "topics_viewNewTopics": "檢視 {count} 個新的或更新的話題",
   "@topics_viewNewTopics": {
     "placeholders": {
@@ -380,6 +381,7 @@
     }
   },
   "topic_keywordFilter_manage": "管理",
+  "topics_pinnedTitle": "置頂話題",
   "topics_pinnedCount": "置頂話題 · {count}",
   "@topics_pinnedCount": {
     "placeholders": {

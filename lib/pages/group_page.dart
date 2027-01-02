@@ -14,6 +14,7 @@ import '../models/user.dart';
 import '../models/user_group.dart';
 import '../providers/category_provider.dart';
 import '../providers/core_providers.dart';
+import '../providers/preferences_provider.dart';
 import '../services/preloaded_data_service.dart';
 import '../services/toast_service.dart';
 import '../utils/dialog_utils.dart';
@@ -24,6 +25,7 @@ import '../widgets/common/category_selection_sheet.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/common/paged_list_footer.dart';
 import '../widgets/post/reply_sheet.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import 'groups/group_content.dart';
 import 'groups/group_identity.dart';
@@ -562,6 +564,16 @@ class _GroupPageState extends ConsumerState<GroupPage>
   Widget build(BuildContext context) {
     final group = _group;
     final currentUser = ref.watch(currentUserProvider).value;
+    const pageInset = 24.0;
+    // 活动区的帖子、提及和话题都由卡片补足正文内距。
+    final inset = _section == GroupSection.activity
+        ? TopicCardAppearance.listInset
+        : pageInset;
+    if (_section == GroupSection.activity &&
+        _activityFilter == GroupActivityFilter.topics) {
+      ref.watch(preferencesProvider.select((p) => p.topicCardStyle));
+    }
+    final headerPadding = EdgeInsets.symmetric(horizontal: pageInset - inset);
     return FluxScaffold(
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(FluxPageBar.standardHeight),
@@ -570,7 +582,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
             child: ConstrainedBox(
               constraints: _pageConstraints,
               child: FluxPageBar(
-                titleSpacing: 24,
+                titleSpacing: pageInset,
                 title: Text(context.l10n.userProfile_groups),
                 actions: [
                   FluxIconButton(
@@ -592,7 +604,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
           child: ConstrainedBox(
             constraints: _pageConstraints,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
+              padding: EdgeInsets.symmetric(horizontal: inset),
               child: group == null
                   ? _error != null
                         ? ErrorView(error: _error!, onRetry: _loadGroup)
@@ -606,7 +618,10 @@ class _GroupPageState extends ConsumerState<GroupPage>
                         physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
                           SliverToBoxAdapter(
-                            child: _buildHeader(group, currentUser),
+                            child: Padding(
+                              padding: headerPadding,
+                              child: _buildHeader(group, currentUser),
+                            ),
                           ),
                           FluxPinnedHeader(
                             child: SizedBox(
@@ -616,7 +631,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                               child: PageBackdrop(
                                 child: FluxTabBar.segmented(
                                   controller: _tabs,
-                                  trackPadding: EdgeInsets.zero,
+                                  trackPadding: headerPadding,
                                   tabs: [
                                     for (final (icon, label) in [
                                       (
@@ -651,7 +666,9 @@ class _GroupPageState extends ConsumerState<GroupPage>
                               sliver: SliverMainAxisGroup(
                                 slivers: switch (_section) {
                                   GroupSection.members => _buildMembers(),
-                                  GroupSection.activity => _buildActivity(),
+                                  GroupSection.activity => _buildActivity(
+                                    filterPadding: headerPadding,
+                                  ),
                                   GroupSection.permissions =>
                                     _buildPermissions(),
                                 },
@@ -981,7 +998,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
           itemBuilder: (context, index) => FluxListItem(
             index: index,
             count: _members.length,
-            gap: 3,
+            gap: FluxListGroup.defaultGap,
             child: GroupMemberTile(
               position: (index: index, count: _members.length),
               user: _members[index],
@@ -1008,7 +1025,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
     GroupActivityFilter.mentions => context.l10n.group_mentions,
   };
 
-  List<Widget> _buildActivity() {
+  List<Widget> _buildActivity({required EdgeInsets filterPadding}) {
     if (!_canReadMembers) {
       return [
         _emptySliver(
@@ -1028,7 +1045,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
     final count = topics ? _topics.length : _posts.length;
     return [
       SliverPadding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        padding: filterPadding.copyWith(top: 16, bottom: 16),
         sliver: SliverToBoxAdapter(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1087,6 +1104,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
                   builder: (context, constraints) => buildTopicItem(
                     context: context,
                     topic: _topics[index],
+                    continuous: false,
                     isSelected: false,
                     onTap: () =>
                         launchContentLink(context, '/t/${_topics[index].id}'),
@@ -1137,7 +1155,7 @@ class _GroupPageState extends ConsumerState<GroupPage>
           itemBuilder: (context, index) => FluxListItem(
             index: index,
             count: _permissions.length,
-            gap: 3,
+            gap: FluxListGroup.defaultGap,
             child: GroupPermissionTile(
               permission: _permissions[index],
               position: (index: index, count: _permissions.length),

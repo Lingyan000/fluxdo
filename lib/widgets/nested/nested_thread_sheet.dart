@@ -297,7 +297,8 @@ class _NestedThreadSheetContentState
                       vertical: 12,
                     ),
                     child: Center(
-                      child: GestureDetector(
+                      child: FluxPressable(
+                        borderRadius: FluxTheme.of(context).shapes.borderRadius(8),
                         onTap: _loadChildren,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,

@@ -11,11 +11,14 @@ import 'package:fluxdo/pages/drafts_page.dart';
 import 'package:fluxdo/providers/connectivity_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/draft_store_provider.dart';
+import 'package:fluxdo/providers/theme_provider.dart'
+    show sharedPreferencesProvider;
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_draft_store.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/widgets/common/paged_list_footer.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Server extends Fake implements DiscourseService {
   final offsets = <int>[];
@@ -66,10 +69,13 @@ ProviderContainer _container(
   _Store store, {
   bool online = true,
   String Function()? username,
+  SharedPreferences? preferences,
 }) {
   final container = ProviderContainer(
     retry: (_, _) => null,
     overrides: [
+      if (preferences != null)
+        sharedPreferencesProvider.overrideWithValue(preferences),
       currentUserProvider.overrideWithBuild(
         (_, _) =>
             User(id: 1, username: username?.call() ?? 'alice', trustLevel: 2),
@@ -177,7 +183,12 @@ void main() {
 
   testWidgets('首屏不足自动补页，失败保留原列表，重试后滚动到末尾加载最后一页', (tester) async {
     final server = _Server();
-    final container = _container(server, _Store());
+    SharedPreferences.setMockInitialValues({});
+    final container = _container(
+      server,
+      _Store(),
+      preferences: await SharedPreferences.getInstance(),
+    );
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,

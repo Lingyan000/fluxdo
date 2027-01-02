@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/models/topic_card_style.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/idle_task.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
@@ -201,6 +202,97 @@ void main() {
     );
     expect(layout(serif), isNot(same(editorial)));
     expect(editorial.isDisposed, isTrue);
+  });
+
+  test('仅有提醒的书签靠右显示，提醒图标和时间都落在标题上方', () {
+    final layout = TopicCardLayout.obtain(
+      identity: 'bookmark:reminder-only',
+      topic: _makeTopic(1, unread: 0),
+      width: 360,
+      theme: FluxThemeData.standard(),
+      category: null,
+      emojiUrlOf: (_) => '',
+      bookmarkCaption: true,
+      bandReminder: ' 明天 09:00',
+    );
+    expect(layout.hasBand, isFalse);
+    expect(layout.extraTexts, isEmpty);
+    expect(layout.bandIcons.single.$1.left, 0);
+    expect(
+      layout.bandTextOffset.dx + layout.band!.longestLine,
+      closeTo(348, .01),
+    );
+    expect(
+      layout.bandTextOffset.dy + layout.band!.height,
+      lessThan(layout.titleOffset.dy),
+    );
+  });
+
+  test('书签名共用标题左沿，长名称让位给提醒，换宽与改名时释放旧段落', () {
+    final theme = FluxThemeData.standard();
+    final topic = _makeTopic(1, unread: 0);
+    const reminder = ' 2027-01-02 09:00';
+    final longName = '周末试试' * 20;
+    TopicCardLayout obtain(String name, String time) => TopicCardLayout.obtain(
+      identity: 'bookmark:caption',
+      topic: topic,
+      width: 520,
+      theme: theme,
+      category: null,
+      emojiUrlOf: (_) => '',
+      bookmarkCaption: true,
+      style: const TopicCardStyle(avatarLayout: TopicCardAvatarLayout.column),
+      bandPinned: true,
+      bandPinnedLabel: '已置顶',
+      bandName: name,
+      bandReminder: time,
+    );
+
+    final layout = obtain(longName, reminder);
+    expect(layout.semanticsLabel, contains(longName));
+    expect(layout.semanticsLabel, contains('已置顶'));
+    expect(layout.semanticsLabel, contains(reminder.trim()));
+    for (final width in [520.0, 390.0]) {
+      layout.ensureWidth(width);
+      expect(layout.band!.didExceedMaxLines, isTrue);
+      expect(layout.bandTextOffset.dx, layout.titleOffset.dx);
+      expect(layout.bandTextOffset.dy, layout.avatarRect.top);
+      final (offset, time) = layout.extraTexts.single;
+      // 测试字体的数字等宽，窄栏下连名称图标也可能落在省略区。
+      // 首端置顶、末端提醒仍必须可见。
+      expect(layout.bandIcons.first.$1.left, 0);
+      expect(
+        layout.bandIcons.last.$1.left + layout.bandTextOffset.dx,
+        greaterThanOrEqualTo(offset.dx),
+      );
+      if (width == 520) expect(layout.bandIcons, hasLength(3));
+      expect(time.didExceedMaxLines, isFalse);
+      expect(
+        offset.dx,
+        greaterThanOrEqualTo(
+          layout.bandTextOffset.dx + layout.band!.longestLine - 1,
+        ),
+      );
+      expect(
+        offset.dx + time.longestLine,
+        lessThanOrEqualTo(width - layout.appearance.horizontalPadding),
+      );
+      expect(offset.dy + time.height, lessThan(layout.titleOffset.dy));
+    }
+    final previous = layout.extraTexts.single.$2;
+    final renamed = obtain('短名称', reminder);
+    expect(previous.debugDisposed, isTrue);
+    expect(renamed.band!.didExceedMaxLines, isFalse);
+    expect(renamed.hasBand, isFalse);
+    final (offset, time) = renamed.extraTexts.single;
+    expect(offset.dx + time.longestLine, closeTo(520 - 12, .01));
+    expect(
+      offset.dx - renamed.bandTextOffset.dx - renamed.band!.longestLine,
+      greaterThanOrEqualTo(6),
+    );
+    final updated = obtain('短名称', ' 已过期');
+    expect(renamed.isDisposed, isTrue);
+    expect(updated.semanticsLabel, contains('已过期'));
   });
 
   test('evictAll、同 key 覆写与缓存淘汰均立即释放离屏布局的全部原生 Paragraph', () {

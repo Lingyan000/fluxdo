@@ -124,30 +124,34 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
     }
   }
 
+  // 退场时编辑器仍在绘制旧文字，列表和请求立即恢复为空查询。
+  String get _query => _searching ? _search.text.trim() : '';
+
   Future<void> _refresh() {
     _debounce?.cancel();
-    final query = _search.text.trim();
+    final query = _query;
     if (query != _directory.query) return _directory.update(query: query);
     // 相同条件刷新保留现有卡片和滚动位置，避免桌面刷新时整页闪空。
     return _directory.refresh();
   }
 
   void _openSearch() {
-    if (!_searching) setState(() => _searching = true);
+    if (!_searching) {
+      _search.clear();
+      setState(() => _searching = true);
+    }
     _searchFocus.requestFocus();
   }
 
   void _closeSearch() {
     _searchFocus.unfocus();
-    if (_search.text.isNotEmpty || _directory.query.isNotEmpty) {
-      _search.clear();
-      _filter();
-    }
+    _debounce?.cancel();
     setState(() => _searching = false);
+    if (_directory.query.isNotEmpty) _filter();
   }
 
   void _leaveSearchOrPage() {
-    if (_search.text.isNotEmpty) {
+    if (_searching && _search.text.isNotEmpty) {
       _search.clear();
       _filter();
     } else if (_searching) {
@@ -242,11 +246,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
   void _filter({String? sort, bool? favorites}) {
     _debounce?.cancel();
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    _directory.update(
-      sort: sort,
-      query: _search.text.trim(),
-      favorites: favorites,
-    );
+    _directory.update(sort: sort, query: _query, favorites: favorites);
   }
 
   @override
@@ -491,7 +491,6 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
         child: MiniAppDirectoryEmpty(
           favorites: _directory.favorites && _directory.query.isEmpty,
           onDiscover: () {
-            _search.clear();
             _searchFocus.unfocus();
             setState(() => _searching = false);
             _filter(favorites: false);
@@ -523,7 +522,7 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
                 itemBuilder: (context, index) => FluxListItem(
                   index: index,
                   count: apps.length,
-                  gap: 3,
+                  gap: FluxListGroup.defaultGap,
                   child: _card(apps[index]),
                 ),
               ),

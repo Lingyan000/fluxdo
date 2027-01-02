@@ -628,32 +628,28 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
             ),
           ),
           // 标签页隐藏编辑入口但保留占位，避免切换时轨道宽度突变。
-          if (pinnedIds.isNotEmpty) ...[
-            const SizedBox(width: FluxSpacing.small),
-            SizedBox(
-              width: 40,
-              child: _showTags
-                  ? null
-                  : _DrawerFloatingSurface(
-                      scrolledUnder: _scrolledUnder,
-                      borderRadius: 9999,
-                      child: FluxIconButton(
-                        icon: AppIcon(AppIcons.compose, size: 19),
-                        label: S.current.common_edit,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 40,
-                          height: 40,
-                        ),
-                        padding: EdgeInsets.zero,
-                        style: FluxButtonStyle.fixed(
-                          target: FluxDensity.compact,
-                        ),
-                        onPressed: () =>
-                            _closeAndPush(const PinnedCategoryEditPage()),
+          const SizedBox(width: FluxSpacing.small),
+          SizedBox(
+            width: 40,
+            child: _showTags
+                ? null
+                : _DrawerFloatingSurface(
+                    scrolledUnder: _scrolledUnder,
+                    borderRadius: 9999,
+                    child: FluxIconButton(
+                      icon: AppIcon(AppIcons.compose, size: 19),
+                      label: S.current.common_edit,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 40,
+                        height: 40,
                       ),
+                      padding: EdgeInsets.zero,
+                      style: FluxButtonStyle.fixed(target: FluxDensity.compact),
+                      onPressed: () =>
+                          _closeAndPush(const PinnedCategoryEditPage()),
                     ),
-            ),
-          ],
+                  ),
+          ),
         ],
       ),
     );

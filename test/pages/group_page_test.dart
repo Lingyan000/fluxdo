@@ -44,6 +44,7 @@ import 'package:fluxdo/widgets/common/directory_row.dart';
 import 'package:fluxdo/widgets/common/relative_time_text.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
+import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
@@ -769,7 +770,7 @@ void main() {
     expect(downloads, findsOneWidget);
   });
 
-  testWidgets('桌面我的工具打开浏览器即聚焦地址，返回我的可继续上次的标签', (tester) async {
+  testWidgets('桌面我的工具打开浏览器即聚焦地址，回到社区后可继续上次的标签', (tester) async {
     PlatformUtils.debugDesktopOverride = true;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);
     final (context, _) = await _pump(
@@ -793,7 +794,7 @@ void main() {
     await tester.pumpAndSettle();
     final address = find.byKey(const ValueKey('browser-address-input'));
     expect(tester.widget<FluxTextField>(address).focusNode!.hasFocus, isTrue);
-    final back = find.text(context.l10n.webview_returnToProfile);
+    final back = find.text(context.l10n.webview_returnToCommunity);
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(browser, findsOneWidget);
@@ -1114,27 +1115,43 @@ void main() {
 
       await tester.tap(find.text('活动'));
       await tester.pumpAndSettle();
-      expectContentEdges(find.byType(GroupPostTile));
+      final postBounds = tester.getRect(find.byType(GroupPostTile));
+      expectContentEdges(find.byType(ActivityCardHeader));
       expect(
         tester.getRect(find.byType(FluxButtonGroup<GroupActivityFilter>)).left,
         contentLeft,
       );
       await _capture(tester, 'aligned-activity-$width');
 
+      await tester.tap(find.text('提及'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(GroupPostTile)).left, postBounds.left);
+      expectContentEdges(find.byType(ActivityCardHeader));
+
       await tester.tap(find.text('话题'));
       await tester.pumpAndSettle();
       final topicCard = find.byType(PaintedTopicCard);
-      expectContentEdges(topicCard);
       expect(find.byType(CompactTopicCard), findsNothing);
       final card = tester.widget<PaintedTopicCard>(topicCard);
-      expect(card.layout.layoutWidth, contentRight - contentLeft);
+      final bounds = tester.getRect(topicCard);
+      expect(bounds.left, postBounds.left);
+      expect(bounds.right, postBounds.right);
+      expect(card.layout.appearance.continuous, isFalse);
+      expect(card.layout.appearance.gap, 6);
+      expect(bounds.left, frameLeft + 12);
+      expect(bounds.left + card.layout.titleOffset.dx, contentLeft);
+      expect(
+        bounds.right - card.layout.appearance.horizontalPadding,
+        contentRight,
+      );
+      expect(card.layout.layoutWidth, bounds.width);
       expect(card.layout.semanticsLabel, contains(service.topics.single.title));
       expect(card.layout.semanticsLabel, contains('alice'));
       expect(card.layout.avatarRect.isEmpty, isFalse);
       expect(card.layout.author, isNotNull);
       expect(card.layout.time, isNotNull);
       expect(card.layout.catTags, isNotNull);
-      expect(card.layout.statsIcons.length, width >= 759 ? 3 : 1);
+      expect(card.layout.statsIcons.length, width >= 759 ? 3 : 2);
       expect(card.onTap, isNotNull);
       expect(card.onLongPress, isNotNull);
       await _capture(tester, 'aligned-topics-$width');
@@ -1146,6 +1163,42 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('手机群组话题卡片保留赞和回复，标题与资料和筛选对齐', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    final service = _Service()
+      ..topics = [
+        Topic(
+          id: 1102,
+          title: '群组话题',
+          slug: 'group-topic',
+          categoryId: '42',
+          postsCount: 4,
+          replyCount: 3,
+          views: 100,
+          likeCount: 8,
+        ),
+      ];
+    await _pump(
+      tester,
+      service,
+      width: 380,
+      home: const GroupPage(
+        name: 'team',
+        initialSection: GroupSection.activity,
+        initialActivityFilter: GroupActivityFilter.topics,
+      ),
+    );
+    expect(tester.getTopLeft(find.byType(GroupAvatar)).dx, 24);
+    final filter = find.byType(FluxButtonGroup<GroupActivityFilter>);
+    expect(tester.getTopLeft(filter).dx, 24);
+    final row = find.byType(PaintedTopicCard);
+    final layout = tester.widget<PaintedTopicCard>(row).layout;
+    expect(tester.getTopLeft(row).dx + layout.titleOffset.dx, 24);
+    expect(layout.layoutWidth, 380 - 2 * 12);
+    expect(layout.statsIcons, hasLength(2));
+  });
 
   testWidgets('详情顶栏保留状态栏安全区和返回操作', (tester) async {
     tester.view.padding = const FakeViewPadding(top: 24);

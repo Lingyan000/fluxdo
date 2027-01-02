@@ -1001,7 +1001,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 24),
         child: Center(
-          child: GestureDetector(
+          child: FluxPressable(
+            borderRadius: context.shapes.borderRadius(8),
             onTap: () =>
                 ref.read(nestedTopicProvider(p).notifier).loadMoreRoots(),
             child: Row(

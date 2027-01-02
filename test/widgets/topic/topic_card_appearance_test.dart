@@ -6,13 +6,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/models/topic_card_style.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/morphing_dialog_anchor.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/topic/topic_card_layout.dart';
 import 'package:fluxdo/widgets/topic/topic_item_builder.dart';
+import 'package:fluxdo/widgets/topic/topic_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -30,11 +35,90 @@ void main() {
 
   tearDown(TopicCardLayout.evictAll);
 
-  for (final (name, message, flat, dark) in const [
-    ('普通话题', false, false, false),
-    ('深色话题', false, false, true),
-    ('私信', true, false, false),
-    ('平铺话题', false, true, false),
+  for (final standalone in [true, false]) {
+    testWidgets('${standalone ? "独立话题卡" : "连续话题行"}内点辅助按钮不启动预加载，长按正文交给预览', (
+      tester,
+    ) async {
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      var intents = 0, previews = 0, opens = 0, actions = 0;
+      const face = ValueKey('正文');
+      const action = ValueKey('辅助操作');
+      await tester.pumpWidget(
+        AppWindow(
+          home: Center(
+            child: TopicCardInteractiveSurface(
+              borderRadius: BorderRadius.zero,
+              standalone: standalone,
+              onTap: () => opens++,
+              onPreviewIntent: () => intents++,
+              onLongPress: () => previews++,
+              child: SizedBox(
+                key: face,
+                width: 340,
+                height: 100,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FluxPressable(
+                    onTap: () => actions++,
+                    child: const SizedBox.square(key: action, dimension: 44),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final card = find.byKey(face);
+      final bounds = tester.getRect(card);
+      final child = await tester.startGesture(
+        tester.getCenter(find.byKey(action)),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 260));
+      expect(intents, 0);
+      expect(tester.getRect(card), bounds);
+      await child.up();
+      await tester.pumpAndSettle();
+      expect(actions, 1);
+      final finger = await tester.startGesture(bounds.center);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 260));
+      expect(intents, 1);
+      expect(
+        tester.getRect(card).width,
+        standalone ? lessThan(bounds.width) : equals(bounds.width),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(previews, 1);
+      expect(tester.getRect(card), bounds);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(opens, 0);
+    });
+  }
+
+  test('首页按实际头像位置计算统计宽度', () {
+    double width(TopicCardAvatarLayout avatar, {bool continuous = true}) =>
+        TopicCardAppearance.metadataWidth(
+          380 - TopicCardAppearance.listInset * 2,
+          continuous: continuous,
+          avatarLayout: avatar,
+        );
+    expect(width(TopicCardAvatarLayout.inline), 308);
+    expect(width(TopicCardAvatarLayout.column), 298);
+    expect(width(TopicCardAvatarLayout.inline, continuous: false), 292);
+  });
+
+  for (final (name, message, flat, dark, continuous) in const [
+    ('普通话题', false, false, false, false),
+    ('深色话题', false, false, true, false),
+    ('私信', true, false, false, false),
+    ('平铺话题', false, true, false, false),
+    ('平铺私信', true, true, true, false),
+    ('描边主题连续列表', false, false, false, true),
+    ('平铺主题连续列表', false, true, true, true),
+    ('私信连续列表', true, false, false, true),
   ]) {
     testWidgets('$name 的组件卡和自绘卡使用一致的外形与留白', (tester) async {
       SharedPreferences.setMockInitialValues({});
@@ -43,7 +127,10 @@ void main() {
         brightness: dark ? Brightness.dark : Brightness.light,
         extensions: [
           if (dark) const UiShapes(scale: .5),
-          if (flat) const ThemeStyle(surfaces: SurfaceStyle.flat),
+          if (flat)
+            const ThemeStyle(surfaces: SurfaceStyle.flat)
+          else if (continuous)
+            const ThemeStyle(surfaces: SurfaceStyle.outlined),
           FluxCardStyle(
             color: dark ? FluxSwatches.mediaOverlay : FluxSwatches.white,
           ),
@@ -61,21 +148,56 @@ void main() {
                   builder: (context) => Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      TopicCard(
-                        topic: topic,
-                        categoryMap: const {},
-                        messageStyle: message,
-                      ),
-                      buildTopicItem(
-                        context: context,
-                        topic: topic,
-                        categoryMap: const {},
-                        messageStyle: message,
-                        availableWidth: 360,
-                        isSelected: false,
-                        enableLongPress: true,
-                        onTap: () {},
-                      ),
+                      if (continuous)
+                        buildTopicItem(
+                          context: context,
+                          topic: topic,
+                          categoryMap: const {},
+                          messageStyle: message,
+                          firstInList: true,
+                          // 空顶部挂件强制走组件分支，不额外引入正文摘要间距。
+                          topWidget: const SizedBox.shrink(),
+                          availableWidth: 360,
+                          isSelected: false,
+                          enableLongPress: true,
+                          onTap: () {},
+                        )
+                      else
+                        TopicCard(
+                          topic: topic,
+                          categoryMap: const {},
+                          messageStyle: message,
+                        ),
+                      if (continuous) ...[
+                        buildTopicItem(
+                          context: context,
+                          topic: topic,
+                          categoryMap: const {},
+                          messageStyle: message,
+                          availableWidth: 360,
+                          isSelected: false,
+                          enableLongPress: true,
+                          onTap: () {},
+                        ),
+                        SizedBox(
+                          height: 160,
+                          child: TopicListSkeleton(
+                            padding: EdgeInsets.zero,
+                            messageStyle: message,
+                          ),
+                        ),
+                      ] else
+                        PaintedTopicCard(
+                          layout: TopicCardLayout.obtain(
+                            identity: 'standalone:$name',
+                            topic: topic,
+                            width: 360,
+                            theme: theme,
+                            category: null,
+                            messageStyle: message,
+                            emojiUrlOf: (_) => '',
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -85,12 +207,51 @@ void main() {
         ),
       );
 
-      final (radius, gap, inset) = message || flat
+      final (radius, gap, inset) = continuous
+          ? (10.0, 0.0, message ? 10.0 : 12.0)
+          : message || flat
           ? (10.0, 8.0, 10.0)
-          : (18.0, 6.0, 12.0);
-      final color = dark
+          : (16.0, 6.0, 11.0);
+      final color = continuous
+          ? FluxSwatches.transparent
+          : dark && !message && !flat
           ? Color.lerp(theme.colors.page, theme.cardTheme.color, .82)
           : theme.cardTheme.color;
+      final lines = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.foregroundPainter is TopicDividerPainter,
+      );
+      // 每条骨架只有一个头像。连续列表不画首条上沿，也不叠加主题平铺的底线。
+      final skeletons = find.descendant(
+        of: find.byType(TopicListSkeleton),
+        matching: find.byType(SkeletonCircle),
+      );
+      expect(skeletons, continuous ? findsWidgets : findsNothing);
+      final skeletonCount = skeletons.evaluate().length;
+      if (continuous) {
+        expect(find.byType(FluxCard), findsNothing);
+        expect(
+          find.ancestor(of: find.byType(TopicCard), matching: lines),
+          findsNothing,
+        );
+        expect(
+          find.ancestor(of: find.byType(PaintedTopicCard), matching: lines),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: find.byType(TopicListSkeleton), matching: lines),
+          findsNWidgets(skeletonCount - 1),
+        );
+      } else {
+        expect(lines, findsNWidgets(flat ? 2 : 0));
+      }
+      for (final element in lines.evaluate()) {
+        final paint = element.widget as CustomPaint;
+        final divider = paint.foregroundPainter! as TopicDividerPainter;
+        expect(divider.side, FluxDivider.listSideOf(element));
+        expect(divider.atTop, continuous);
+      }
       for (final type in [TopicCard, PaintedTopicCard]) {
         final card = find.byType(type);
         final surface = find.descendant(
@@ -100,11 +261,25 @@ void main() {
         final bounds = tester.getRect(surface);
         expect(tester.getRect(card).bottom - bounds.bottom, gap);
         final box = find
-            .descendant(of: card, matching: find.byType(DecoratedBox))
+            .descendant(
+              of: card,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is DecoratedBox &&
+                    w.position == DecorationPosition.background,
+              ),
+            )
             .first;
         final decoration =
             tester.widget<DecoratedBox>(box).decoration as ShapeDecoration;
         expect(decoration.color, color);
+        if (continuous) {
+          expect(
+            (decoration.shape as RoundedSuperellipseBorder).side,
+            BorderSide.none,
+          );
+          expect(MorphingDialogAnchor.rectOf(tester.element(card)), bounds);
+        }
         expect(
           (decoration.shape as RoundedSuperellipseBorder).borderRadius,
           theme.shapes.borderRadius(radius),
@@ -119,8 +294,11 @@ void main() {
             layout.titleOffset.dy + layout.title!.height,
           );
           expect(first.dy, inset);
+          if (continuous) {
+            expect(layout.avatarRect.left, 4);
+            expect(first.dx, message ? 54 : 4);
+          }
           expect(bounds.height - bottom, inset);
-          expect(MorphingDialogAnchor.rectOf(tester.element(card)), bounds);
         } else {
           final first = find.text(message ? 'alice' : topic.title);
           final bottom = math.max(
@@ -128,6 +306,9 @@ void main() {
             tester.getBottomLeft(find.text(topic.title)).dy,
           );
           expect(tester.getTopLeft(first).dy - bounds.top, inset);
+          if (continuous) {
+            expect(tester.getTopLeft(first).dx - bounds.left, message ? 54 : 4);
+          }
           expect(bounds.bottom - bottom, inset);
         }
       }

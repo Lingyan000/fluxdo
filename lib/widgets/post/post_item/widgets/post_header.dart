@@ -392,16 +392,18 @@ class PostHeader extends ConsumerWidget {
             ValueListenableBuilder<bool>(
               valueListenable: isLoadingReplyHistoryNotifier!,
               builder: (context, isLoading, _) {
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                return FluxPressable(
+                  pressStyle: FluxPressStyle.icon,
+                  borderRadius: context.shapes.borderRadius(12),
                   onTap: isLoading ? null : onToggleReplyHistory,
                   child: _buildReplyIndicator(theme, isLoading: isLoading),
                 );
               },
             )
           else if (onReplyIndicatorTap != null)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            FluxPressable(
+              pressStyle: FluxPressStyle.icon,
+              borderRadius: context.shapes.borderRadius(12),
               onTap: onReplyIndicatorTap,
               child: _buildReplyIndicator(theme),
             )
@@ -415,8 +417,9 @@ class PostHeader extends ConsumerWidget {
             message: danmakuActive!
                 ? context.l10n.boost_danmakuDismiss
                 : context.l10n.boost_danmakuShow,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: FluxPressable(
+              pressStyle: FluxPressStyle.icon,
+              shape: context.shapes.circle(),
               onTap: onToggleDanmaku,
               child: Padding(
                 // 扩大点击区域到 ~32dp

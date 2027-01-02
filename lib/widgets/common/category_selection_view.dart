@@ -286,14 +286,7 @@ class _CategorySelectionViewState extends State<CategorySelectionView> {
     return Column(
       key: ValueKey(category.id),
       children: [
-        if (divider)
-          FluxDivider(
-            height: 1,
-            thickness: .5,
-            indent: 44,
-            endIndent: 12,
-            color: colors.border.withValues(alpha: .42),
-          ),
+        if (divider) const FluxDivider.list(indent: 44, endIndent: 12),
         row,
       ],
     );

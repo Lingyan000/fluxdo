@@ -13,6 +13,8 @@ import '../widgets/common/skeleton.dart';
 import '../widgets/common/empty_list_view.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/post/reply_sheet.dart';
+import '../widgets/topic/post_summary_frame.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../services/toast_service.dart';
 import '../widgets/common/relative_time_text.dart';
 import '../l10n/s.dart';
@@ -68,27 +70,37 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
             }
 
             return ListView.builder(
-              padding: EdgeInsets.fromLTRB(
-                12,
-                12 + topInset,
-                12,
-                12 + MediaQuery.paddingOf(context).bottom,
-              ),
+              padding: FeedCardFrame.listPadding(context, topInset),
               itemCount: pendingPosts.length,
               itemBuilder: (context, index) {
                 final pending = pendingPosts[index];
-                return _PendingPostCard(
-                  pending: pending,
+                return PostSummaryFrame(
+                  index: index,
                   onTap: pending.topicId != null
                       ? () => _openTopic(pending)
                       : null,
-                  onWithdraw: () => _onWithdraw(pending),
-                  onWithdrawAndEdit: () => _onWithdrawAndEdit(pending),
+                  child: _PendingPostContent(
+                    pending: pending,
+                    onWithdraw: () => _onWithdraw(pending),
+                    onWithdrawAndEdit: () => _onWithdrawAndEdit(pending),
+                  ),
                 );
               },
             );
           },
-          loading: () => _PendingListSkeleton(topInset: topInset),
+          loading: () => PostSummaryListSkeleton(
+            topInset: topInset,
+            itemCount: 4,
+            header: Row(
+              children: [
+                SkeletonBox(width: 60, height: 22, borderRadius: 6),
+                const SizedBox(width: 8),
+                SkeletonBox(width: 70, height: 14),
+                const Spacer(),
+                SkeletonBox(width: 50, height: 14),
+              ],
+            ),
+          ),
           error: (error, stack) => Padding(
             padding: EdgeInsets.only(top: topInset),
             child: ErrorView(
@@ -271,16 +283,13 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
   }
 }
 
-/// 待审内容卡片(布局对齐草稿卡片)
-class _PendingPostCard extends StatelessWidget {
+class _PendingPostContent extends StatelessWidget {
   final PendingPost pending;
-  final VoidCallback? onTap;
   final VoidCallback onWithdraw;
   final VoidCallback onWithdrawAndEdit;
 
-  const _PendingPostCard({
+  const _PendingPostContent({
     required this.pending,
-    this.onTap,
     required this.onWithdraw,
     required this.onWithdrawAndEdit,
   });
@@ -292,168 +301,110 @@ class _PendingPostCard extends StatelessWidget {
     final typeLabel = pending.isNewTopic
         ? context.l10n.review_typeNewTopic
         : context.l10n.review_typeReply;
-    final typeIcon = pending.isNewTopic
-        ? AppIcons.plusCircle
-        : AppIcons.reply;
+    final typeIcon = pending.isNewTopic ? AppIcons.plusCircle : AppIcons.reply;
 
-    return FluxCard(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      child: FluxPressable(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 类型标签、等待审核标识、时间
-              Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 类型标签、等待审核标识、时间
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: ShapeDecoration(
+                color: theme.colorScheme.tertiaryContainer,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(6),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: ShapeDecoration(
-                      color: theme.colorScheme.tertiaryContainer,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: context.shapes.borderRadius(6),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AppIcon(
-                          typeIcon,
-                          size: 14,
-                          color: theme.colorScheme.onTertiaryContainer,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          typeLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onTertiaryContainer,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
                   AppIcon(
-                    AppIcons.hourglass,
+                    typeIcon,
                     size: 14,
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: theme.colorScheme.onTertiaryContainer,
                   ),
-                  const SizedBox(width: 2),
-                  Expanded(
-                    child: Text(
-                      context.l10n.review_awaitingApproval,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                  const SizedBox(width: 4),
+                  Text(
+                    typeLabel,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onTertiaryContainer,
+                      fontWeight: FontWeight.w500,
                     ),
-                  ),
-                  if (pending.createdAt != null)
-                    RelativeTimeText(
-                      dateTime: pending.createdAt,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              // 标题(新主题 = 待审标题,回复 = 所在主题标题)
-              if (pending.title != null && pending.title!.isNotEmpty)
-                EmojiText(
-                  pending.title!,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-
-              // 内容预览
-              if (pending.raw.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  pending.raw,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-
-              const SizedBox(height: 4),
-              // 操作行
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FluxButton(
-                    variant: FluxButtonVariant.plain,
-                    onPressed: onWithdraw,
-                    child: Text(context.l10n.review_withdraw),
-                  ),
-                  FluxButton(
-                    variant: FluxButtonVariant.plain,
-                    onPressed: onWithdrawAndEdit,
-                    child: Text(context.l10n.review_withdrawAndEdit),
                   ),
                 ],
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 列表骨架屏
-class _PendingListSkeleton extends StatelessWidget {
-  const _PendingListSkeleton({required this.topInset});
-
-  final double topInset;
-
-  @override
-  Widget build(BuildContext context) {
-    return Skeleton(
-      child: ListView.builder(
-        padding: EdgeInsets.fromLTRB(12, 12 + topInset, 12, 12),
-        itemCount: 4,
-        itemBuilder: (context, index) => FluxCard(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    SkeletonBox(width: 60, height: 22, borderRadius: 6),
-                    const SizedBox(width: 8),
-                    SkeletonBox(width: 70, height: 14),
-                    const Spacer(),
-                    SkeletonBox(width: 50, height: 14),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SkeletonBox(width: double.infinity, height: 18),
-                const SizedBox(height: 8),
-                SkeletonBox(width: double.infinity, height: 14),
-                const SizedBox(height: 4),
-                SkeletonBox(width: 200, height: 14),
-              ],
             ),
-          ),
+            const SizedBox(width: 8),
+            AppIcon(
+              AppIcons.hourglass,
+              size: 14,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              child: Text(
+                context.l10n.review_awaitingApproval,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (pending.createdAt != null)
+              RelativeTimeText(
+                dateTime: pending.createdAt,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+          ],
         ),
-      ),
+        const SizedBox(height: 12),
+
+        // 标题(新主题 = 待审标题,回复 = 所在主题标题)
+        if (pending.title != null && pending.title!.isNotEmpty)
+          EmojiText(
+            pending.title!,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+
+        // 内容预览
+        if (pending.raw.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            pending.raw,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+
+        const SizedBox(height: 4),
+        // 操作行
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: onWithdraw,
+              child: Text(context.l10n.review_withdraw),
+            ),
+            FluxButton(
+              variant: FluxButtonVariant.plain,
+              onPressed: onWithdrawAndEdit,
+              child: Text(context.l10n.review_withdrawAndEdit),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

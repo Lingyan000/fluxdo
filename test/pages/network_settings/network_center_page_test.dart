@@ -565,6 +565,16 @@ void main() {
     expect(find.text('/latest.json'), findsOneWidget);
     expect(find.text('/topics/timings'), findsOneWidget);
     expect(find.text('/avatar.png'), findsOneWidget);
+    final lines = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(FluxDivider),
+    );
+    expect(lines, findsNWidgets(3));
+    for (final line in tester.widgetList<FluxDivider>(lines)) {
+      expect(line.indent, FluxSpacing.medium);
+      expect(line.endIndent, FluxSpacing.medium);
+      expect(line.color, isNull);
+    }
     // 列表行展示轻量协议族/代理标识，不塞入完整长 IPv6
     expect(find.textContaining('IPv6'), findsOneWidget);
     expect(find.textContaining('IPv4'), findsOneWidget);
@@ -599,6 +609,7 @@ void main() {
     final context = tester.element(find.byType(NetworkConnectionsPage));
     await tester.tap(find.text(context.l10n.networkLogs_filterError));
     await tester.pumpAndSettle();
+    expect(lines, findsNothing);
     expect(find.text('/topics/timings'), findsOneWidget);
     expect(find.text('/latest.json'), findsNothing);
     expect(find.text('/message-bus/poll'), findsNothing);

@@ -417,7 +417,7 @@ class _PaymentContentState extends State<_PaymentContent> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    const FluxDivider(height: 1),
+                    const FluxDivider.list(),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Row(

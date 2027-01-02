@@ -19,6 +19,7 @@ import '../common/relative_time_text.dart';
 import '../common/smart_avatar.dart';
 import 'post_item/render_parse_cache.dart';
 import 'post_interaction_scope.dart';
+import 'post_list_surface.dart';
 import 'post_item/widgets/post_segment_frame.dart';
 
 /// 还有"活的"指定可编辑(受理人/备注/状态)的 code——unassign 类的 code
@@ -356,15 +357,7 @@ class SmallActionItem extends ConsumerWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Container(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-                width: 0.5,
-              ),
-            ),
-          ),
+        PostListSurface(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

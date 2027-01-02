@@ -238,8 +238,9 @@ class _PostVotingCommentsViewState
                   ),
                 ),
                 const SizedBox(width: 2),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                FluxPressable(
+                  pressStyle: FluxPressStyle.icon,
+                  shape: context.shapes.circle(),
                   onTap: () => _toggleCommentVote(index),
                   child: Padding(
                     padding: const EdgeInsets.all(2),
@@ -426,11 +427,7 @@ class _PostVotingCommentsViewState
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-    final divider = FluxDivider(
-      height: 1,
-      thickness: 0.5,
-      color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
-    );
+    const divider = FluxDivider.list();
     final hasFooter = !widget.topicClosed || _remaining > 0;
     if (_comments.isEmpty && !hasFooter) return const SizedBox.shrink();
     return Padding(

@@ -505,7 +505,10 @@ class TagsArea extends StatelessWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(fontSize: 13),
                 ),
                 const SizedBox(width: 4),
-                GestureDetector(
+                FluxPressable(
+                  pressStyle: FluxPressStyle.icon,
+                  shape: context.shapes.circle(),
+                  semanticLabel: S.current.common_remove,
                   onTap: () {
                     final newTags = List<String>.from(selectedTags)
                       ..remove(tag);
@@ -721,42 +724,27 @@ class ComposerMetaBar extends StatelessWidget {
     if (!desktop) {
       final pillRadius = (theme.extension<UiShapes>() ?? UiShapes.standard)
           .borderRadius(11);
-      final pill = GestureDetector(
+      final pill = FluxPressable(
         key: key,
-        behavior: HitTestBehavior.opaque,
+        minimumTarget: 48,
+        borderRadius: pillRadius,
         onTap: enabled ? onTap : null,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: FluxSurface(
-              color: theme.colorScheme.surfaceContainerHighest.withValues(
-                alpha: .46,
-              ),
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: pillRadius,
-                side: borderColor == null
-                    ? BorderSide.none
-                    : BorderSide(color: borderColor, width: .8),
-              ),
-              child: FluxPressable(
-                onTap: enabled ? onTap : null,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: pillRadius,
-                ),
-                child: SizedBox(
-                  height: 30,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 9),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: children,
-                    ),
-                  ),
-                ),
-              ),
+        child: FluxSurface(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: .46,
+          ),
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: pillRadius,
+            side: borderColor == null
+                ? BorderSide.none
+                : BorderSide(color: borderColor, width: .8),
+          ),
+          child: SizedBox(
+            height: 30,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              child: Row(mainAxisSize: MainAxisSize.min, children: children),
             ),
           ),
         ),
@@ -1143,11 +1131,7 @@ class ComposerMetaBar extends StatelessWidget {
     if (desktop && floating) {
       final divider = SizedBox(
         height: 16,
-        child: FluxDivider.vertical(
-          width: 1,
-          thickness: 1,
-          color: theme.colorScheme.outlineVariant,
-        ),
+        child: const FluxDivider.vertical(width: 1),
       );
       final segments = [
         Flexible(child: _categoryPill(context, theme)),

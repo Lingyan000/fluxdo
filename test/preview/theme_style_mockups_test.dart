@@ -314,7 +314,7 @@ class _HomeScreen extends StatelessWidget {
                     if (i > 0 && style.detail == DetailStyle.editorial)
                       CustomPaint(
                         size: const Size(double.infinity, 8),
-                        painter: TopicDividerPainter(cs.outlineVariant),
+                        painter: TopicDividerPainter(FluxDivider.listSideOf(context)),
                       )
                     else if (i > 0)
                       const FluxDivider(indent: 16, endIndent: 16),

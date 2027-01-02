@@ -422,8 +422,9 @@ class _CopyableUsername extends StatelessWidget {
     widthFactor: 1,
     child: Semantics(
       onLongPressHint: context.l10n.avatarMenu_copyUsername,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: FluxPressable(
+        borderRadius: context.shapes.borderRadius(4),
+        onTap: null,
         onLongPress: () => copyUsernameToClipboard(username),
         child: child,
       ),

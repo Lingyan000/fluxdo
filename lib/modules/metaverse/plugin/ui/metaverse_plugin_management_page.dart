@@ -124,7 +124,7 @@ class MetaversePluginManagementPage extends ConsumerWidget {
                 return FluxListItem(
                   index: index,
                   count: installed.length,
-                  gap: 3,
+                  gap: FluxListGroup.defaultGap,
                   color: PageBackgroundScope.contentColor(
                     context,
                     FluxTheme.of(context).colorScheme.surfaceContainerLow,

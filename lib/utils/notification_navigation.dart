@@ -425,7 +425,7 @@ class _NotificationPagerListState extends State<_NotificationPagerList> {
         return NotificationItem(
           notification: notification,
           systemAvatarTemplate: systemAvatarTemplate,
-          showTopDivider: index > 0,
+          position: (index: index, count: widget.playlist.length),
           selected: index == widget.currentIndex,
           onTap: () => widget.onSelect(index),
         );

@@ -46,6 +46,7 @@ import '../widgets/user/activity_post_card.dart';
 import '../services/preloaded_data_service.dart';
 import '../widgets/user/ignore_duration_picker.dart';
 import '../widgets/common/morphing_dialog_anchor.dart';
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_preview_dialog.dart';
 import '../services/topic_preview_preloader.dart';
 import '../widgets/post/post_boost/boost_content.dart';
@@ -2492,7 +2493,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       return ListView.builder(
         key: PageStorageKey('user_${_username}_badges'),
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
+        padding: BadgeUIUtils.profileListPadding,
         itemCount: 1,
         itemBuilder: (context, _) => FluxEmptyState(
           icon: AppEmptyIcon(AppIcons.medal),
@@ -2505,7 +2506,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     return ListView.builder(
       key: PageStorageKey('user_${_username}_badges'),
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(20),
+      padding: BadgeUIUtils.profileListPadding,
       itemCount: rows.length,
       itemBuilder: (context, index) {
         final row = rows[index];
@@ -2524,7 +2525,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             final tile = FluxListItem(
               index: indexInGroup,
               count: groupCount,
-              gap: 3,
+              gap: FluxListGroup.defaultGap,
               child: FluxListRow(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -2783,18 +2784,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     // 首屏数据未到(含切 tab 时请求尚未发出)一律显示骨架,空状态只代表已加载且为空
     if (actions == null) {
       final actionType = int.tryParse(filter);
-      final ownPost =
-          filter == 'all' ||
-          actionType == UserActionType.newTopic ||
-          actionType == UserActionType.reply;
       return UserActionListSkeleton(
         type: actionType == UserActionType.wasLiked
-            ? UserActivitySkeletonType.receivedLike
+            ? UserActivitySkeletonType.actorPost
             : filter == 'all' || actionType == UserActionType.reply
             ? UserActivitySkeletonType.reply
-            : ownPost
-            ? UserActivitySkeletonType.post
-            : UserActivitySkeletonType.quoted,
+            : UserActivitySkeletonType.post,
       );
     }
 
@@ -3180,13 +3175,10 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                       index++
                     ) ...[
                       if (index > row)
-                        FluxDivider.vertical(
+                        const FluxDivider.vertical(
                           width: 1,
                           indent: 16,
                           endIndent: 16,
-                          color: theme.colorScheme.outlineVariant.withValues(
-                            alpha: 0.5,
-                          ),
                         ),
                       Expanded(
                         child: FluxPressable(
@@ -3792,6 +3784,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       preferencesProvider.select((p) => p.longPressPreview),
     );
     final categories = ref.watch(categoryMapProvider).value ?? const {};
+    final appearance = TopicCardAppearance.of(FluxTheme.of(context));
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
@@ -3807,7 +3800,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       },
       child: ActivityCardList(
         builder: (context, padding) => ListView.builder(
-          padding: padding,
+          // 左右留白放在长按锚点以外，预览只接管可见的卡面。
+          padding:
+              padding +
+              const EdgeInsets.symmetric(
+                horizontal: TopicCardAppearance.listInset,
+              ),
           itemCount: topics.length + 1,
           itemBuilder: (context, index) {
             if (index == topics.length) {
@@ -3819,21 +3817,22 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               );
             }
             final topic = topics[index];
+            final target = ref.read(preferencesProvider).defaultNestedView
+                ? null
+                : topic.lastReadPostNumber;
             void openTopic() => _openTopic(
               topicId: topic.id,
               initialTitle: topic.title,
-              scrollToPostNumber:
-                  ref.read(preferencesProvider).defaultNestedView
-                  ? null
-                  : topic.lastReadPostNumber,
+              scrollToPostNumber: target,
             );
             return MorphingDialogAnchor(
               enabled: enableLongPress,
-              bottomGap: index == topics.length - 1
-                  ? 0
-                  : FluxListItem.gapOf(context, 4),
+              bottomGap: appearance.gap,
               builder: (cardContext) => ActivityTopicCard(
                 topic: topic,
+                inset: false,
+                voter: _activityOwner,
+
                 position: (index: index, count: topics.length),
                 categories: categories,
                 onTap: openTopic,
@@ -3849,11 +3848,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                         topic: topic,
                         onOpen: openTopic,
                         sourceContext: cardContext,
-                        anchorColor: PageBackgroundScope.contentColor(
-                          context,
-                          FluxTheme.of(context).cardTheme.color ??
-                              FluxTheme.of(context).colorScheme.surfaceContainerLow,
-                        ),
+                        anchorColor: appearance.background(context),
+                        anchorRadius: appearance.radius,
                       )
                     : null,
               ),
@@ -3931,13 +3927,17 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     return ActivityPostCard(
       position: position,
       author: boost.author,
+      actionBy: boost.booster ?? _activityOwner,
+
       title: boost.topicTitle ?? '',
-      actionLabel: context.l10n.userProfile_tabBoosts,
+      actionLabel: context.l10n.userProfile_boosted,
       actionIcon: AppIcons.boost,
       occurredAt: boost.createdAt,
       postNumber: boost.postNumber,
       excerpt: boost.excerpt,
+      bodyFirst: boost.postNumber != 1,
       categoryId: boost.categoryId,
+      tags: boost.tags,
       categories: ref.watch(categoryMapProvider).value ?? const {},
       boostNote: text.isEmpty
           ? null
@@ -3953,6 +3953,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       ActivityPostCard(
         position: position,
         author: post.author ?? _activityOwner,
+
         title: post.topicTitle ?? '',
         actionLabel: context.l10n.post_solutionAccepted,
         actionIcon: AppIcons.checkCircle,
@@ -3962,6 +3963,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         postNumber: post.postNumber,
         excerpt: post.excerpt,
         categoryId: post.categoryId,
+        tags: post.tags,
         categories: ref.watch(categoryMapProvider).value ?? const {},
         onTap: () => _openTopic(
           topicId: post.topicId,
@@ -3977,26 +3979,30 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         action.actionType == UserActionType.newTopic ||
         action.actionType == UserActionType.reply;
     final author = action.author ?? (ownPost ? _activityOwner : null);
-    final wasLiked = action.actionType == UserActionType.wasLiked;
+    final liker = action.actionType == UserActionType.wasLiked
+        ? action.actor
+        : null;
     return ActivityPostCard(
       position: position,
       author: author,
       title: action.title,
-      actionLabel: wasLiked
-          ? action.postNumber == 1
-                ? context.l10n.userProfile_actionCreatedTopic
-                : context.l10n.common_reply
-          : _getActionLabel(action.actionType),
+
+      actionLabel: _getActionLabel(action),
       actionIcon: _getActionIcon(action.actionType),
       // 获赞的帖子作者就是资料页主人，首行改为点赞人
-      actionActor: wasLiked ? action.actor : null,
-      actorVerb: wasLiked ? context.l10n.userProfile_likedThisPost : null,
+      actionActor: liker,
+      actorVerb: liker == null ? null : _receivedLikeLabel(action.postNumber),
+      actionBy: action.actionType == UserActionType.like
+          ? action.actor ?? _activityOwner
+          : null,
       occurredAt: action.actingAt,
       postNumber: action.postNumber,
       excerpt: action.excerpt,
-      quoteExcerpt: !ownPost,
-      bodyFirst: action.actionType == UserActionType.reply,
+      bodyFirst:
+          action.actionType == UserActionType.reply ||
+          (!ownPost && action.postNumber != 1),
       categoryId: action.categoryId,
+      tags: action.tags,
       categories: ref.watch(categoryMapProvider).value ?? const {},
       onTap: () => _openTopic(
         topicId: action.topicId,
@@ -4011,14 +4017,18 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   ) => ActivityPostCard(
     position: position,
     author: reaction.author,
+    actionBy: reaction.actor ?? _activityOwner,
+
     title: reaction.topicTitle ?? '',
-    actionLabel: context.l10n.userProfile_tabReactions,
+    actionLabel: context.l10n.userProfile_reacted,
+    actionIcon: AppIcons.smile,
     occurredAt: reaction.createdAt,
     postNumber: reaction.postNumber,
     excerpt: reaction.excerpt,
-    quoteExcerpt: true,
+    bodyFirst: reaction.postNumber != 1,
     reactionId: reaction.reactionValue,
     categoryId: reaction.categoryId,
+    tags: reaction.tags,
     categories: ref.watch(categoryMapProvider).value ?? const {},
     onTap: () => _openTopic(
       topicId: reaction.topicId,
@@ -4033,18 +4043,39 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     _ => AppIcons.history,
   };
 
-  String _getActionLabel(int? type) {
-    switch (type) {
+  String _receivedLikeLabel(int? postNumber) {
+    final l = context.l10n;
+    final own = ref.read(currentUserProvider).value?.id == _user!.id;
+    return switch (postNumber ?? 0) {
+      1 =>
+        own
+            ? l.userProfile_likedYourTopic
+            : l.userProfile_likedUserTopic(_activityOwner.displayName),
+      > 1 =>
+        own
+            ? l.userProfile_likedYourReply
+            : l.userProfile_likedUserReply(_activityOwner.displayName),
+      _ => l.userProfile_likedThisPost,
+    };
+  }
+
+  String _getActionLabel(UserAction action) {
+    final l = context.l10n;
+    switch (action.actionType) {
       case UserActionType.like:
-        return S.current.userProfile_actionLike;
+        return switch (action.postNumber ?? 0) {
+          1 => l.userProfile_likedThisTopic,
+          > 1 => l.userProfile_likedThisReply,
+          _ => l.userProfile_likedThisPost,
+        };
       case UserActionType.wasLiked:
-        return S.current.userProfile_actionLiked;
+        return l.userProfile_actionLiked;
       case UserActionType.newTopic:
-        return S.current.userProfile_actionCreatedTopic;
+        return l.userProfile_actionCreatedTopic;
       case UserActionType.reply:
-        return S.current.common_reply;
+        return l.common_reply;
       default:
-        return S.current.userProfile_actionDefault;
+        return l.userProfile_actionDefault;
     }
   }
 }

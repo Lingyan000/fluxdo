@@ -177,6 +177,7 @@ class WebHistoryPage extends ConsumerWidget {
           ? null
           : FluxIconButton(
               icon: AppIcon(AppIcons.clearList),
+              color: FluxTheme.of(context).colors.danger,
               label: context.l10n.myBrowser_clearHistory,
               onPressed: () => _confirmClear(context, ref),
             ),

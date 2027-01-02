@@ -36,9 +36,12 @@ import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/theme/scene/theme_scene.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/utils/scroll_busy_signal.dart';
 import 'package:fluxdo/widgets/common/category_selection_view.dart';
+import 'package:fluxdo/widgets/common/morphing_dialog_shell.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
+import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/common/tag_selection_view.dart';
 import 'package:fluxdo/widgets/common/theme_decor.dart';
@@ -49,6 +52,9 @@ import 'package:fluxdo/widgets/search/search_post_card.dart';
 import 'package:fluxdo/widgets/search/search_query_assistant.dart';
 import 'package:fluxdo/widgets/search/user_content_search_view.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card.dart' show TopicCardInteractiveSurface;
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
+import 'package:fluxdo/widgets/topic/topic_card_prewarmer.dart';
 import 'package:fluxdo/widgets/topic/topic_expandable_excerpt.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -2344,6 +2350,166 @@ void main() {
     addTearDown(tester.view.display.reset);
   }
 
+  testWidgets('手机搜索的骨架、预热和命中共用独立卡片，长按不包含卡片间距', (tester) async {
+    _seedSite();
+    usePhoneDisplay(tester);
+    final service = _SearchService();
+    await _pumpSearch(tester, service, initialQuery: 'Dart');
+    final dividers = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.foregroundPainter is TopicDividerPainter,
+    );
+    final skeleton = find.byType(SearchListSkeleton);
+    final boxes = find.descendant(
+      of: skeleton,
+      matching: find.byType(SkeletonBox),
+    );
+    final placeholder = tester.getRect(boxes.first);
+    expect(placeholder.left, 24);
+    expect(dividers, findsNothing);
+    service.pending.single.complete(
+      _result(
+        blurbs: ['<span class="search-highlight">Dart</span> 摘要', '第二条'],
+        usernames: ['dart'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final cards = find.byType(PaintedTopicCard);
+    final first = tester.widget<PaintedTopicCard>(cards.first).layout;
+    expect(first.appearance.continuous, isFalse);
+    expect(first.appearance.gap, 6);
+    expect(first.appearance.radius, 16);
+    expect(first.excerpt, isNotNull);
+    final rect = tester.getRect(cards.first);
+    expect(rect.left + first.titleOffset.dx, placeholder.left);
+    expect(rect.left + first.excerptOffset.dx, placeholder.left);
+    final visibleCard = rect.topLeft & Size(rect.width, first.contentHeight);
+    expect(
+      visibleCard.bottom + first.appearance.gap,
+      tester.getRect(cards.last).top,
+    );
+    expect(dividers, findsNothing);
+    final warm = find.byType(CardPrewarmScope<SearchPost>);
+    final scope = tester.widget<CardPrewarmScope<SearchPost>>(warm);
+    expect(
+      scope.warmItem(tester.element(warm), scope.items.first),
+      same(first),
+    );
+
+    await tester.longPress(cards.first);
+    await tester.pumpAndSettle();
+    final shell = tester.widget<MorphingDialogShell>(
+      find.byType(MorphingDialogShell),
+    );
+    expect(shell.source!.rect, visibleCard);
+    expect(shell.anchorRadius, first.appearance.radius);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+
+    expect(service.queries, ['Dart']);
+    expect(tester.getRect(cards.first), rect);
+    expect(dividers, findsNothing);
+  });
+
+  for (final (mode, desktop, width, embedded) in [
+    ('手机', false, 390.0, false),
+    ('窄桌面', true, 390.0, false),
+    ('宽桌面单栏', true, 1200.0, true),
+    ('桌面双栏', true, 1380.0, false),
+  ]) {
+    testWidgets('$mode搜索中骨架、用户与帖子卡片共用居中宽度和内容边距', (tester) async {
+      _seedSite();
+      PlatformUtils.debugDesktopOverride = desktop;
+      final size = Size(width, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final service = _SearchService();
+      final container = await _pumpSearch(
+        tester,
+        service,
+        initialQuery: 'Dart',
+        size: size,
+        onClose: embedded ? () {} : null,
+      );
+      final dividers = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.foregroundPainter is TopicDividerPainter,
+      );
+      final skeleton = tester.getRect(find.byType(FeedCardFrame).first);
+      service.pending.single.complete(
+        _result(
+          blurbs: ['命中帖子', '第二条'],
+          usernames: ['dartDev', 'dartTeam'],
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder row(String name) => find.ancestor(
+        of: find.text(name),
+        matching: find.byType(TopicCardInteractiveSurface),
+      );
+      final first = row('dartDev');
+      final second = row('dartTeam');
+      final pane = tester.getRect(find.byType(SearchPostPrewarmScope));
+      if (width > Breakpoints.maxContentWidth) {
+        expect(pane.width, embedded ? width : lessThan(width));
+      }
+      final posts = find.byType(PaintedTopicCard);
+      final post = tester.getRect(posts.first);
+      final result = tester.widget<PaintedTopicCard>(posts.first).layout;
+      expect(post.center.dx, pane.center.dx);
+      expect(
+        post.width,
+        (pane.width - 24).clamp(0.0, Breakpoints.maxContentWidth),
+      );
+      expect(result.appearance.continuous, isFalse);
+      expect(result.layoutWidth, post.width);
+      final warm = find.byType(CardPrewarmScope<SearchPost>);
+      final scope = tester.widget<CardPrewarmScope<SearchPost>>(warm);
+      expect(
+        scope.warmItem(tester.element(warm), scope.items.first),
+        same(result),
+      );
+      final avatar = find.descendant(
+        of: first,
+        matching: find.byType(SmartAvatar),
+      );
+      final cards = find.ancestor(
+        of: first,
+        matching: find.byType(FeedCardFrame),
+      );
+      expect(
+        find.descendant(
+          of: first,
+          matching: findAppIcon(AppIcons.chevronRight),
+        ),
+        findsOneWidget,
+      );
+      expect(cards, findsOneWidget);
+      final header = tester.getRect(find.text(S.current.search_users));
+      expect(header.left, post.left + result.appearance.horizontalPadding);
+      expect(tester.getRect(avatar).left, header.left);
+      expect(
+        tester.getRect(first).bottom + result.appearance.gap,
+        tester.getRect(second).top,
+      );
+      expect(dividers, findsNothing);
+      for (final bounds in [
+        skeleton,
+        tester.getRect(cards),
+        tester.getRect(first),
+      ]) {
+        expect(bounds.left, post.left);
+        expect(bounds.right, post.right);
+      }
+      expect(service.queries, ['Dart']);
+      await tester.tap(first);
+      if (embedded || pane.width < width) {
+        expect(container.read(selectedSearchProvider).username, 'dartDev');
+      } else {
+        expect(navigatorKey.currentState!.canPop(), isTrue);
+      }
+    });
+  }
+
   Future<_SearchService> openCapsule(
     WidgetTester tester, {
     SearchFilter? initialFilter,
@@ -3162,6 +3328,10 @@ void main() {
       if (early) service.pending.single.complete(result);
       await tester.pumpAndSettle();
       expect(find.byType(SearchPostCard), findsNWidgets(2));
+      final first = tester.widget<PaintedTopicCard>(
+        find.byType(PaintedTopicCard).first,
+      );
+      expect(first.layout.appearance.continuous, isFalse);
     });
   }
 
@@ -3371,6 +3541,32 @@ void main() {
     expect(tester.testTextInput.isVisible, isFalse);
   });
 
+  testWidgets('首页搜索展开中输入后立刻返回，文字从当前帧淡出', (tester) async {
+    await openCapsule(tester);
+    await tester.pump(const Duration(milliseconds: 36));
+    tester.testTextInput.enterText('Flutter');
+    await tester.pump();
+    final editor = find.descendant(
+      of: find.byType(SearchCapsuleField),
+      matching: find.byType(SearchCapsuleEditor),
+    );
+    double alpha() => tester
+        .widget<Opacity>(
+          find.ancestor(of: editor, matching: find.byType(Opacity)).first,
+        )
+        .opacity;
+    expect(alpha(), 1);
+    navigatorKey.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(alpha(), 1);
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(alpha(), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchCapsule), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('自定义页面背景保持原尺寸，不裁切或挤压输入框', (tester) async {
     const background = ValueKey('search-wallpaper');
     await openCapsule(
@@ -3502,6 +3698,7 @@ void main() {
       }
       var sawHome = false;
       var sawSearch = false;
+      var sawMovingClose = false;
       for (var frame = 0; frame < 17; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
         if (route.reveal.value < 1) {
@@ -3511,6 +3708,15 @@ void main() {
         if (route.back.value > 0) {
           expect(route.reveal.value, 1);
           sawSearch = true;
+          final field = tester.getRect(find.byType(FluxInputShell));
+          final close = tester.getCenter(
+            find.byTooltip(S.current.common_close),
+          );
+          expect(
+            close.dx - field.right,
+            closeTo(FluxSpacing.small + FluxSpacing.touchTarget / 2, .1),
+          );
+          sawMovingClose |= close.dx > 354.1;
         }
         if (route.results.value > 0) {
           final field = tester.getRect(find.byType(FluxInputShell));
@@ -3522,7 +3728,7 @@ void main() {
           expect(actions.bottom, closeTo(body.bottom, 0.1));
         }
       }
-      expect(sawSearch && sawHome, isTrue);
+      expect(sawSearch && sawHome && sawMovingClose, isTrue);
       await tester.pumpAndSettle();
     }
   });

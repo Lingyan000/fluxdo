@@ -29,6 +29,7 @@ import 'package:fluxdo/widgets/common/relative_time_text.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/content/collapsed_html_content.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/reaction_emoji.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -99,7 +100,11 @@ void main() {
             );
             await loader.load();
           }
-          final emojiFile = File('/System/Library/Fonts/Apple Color Emoji.ttc');
+          final emojiFile = File(
+            Platform.isWindows
+                ? '${Platform.environment['SystemRoot']}/Fonts/seguiemj.ttf'
+                : '/System/Library/Fonts/Apple Color Emoji.ttc',
+          );
           if (emojiFile.existsSync()) {
             final loader = FontLoader('ActivityEmoji');
             loader.addFont(
@@ -266,8 +271,11 @@ void main() {
                                   position: (index: index, count: 6),
                                   title: title,
                                   author: author,
+                                  actionBy: index == 2 || index == 3
+                                      ? actor
+                                      : null,
                                   actionActor: index == 1 ? liker : null,
-                                  actorVerb: index == 1 ? '赞了这条内容' : null,
+                                  actorVerb: index == 1 ? '赞了你的回复' : null,
                                   actionLabel: label,
                                   actionIcon: icon,
                                   postNumber: index + 12,
@@ -275,11 +283,14 @@ void main() {
                                     const Duration(hours: 3),
                                   ),
                                   excerpt: excerpt,
-                                  bodyFirst: index == 0 || index == 4,
-                                  quoteExcerpt: index == 1 || index == 3,
+                                  bodyFirst: true,
+                                  quoteExcerpt: index == 1,
                                   reactionId: index == 3 ? ':+1:' : null,
                                   accepted: index == 4,
                                   categoryId: 42,
+                                  tags: index == 0
+                                      ? const [Tag(name: '体验反馈')]
+                                      : const [],
                                   categories: categories,
                                   boostNote: index == 2
                                       ? ActivityBoostNote(
@@ -300,6 +311,7 @@ void main() {
                                   views: 1200,
                                   likeCount: 42,
                                   categoryId: '42',
+                                  tags: const [Tag(name: '投票主题')],
                                   excerpt: '<p>从日常使用出发，分享体验与建议。</p>',
                                   unread: 3,
                                   posters: [
@@ -330,7 +342,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final cards = find.byType(ActivityPostCard);
+      expect(find.text('#体验反馈'), findsOneWidget);
+      expect(find.text('#投票主题'), findsOneWidget);
       final firstRect = tester.getRect(cards.first);
+      final appearance = TopicCardAppearance.of(theme);
+      final contentLeft =
+          firstRect.left +
+          TopicCardAppearance.listInset +
+          appearance.horizontalPadding;
+      final panels = find.descendant(
+        of: cards,
+        matching: find.byType(FeedCardFrame),
+      );
+      expect(panels, findsNWidgets(6));
+      Rect panelRect(int index) => tester.getRect(
+        find
+            .descendant(
+              of: panels.at(index),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      expect(panelRect(0).left, firstRect.left + TopicCardAppearance.listInset);
+      expect(
+        panelRect(1).top - panelRect(0).bottom,
+        closeTo(appearance.gap, .01),
+      );
       if (width < 600) {
         expect(firstRect.left, 0);
         expect(firstRect.right, width);
@@ -349,7 +386,7 @@ void main() {
         final identity = find
             .descendant(of: header, matching: find.byType(Column))
             .first;
-        expect(tester.getRect(avatar).left, firstRect.left + 16);
+        expect(tester.getRect(avatar).left, contentLeft);
         expect(
           tester.getCenter(avatar).dy,
           closeTo(tester.getCenter(identity).dy, 0.1),
@@ -366,7 +403,7 @@ void main() {
       );
       final voteAction = find.descendant(
         of: voteCard,
-        matching: find.text('投票'),
+        matching: find.text('已投票'),
       );
       final voteTitle = find.descendant(
         of: voteCard,
@@ -422,12 +459,16 @@ void main() {
       );
       expect(tester.widget<ReactionEmoji>(reaction).reactionId, '+1');
       expect(
-        tester.getRect(reaction).top,
-        greaterThanOrEqualTo(tester.getRect(reactionTitle).bottom + 10),
+        find.descendant(of: reactionCard, matching: find.text('pyteng')),
+        findsOneWidget,
       );
       expect(
         tester.getRect(reactionExcerpt).top,
-        greaterThanOrEqualTo(tester.getRect(reaction).bottom + 10),
+        greaterThanOrEqualTo(tester.getRect(reaction).bottom + 8),
+      );
+      expect(
+        tester.getRect(reactionTitle).top,
+        greaterThanOrEqualTo(tester.getRect(reactionExcerpt).bottom + 8),
       );
       expect(
         find.descendant(
@@ -442,7 +483,7 @@ void main() {
       );
       expect(
         tester.getRect(find.byType(ActivityBoostNote)).top,
-        greaterThanOrEqualTo(tester.getRect(boostExcerpt).bottom + 10),
+        greaterThanOrEqualTo(tester.getRect(boostExcerpt).bottom + 8),
       );
 
       // 获赞以点赞人开头，帖子作者（资料页主人）不再重复出现。
@@ -457,7 +498,7 @@ void main() {
       );
       final likeVerb = find.descendant(
         of: likeCard,
-        matching: find.text('赞了这条内容'),
+        matching: find.text('赞了你的回复'),
       );
       final likeFloor = find.descendant(
         of: likeCard,
@@ -466,7 +507,6 @@ void main() {
       final likerAvatar = find
           .descendant(of: likeCard, matching: find.byType(SmartAvatar))
           .first;
-      final contentLeft = firstRect.left + 16;
       expect(tester.getRect(likerAvatar).left, contentLeft);
       if (scale == 1) {
         expect(
@@ -546,7 +586,8 @@ void main() {
         );
         expect(
           ink.overlayColor?.resolve({WidgetState.pressed}),
-          FluxSwatches.transparent,
+          isNull,
+          reason: '手指按下由公共层绘制，悬停与键盘焦点保留各自的提示',
         );
         expect(
           ink.overlayColor?.resolve({WidgetState.focused}),
@@ -554,11 +595,19 @@ void main() {
         );
       }
       if (background) {
+        final frame = tester.widget<DecoratedBox>(
+          find
+              .descendant(
+                of: panels.first,
+                matching: find.byWidgetPredicate(
+                  (w) => w is DecoratedBox && w.position == DecorationPosition.background,
+                ),
+              )
+              .first,
+        );
         expect(
-          tester
-              .widget<FluxListItem>(find.byType(FluxListItem).first)
-              .color,
-          FluxSwatches.transparent,
+          (frame.decoration as ShapeDecoration).color,
+          appearance.background(tester.element(panels.first)),
         );
       }
       if (captureDir.isNotEmpty) {

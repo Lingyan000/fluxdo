@@ -408,7 +408,7 @@ class _ChannelListView extends StatelessWidget {
         return FluxListItem(
           index: index,
           count: channels.length,
-          gap: 3,
+          gap: FluxListGroup.defaultGap,
           child: _ChatChannelTile(
             channel: channel,
             tracking: tracking[channel.id] ?? const ChatChannelTracking(),
@@ -763,7 +763,7 @@ class _ChatListSkeleton extends StatelessWidget {
         itemBuilder: (context, index) => FluxListItem(
           index: index,
           count: 8,
-          gap: 3,
+          gap: FluxListGroup.defaultGap,
           child: const Padding(
             padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(

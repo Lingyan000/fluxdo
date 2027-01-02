@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 class RecentItemsListView extends ListView {
   RecentItemsListView({
     super.key,
+    this.header,
     required super.controller,
     required super.padding,
     required super.itemCount,
@@ -27,8 +28,16 @@ class RecentItemsListView extends ListView {
          },
        );
 
+  /// 列表内随内容滚动的头部，不占条目索引，也不参与保活。
+  final Widget? header;
   final bool Function(int index) canRetain;
   final int capacity;
+
+  @override
+  List<Widget> buildSlivers(BuildContext context) => [
+    if (header != null) SliverToBoxAdapter(child: header),
+    ...super.buildSlivers(context),
+  ];
 
   @override
   Widget buildChildLayout(BuildContext context) => _RecentSliverList(

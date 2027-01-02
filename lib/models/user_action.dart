@@ -4,6 +4,23 @@ import 'package:fluxdo/utils/avatar_url.dart';
 import '../utils/time_utils.dart';
 import 'topic.dart';
 
+/// 动态接口和插件有时只在话题对象或嵌套帖子中提供标签。
+List<Tag> _readTags(Map<String, dynamic> data) {
+  final post = data['post'];
+  final source = post is Map<String, dynamic> ? post : data;
+  final topic = source['topic'] ?? data['topic'];
+  final raw =
+      source['tags'] ??
+      source['topic_tags'] ??
+      (topic is Map<String, dynamic> ? topic['tags'] : null) ??
+      data['tags'];
+  if (raw is! List || raw.isEmpty) return const [];
+  return [
+    for (final value in raw)
+      if (value is String || value is Map<String, dynamic>) Tag.fromJson(value),
+  ]..removeWhere((tag) => tag.name.trim().isEmpty);
+}
+
 /// 活动中的帖子作者与发起点赞、回应的用户是两个身份。
 TopicUser? _readPostAuthor(Map<String, dynamic>? post) {
   if (post == null) return null;
@@ -54,6 +71,7 @@ class UserAction {
   final String? avatarTemplate;
   final DateTime? actingAt;
   final int? categoryId;
+  final List<Tag> tags;
   final String? excerpt;
   final TopicUser? author;
 
@@ -68,27 +86,36 @@ class UserAction {
     this.avatarTemplate,
     this.actingAt,
     this.categoryId,
+    this.tags = const [],
     this.excerpt,
     this.author,
   });
 
   factory UserAction.fromJson(Map<String, dynamic> json) {
+    final type = json['action_type'] as int?;
+    final actor = json['acting_username'] as String?;
+    // 点赞记录里的 username、name 和 avatar_template 属于原帖作者。
+    final likes =
+        type == UserActionType.like || type == UserActionType.wasLiked;
+    final canUseAuthor = !likes || actor == json['username'];
     return UserAction(
-      actionType: json['action_type'] as int?,
+      actionType: type,
       topicId: json['topic_id'] as int,
       title: json['title'] as String? ?? '',
       slug: json['slug'] as String?,
       postNumber: json['post_number'] as int?,
-      username:
-          json['acting_username'] as String? ?? json['username'] as String?,
-      actingName: json['acting_name'] as String? ?? json['name'] as String?,
+      username: actor ?? (canUseAuthor ? json['username'] as String? : null),
+      actingName:
+          json['acting_name'] as String? ??
+          (canUseAuthor ? json['name'] as String? : null),
       avatarTemplate:
           json['acting_avatar_template'] as String? ??
-          json['avatar_template'] as String?,
+          (canUseAuthor ? json['avatar_template'] as String? : null),
       actingAt: TimeUtils.parseUtcTime(
         json['acting_at'] as String? ?? json['created_at'] as String?,
       ),
       categoryId: json['category_id'] as int?,
+      tags: _readTags(json),
       excerpt: json['excerpt'] as String?,
       author: _readPostAuthor(json),
     );
@@ -145,6 +172,7 @@ class UserReaction {
   /// 做出回应的用户；收到的回应里是对方，发出的回应里是本人。
   final TopicUser? actor;
   final int? categoryId;
+  final List<Tag> tags;
 
   const UserReaction({
     required this.id,
@@ -158,6 +186,7 @@ class UserReaction {
     this.author,
     this.actor,
     this.categoryId,
+    this.tags = const [],
   });
 
   factory UserReaction.fromJson(Map<String, dynamic> json) {
@@ -176,6 +205,7 @@ class UserReaction {
       author: _readPostAuthor(post),
       actor: _readUser(json['user'] as Map<String, dynamic>?),
       categoryId: post?['category_id'] as int?,
+      tags: _readTags(json),
     );
   }
 }
@@ -225,6 +255,7 @@ class UserBoost {
   /// Boost 的人；收到的 Boost 里是对方，发出的 Boost 里是本人。
   final TopicUser? booster;
   final int? categoryId;
+  final List<Tag> tags;
 
   const UserBoost({
     required this.id,
@@ -238,6 +269,7 @@ class UserBoost {
     this.author,
     this.booster,
     this.categoryId,
+    this.tags = const [],
   });
 
   factory UserBoost.fromJson(Map<String, dynamic> json) {
@@ -267,6 +299,7 @@ class UserBoost {
       author: _readPostAuthor(post),
       booster: _readUser(json['user'] as Map<String, dynamic>?),
       categoryId: post?['category_id'] as int?,
+      tags: _readTags(json),
     );
   }
 }
@@ -296,6 +329,7 @@ class SolvedPost {
   final DateTime? createdAt;
   final TopicUser? author;
   final int? categoryId;
+  final List<Tag> tags;
 
   const SolvedPost({
     required this.postId,
@@ -306,6 +340,7 @@ class SolvedPost {
     this.createdAt,
     this.author,
     this.categoryId,
+    this.tags = const [],
   });
 
   factory SolvedPost.fromJson(Map<String, dynamic> json) {
@@ -318,6 +353,7 @@ class SolvedPost {
       createdAt: TimeUtils.parseUtcTime(json['created_at'] as String?),
       author: _readPostAuthor(json),
       categoryId: json['category_id'] as int?,
+      tags: _readTags(json),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:flux_ui/flux_ui.dart';
 
 import '../common/skeleton.dart';
 import '../user/activity_card_layout.dart';
+import 'notification_item.dart';
 
 /// 通知列表骨架屏（快捷面板、通知弹窗），与 NotificationItem 同构
 class NotificationListSkeleton extends StatelessWidget {
@@ -21,11 +22,11 @@ class NotificationListSkeleton extends StatelessWidget {
       child: ListView.builder(
         controller: controller,
         primary: false,
-        padding: EdgeInsets.only(top: topInset),
+        padding: EdgeInsets.only(top: topInset + 4),
         itemCount: 10,
-        itemBuilder: (context, index) => const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: _NotificationContentSkeleton(),
+        itemBuilder: (context, index) => ActivityCardFrame(
+          position: (index: index, count: 10),
+          child: const _NotificationContentSkeleton(),
         ),
       ),
     );
@@ -69,8 +70,8 @@ class _NotificationContentSkeleton extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SkeletonCircle(size: 36),
-        const SizedBox(width: 12),
+        const SkeletonCircle(size: NotificationContent.avatarRadius * 2),
+        const SizedBox(width: NotificationContent.avatarGap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

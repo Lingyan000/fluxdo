@@ -9,7 +9,8 @@ import '../providers/discourse_providers.dart';
 import '../models/search_filter.dart';
 import '../models/search_result.dart';
 import '../models/topic.dart';
-import '../widgets/topic/topic_item_builder.dart' show topicCardWidthFor;
+import '../widgets/topic/topic_card.dart' show TopicCardInteractiveSurface;
+import '../widgets/topic/topic_card_appearance.dart';
 import '../widgets/topic/topic_preview_dialog.dart';
 import '../services/toast_service.dart';
 import '../services/preloaded_data_service.dart';
@@ -114,12 +115,15 @@ class SearchCapsuleRoute extends InteractionPageRouteBuilder<void> {
         ? progress.drive(CurveTween(curve: SearchCapsule.release))
         : phase(0, collapsed ? 0.38 : 0.56);
     results = phase(collapsed ? 0.14 : 0.26, 1);
-    back = phase(0.58, 0.94);
+    back = phase(0.58, 1);
   }
 
   @override
   bool didPop(void result) {
-    if (progress.isCompleted) origin.refresh();
+    // 交互返回已在起手时记录起点，提交时沿同一进度继续收回。
+    if (!navigator!.userGestureInProgress) {
+      origin.prepareReturn(progress: progress.value);
+    }
     return super.didPop(result);
   }
 
@@ -411,7 +415,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _onBackGestureChanged() {
     final route = _route!;
     if (_backGesture!.value) {
-      if (route.isCurrent) _capsuleRoute?.origin.refresh();
+      if (route.isCurrent) _capsuleRoute?.origin.prepareReturn();
       _wasEditingBeforeBack = route.isCurrent && _focusNode.hasPrimaryFocus;
       return;
     }
@@ -1185,9 +1189,36 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool get _canClose =>
       widget.onClose != null || (_route?.impliesAppBarDismissal ?? false);
 
+  Widget _searchClose(SearchCapsuleRoute? route) {
+    final close = FluxIconButton(
+      icon: AppIcon(AppIcons.close),
+      label: context.l10n.common_close,
+      onPressed: _closeSearch,
+    );
+    if (route == null) return close;
+    // 完整入口先占满整行。关闭键连同底板一起跟着输入框尾缘移动，
+    // 收回和手势反向时也给框内的清空按钮留出同样的间距。
+    final travel = FluxTheme.of(context).density.minTarget + FluxSpacing.small;
+    final dx = Directionality.of(context) == TextDirection.rtl
+        ? -travel
+        : travel;
+    return AnimatedBuilder(
+      animation: route.progress,
+      child: FluxBarActionGroup(child: close),
+      builder: (_, child) => Transform.translate(
+        offset: Offset(dx * (1 - route.progress.value), 0),
+        child: Transform.scale(
+          scale: .72 + .28 * route.back.value,
+          child: child,
+        ),
+      ),
+    );
+  }
+
   Widget _buildSearchScaffold(FluxThemeData theme, _VisibleResults? visible) {
     final route = _capsuleRoute;
     final mobile = FluxAdaptive.isPortraitPhone(context);
+    final movingClose = mobile && route != null && _canClose;
     final results =
         mobile &&
         _currentQuery != null &&
@@ -1226,14 +1257,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ? AppBackButton(onPressed: _closeSearch)
             : null,
         leadingOpacity: mobile ? null : route?.back,
-        actions: [
-          if (mobile && _canClose)
-            FluxIconButton(
-              icon: AppIcon(AppIcons.close),
-              label: context.l10n.common_close,
-              onPressed: _closeSearch,
-            ),
-        ],
+        groupActions: !movingClose,
+        toolbarBuilder: movingClose
+            ? (_, bar) => Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: SearchCapsule.inset,
+                ),
+                child: bar,
+              )
+            : null,
+        actions: [if (mobile && _canClose) _searchClose(route)],
         actionsOpacity: mobile ? route?.back : null,
         title: route == null
             ? ValueListenableBuilder<TextEditingValue>(
@@ -1654,14 +1687,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
 
-    final cardWidth = topicCardWidthFor(context);
     final top = behind
         ? MediaQuery.paddingOf(context).top + SearchCapsule.editRowHeight
         : 0.0;
     final listPadding = EdgeInsets.fromLTRB(
-      12,
+      TopicCardAppearance.listInset,
       4 + top,
-      12,
+      TopicCardAppearance.listInset,
       16 + keyboardInset,
     );
     final enableLongPress = ref.watch(
@@ -1675,8 +1707,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               animate: true,
               child: SearchPostPrewarmScope(
                 posts: posts,
-                availableWidth: cardWidth,
-                child: ListView.builder(
+                builder: (width) => ListView.builder(
                   key: ValueKey(_currentQuery),
                   controller: _scrollController,
                   keyboardDismissBehavior:
@@ -1693,7 +1724,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       final searchPost = posts[index];
                       return SearchPostCard(
                         post: searchPost,
-                        availableWidth: cardWidth,
+                        availableWidth: width,
                         onTap: () => _openTopicResult(searchPost),
                         onLongPress: enableLongPress
                             ? (cardContext) => SearchPreviewDialog.show(
@@ -1709,9 +1740,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     // 用户标题
                     final userStartIndex = posts.length;
                     if (showUsers && index == userStartIndex) {
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 16, bottom: 8),
-                        child: _buildUsersHeader(users.length),
+                      final inset = TopicCardAppearance.of(
+                        theme,
+                      ).horizontalPadding;
+                      return searchResultBody(
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 16, inset, 8),
+                          child: _buildUsersHeader(users.length),
+                        ),
+                        width: width,
                       );
                     }
 
@@ -1719,9 +1756,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     if (users.isNotEmpty && index > userStartIndex) {
                       final userIndex = index - userStartIndex - 1;
                       if (userIndex < users.length) {
-                        return _SearchUserCard(
-                          user: users[userIndex],
-                          onTap: () => _openUserResult(users[userIndex]),
+                        final user = users[userIndex];
+                        return searchResultBody(
+                          FeedCardFrame(
+                            inset: false,
+                            first: userIndex == 0,
+                            interactive: (face) => TopicCardInteractiveSurface(
+                              borderRadius: context.shapes.borderRadius(
+                                TopicCardAppearance.of(
+                                  FluxTheme.of(context),
+                                ).radius,
+                              ),
+                              onTap: () => _openUserResult(user),
+                              child: face,
+                            ),
+                            child: _SearchUserCard(user: user),
+                          ),
+                          width: width,
                         );
                       }
                     }
@@ -1811,57 +1862,45 @@ class _FadeInSection extends StatelessWidget {
 /// 搜索结果用户卡片
 class _SearchUserCard extends StatelessWidget {
   final SearchUser user;
-  final VoidCallback? onTap;
 
-  const _SearchUserCard({required this.user, this.onTap});
+  const _SearchUserCard({required this.user});
 
   @override
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
-
-    return FluxCard(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      child: FluxPressable(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
+    return Row(
+      children: [
+        SmartAvatar(
+          imageUrl: user.getAvatarUrl().isNotEmpty
+              ? user.getAvatarUrl(size: 80)
+              : null,
+          radius: 20,
+          fallbackText: user.username,
+          backgroundColor: theme.colorScheme.secondaryContainer,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SmartAvatar(
-                imageUrl: user.getAvatarUrl().isNotEmpty
-                    ? user.getAvatarUrl(size: 80)
-                    : null,
-                radius: 20,
-                fallbackText: user.username,
-                backgroundColor: theme.colorScheme.secondaryContainer,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      user.username,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    if (user.name != null && user.name!.isNotEmpty)
-                      Text(
-                        user.name!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
+              Text(
+                user.username,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              AppIcon(AppIcons.chevronRight, color: theme.colorScheme.outline),
+              if (user.name != null && user.name!.isNotEmpty)
+                Text(
+                  user.name!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
         ),
-      ),
+        AppIcon(AppIcons.chevronRight, color: theme.colorScheme.outline),
+      ],
     );
   }
 }

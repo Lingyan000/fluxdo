@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flux_ui/flux_ui.dart';
 import '../common/skeleton.dart';
+import 'post_list_surface.dart';
 
 /// 帖子骨架屏
 class PostItemSkeleton extends StatelessWidget {
@@ -8,17 +9,9 @@ class PostItemSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = FluxTheme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-        ),
-      ),
+    return PostListSurface(
+      // 增量加载的占位保持原有高度，替换底线后补回原有的半点留白。
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16.5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -81,19 +74,11 @@ class TopicDetailHeaderSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
 
-    return Container(
+    return PostListSurface(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: PageBackgroundScope.contentColor(
-          context,
-          theme.colorScheme.surface,
-        ),
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-            width: 0.5,
-          ),
-        ),
+      color: PageBackgroundScope.contentColor(
+        context,
+        theme.colorScheme.surface,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -14,6 +14,7 @@ import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/tag_topics_page.dart';
 import 'package:fluxdo/pages/category_topics_page.dart';
+import 'package:fluxdo/pages/create_topic_page.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/message_bus/topic_tracking_providers.dart';
@@ -31,12 +32,14 @@ import 'package:fluxdo/widgets/topic/filter_dropdown.dart';
 import 'package:fluxdo/widgets/topic/tag_notification_button.dart';
 import 'package:fluxdo/widgets/topic/topic_notification_button.dart';
 import 'package:fluxdo/widgets/common/notification_level_button.dart';
+import 'package:fluxdo/widgets/common/paged_list_footer.dart';
 import 'package:fluxdo/widgets/topic/sort_and_tags_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/bar_blur.dart';
 
 class _NotificationService extends Fake implements DiscourseService {
+  List<Topic> topics = const [];
   TagNotificationLevel level = TagNotificationLevel.regular;
   Future<TagNotificationLevel> Function()? load;
   Future<void> Function()? save;
@@ -83,7 +86,7 @@ class _NotificationService extends Fake implements DiscourseService {
   }) async {
     if (topicIds != null && loadUpdates != null) return loadUpdates!(topicIds);
     return TopicListResponse(
-      topics: [],
+      topics: topics,
       tags: [const Tag(id: 42, name: '开发')],
     );
   }
@@ -116,13 +119,14 @@ Future<ProviderContainer> _pumpPage(
   _CurrentUser? currentUser,
   Widget? page,
   Size size = const Size(390, 844),
+  bool? desktop,
   TopicListFilter initialFilter = TopicListFilter.latest,
 }) async {
   SharedPreferences.setMockInitialValues({
     'topic_sort_filter': initialFilter.name,
   });
   final prefs = await SharedPreferences.getInstance();
-  PlatformUtils.debugDesktopOverride = size.width >= 900;
+  PlatformUtils.debugDesktopOverride = desktop ?? size.width >= 900;
   addTearDown(() => PlatformUtils.debugDesktopOverride = null);
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -133,6 +137,7 @@ Future<ProviderContainer> _pumpPage(
       sharedPreferencesProvider.overrideWithValue(prefs),
       discourseServiceProvider.overrideWithValue(service),
       categoriesProvider.overrideWith((_) async => [_category]),
+      tagsProvider.overrideWith((_) async => ['dart', 'flutter']),
       topicTrackingStateProvider.overrideWith(_EmptyTopicTracking.new),
       messageBusInitProvider.overrideWith(_NoMessageBus.new),
       currentUserProvider.overrideWith(
@@ -463,6 +468,94 @@ void main() {
     });
   }
 
+  for (final isCategory in [true, false]) {
+    testWidgets('${isCategory ? "分类" : "标签"}独立页登录后在列表右下直接发帖并带入筛选', (
+      tester,
+    ) async {
+      final user = _CurrentUser(null);
+      const navInset = FakeViewPadding(bottom: 24);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.viewPadding = navInset;
+      tester.view.padding = navInset;
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      await _pumpPage(
+        tester,
+        _NotificationService(),
+        currentUser: user,
+        page: isCategory
+            ? CategoryTopicsPage(category: _category)
+            : const TagTopicsPage(tagName: '开发'),
+        size: isCategory ? const Size(390, 844) : const Size(1200, 844),
+        desktop: false,
+      );
+      final fab = find.byType(FluxFloatingButton);
+      expect(fab, findsNothing);
+      user.setUser(User(id: 1, username: 'tester', trustLevel: 1));
+      await tester.pumpAndSettle();
+      final nav = navigatorKey.currentState!;
+      if (isCategory) {
+        final filters = tester.widget<SortAndTagsBar>(
+          find.byType(SortAndTagsBar),
+        );
+        filters.onAddTag!();
+        nav.pop(<String>['dart', 'flutter']);
+        await tester.pumpAndSettle();
+      }
+      expect(fab, findsOneWidget);
+      final button = tester.widget<FluxFloatingButton>(fab);
+      expect((button.child! as AppIcon).icon, same(AppIcons.compose));
+      expect(button.tooltip, S.current.categoryTopics_createPost);
+      final master = tester.getRect(find.byKey(const ValueKey('master-pane')));
+      final bounds = tester.getRect(fab);
+      expect(master.right - bounds.right, closeTo(16, .01));
+      expect(master.bottom - bounds.bottom, closeTo(16 + 24, .01));
+      final context = tester.element(fab);
+      await tester.tap(fab);
+      late InteractionPageRoute<int> route;
+      nav.popUntil((top) {
+        route = top as InteractionPageRoute<int>;
+        return true;
+      });
+      final page = route.builder(context) as CreateTopicPage;
+      expect(page.initialCategoryId, isCategory ? _category.id : null);
+      expect(page.initialTags, isCategory ? ['dart', 'flutter'] : ['开发']);
+      nav.pop();
+      await tester.idle();
+    });
+  }
+
+  testWidgets('分类列表滚到底时末尾操作可完整移到发帖按钮上方', (tester) async {
+    final service = _NotificationService()
+      ..topics = [
+        for (var id = 1; id <= 15; id++)
+          Topic(
+            id: id,
+            title: '开发话题 $id',
+            slug: 'topic-$id',
+            postsCount: 1,
+            replyCount: 0,
+            views: 0,
+            likeCount: 0,
+            categoryId: '7',
+          ),
+      ];
+    await _pumpPage(
+      tester,
+      service,
+      page: CategoryTopicsPage(category: _category),
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -1800));
+    await tester.pumpAndSettle();
+    // 等滚动结束后的话题卡片动画恢复。
+    await tester.pump(const Duration(milliseconds: 200));
+    final footer = tester.getRect(find.byType(PagedListFooter));
+    final fab = tester.getRect(find.byType(FluxFloatingButton));
+    expect(footer.bottom, lessThanOrEqualTo(fab.top));
+    expect(footer.bottom, greaterThan(0));
+  });
+
   for (final width in [320.0, 1200.0]) {
     for (final isCategory in [true, false]) {
       testWidgets('${isCategory ? "分类" : "标签"} $width：订阅与搜索对齐并能保存', (
@@ -496,7 +589,11 @@ void main() {
         );
         expect(
           find.descendant(of: actions, matching: find.byType(FluxIconButton)),
-          findsNWidgets(isCategory ? 3 : 2),
+          findsNWidgets(PlatformUtils.isDesktop ? 3 : 2),
+        );
+        expect(
+          find.byType(FluxFloatingButton),
+          PlatformUtils.isDesktop ? findsNothing : findsOneWidget,
         );
         expect(
           subscription.bottom,

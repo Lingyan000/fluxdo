@@ -136,14 +136,7 @@ class _FloatingReturnPill extends StatelessWidget {
                 ),
               ),
             ),
-            SizedBox(
-              height: 16,
-              child: FluxDivider.vertical(
-                width: 1,
-                thickness: 1,
-                color: scheme.outlineVariant.withValues(alpha: 0.45),
-              ),
-            ),
+            SizedBox(height: 16, child: const FluxDivider.vertical(width: 1)),
             FluxTooltip(
               message: context.l10n.topicDetail_clearReturnHistory,
               child: Semantics(

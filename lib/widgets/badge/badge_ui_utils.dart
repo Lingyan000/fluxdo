@@ -9,6 +9,18 @@ import '../../utils/font_awesome_helper.dart';
 import '../../../../../l10n/s.dart';
 
 class BadgeUIUtils {
+  // 徽章列表与加载占位共用内容边界，各页面的顶部和底部按所在区域留白。
+  static const profileListPadding = EdgeInsets.symmetric(
+    horizontal: FluxSpacing.medium,
+    vertical: 20,
+  );
+  static const myBadgesPadding = EdgeInsets.fromLTRB(
+    FluxSpacing.medium,
+    10,
+    FluxSpacing.medium,
+    32,
+  );
+
   static bool _isDark(BuildContext context) {
     return FluxTheme.of(context).brightness == Brightness.dark;
   }

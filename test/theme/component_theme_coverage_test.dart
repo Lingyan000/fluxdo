@@ -153,8 +153,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       for (final (button, color, size) in [
-        (appBarButton, theme.colorScheme.primary, 22.0),
-        (homeButton, theme.colorScheme.primary, 22.0),
+        (appBarButton, theme.colors.foreground, 22.0),
+        (homeButton, theme.colors.foreground, 22.0),
         (sidebarButton, theme.colorScheme.onSurfaceVariant, 24.0),
       ]) {
         final bell = find.descendant(
@@ -330,7 +330,7 @@ void main() {
           );
           expect(
             IconTheme.of(tester.element(find.byIcon(Symbols.search))).color,
-            theme.colorScheme.primary,
+            theme.colors.foreground,
           );
           expect(
             IconTheme.of(tester.element(find.byIcon(Symbols.folder))).color,

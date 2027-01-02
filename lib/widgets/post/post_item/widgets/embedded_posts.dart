@@ -49,9 +49,6 @@ Widget _renderCooked(
 /// 超长正文收起时只露开头 [foldedLines] 行并渐隐,下方给展开/收起;
 /// 展开状态由调用方持有([unfolded]/[onToggleUnfold]),随快照保留。
 class ParentPostCard extends StatelessWidget {
-  /// 分段卡片组的条目间距,与 [FluxListGroup] 默认值一致
-  static const double _gap = 3;
-
   final Post post;
 
   /// 在父帖链中的位置,决定分段圆角
@@ -84,7 +81,7 @@ class ParentPostCard extends StatelessWidget {
     return FluxListItem(
       index: index,
       count: count,
-      gap: _gap,
+      gap: FluxListGroup.defaultGap,
       child: FluxListAction(
         onTap: onTap,
         child: Padding(

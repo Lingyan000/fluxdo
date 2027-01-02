@@ -17,21 +17,25 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/user_content_search_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/topic_badges.dart';
 import 'package:fluxdo/widgets/search/search_filter_panel.dart';
 import 'package:fluxdo/widgets/search/search_post_card.dart';
+import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card_prewarmer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/app_icon_finder.dart';
 
 class _Topics extends Fake implements DiscourseService {
+  List<Topic> created = const [];
   final queries = <String>[];
   int resultCount = 20;
   Completer<void>? pending;
 
   @override
   Future<TopicListResponse> getUserCreatedTopics({int page = 0}) async =>
-      TopicListResponse(topics: const []);
+      TopicListResponse(topics: created);
 
   @override
   Future<SearchResult> search({
@@ -51,20 +55,27 @@ class _Topics extends Fake implements DiscourseService {
 }
 
 void main() {
-  Future<void> withSearch(
+  Future<void> withPage(
     WidgetTester tester,
-    Future<void> Function(_Topics, ProviderContainer) run,
-  ) async {
+    DiscourseService service,
+    Future<void> Function(ProviderContainer) run, {
+    required bool desktop,
+  }) async {
+    PlatformUtils.debugDesktopOverride = desktop;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = desktop
+        ? const Size(1200, 820)
+        : const Size(390, 844);
     tester.view.display.devicePixelRatio = 1;
     tester.view.display.size = tester.view.physicalSize;
-    tester.view.padding = const FakeViewPadding(top: 30, bottom: 24);
-    tester.view.viewPadding = tester.view.padding;
+    if (!desktop) {
+      tester.view.padding = const FakeViewPadding(top: 30, bottom: 24);
+      tester.view.viewPadding = tester.view.padding;
+    }
     addTearDown(tester.view.reset);
     addTearDown(tester.view.display.reset);
     SharedPreferences.setMockInitialValues({});
-    final service = _Topics();
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(
@@ -90,14 +101,59 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(findAppIconButton(AppIcons.magnifier));
-      await tester.pumpAndSettle();
-      await run(service, container);
+      await run(container);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(Duration.zero);
     }
   }
+
+  Future<void> withSearch(
+    WidgetTester tester,
+    Future<void> Function(_Topics, ProviderContainer) run,
+  ) async {
+    final service = _Topics();
+    await withPage(tester, service, (container) async {
+      await tester.tap(findAppIconButton(AppIcons.magnifier));
+      await tester.pumpAndSettle();
+      await run(service, container);
+    }, desktop: false);
+  }
+
+  testWidgets('手机我的话题以独立卡片排列，站点置顶也保留普通布局', (tester) async {
+    final service = _Topics()
+      ..created = [
+        Topic(
+          id: 100,
+          title: '我发布的话题',
+          slug: 'example',
+          pinned: true,
+          postsCount: 2,
+          replyCount: 1,
+          views: 30,
+          likeCount: 2,
+          categoryId: '1',
+        ),
+      ];
+    await withPage(tester, service, (_) async {
+      final scope = find.byType(TopicCardPrewarmScope);
+      expect(
+        tester.widget<TopicCardPrewarmScope>(scope).compactPinned,
+        isFalse,
+      );
+      final row = find.byType(PaintedTopicCard);
+      final layout = tester.widget<PaintedTopicCard>(row).layout;
+      expect(layout.appearance.continuous, isFalse);
+      expect(tester.getTopLeft(row).dx + layout.titleOffset.dx, 24);
+      final prewarm = tester.widget<CardPrewarmScope<Topic>>(
+        find.byType(CardPrewarmScope<Topic>),
+      );
+      expect(
+        prewarm.warmItem(tester.element(scope), prewarm.items.single),
+        same(layout),
+      );
+    }, desktop: false);
+  });
 
   testWidgets('我的话题按未输入、搜索无结果和空列表切换插画', (tester) async {
     await withSearch(tester, (service, _) async {

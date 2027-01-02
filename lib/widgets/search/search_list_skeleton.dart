@@ -1,11 +1,8 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../utils/responsive.dart';
 import '../common/skeleton.dart';
 import '../topic/topic_card_appearance.dart';
-import '../topic/topic_item_builder.dart' show topicCardWidthFor;
+import 'search_post_card.dart' show searchResultBody;
 
 /// 搜索结果列表骨架屏 — 匹配 SearchPostCard 的标题置顶布局:
 /// 标题两行 / 摘要两行 / 头像跨两行 + 用户名·时间 / 分类·统计
@@ -14,7 +11,10 @@ class SearchListSkeleton extends StatelessWidget {
 
   const SearchListSkeleton({
     super.key,
-    this.padding = const EdgeInsets.all(16),
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: TopicCardAppearance.listInset,
+      vertical: 16,
+    ),
   });
 
   static const _specs = <_SearchSkeletonSpec>[
@@ -58,24 +58,17 @@ class SearchListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isMobile = Responsive.isMobile(context);
-    final cardWidth = isMobile
-        ? null
-        : topicCardWidthFor(context, horizontalPadding: padding.horizontal);
-
     return Skeleton(
       child: ListView.builder(
         padding: padding,
         itemCount: _specs.length,
-        itemBuilder: (context, index) {
-          Widget card = _SearchPostCardSkeleton(spec: _specs[index]);
-          if (cardWidth != null) {
-            card = Center(
-              child: SizedBox(width: cardWidth, child: card),
-            );
-          }
-          return card;
-        },
+        itemBuilder: (context, index) => searchResultBody(
+          FeedCardFrame(
+            inset: false,
+            first: index == 0,
+            child: _SearchPostCardSkeleton(spec: _specs[index]),
+          ),
+        ),
       ),
     );
   }
@@ -97,95 +90,72 @@ class _SearchSkeletonSpec {
 
 class _SearchPostCardSkeleton extends StatelessWidget {
   final _SearchSkeletonSpec spec;
-
   const _SearchPostCardSkeleton({required this.spec});
 
   @override
   Widget build(BuildContext context) {
-    final appearance = TopicCardAppearance.of(FluxTheme.of(context));
-    return FluxCard(
-      color: appearance.background(context),
-      margin: EdgeInsets.only(bottom: appearance.gap),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(appearance.radius),
-      ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: appearance.verticalPadding,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 标题满宽两行(次行错落宽度)
+        const SkeletonBox(width: double.infinity, height: 15, borderRadius: 5),
+        const SizedBox(height: 5),
+        FractionallySizedBox(
+          widthFactor: spec.titleLine2Factor,
+          child: const SkeletonBox(
+            width: double.infinity,
+            height: 15,
+            borderRadius: 5,
+          ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 8),
+        // 摘要两行
+        const SkeletonBox(width: double.infinity, height: 12),
+        const SizedBox(height: 4),
+        FractionallySizedBox(
+          widthFactor: spec.blurbLine2Factor,
+          child: const SkeletonBox(width: double.infinity, height: 12),
+        ),
+        const SizedBox(height: 10),
+        // 署名块:头像 32 跨两行,右侧用户名/时间、分类/统计
+        Row(
           children: [
-            // 标题满宽两行(次行错落宽度)
-            const SkeletonBox(
-              width: double.infinity,
-              height: 15,
-              borderRadius: 5,
-            ),
-            const SizedBox(height: 5),
-            FractionallySizedBox(
-              widthFactor: spec.titleLine2Factor,
-              child: const SkeletonBox(
-                width: double.infinity,
-                height: 15,
-                borderRadius: 5,
-              ),
-            ),
-            const SizedBox(height: 8),
-            // 摘要两行
-            const SkeletonBox(width: double.infinity, height: 12),
-            const SizedBox(height: 4),
-            FractionallySizedBox(
-              widthFactor: spec.blurbLine2Factor,
-              child: const SkeletonBox(width: double.infinity, height: 12),
-            ),
-            const SizedBox(height: 10),
-            // 署名块:头像 32 跨两行,右侧用户名/时间、分类/统计
-            Row(
-              children: [
-                const SkeletonCircle(size: 32),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            const SkeletonCircle(size: 32),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: SkeletonBox(
-                              width: spec.authorWidth,
-                              height: 11,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const SkeletonBox(width: 44, height: 11),
-                        ],
+                      Flexible(
+                        child: SkeletonBox(width: spec.authorWidth, height: 11),
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: SkeletonBox(
-                              width: spec.categoryWidth,
-                              height: 11,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const SkeletonBox(width: 32, height: 11),
-                        ],
-                      ),
+                      const SizedBox(width: 8),
+                      const SkeletonBox(width: 44, height: 11),
                     ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: SkeletonBox(
+                          width: spec.categoryWidth,
+                          height: 11,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const SkeletonBox(width: 32, height: 11),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 }

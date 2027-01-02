@@ -97,7 +97,7 @@ class EmojiText extends StatelessWidget {
 
       final emojiName = match.group(1)!;
       // 添加 emoji 图片
-      spans.add(_buildEmojiWidgetSpan(context, emojiName, style));
+      spans.add(buildEmojiWidgetSpan(context, emojiName, style));
       if (preserveSourceLength && match.end - match.start > 1) {
         spans.add(
           TextSpan(
@@ -122,7 +122,8 @@ class EmojiText extends StatelessWidget {
     return spans;
   }
 
-  static WidgetSpan _buildEmojiWidgetSpan(
+  /// 已识别的单个表情。搜索结果等富文本可按原文位置穿插高亮。
+  static WidgetSpan buildEmojiWidgetSpan(
     BuildContext context,
     String emojiName,
     TextStyle? style,

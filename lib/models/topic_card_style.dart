@@ -14,7 +14,7 @@ enum TopicCardAvatarLayout {
 /// 话题卡片自定义样式:元信息可精简字段开关 + 头像布局 + 动态头像开关。
 /// 卡片骨架(分类/标题/时间/未读状态/头像)恒定显示,不提供开关 ——
 /// 保证任意配置组合下卡片形态完整;可精简的只有作者名/标签/统计。
-/// 仅作用于普通话题卡;私信卡(messageStyle)与置顶紧凑卡不受影响。
+/// 私信和置顶紧凑项的内容布局独立于普通话题。
 @immutable
 class TopicCardStyle {
   final bool showAuthor;

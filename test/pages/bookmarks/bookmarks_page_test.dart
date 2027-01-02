@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
 import 'package:fluxdo/models/category.dart';
+import 'package:fluxdo/models/cloud_bookmark.dart';
 import 'package:fluxdo/models/search_filter.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/navigation/nav_action_bus.dart';
@@ -28,12 +29,50 @@ import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_workspace_tab_bar.dart';
+import 'package:fluxdo/widgets/bookmark/cloud_bookmarks_view.dart';
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:fluxdo/widgets/common/emoji_text.dart';
+import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/search/user_content_search_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_icon_finder.dart';
 import '../../storage/bookmark_hive_test_support.dart';
+
+class _LocalStore extends CloudBookmarkStoreNotifier {
+  _LocalStore({this.count = 3});
+
+  final int count;
+  final opened = <String>[];
+
+  @override
+  CloudBookmarkStoreState build() => CloudBookmarkStoreState(
+    items: [
+      for (var id = 11; id < 11 + count; id++)
+        CloudBookmarkItem(
+          remoteId: 'local-$id',
+          topicId: id,
+          title: '收藏 $id',
+          url: 'https://example.org/t/$id',
+          author: id == 11 ? 'pyteng' : '',
+          authorAvatarTemplate: id == 11 ? '/avatars/pyteng/{size}.png' : null,
+          tags: id == 11 ? const ['Flutter'] : const [],
+          siteTags: id == 11
+              ? const ['flutter', 'Dart', ' Dart ', '']
+              : const [],
+          note: id == 13 ? '' : '指定备注',
+          category: id == 12 ? '其他' : '技术',
+          bookmarkedAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+    ],
+  );
+
+  @override
+  Future<void> recordOpened(CloudBookmarkItem item) async {
+    opened.add(item.storageKey);
+  }
+}
 
 Topic _bookmarkTopic({
   required int topicId,
@@ -58,7 +97,9 @@ Topic _bookmarkTopic({
 }
 
 Future<ProviderContainer> _createContainer({
+  int forumCount = 2,
   List<String>? suggestionRequests,
+  _LocalStore? store,
 }) async {
   SharedPreferences.setMockInitialValues({
     'pref_bookmarks_open_mode': 'tabbedWorkspace',
@@ -78,7 +119,7 @@ Future<ProviderContainer> _createContainer({
   );
   addTearDown(repo.dispose);
 
-  // 预填充 2 条书签：用 _bookmarkTopic 的 raw JSON 作 payload。
+  // 预填充书签，用 _bookmarkTopic 的原始 JSON 作 payload。
   Map<String, dynamic> payloadOf(Topic topic, int bookmarkId) {
     return {
       'id': topic.id,
@@ -112,6 +153,8 @@ Future<ProviderContainer> _createContainer({
       bookmarkName: 'beta',
       bookmarkableType: 'Topic',
     ),
+    for (var id = 3; id <= forumCount; id++)
+      _bookmarkTopic(topicId: id, bookmarkId: 100 + id, title: '书签 $id'),
   ];
   await repo.upsertEntries('test_user', [
     for (final t in preset)
@@ -133,9 +176,12 @@ Future<ProviderContainer> _createContainer({
       ),
       bookmarksRepositoryProvider.overrideWithValue(repo),
       currentUsernameProvider.overrideWith((ref) async => 'test_user'),
-      cloudBookmarksProvider.overrideWithBuild(
-        (_, _) => const CloudBookmarkStoreState(),
-      ),
+      if (store != null)
+        cloudBookmarksProvider.overrideWith(() => store)
+      else
+        cloudBookmarksProvider.overrideWithBuild(
+          (_, _) => const CloudBookmarkStoreState(),
+        ),
       webDavConfigProvider.overrideWithBuild((_, _) => const WebDavConfig()),
       bookmarkRawPageLoaderProvider.overrideWithValue(
         (_) async => BookmarkPageParseResult(
@@ -159,10 +205,16 @@ Future<ProviderContainer> _createContainer({
 
 Future<ProviderContainer> _createContainerForWidgetTest(
   WidgetTester tester, {
+  int forumCount = 2,
   List<String>? suggestionRequests,
+  _LocalStore? store,
 }) async {
   final container = (await tester.runAsync(
-    () => _createContainer(suggestionRequests: suggestionRequests),
+    () => _createContainer(
+      forumCount: forumCount,
+      suggestionRequests: suggestionRequests,
+      store: store,
+    ),
   ))!;
   ProviderSubscription<AsyncValue<List<Topic>>>? sub;
   // 初始化或断言失败也先卸载页面，让延迟清理在容器仍存活时完成。
@@ -268,10 +320,7 @@ void main() {
       final content = tester.widget<BookmarksListContent>(
         find.byType(BookmarksListContent),
       );
-      expect(
-        content.topInset,
-        mode == BookmarksOpenMode.tabbedWorkspace ? 0.0 : top,
-      );
+      expect(content.topInset, top);
       expect(tester.getTopLeft(summary).dy, greaterThanOrEqualTo(top));
       final position = content.scrollController.position;
       final search = container.read(
@@ -304,16 +353,8 @@ void main() {
       expect(tabBar.controller!.index, 1);
       expect(localEmpty.hitTestable(), findsOneWidget);
 
-      // 本地收藏始终位于顶栏下方，不能让外层误判为内容进入栏后。
-      final message = find.ancestor(
-        of: localEmpty,
-        matching: find.byType(FluxEmptyState),
-      );
-      final local = Scrollable.of(tester.element(message));
-      ScrollUpdateNotification(
-        metrics: local.position.copyWith(pixels: 80, maxScrollExtent: 200),
-        context: local.context,
-      ).dispatch(local.context);
+      // 未滚动的空收藏页不继承论坛书签的模糊。
+      await tester.drag(localEmpty, const Offset(0, -80));
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: bar, matching: find.byType(BackdropFilter)),
@@ -332,6 +373,164 @@ void main() {
       await tester.tap(find.text('论坛书签'));
       await tester.pumpAndSettle();
       expect(category.hitTestable(), findsOneWidget);
+    });
+
+    _testPage('${mode.name} 手机书签两页可滚入顶栏，回顶和切页同步模糊', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 760);
+      tester.view.padding = const FakeViewPadding(top: 32);
+      tester.view.viewPadding = tester.view.padding;
+      addTearDown(tester.view.reset);
+      tester.view.display.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize;
+      addTearDown(tester.view.display.reset);
+      final container = await _createContainerForWidgetTest(
+        tester,
+        forumCount: 12,
+        store: _LocalStore(count: 12),
+      );
+      await container
+          .read(preferencesProvider.notifier)
+          .setBookmarksOpenMode(mode);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const _BookmarksPageTestApp(),
+        ),
+      );
+      await _pumpPage(tester);
+      final bar = find.byType(FluxPageBar);
+      final top = tester.getBottomLeft(bar).dy;
+      FluxBarSurface surface() => tester.widget<FluxBarSurface>(
+        find.descendant(of: bar, matching: find.byType(FluxBarSurface)),
+      );
+      final blur = find.descendant(
+        of: bar,
+        matching: find.byType(BackdropFilter),
+      );
+      final summary = find.byKey(const ValueKey('bookmark-summary-dropdown'));
+      expect(surface().mode, FluxBarBackground.solid);
+      expect(surface().scrolledUnder, isFalse);
+      expect(tester.getTopLeft(summary).dy, greaterThanOrEqualTo(top));
+      final forum = Scrollable.of(
+        tester.element(_findBookmarkInList(_alphaBookmark)),
+      );
+      forum.position.jumpTo(32);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(summary).dy, lessThan(top));
+      expect(surface().mode, FluxBarBackground.blur);
+      expect(blur, findsOneWidget);
+
+      await tester.tap(find.text('本地收藏'));
+      await tester.pumpAndSettle();
+      expect(surface().scrolledUnder, isFalse);
+      expect(blur, findsNothing);
+      final first = find.text('收藏 11');
+      final local = Scrollable.of(tester.element(first));
+      expect(tester.getTopLeft(first).dy, greaterThanOrEqualTo(top));
+      local.position.jumpTo(90);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(first).dy, lessThan(top));
+      expect(surface().mode, FluxBarBackground.blur);
+      expect(blur, findsOneWidget);
+      await tester.tap(findAppIconButton(AppIcons.magnifier));
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxSearchBar), findsOneWidget);
+      expect(surface().mode, FluxBarBackground.blur);
+      local.position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(surface().scrolledUnder, isFalse);
+      local.position.jumpTo(90);
+      await tester.pumpAndSettle();
+      expect(surface().mode, FluxBarBackground.blur);
+      await tester.enterText(find.byType(FluxSearchBar), '收藏 11');
+      await tester.pumpAndSettle();
+      expect(local.position.pixels, 0);
+      expect(surface().scrolledUnder, isFalse);
+      await tester.tap(findAppIconButton(AppIcons.close));
+      await tester.pumpAndSettle();
+      expect(surface().scrolledUnder, isFalse);
+
+      await tester.tap(find.text('论坛书签'));
+      await tester.pumpAndSettle();
+      expect(surface().scrolledUnder, isTrue);
+      expect(tester.getBottomLeft(bar).dy, top);
+      if (mode == BookmarksOpenMode.tabbedWorkspace) {
+        await tester.tap(_findBookmarkInList(_alphaBookmark));
+        await _pumpPage(tester);
+        await tester.tap(
+          find.byKey(const ValueKey('bookmark-workspace-mobile-back')),
+        );
+        await _pumpPage(tester);
+        expect(forum.position.pixels, 32);
+        expect(surface().mode, FluxBarBackground.blur);
+      }
+    });
+  }
+
+  for (final desktop in [false, true]) {
+    final device = desktop ? '桌面' : '手机';
+    _testPage('$device本地收藏使用信息流卡片，保留分类、备注和菜单', (tester) async {
+      PlatformUtils.debugDesktopOverride = desktop;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(desktop ? 1200 : 390, 844);
+      addTearDown(tester.view.reset);
+      final container = await _createContainerForWidgetTest(
+        tester,
+        store: _LocalStore(),
+      );
+      await container
+          .read(preferencesProvider.notifier)
+          .setBookmarksOpenMode(BookmarksOpenMode.tabbedWorkspace);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const _BookmarksPageTestApp(),
+        ),
+      );
+      await _pumpPage(tester);
+      await tester.tap(find.text('本地收藏'));
+      await tester.pumpAndSettle();
+
+      final list = find.byType(CloudBookmarksView);
+      final lines = find.descendant(
+        of: list,
+        matching: find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.foregroundPainter is TopicDividerPainter,
+        ),
+      );
+      final title = find.text('收藏 11');
+      expect(tester.getTopLeft(title).dx - tester.getTopLeft(list).dx, 24);
+      if (desktop) {
+        expect(tester.getSize(list).width, Breakpoints.maxContentWidth + 24);
+        expect(tester.getCenter(list).dx, 600);
+      }
+      expect(lines, findsNothing);
+      expect(
+        find.descendant(of: list, matching: find.byType(FeedCardFrame)),
+        findsNWidgets(3),
+      );
+      expect(find.text('指定备注'), findsNWidgets(2));
+      expect(find.text('@pyteng'), findsOneWidget);
+      final avatar = tester.widget<SmartAvatar>(
+        find.descendant(of: list, matching: find.byType(SmartAvatar)),
+      );
+      expect(avatar.imageUrl, endsWith('/avatars/pyteng/72.png'));
+      expect(avatar.fallbackText, 'pyteng');
+      expect(find.text('Flutter'), findsOneWidget);
+      expect(find.text('#Dart', findRichText: true), findsOneWidget);
+      expect(find.textContaining('#flutter', findRichText: true), findsNothing);
+      expect(find.text('技术'), findsWidgets);
+      expect(
+        find.descendant(
+          of: list,
+          matching: find.byType(FluxMenuButton<String>),
+        ),
+        findsNWidgets(3),
+      );
     });
   }
 
@@ -767,6 +966,11 @@ class _BookmarksPageTestApp extends StatelessWidget {
     return TranslationProvider(
       child: AppWindow(
         locale: const Locale('zh'),
+        theme: FluxThemeData.standard(
+          platform: PlatformUtils.isDesktop
+              ? TargetPlatform.windows
+              : TargetPlatform.android,
+        ),
         navigatorKey: navigatorKey,
         supportedLocales: AppLocaleUtils.supportedLocales,
         home: FluxScaffold(

@@ -24,15 +24,8 @@ import 'topic_card_layout.dart';
 String topicCardEmojiUrlResolver(String name) =>
     EmojiHandler().getEmojiUrl(name);
 
-/// 话题自绘卡:内容 = 单 RenderObject 绘制 [TopicCardLayout] 的排版
-/// 成品;**壳与交互与 widget 版逐层同构** —— Padding(卡间距) →
-/// ClipRSuperellipse(有色带时) → DecoratedBox(卡底色) →
-/// [TopicCardInteractiveSurface](与 TopicCard 共用同一交互面:桌面
-/// hover/水波纹/右键/中键,移动按压灰底) → 内容 leaf。
-///
-/// widget 版一张卡 = 百级组件树(挂载 7~13ms);本卡 = 4 个壳组件 +
-/// 1 个内容 RenderObject,布局直接读 layout 几何,绘制 drawParagraph
-/// 若干(1~2ms)。交互面是共用组件,水波纹/hover 动画与原卡完全一致。
+/// 单个 RenderObject 绘制 [TopicCardLayout] 的排版结果。与普通卡共用
+/// [TopicCardInteractiveSurface]，按压包含卡底与内容，卡间距保持不动。
 ///
 /// 图片(头像/标题 emoji)经 [TopicCardImages] 全局解码缓存:命中
 /// 同步画;miss 发起解码,完成后 markNeedsPaint 补画。
@@ -240,8 +233,7 @@ class _RenderTopicCard extends RenderBox
     super.dispose();
   }
 
-  // 命中不拦截:点按/长按/hover 全部由外层共用交互面(InkWell /
-  // _MobileTopicTapSurface)处理,本对象只负责画
+  // 命中由外层共用交互面处理，本对象只负责绘制。
   @override
   bool hitTestSelf(Offset position) => false;
 
@@ -304,12 +296,14 @@ class _RenderTopicCard extends RenderBox
     final canvas = context.canvas;
     final l = _layout;
 
-    // 色带底色(裁剪由外层 ClipRSuperellipse 承担,与 widget 版同构)
+    // 书签小标题与提醒直接画在卡内，通栏色带仅由指定的布局绘制。
     if (l.band != null) {
-      canvas.drawRect(
-        Rect.fromLTWH(offset.dx, offset.dy, size.width, l.bandHeight),
-        Paint()..color = l.bandColor,
-      );
+      if (l.hasBand) {
+        canvas.drawRect(
+          Rect.fromLTWH(offset.dx, offset.dy, size.width, l.bandHeight),
+          Paint()..color = l.bandColor,
+        );
+      }
       canvas.drawParagraph(l.band!, offset + l.bandTextOffset);
       _paintIcons(canvas, l.bandIcons, offset + l.bandTextOffset);
     }

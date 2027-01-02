@@ -45,7 +45,7 @@ class MyBadgesView extends StatelessWidget {
         )
       else
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+          padding: BadgeUIUtils.myBadgesPadding,
           sliver: SliverMainAxisGroup(
             slivers: [
               SliverToBoxAdapter(child: _Totals(groups)),
@@ -58,7 +58,7 @@ class MyBadgesView extends StatelessWidget {
                       itemBuilder: (context, index) => FluxListItem(
                         index: index,
                         count: badges.length,
-                        gap: 2,
+                        gap: FluxListGroup.defaultGap,
                         child: _BadgeRow(entry: badges[index], onOpen: onOpen),
                       ),
                     )
@@ -217,14 +217,11 @@ class _Totals extends StatelessWidget {
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Container(
-                  width: 1,
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: SizedBox(
                   height: 38,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: .46,
-                  ),
+                  child: FluxDivider.vertical(width: 1),
                 ),
               ),
               ...grades,
@@ -262,11 +259,8 @@ class _Heading extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 14),
-            Expanded(
-              child: FluxDivider(
-                height: 1,
-                color: theme.colorScheme.outlineVariant.withValues(alpha: .46),
-              ),
+            const Expanded(
+              child: FluxDivider.group(height: 1, indent: 0, endIndent: 0),
             ),
           ],
         ),

@@ -29,9 +29,9 @@ class NestedCollapsedBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = FluxTheme.of(context);
 
-    return GestureDetector(
+    return FluxPressable(
+      borderRadius: context.shapes.borderRadius(8),
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
         child: Row(

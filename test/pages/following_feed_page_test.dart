@@ -412,7 +412,12 @@ void main() {
       final barBottom = tester.getBottomLeft(find.byType(FluxPageBar)).dy;
       final list = find.byType(ListView);
       final top = tester.getTopLeft(list).dy;
-      final row = find.byType(FluxCard).first;
+      final row = find.byType(FluxListItem).first;
+      final item = tester.widget<FluxListItem>(row);
+      expect(item.index, 0);
+      expect(item.count, 24);
+      expect(item.gap, FluxListGroup.defaultGap);
+      expect((item.child as FluxListRow).dense, isTrue);
       final offset = tester
           .widget<FluxRefreshIndicator>(find.byType(FluxRefreshIndicator))
           .edgeOffset;

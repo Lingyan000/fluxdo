@@ -19,6 +19,7 @@ import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/time_utils.dart';
 import 'package:fluxdo/widgets/badge/badge_medallion.dart';
 import 'package:fluxdo/widgets/badge/my_badges_skeleton.dart';
@@ -59,6 +60,7 @@ class _Service implements DiscourseService {
     for (int i = 2; i <= 6; i++) _earned(i),
   ];
   int loads = 0;
+  List<UserBadge>? records;
   Completer<void>? pending;
   final requests = <(int, String?)>[];
 
@@ -88,7 +90,7 @@ class _Service implements DiscourseService {
     String? username,
   }) async {
     requests.add((badgeId, username));
-    return _response([_earned(badgeId)]);
+    return _response(records ?? [_earned(badgeId)]);
   }
 
   @override
@@ -101,8 +103,12 @@ Future<void> _open(
   double width = 390,
   double scale = 1,
   bool blur = true,
+  bool desktop = false,
+  Widget home = const MyBadgesPage(),
   Brightness brightness = Brightness.light,
 }) async {
+  PlatformUtils.debugDesktopOverride = desktop;
+  addTearDown(() => PlatformUtils.debugDesktopOverride = null);
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 844);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -131,7 +137,7 @@ Future<void> _open(
               ),
             ),
           ),
-          home: const MyBadgesPage(),
+          home: home,
         ),
       ),
     ),
@@ -211,6 +217,22 @@ void main() {
     }
     expect(service.requests, hasLength(2));
     expect(service.loads, 1);
+  });
+
+  testWidgets('授予名单只在相邻记录间画线，从头像右侧文字列开始', (tester) async {
+    final service = _Service()..records = [_earned(1), _earned(2)];
+    await _open(tester, service, home: const BadgePage(badgeId: 1));
+    await tester.pumpAndSettle();
+    final line = find.descendant(
+      of: find.byType(SliverList),
+      matching: find.byType(FluxDivider),
+    );
+    expect(line, findsOneWidget);
+    final divider = tester.widget<FluxDivider>(line);
+    final start = tester.getTopLeft(find.text('viewer').first).dx;
+    expect(divider.indent, start - tester.getTopLeft(line).dx);
+    expect(divider.color, isNull);
+    expect(tester.getSize(line).height, 1);
   });
 
   testWidgets('窄栏详情的徽章光晕在顶栏和两侧前淡出', (tester) async {
